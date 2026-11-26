@@ -64779,8 +64779,6 @@ fetch/metadata/redirect/redirect-https-downgrade.sub.html:
 fetch/metadata/report.https.sub.html:
 - "[harness] TIMEOUT"
 - "[harness] no subtests"
-fetch/metadata/text.https.html:
-- The fetch metadata for text module
 fetch/metadata/track.https.sub.html:
 - Cross-Site track
 - Same-Origin track
@@ -67734,10 +67732,6 @@ html/semantics/popovers/popover-top-layer-nesting.html:
 - Top layer inside of nested element with fullscreen
 html/webappapis/dynamic-markup-insertion/document-write/iframe_005.html:
 - document.write external script into iframe write back into parent
-html/webappapis/dynamic-markup-insertion/document-write/module-dynamic-import.html:
-- document.write in an imported module
-html/webappapis/dynamic-markup-insertion/document-write/module-tla-import.html:
-- document.write in an imported module
 html/webappapis/dynamic-markup-insertion/document-write/mutation-observer.html:
 - Mutation observer for async script element
 - Mutation observer for classic script element
@@ -68216,14 +68210,6 @@ service-workers/service-worker/navigation-timing.https.html:
 service-workers/service-worker/next-hop-protocol.https.html:
 - nextHopProtocol reports H1 correctly when routed via a service worker.
 - nextHopProtocol reports H2 correctly when routed via a service worker.
-service-workers/service-worker/no-dynamic-import-in-module.any.js:
-- Another module URL
-- Module URL
-- 'Module data: URL'
-service-workers/service-worker/no-dynamic-import.any.js:
-- Another module URL
-- Module URL
-- 'Module data: URL'
 service-workers/service-worker/performance-timeline.https.html:
 - Resource Timing
 service-workers/service-worker/postmessage-blob-url.https.html:
