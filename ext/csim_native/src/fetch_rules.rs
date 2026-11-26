@@ -471,6 +471,8 @@ pub(crate) fn default_accept(destination: &str) -> &'static str {
         "document" | "frame" | "iframe" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "image" => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
         "json" => "application/json,*/*;q=0.5",
+        // (…a text module script's: WPT text-module/http-accept-header)
+        "text" => "text/plain,*/*;q=0.5",
         "style" => "text/css,*/*;q=0.1",
         _ => "*/*",
     }

@@ -407,8 +407,10 @@ RSpec.describe 'the module map' do
   # other rules merged (Chrome `a1 a1 b b`; Firefox registers no map once a module has loaded: `b!TypeError c!TypeError`
   # — the spec's merge is explicit, csim-bench mod8 `im_late`).
   # HTML HostLoadImportedModule for an `import()`: its graph fetched in parallel, the event loop running on, the import
-  # settled as a networking task's turn comes once its last module is in — even one every module of which the map has
-  # already — rejected with an error of the realm's own kind. Every expectation Chrome's and Firefox's (rr029p probes).
+  # settled as a networking task's turn comes once its last module is in — or, one every module of which the map has
+  # already, in a microtask — rejected with an error of the realm's own kind. Chrome's and Firefox's (rr029p probes) but
+  # the map's: those two wait for a task even then, where HTML completes "fetch a single module script" at once (WPT
+  # dynamic-import/microtasks/basic.any.js).
   describe 'an import()' do
     let(:files) do
       {'/x.js' => "L.push('x-ran'); export const x = 1;", '/y.js' => "L.push('y-ran'); export const y = 2;",
@@ -422,8 +424,8 @@ RSpec.describe 'the module map' do
       HTML
     end
 
-    it 'runs a module the map has already in a task of its own' do
-      expect(log_of(<<~HTML, files)).to eq('x-ran after micro t0 y-ran imp-pre imp-ran')
+    it 'runs a module the map has already in a microtask, as HTML has it' do
+      expect(log_of(<<~HTML, files)).to eq('x-ran after micro y-ran imp-pre imp-ran t0')
         <link rel="modulepreload" href="/y.js"><script type="module" src="/x.js"></script>
         <script>
           setTimeout(() => {

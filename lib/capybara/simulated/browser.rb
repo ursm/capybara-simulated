@@ -9139,6 +9139,9 @@ module Capybara
 
           content_type = meta&.dig('headers', 'content-type')
           base = meta&.[]('url').to_s.empty? ? url : meta['url']
+          # (…its bytes, where its text was decoded by a charset: a module script's are UTF-8 whatever its Content-Type,
+          # its element or its document says — HTML "fetch a single module script", WPT module/charset-01, -03)
+          source = raw if raw
         end
         return nil unless source && Native.module_content(Array(content_type).join(', '), mod[:type])
 

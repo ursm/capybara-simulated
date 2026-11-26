@@ -115,7 +115,9 @@ enum Entry {
     // Its fetch under way: the host's slot, landing at `due` on the event loop's clock, made with the fetch options `plan`
     // (the referring module's, or its graph's), which its own imports are fetched with.
     Fetching { slot: u32, due: f64, plan: u32 },
-    // None to be had: what a graph waiting on it reads as a failure; the next one to ask fetches again.
+    // None to be had: what every graph that comes to it reads as a failure — HTML "fetch a single module script" keeps
+    // null in the map, so a later import of it fetches nothing (WPT dynamic-imports-fetch-error "import() fetch errors
+    // must be cached"), each rejected with a TypeError of its own.
     Failed,
     // A module script, which came in at `at`.
     Ready(Script, f64),
@@ -134,31 +136,38 @@ struct Script {
     // Its fetch options (the request plan its graph's fetches are made with, subresource_plan.rs).
     plan: u32,
     // What its requests resolved to, as a graph first came to it — each module once: the resolved module set keeps
-    // resolution stable.
-    resolved: Option<Vec<Key>>,
+    // resolution stable — or the error the first that resolved to none failed it with, every graph's after.
+    resolved: Option<Result<Vec<Key>, Rethrow>>,
     // Whether the host has its links (`moduleGraphResult`).
     linked: bool,
 }
 
-// An error to rethrow, as the host reports it: its kind, its message, where V8 found it — and, a module script's parse
-// error, which one it is: one value of the script's, which every graph it fails rethrows (Chrome and Firefox: two
-// `import()`s of one module that does not parse reject with the same SyntaxError, rr029p `e_dyn` `sameparse`), the host
-// making it once (bridge.entry.js `moduleError`).
+// An error to rethrow, as the host reports it: its kind, its message, where V8 found it — and, one a module script keeps,
+// which one it is: one value of the script's, which every graph it fails rethrows, the host making it once
+// (bridge.entry.js `moduleError`) — its parse error (Chrome and Firefox: two `import()`s of one module that does not
+// parse reject with the same SyntaxError, rr029p `e_dyn` `sameparse`), or the TypeError a request of it resolved to none
+// with (WPT dynamic-imports-script-error: "the same error object … a bad module specifier in a dependency"); a
+// fetch's failure, or an `import()`'s own specifier's, a new one each time.
 #[derive(Clone)]
 struct Rethrow {
     name: String,
     message: String,
     filename: Option<String>,
     lineno: Option<i32>,
-    parse_error: Option<u32>,
+    once: Option<u32>,
 }
 impl Rethrow {
     fn type_error(message: String) -> Rethrow {
-        Rethrow { name: "TypeError".to_owned(), message, filename: None, lineno: None, parse_error: None }
+        Rethrow { name: "TypeError".to_owned(), message, filename: None, lineno: None, once: None }
+    }
+    // …this one kept by its module script: given its number.
+    fn kept(mut self) -> Rethrow {
+        self.once = Some(KEPT_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+        self
     }
 }
-// The number of the last parse error a module script was made with (`Rethrow::parse_error`): one series for the process.
-static PARSE_ERRORS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+// The number of the last error a module script kept (`Rethrow::once`): one series for the process.
+static KEPT_ERRORS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 // A graph being fetched (HTML "fetch the descendants of and link"): its root — an entry of the map, or an inline module
 // script of its own — its fetch options, the entries it waits on (each with the time it came to it), and those it has
@@ -175,6 +184,9 @@ struct Graph {
     // What failed it first, in the order its modules came in (HTML "fetch the descendants of and link": the first parse,
     // resolution or type error its loading met its error to rethrow; a fetch that failed while none had, the graph null).
     failed: Option<Outcome>,
+    // Whether it waited on a fetch — one it began, or one under way it came to — rather than come to every module of
+    // it in the map: an `import()`'s then completes on the fetch's task, else at once (`moduleGraphFetched`).
+    fetched: bool,
 }
 enum Root {
     Entry(Key),
@@ -187,6 +199,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "moduleScriptFetch", module_script_fetch_op, context_id);
     register(scope, ns, "moduleGraphResult", module_graph_result_op, context_id);
     register(scope, ns, "moduleImportBegin", module_import_begin_op, context_id);
+    register(scope, ns, "moduleGraphFetched", module_graph_fetched_op, context_id);
     register(scope, ns, "referringScript", referring_script_op, context_id);
     register(scope, ns, "moduleGraphBegin", module_graph_begin_op, context_id);
     register(scope, ns, "moduleGraphDue", module_graph_due_op, context_id);
@@ -385,7 +398,7 @@ fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, plan: u32, 
     map.next_graph += 1;
     let id = map.next_graph;
     let visited = waiting.iter().map(|(k, _)| k.clone()).collect();
-    map.graphs.push(Graph { id, root, plan, waiting, visited, single: false, failed: None });
+    map.graphs.push(Graph { id, root, plan, waiting, visited, single: false, failed: None, fetched: false });
     Some(id)
 }
 // …an external one's: its entry's, as the map has it or as its fetch begins (`integrity` the element's, none of one with
@@ -407,14 +420,14 @@ fn begin_inline(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: String, base
     Ok(Some(gid))
 }
 
-// The entry `key` being fetched, or had: its fetch begun at `began` where the map has none — or one that failed (HTML
-// "fetch a single module script": the map forgets a failure) — its request `plan`'s, referred by `referrer` (the
+// The entry `key` being fetched, or had — a failure kept, as HTML keeps null — its fetch begun at `began` where the map
+// has none: its request `plan`'s, referred by `referrer` (the
 // referring script's base URL; none: its client), with `integrity` (none: the import map's).
 // (…`initiator` the consumer kind its Resource Timing entry is filed as, a link's for a modulepreload's — 0: a module
 // script's)
 fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32, referrer: Option<&str>, integrity: Option<String>, began: f64, initiator: u32) -> Result<(), Terminated> {
     let Some(map) = map_of(scope, cid) else { return Ok(()) };
-    if matches!(map.entries.get(key), Some(Entry::Fetching { .. } | Entry::Ready(..))) {
+    if map.entries.contains_key(key) {
         return Ok(());
     }
     let integrity = integrity.unwrap_or_else(|| map.integrity(&key.0).to_owned());
@@ -452,8 +465,8 @@ fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Glob
         let message = answer.get_index(scope, 1).map(|m| m.to_rust_string_lossy(scope)).unwrap_or_default();
         let filename = answer.get_index(scope, 2).filter(|f| f.is_string()).map(|f| f.to_rust_string_lossy(scope));
         let lineno = answer.get_index(scope, 3).filter(|l| l.is_number()).and_then(|l| l.int32_value(scope));
-        let parse_error = Some(PARSE_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
-        return Some(script(0, Some(Rethrow { name, message, filename, lineno, parse_error }), url.to_owned(), Vec::new()));
+        let error = Rethrow { name, message, filename, lineno, once: None }.kept();
+        return Some(script(0, Some(error), url.to_owned(), Vec::new()));
     }
     let record = first.uint32_value(scope).unwrap_or(0);
     let base = answer.get_index(scope, 2).filter(|b| b.is_string()).map_or_else(|| url.to_owned(), |b| b.to_rust_string_lossy(scope));
@@ -505,6 +518,9 @@ fn advance(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, sync: bool) -> 
             break;
         }
         if let Some(&Entry::Fetching { slot, due, plan }) = map_of(scope, cid).and_then(|map| map.entries.get(&key)) {
+            if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
+                graph.fetched = true;
+            }
             land(scope, cid, &key, slot, due, plan)?;
             // (…one landing later than it was due: waited for again)
             if let Some(&Entry::Fetching { due, .. }) = map_of(scope, cid).and_then(|map| map.entries.get(&key)) {
@@ -616,13 +632,12 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
     // (…its imports fetched with its own fetch options: HostLoadImportedModule's descendant script fetch options)
     let (base, plan, began) = (script.base.clone(), script.plan, at.max(reached));
     let resolved = match script.resolved.clone() {
-        Some(resolved) => Ok(resolved),
+        Some(resolved) => resolved,
         None => {
             let requests = script.requests.clone();
-            let resolved = resolve_all(map, &requests, &base);
-            // (…a failure resolved again by the next graph to come to it: an import map registered meanwhile may map it)
-            if let (Ok(keys), Some((script, _))) = (&resolved, script_in(map, gi, key)) {
-                script.resolved = Some(keys.clone());
+            let resolved = resolve_all(map, &requests, &base).map_err(Rethrow::kept);
+            if let Some((script, _)) = script_in(map, gi, key) {
+                script.resolved = Some(resolved.clone());
             }
             resolved
         }
@@ -640,7 +655,12 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
             continue;
         }
         graph.waiting.push((child.clone(), began));
+        let had = map_of(scope, cid).and_then(|map| map.entries.get(&child)).is_some_and(|e| !matches!(e, Entry::Fetching { .. }));
         ensure_fetch(scope, cid, &child, plan, Some(&base), None, began, 0)?;
+        // (…one begun for it — a failure at once too, which completes as a fetch does — or under way: a fetch it waits on)
+        if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
+            graph.fetched |= !had;
+        }
     }
     Ok(())
 }
@@ -816,7 +836,7 @@ fn outcome(map: &mut ModuleMap, gid: u32) -> Option<Outcome> {
             return Some(Outcome::Rethrow(error.clone()));
         }
         root_record.get_or_insert(script.record);
-        let children = script.resolved.clone().unwrap_or_default();
+        let children = script.resolved.clone().and_then(Result::ok).unwrap_or_default();
         // (…an inline root's links each time: every inline module of a document is named by its base URL)
         if key.is_none() || !script.linked {
             let requests = script.requests.iter().zip(&children).map(|((specifier, _), child)| {
@@ -854,7 +874,7 @@ fn outcome_value<'s>(scope: &mut v8::PinScope<'s, '_>, outcome: Outcome) -> v8::
                 text(scope, &e.message),
                 crate::subresource_obtain::text_or_null(scope, e.filename.as_deref()),
                 e.lineno.map_or_else(|| v8::null(scope).into(), |l| v8::Integer::new(scope, l).into()),
-                e.parse_error.map_or_else(|| v8::null(scope).into(), |n| v8::Integer::new_from_unsigned(scope, n).into()),
+                e.once.map_or_else(|| v8::null(scope).into(), |n| v8::Integer::new_from_unsigned(scope, n).into()),
             ];
             let error = v8::Array::new_with_elements(scope, &items);
             v8::Array::new_with_elements(scope, &[error.into()]).into()
@@ -876,8 +896,8 @@ fn outcome_value<'s>(scope: &mut v8::PinScope<'s, '_>, outcome: Outcome) -> v8::
 }
 
 // __dom.moduleGraphResult(gid) -> what the graph `gid` came to, its every module in — taken: null where a module could not
-// be fetched (or there is no such graph); `[[name, message, filename, lineno, parse error]]`, its error to rethrow (a
-// parse error's number, `Rethrow::parse_error`); else `[root, base, [specifier, record, …], …]`, its root's record and the
+// be fetched (or there is no such graph); `[[name, message, filename, lineno, kept]]`, its error to rethrow (`kept` the
+// number of one its module script keeps, `Rethrow::once`); else `[root, base, [specifier, record, …], …]`, its root's record and the
 // links the host is to link it by (`outcome`).
 fn module_graph_result_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let gid = args.get(0).uint32_value(scope).unwrap_or(0);
@@ -890,13 +910,13 @@ fn module_graph_result_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 }
 
 // __dom.moduleImportBegin(specifier, type, name, referring, host) -> the number of the graph an `import()` of `specifier`
-// begins (HTML HostLoadImportedModule): its module type the one its `type` import attribute names (null: none), made by
+// begins (HTML HostLoadImportedModule) — its module type the one its `type` import attribute names (null: none), made by
 // the script named `name` whose record carries the referring script `referring` (`referringScript`; 0: none, an event
-// handler's, the client's) — fetched with that script's fetch options and resolved against its base URL (a module's, an
-// external classic script's: its name; with none, the realm's document's base URL, a worker's its own URL) — in parallel,
-// each module landing as late as its server took, whatever the host awaits it with (`moduleGraphDue`,
-// `moduleGraphResult`); or `[[name, message]]`, its error to reject it with at once: a specifier that resolves to none, a
-// `type` no module type is (both a TypeError).
+// handler's, the client's), fetched with that script's fetch options and resolved against its base URL (a module's, an
+// external classic script's: its name; with none, the realm's document's base URL, a worker's its own URL) — in
+// parallel, each module landing as late as its server took, whatever the host awaits it with (`moduleGraphDue`,
+// `moduleGraphFetched`, `moduleGraphResult`); or `[[name, message, …]]`, its error to reject it with at once: a specifier
+// that resolves to none, a `type` no module type is (both a TypeError).
 fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let specifier = args.get(0).to_rust_string_lossy(scope);
@@ -934,13 +954,24 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         return rv.set(value);
     };
     let key = (url, ty);
+    let had = map.entries.get(&key).is_some_and(|e| !matches!(e, Entry::Fetching { .. }));
     let now = realm(scope, cid).event_loop.clock;
     if ensure_fetch(scope, cid, &key, plan, referrer.as_deref(), None, now, 0).is_err() {
         return;
     }
     if let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), plan, vec![(key, now)]) {
+        if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
+            graph.fetched = !had;
+        }
         rv.set_uint32(gid);
     }
+}
+// __dom.moduleGraphFetched(gid) -> whether the graph `gid` waited on a fetch (`Graph::fetched`) — as far as it has gone on.
+fn module_graph_fetched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let gid = args.get(0).uint32_value(scope).unwrap_or(0);
+    let cid = realm_id(scope, &args);
+    let fetched = map_of(scope, cid).and_then(|map| map.graphs.iter().find(|g| g.id == gid)).is_some_and(|g| g.fetched);
+    rv.set_bool(fetched);
 }
 
 #[cfg(test)]

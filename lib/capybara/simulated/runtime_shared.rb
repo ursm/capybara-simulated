@@ -270,7 +270,7 @@ module Capybara
         source = utf8_text(source.to_s).delete_prefix("\uFEFF")
         case type.to_i
         when 1 then ctx.synthetic_module(json: source, filename: base)
-        when 2 then ctx.synthetic_module(call: ['@steps.cssModuleSheet', source], filename: base)
+        when 2 then ctx.synthetic_module(call: ['@steps.cssModuleSheet', source, base], filename: base)
         when 3 then ctx.synthetic_module(source, filename: base)
         else compile.call(source, referring.to_i.zero? ? nil : referring)
         end
