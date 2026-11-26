@@ -221,6 +221,20 @@ RSpec.describe 'the module map' do
       expect(referers.slice('/x.js?classic', '/x.js?module', '/x.js?plain')).to eq('/x.js?classic' => nil, '/x.js?module' => nil, '/x.js?plain' => 'http://www.example.com/')
     end
 
+    # …two inline scripts of one text, or two inline module scripts of one base URL, each its own: the referring script is
+    # what its record carries, not its name (Chrome and Firefox `c1=none c2=url m3=none m4=url`, rr029p `ref_opts`).
+    it "tells apart the referring scripts of one name" do
+      log_of(<<~HTML, files)
+        <script>window.N = 0;</script>
+        <script referrerpolicy="no-referrer">import('/x.js?c' + (++N));</script>
+        <script referrerpolicy="unsafe-url">import('/x.js?c' + (++N));</script>
+        <script type="module" referrerpolicy="no-referrer">import('/x.js?m' + (++N));</script>
+        <script type="module" referrerpolicy="unsafe-url">import('/x.js?m' + (++N));</script>
+        <script>setTimeout(done, 300);</script>
+      HTML
+      expect(referers.slice('/x.js?c1', '/x.js?c2', '/x.js?m3', '/x.js?m4').transform_values {|r| r && 'url' }).to eq('/x.js?c1' => nil, '/x.js?c2' => 'url', '/x.js?m3' => nil, '/x.js?m4' => 'url')
+    end
+
     # HTML "fetch a modulepreload module script graph": the preload's module script is its document's module map's entry —
     # a module script that imports it takes it, however uncacheable its response; a JSON one's by the type its `as` names.
     it "takes the module a modulepreload put in the map" do
@@ -392,6 +406,100 @@ RSpec.describe 'the module map' do
   # HTML "merge existing and new import maps": a map registered after a specifier resolved keeps that resolution, its
   # other rules merged (Chrome `a1 a1 b b`; Firefox registers no map once a module has loaded: `b!TypeError c!TypeError`
   # — the spec's merge is explicit, csim-bench mod8 `im_late`).
+  # HTML HostLoadImportedModule for an `import()`: its graph fetched in parallel, the event loop running on, the import
+  # settled as a networking task's turn comes once its last module is in — even one every module of which the map has
+  # already — rejected with an error of the realm's own kind. Every expectation Chrome's and Firefox's (rr029p probes).
+  describe 'an import()' do
+    let(:files) do
+      {'/x.js' => "L.push('x-ran'); export const x = 1;", '/y.js' => "L.push('y-ran'); export const y = 2;",
+       '/bad.js' => 'syntax error here(', '/linkerr.js' => "import { nope } from './x.js';", '/throws.js' => "throw new RangeError('boom');",
+       '/deep.js' => "import '/missing.js';", '/d.json' => '{"x": 1}', '/s.css' => 'p { color: rgb(1, 2, 3) }', '/t.txt' => 'hello'}
+    end
+
+    it 'lands as late as its servers took, a timer due meanwhile first' do
+      expect(log_of(<<~HTML, files)).to eq('t100 y-ran imp')
+        <script>setTimeout(() => L.push('t100'), 100); setTimeout(done, 1000); import('/slow/300/y.js').then(() => L.push('imp'));</script>
+      HTML
+    end
+
+    it 'runs a module the map has already in a task of its own' do
+      expect(log_of(<<~HTML, files)).to eq('x-ran after micro t0 y-ran imp-pre imp-ran')
+        <link rel="modulepreload" href="/y.js"><script type="module" src="/x.js"></script>
+        <script>
+          setTimeout(() => {
+            Promise.resolve().then(() => L.push('micro'));
+            setTimeout(() => L.push('t0'), 0);
+            import('/y.js').then(() => L.push('imp-pre'));
+            import('/x.js').then(() => L.push('imp-ran'));
+            L.push('after');
+          }, 300);
+          setTimeout(done, 600);
+        </script>
+      HTML
+    end
+
+    it "rejects with an error of the realm's own kind, a parse error the same one every time" do
+      expect(log_of(<<~HTML, files)).to eq('bare:TypeError 404:TypeError parse:SyntaxError deep:TypeError link:SyntaxError eval:RangeError mime:TypeError json:TypeError bogus:TypeError foo:TypeError own:true same:true')
+        <script>
+          const RealTypeError = TypeError;
+          const k = (p, tag) => p.then(() => L.push(tag + ':ok'), (e) => L.push(tag + ':' + e.constructor.name));
+          (async () => {
+            await k(import('nope'), 'bare');
+            await k(import('/missing.js'), '404');
+            await k(import('/bad.js'), 'parse');
+            await k(import('/deep.js'), 'deep');
+            await k(import('/linkerr.js'), 'link');
+            await k(import('/throws.js'), 'eval');
+            await k(import('/x.js?ct=text/plain'), 'mime');
+            await k(import('/d.json'), 'json');
+            await k(import('/x.js', { with: { type: 'bogus' } }), 'bogus');
+            await k(import('/x.js', { with: { foo: 'bar' } }), 'foo');
+            window.TypeError = function Fake() {};
+            await import('nope').catch((e) => L.push('own:' + (e instanceof RealTypeError)));
+            await import('/bad.js').catch((a) => import('/bad.js').catch((b) => L.push('same:' + (a === b))));
+            done();
+          })();
+        </script>
+      HTML
+    end
+
+    it 'makes JSON, CSS and text modules of their own values, whatever a page made of JSON.parse or CSSStyleSheet' do
+      expect(log_of(<<~HTML, files)).to eq('json:{"x":1} css:CSSStyleSheet:1 text:hello')
+        <script>
+          JSON.parse = () => 'evil';
+          window.CSSStyleSheet = function Fake() {};
+          Promise.all([import('/d.json', { with: { type: 'json' } }), import('/s.css', { with: { type: 'css' } }), import('/t.txt', { with: { type: 'text' } })])
+            .then(([j, c, t]) => {
+              L.push('json:' + JSON.stringify(j.default), 'css:' + c.default.constructor.name + ':' + c.default.cssRules.length, 'text:' + t.default);
+              done();
+            });
+        </script>
+      HTML
+    end
+  end
+
+  # HTML HostGetImportMetaProperties: `import.meta.resolve`, the module script's own, resolving by its base URL and its
+  # realm's import map — a TypeError for a specifier that resolves to none (Chrome and Firefox, rr029p `m_meta`).
+  describe 'import.meta' do
+    it 'has a resolve of its module script' do
+      files = {'/sub/m.js' => "L.push('ext:' + import.meta.resolve('./a.js').replace(location.origin, ''));"}
+      expect(log_of(<<~HTML, files)).to eq('url,resolve /a1.js /x.js throw:TypeError true/true/true 1:resolve detached:/q.js same:true ext:/sub/a.js')
+        <script type="importmap">{"imports": {"lib": "/x.js"}}</script>
+        <script type="module">
+          const o = location.origin;
+          L.push(Object.keys(import.meta).join(','), import.meta.resolve('./a1.js').replace(o, ''), import.meta.resolve('lib').replace(o, ''));
+          try { import.meta.resolve('nope'); L.push('none'); } catch (e) { L.push('throw:' + e.constructor.name); }
+          const d = Object.getOwnPropertyDescriptor(import.meta, 'resolve');
+          L.push([d.writable, d.enumerable, d.configurable].join('/'), import.meta.resolve.length + ':' + import.meta.resolve.name);
+          const r = import.meta.resolve;
+          L.push('detached:' + r('./q.js').replace(o, ''), 'same:' + (import.meta.resolve === import.meta.resolve));
+          await import('/sub/m.js');
+          done();
+        </script>
+      HTML
+    end
+  end
+
   describe 'an import map' do
     it 'changes no specifier already resolved' do
       files = {'/a1.js' => "export default 'a1';", '/a2.js' => "export default 'a2';", '/b.js' => "export default 'b';"}

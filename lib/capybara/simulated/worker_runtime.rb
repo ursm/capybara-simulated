@@ -8,8 +8,13 @@ module Capybara
     # `eval_void` / `call` / `drain_microtasks` / `drain_timers` /
     # `has_ready_timer?` / `terminate` / `dispose` / `eval_module_graph`.
     class WorkerRuntime
+      # (…an `import()` refused until the worker takes them — `accept_dynamic_imports` — as a service worker's always is:
+      # HTML HostLoadImportedModule, a TypeError, Chrome's message)
       def initialize(ctx)
         @ctx = ctx
+        @ctx.dynamic_import_handler = lambda do |import|
+          import.reject_with('@steps.moduleError', 'TypeError', 'import() is disallowed on ServiceWorkerGlobalScope by the HTML specification.')
+        end
       end
 
       def eval_void(src, **kw) = @ctx.eval_void(src.to_s, **kw)
@@ -78,18 +83,25 @@ module Capybara
       # …what a module graph of the worker's could not come to: a module none could fetch, or its error to rethrow.
       class ModuleGraphFailed < StandardError; end
 
-      # A dedicated or shared worker's `import()`, from a classic script or a module: its graph the map's
-      # (bridge.entry.js `moduleImport`), its modules fetched by `fetch_import`, whose evaluation the engine finishes before
-      # it settles the import's promise.
-      # (…the import's rejection the engine's Error, of no kind — rusty_racer)
+      # A dedicated or shared worker's `import()`, from a classic script or a module: its graph the map's, begun as the
+      # window's is (bridge.entry.js `moduleImport`) under a token of the worker's, its modules fetched by `fetch_import`,
+      # and the import settled as its graph comes to what it does (`settleImport`: RuntimeShared.settle_import).
       def accept_dynamic_imports(fetch_import)
         module_steps(@dynamic_fetch = fetch_import)
-        @ctx.dynamic_import_resolver = lambda do |specifier, referrer, _initiating|
-          result = call('moduleImport', specifier.to_s, referrer.to_s)
-          raise ModuleGraphFailed, "module not found: #{specifier}" unless result.is_a?(Array)
-          raise ModuleGraphFailed, result[0][1].to_s if result[0].is_a?(Array)
+        @imports = {}
+        @import_seq = 0
+        @ctx.attach('@settleImport', lambda do |token, result|
+          import = @imports.delete(token)
+          RuntimeShared.settle_import(import, @modules, result) if import
+          nil
+        end)
+        @ctx.dynamic_import_handler = lambda do |import|
+          type = RuntimeShared.import_type(import)
+          next if type == false
 
-          RuntimeShared.linked_module(@modules, result) or raise ModuleGraphFailed, "module not found: #{specifier}"
+          token = (@import_seq += 1)
+          @imports[token] = import
+          call('moduleImport', token, import.specifier, type, import.referrer.to_s, import.host_defined || 0)
         end
       end
 
@@ -97,8 +109,8 @@ module Capybara
 
       # The host steps of the worker's module map (subresource-host.js `H_MODULE_START` / `H_MODULE_TAKE`): a module's
       # fetch made at once by `fetch_import` (`[source, response URL, content type, its server's ms]`; raising for none) — `seeded` the
-      # ones already in hand — and what came in compiled into a record of the worker's (`@modules`), held to its module
-      # type's MIME type: `[record, body, base URL]`, its parse error `[name, message, filename, lineno]`, nil for none.
+      # ones already in hand — and what came in made a record of the worker's (`@modules`), held to its module type's MIME
+      # type: `[record, requests, base URL]`, its parse error `[name, message, filename, lineno]`, nil for none.
       def module_steps(fetch_import, seeded = {})
         @modules ||= {records: {}, links: {}}
         @module_seq ||= 0
@@ -113,19 +125,20 @@ module Capybara
           # (…how long its server took: `fetch_import`'s fourth, the sleeps it counted — what the module lands after)
           @fetched[id] && @fetched[id][3].to_f
         })
-        @ctx.attach('@moduleFetchTake', ->(id, type, _now) {
+        @ctx.attach('@moduleFetchTake', ->(id, type, referring, _now) {
           source, base, content_type = @fetched.delete(id.to_i)
           next nil unless source && Native.module_content(content_type.to_s, type.to_i)
 
-          module_record(source, base, type.to_i)
+          module_record(source, base.to_s, type, referring)
         })
       end
-      def module_record(source, base, type)
-        body = Native.module_body(RuntimeShared.utf8_text(source.to_s.dup), type) or return ['SyntaxError', 'JSON module is not valid JSON', base, nil]
-        m = @ctx.compile_module(body, filename: base.to_s)
+      def module_record(source, base, type, referring)
+        m = RuntimeShared.module_record_of(@ctx, source, base, type, referring) do |body, host_defined|
+          @ctx.compile_module(body, filename: base, host_defined: host_defined)
+        end
         id = (@module_seq += 1)
         @modules[:records][id] = m
-        [id, type.zero? ? body : nil, base.to_s]
+        [id, RuntimeShared.module_requests(m), base]
       rescue RustyRacer::ParseError => e
         RuntimeShared.module_error(e.message, base)
       end

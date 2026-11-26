@@ -3996,18 +3996,13 @@ module Capybara
         rt
       end
 
-      # File the Resource Timing entries for any module a dynamic `import()` fetched since the last
-      # drain, before a script reads `performance`. A static `<script type=module>` graph files its
-      # own entries inline (see `runModuleScript`, before the element's `load`); a dynamic import has
-      # no such follow-up, so this read-boundary flush is what files it — at the next driver read, so
-      # every Capybara assertion on `performance` sees it. Two known gaps of this backstop, kept
-      # small deliberately (the alternative — recording in the loader mid-resolution — re-enters V8
-      # from the host during module resolution, which the rusty_racer rendezvous makes risky): a
-      # dynamic import's entry is filed at drain time rather than fetch time, and a page that reads
-      # `performance` from within the import's own `.then` (before any driver read) won't see it yet.
-      # Gated on the list so a module-free page never crosses into JS; routed through
-      # `dom_call` so the flush runs in the active realm (a `within_frame` dynamic import read from a
-      # different realm is filed there, not in the frame's `performance` — the remaining gap).
+      # File the Resource Timing entries of the modules fetched since the last flush, before a script reads `performance`.
+      # A module script's graph files its own as it runs (`runModuleScript`, before the element's `load`), a modulepreload's
+      # as it lands, an `import()`'s as its graph lands (bridge.entry.js `moduleImport`); this read-boundary flush files
+      # what none of them did — a module whose graph never ran (its document aborted it, it failed before) — at the next
+      # driver read, so every Capybara assertion on `performance` sees it. Gated on the list so a module-free page never
+      # crosses into JS; routed through `dom_call` so the flush runs in the active realm (one fetched by another realm's
+      # graph is filed there, not in that realm's `performance` — the remaining gap).
       def flush_module_rt
         return if (@module_rt[Thread.current] || []).empty?
 

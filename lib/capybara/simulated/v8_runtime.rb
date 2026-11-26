@@ -186,6 +186,7 @@ module Capybara
 
         def compile(src, **kw)        = @ctx.compile(src, **kw)
         def compile_module(src, **kw) = @ctx.compile_module(src, **kw)
+        def synthetic_module(*value, **kw) = @ctx.synthetic_module(*value, **kw)
 
         # ── Isolate surface ─────────────────────────────────────────
         def terminate                        = @iso.terminate
@@ -202,8 +203,8 @@ module Capybara
         # among them: its handle frees it, at the next node made — node_handle.rs.)
         def pump_message_loop                = @iso.pump_message_loop
 
-        def dynamic_import_resolver=(prc)
-          @iso.dynamic_import_resolver = prc
+        def dynamic_import_handler=(prc)
+          @iso.dynamic_import_handler = prc
         end
 
         # A per-iframe realm: a fresh context in the SAME isolate (shared heap,
@@ -1759,16 +1760,18 @@ module Capybara
 
       # What a module of `target` came in as — `source`, its base URL `base` (its response's URL; an inline one's its
       # document's), its module type `type` (module_map.rs `ModuleType`) — made a module script (HTML "create a … module
-      # script"): `[record, body, base]`, `body` the source a JavaScript one compiled from (whose requests the map reads off
-      # it); or its parse error `[name, message, filename, lineno]`.
-      def module_record(target, source, base, type, inline: false)
+      # script", `RuntimeShared.module_record_of`), its record carrying the referring script `referring` its `import()`s
+      # name: `[record, requests, base]` (its requests the map takes: `RuntimeShared.module_requests`); or its parse error
+      # `[name, message, filename, lineno]`.
+      def module_record(target, source, base, type, referring, inline: false)
         target ||= ctx
         base = base.to_s
-        body = Native.module_body(RuntimeShared.utf8_text(source.to_s), type.to_i) or return ['SyntaxError', 'JSON module is not valid JSON', base, nil]
-        m = inline ? compile_inline_module(body, base, target) : compile_fetched_module(body, base, target)
+        m = RuntimeShared.module_record_of(target, source, base, type, referring) do |body, host_defined|
+          inline ? compile_inline_module(body, base, target, host_defined) : compile_fetched_module(body, base, target, host_defined)
+        end
         id = (@module_record_seq += 1)
         module_table(target)[:records][id] = m
-        [id, type.to_i.zero? ? body : nil, base]
+        [id, RuntimeShared.module_requests(m), base]
       rescue RustyRacer::ParseError => e
         RuntimeShared.module_error(e.message, base)
       end
@@ -1799,72 +1802,78 @@ module Capybara
       # (Only the on-disk blob for a changed body stays unwarmed; acceptable, module URLs here are fingerprinted-immutable.)
       # Realms share the isolate's cache, so the tracking applies to frame-realm compiles too. On a cold rebuild
       # `@compiled_module_urls` is cleared and everything returns to the `cached_data` path.
-      def compile_fetched_module(body, url, target)
-        return target.compile_module(body, filename: url) if @compiled_module_urls.key?(url)
+      def compile_fetched_module(body, url, target, host_defined)
+        return target.compile_module(body, filename: url, host_defined: host_defined) if @compiled_module_urls.key?(url)
 
         sha     = Digest::SHA256.hexdigest(body)
         version = self.class.cached_data_version_tag
         cached  = ScriptCache.lookup(sha, version, kind: :module)
-        m       = target.compile_module(body, filename: url, cached_data: cached)
+        m       = target.compile_module(body, filename: url, cached_data: cached, host_defined: host_defined)
         ScriptCache.queue_warm(target, sha, url, body, version, kind: :module, stale: !cached.nil?) if cached.nil? || m.cache_rejected?
         @compiled_module_urls[url] = true
         m
       end
       # …an inline one's under its document's base URL: a script of its own each time, in no module map (HTML "create a
       # JavaScript module script"), cached by its source alone.
-      def compile_inline_module(body, url, target)
+      def compile_inline_module(body, url, target, host_defined)
         sha     = Digest::SHA256.hexdigest(body)
         version = self.class.cached_data_version_tag
         cached  = ScriptCache.lookup(sha, version, kind: :module)
-        m       = target.compile_module(body, filename: url, cached_data: cached)
+        m       = target.compile_module(body, filename: url, cached_data: cached, host_defined: host_defined)
         ScriptCache.queue_warm(target, sha, url, body, version, kind: :module, stale: !cached.nil?) if cached.nil? || m.cache_rejected?
         m
       end
 
-      # A realm's module records, by the number the map keeps, and the links of each module the map handed over, by its base
-      # URL: the main realm's until a rebuild or a warm reset makes it again (the key carries `Ctx#generation`: a warm reset
-      # keeps the same Ctx OBJECT), a frame's or a window's until its realm is disposed.
+      # A realm's module records, by the number the map keeps, the links of each module the map handed over, by its base
+      # URL, and the `import()`s it waits on its graphs for, by their token: the main realm's until a rebuild or a warm reset
+      # makes it again (the key carries `Ctx#generation`: a warm reset keeps the same Ctx OBJECT), a frame's or a window's
+      # until its realm is disposed.
       def module_table(target)
-        return (@realm_module_tables ||= {})[target.id] ||= {records: {}, links: {}} unless target.equal?(ctx)
+        return (@realm_module_tables ||= {})[target.id] ||= {records: {}, links: {}, imports: {}} unless target.equal?(ctx)
 
         key = [ctx.object_id, ctx.generation]
-        @main_module_table = {records: {}, links: {}} if @main_module_table_key != key
+        @main_module_table = {records: {}, links: {}, imports: {}} if @main_module_table_key != key
         @main_module_table_key = key
         @main_module_table
       end
 
       # The host's steps of a realm's module scripts (subresource-host.js, bridge.entry.js), bound to it — nil the main
-      # realm, whichever Ctx it is when they are called: a module's fetch landed and compiled (`H_MODULE_TAKE`), an inline
-      # one's source compiled (`H_MODULE_INLINE`), a module script's graph run.
+      # realm, whichever Ctx it is when they are called: a module's fetch landed and made a record (`H_MODULE_TAKE`), an
+      # inline one's source compiled (`H_MODULE_INLINE`), a module script's graph run, an `import()`'s graph come to what
+      # it settles it with (`settleImport`).
       def attach_module_steps(c, realm = nil)
-        c.attach('@moduleFetchTake', ->(id, type, now) {
+        c.attach('@moduleFetchTake', ->(id, type, referring, now) {
           RuntimeShared.safe_call {
             answer = @browser.module_fetch_take(id, now)
-            answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], type) : answer
+            answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], type, referring) : answer
           }
         })
-        c.attach('@moduleInline', ->(source, base) { RuntimeShared.safe_call { module_record(realm, source, base, 0, inline: true) } })
+        c.attach('@moduleInline', ->(source, base, referring) {
+          RuntimeShared.safe_call { module_record(realm, source, base, 0, referring, inline: true) }
+        })
         c.attach('@evalModuleGraph', ->(result) { RuntimeShared.safe_call { eval_module_graph(realm, result) } })
+        c.attach('@settleImport', ->(token, result) {
+          import = module_table(realm || ctx)[:imports].delete(token)
+          RuntimeShared.settle_import(import, module_table(realm || ctx), result) if import
+          nil
+        })
       end
 
-      # `import('x')` routes through this callback; rusty's native side finishes the dynamic import per the V8 host contract
-      # — it evaluates the returned Module (TLA-aware, via the evaluation promise) before resolving the outer `import()`
-      # promise. The resolver is per-ISOLATE; rusty hands it the INITIATING realm's Context as the third argument, so a
-      # frame realm's `import()` is fetched and linked in that realm: its graph the map's (`moduleImport`), its root
-      # handed back linked.
-      # (…the import's rejection the engine's Error, of no kind — rusty_racer — its graph's error to rethrow the console's
-      # alone; a static graph's the bridge reports, which logs it)
+      # `import('x')` (rusty's dynamic-import hook, which hands over its RustyRacer::DynamicImport — of the realm the
+      # import was called in, a frame's fetched and linked in that frame): its graph begun in that realm (bridge.entry.js
+      # `moduleImport`, its module type by its `type` import attribute, the referring script its referrer's record
+      # carries) under a token of the realm's module table, which settles it as its graph comes to what it does
+      # (`settleImport`) — its promise pending meanwhile, the event loop running on.
       def attach_dynamic_imports(c)
-        c.dynamic_import_resolver = lambda do |specifier, referrer, initiating|
-          target = initiating && initiating.id != 0 ? initiating : ctx
-          result = V8Runtime.engine_call(target, 'moduleImport', specifier.to_s, referrer.to_s)
-          raise ModuleLinkFailed, "module not found: #{specifier}" unless result.is_a?(Array)
-          if result[0].is_a?(Array)
-            name, message = result[0]
-            @browser.log_console('error', "#{name}: #{message}")
-            raise ModuleLinkFailed, message.to_s
-          end
-          linked_module(target, result) or raise ModuleLinkFailed, "module not found: #{specifier}"
+        c.dynamic_import_handler = lambda do |import|
+          type = RuntimeShared.import_type(import)
+          next if type == false
+
+          context = import.context
+          target = context.id.zero? ? ctx : context
+          token = (@import_seq = (@import_seq || 0) + 1)
+          module_table(target)[:imports][token] = import
+          V8Runtime.engine_call(target, 'moduleImport', token, import.specifier, type, import.referrer.to_s, import.host_defined || 0)
         end
       end
 
@@ -1904,8 +1913,10 @@ module Capybara
         # Big bodies → Ruby-side bytecode cache. The dispatcher below
         # runs small bodies in the engine (`runClassicScript`) so they
         # don't pay the rendezvous round-trip.
-        c.attach('@runScriptCached', ->(label, body) {
+        c.attach('@runScriptCached', ->(label, body, referring) {
           src = body.to_s
+          # (…its record carrying the referring script its `import()`s name: module_map.rs `referringScript`)
+          host_defined = referring.to_i.zero? ? nil : referring
           # No-cd warm path, mirroring `compile_fetched_module`: once this
           # isolate has compiled a (label, bytesize), re-visits compile
           # straight against V8's source-keyed in-memory cache — skipping
@@ -1923,11 +1934,11 @@ module Capybara
           # threw at load fired no ErrorEvent at all.
           key = [label.to_s, src.bytesize]
           if @compiled_script_keys.key?(key)
-            script = c.compile(src, filename: label.to_s)
+            script = c.compile(src, filename: label.to_s, host_defined: host_defined)
           else
             sha    = Digest::SHA256.hexdigest(src)
             cached = ScriptCache.lookup(sha, version_tag)
-            script = c.compile(src, filename: label.to_s, cached_data: cached)
+            script = c.compile(src, filename: label.to_s, cached_data: cached, host_defined: host_defined)
             $stderr.puts "[runScript] label=#{label.to_s[0,60]} hit=#{!cached.nil?} rejected=#{script.cache_rejected?}" if debug
             # V8 forbids `produce_cache: true` from inside a host-fn
             # callback so we queue misses + rejects for top-level

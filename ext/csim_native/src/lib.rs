@@ -468,7 +468,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("javascript_content", magnus::function!(script::javascript_content_for_ruby, 1))?;
     native.define_module_function("module_content", magnus::function!(script::module_content_for_ruby, 2))?;
     // What a module script of a module type compiles as (module_map.rs).
-    native.define_module_function("module_body", magnus::function!(module_map::module_body, 2))?;
     native.define_module_function("integrity_refuses", magnus::function!(integrity::integrity_refuses_for_ruby, 2))?;
     // A driver session's IndexedDB, Cache Storage, Web Locks, system clipboard and emulated position: a new partition of
     // their registries (idb_databases.rs, cache_storage.rs, web_locks.rs, system_clipboard.rs, geolocation.rs), cleared

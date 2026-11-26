@@ -9,11 +9,12 @@
 // (script_fetch.rs, script_lists.rs: the event loop runs on meanwhile, Chrome and Firefox `t100 x-ran m-ran` for a module
 // whose import's server takes 300 ms, csim-bench mod8 `t_graph`, `t_par`).
 //
-// A module's record is the host's: the host compiles what came in (`H_MODULE_TAKE`, `H_MODULE_INLINE`) into a module
-// record of the realm's, by a number the map keeps, and links and evaluates the graph as the script runs (v8_runtime.rb
-// `eval_module_graph`) by the links the map hands it (`moduleGraphResult`). Its requests — each specifier and its
-// `type` import attribute — the map reads off the source the host compiled, compiled again here (the isolate's
-// compilation cache answers the second compile of one source under one name).
+// A module's record is the host's: the host makes what came in (`H_MODULE_TAKE`, `H_MODULE_INLINE`) into a module
+// record of the realm's — a JavaScript one compiled, a JSON, CSS or text one a synthetic module of its value — by a
+// number the map keeps, with its requests (each specifier and its `type` import attribute, as the record has them), and
+// links and evaluates the graph as the script runs (v8_runtime.rb `eval_module_graph`) by the links the map hands it
+// (`moduleGraphResult`). An `import()` is the host's to settle as its graph comes in (`moduleImportBegin`), the
+// script that made it named by the referring script its record carries (`referringScript`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,12 +27,16 @@ use crate::subresource_obtain::{call, next_slot, slept_ms, text};
 //   H_MODULE_START (url, plan, referrer, integrity, type, began, id)
 //                                     a module's fetch begun at `began`, its request made now, filed as slot `id`: the
 //                                     time its server took — null where none began (a URL that resolves to none)
-//   H_MODULE_TAKE (id, type)          its answer as it lands, compiled: `[record, source, base URL]` — the record's number,
-//                                     the source text a JavaScript one was compiled from, the response's URL — or a parse
-//                                     error `[name, message, filename, lineno]`, null for none (a network error, a MIME
-//                                     type no module of its type is, an integrity mismatch) — or how many milliseconds later
-//                                     it lands (a controlling worker let it through to a server that took time)
-//   H_MODULE_INLINE (source, base URL) an inline module script's source compiled, answered as `H_MODULE_TAKE` answers
+//   H_MODULE_TAKE (id, type, referring)
+//                                     its answer as it lands, made a record: `[record, requests, base URL]` — the record's
+//                                     number, its requests `[specifier, type, …]` (`type` its `type` import attribute, null
+//                                     for none), the response's URL — or a parse error `[name, message, filename, lineno]`,
+//                                     null for none (a network error, a MIME type no module of its type is, an integrity
+//                                     mismatch) — or how many milliseconds later it lands (a controlling worker let it
+//                                     through to a server that took time); the record named the referring script
+//                                     `referring` (`referringScript`) for the `import()`s it makes
+//   H_MODULE_INLINE (source, base URL, referring)
+//                                     an inline module script's source compiled, answered as `H_MODULE_TAKE` answers
 pub(crate) const H_MODULE_START: u32 = 34;
 pub(crate) const H_MODULE_TAKE: u32 = 35;
 pub(crate) const H_MODULE_INLINE: u32 = 36;
@@ -86,197 +91,6 @@ pub(crate) fn destination(code: u32) -> &'static str {
     }
 }
 
-// Capybara::Simulated::Native.module_body(source, type) -> the JavaScript module the host compiles a module script of the
-// module type `type` as — None for a JSON one whose source is no JSON (its parse error a SyntaxError): a JavaScript
-// one's source itself; a JSON one's value its default export (HTML "create a JSON module script", ParseJSONModule); a CSS
-// one's a constructed sheet its source's rules replace (HTML "create a CSS module script"); a text one's its text.
-// KNOWN GAP (rusty_racer): HTML makes the three a synthetic module (CreateDefaultExportSyntheticModule), which the engine's
-// API cannot; a CSS module's sheet is constructed by the realm's `CSSStyleSheet` as the module evaluates, which a page that
-// replaced the global replaces — and a JSON one nested past `JSON_LITERAL_DEPTH` is parsed by the realm's `JSON.parse` as
-// it evaluates, so JSON that is none throws then, an evaluation error, not a parse error that keeps its graph from running.
-pub(crate) fn module_body(source: String, code: u32) -> Option<String> {
-    let literal = |text: &str| serde_json::to_string(text).unwrap_or_default();
-    Some(match ModuleType::of_code(code) {
-        ModuleType::JavaScript => source,
-        ModuleType::Json => match json_literal(&source) {
-            Some(value) => format!("export default {value};"),
-            // (…one nested past what a literal of it compiles to: parsed by JSON.parse as it evaluates — a JSON text that
-            // is none then thrown as it does, a SyntaxError)
-            None if nested_past(&source, JSON_LITERAL_DEPTH) => format!("export default JSON.parse({});", literal(&source)),
-            None => return None,
-        },
-        ModuleType::Css => format!("const sheet = new CSSStyleSheet();\nsheet.replaceSync({});\nexport default sheet;", literal(&source)),
-        ModuleType::Text => format!("export default {};", literal(&source)),
-    })
-}
-// How deep a JSON text's arrays and objects nest at most for its literal: deeper, the literal no compile takes (V8's
-// parser recurses), and none of the walk below's recursion either.
-const JSON_LITERAL_DEPTH: usize = 512;
-// Whether `text`'s brackets, outside its strings, nest past `depth`.
-fn nested_past(text: &str, depth: usize) -> bool {
-    let (mut level, mut in_string, mut escaped) = (0usize, false, false);
-    for b in text.bytes() {
-        match (in_string, b) {
-            (true, _) if escaped => escaped = false,
-            (true, b'\\') => escaped = true,
-            (true, b'"') => in_string = false,
-            (true, _) => {}
-            (false, b'"') => in_string = true,
-            (false, b'[' | b'{') => {
-                level += 1;
-                if level > depth {
-                    return true;
-                }
-            }
-            (false, b']' | b'}') => level = level.saturating_sub(1),
-            _ => {}
-        }
-    }
-    false
-}
-// A JSON text as a JavaScript expression of the value JSON.parse makes of it — None for one that is no JSON text (ECMA-404,
-// whitespace around it), or one nested past `JSON_LITERAL_DEPTH`: the text itself, each member name made a computed property name, as JSON.parse defines every
-// member as an own data property (`"__proto__"` too, which a literal's plain name would make the object's prototype).
-fn json_literal(text: &str) -> Option<String> {
-    struct Copy<'t> {
-        bytes: &'t [u8],
-        at: usize,
-        out: String,
-    }
-    impl Copy<'_> {
-        fn ws(&mut self) {
-            while matches!(self.bytes.get(self.at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-                self.at += 1;
-            }
-        }
-        fn take(&mut self, n: usize) {
-            let text = std::str::from_utf8(&self.bytes[self.at..self.at + n]).unwrap_or_default();
-            self.out.push_str(text);
-            self.at += n;
-        }
-        fn value(&mut self, depth: usize) -> Option<()> {
-            if depth > JSON_LITERAL_DEPTH {
-                return None;
-            }
-            self.ws();
-            match *self.bytes.get(self.at)? {
-                b'{' => {
-                    self.take(1);
-                    self.ws();
-                    if self.bytes.get(self.at) == Some(&b'}') {
-                        self.take(1);
-                        return Some(());
-                    }
-                    loop {
-                        self.ws();
-                        self.out.push('[');
-                        self.string()?;
-                        self.out.push(']');
-                        self.ws();
-                        (self.bytes.get(self.at) == Some(&b':')).then(|| self.take(1))?;
-                        self.value(depth + 1)?;
-                        self.ws();
-                        match self.bytes.get(self.at)? {
-                            b',' => self.take(1),
-                            b'}' => return Some(self.take(1)),
-                            _ => return None,
-                        }
-                    }
-                }
-                b'[' => {
-                    self.take(1);
-                    self.ws();
-                    if self.bytes.get(self.at) == Some(&b']') {
-                        self.take(1);
-                        return Some(());
-                    }
-                    loop {
-                        self.value(depth + 1)?;
-                        self.ws();
-                        match self.bytes.get(self.at)? {
-                            b',' => self.take(1),
-                            b']' => return Some(self.take(1)),
-                            _ => return None,
-                        }
-                    }
-                }
-                b'"' => self.string(),
-                b't' | b'f' | b'n' => {
-                    let rest = &self.bytes[self.at..];
-                    let word = [&b"true"[..], b"false", b"null"].into_iter().find(|w| rest.starts_with(w))?;
-                    self.take(word.len());
-                    Some(())
-                }
-                _ => self.number(),
-            }
-        }
-        fn string(&mut self) -> Option<()> {
-            (self.bytes.get(self.at) == Some(&b'"')).then_some(())?;
-            let start = self.at;
-            self.at += 1;
-            loop {
-                match *self.bytes.get(self.at)? {
-                    b'"' => break,
-                    b'\\' => {
-                        match *self.bytes.get(self.at + 1)? {
-                            b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => self.at += 2,
-                            b'u' if self.bytes.get(self.at + 2..self.at + 6)?.iter().all(u8::is_ascii_hexdigit) => self.at += 6,
-                            _ => return None,
-                        }
-                    }
-                    c if c < 0x20 => return None,
-                    _ => self.at += 1,
-                }
-            }
-            self.at += 1;
-            let end = self.at;
-            self.at = start;
-            self.take(end - start);
-            Some(())
-        }
-        fn number(&mut self) -> Option<()> {
-            let start = self.at;
-            let digits = |c: &mut Self| {
-                let from = c.at;
-                while c.bytes.get(c.at).is_some_and(u8::is_ascii_digit) {
-                    c.at += 1;
-                }
-                (c.at > from).then_some(())
-            };
-            if self.bytes.get(self.at) == Some(&b'-') {
-                self.at += 1;
-            }
-            match self.bytes.get(self.at)? {
-                b'0' => self.at += 1,
-                b'1'..=b'9' => digits(self)?,
-                _ => return None,
-            }
-            if self.bytes.get(self.at) == Some(&b'.') {
-                self.at += 1;
-                digits(self)?;
-            }
-            if matches!(self.bytes.get(self.at), Some(b'e' | b'E')) {
-                self.at += 1;
-                if matches!(self.bytes.get(self.at), Some(b'+' | b'-')) {
-                    self.at += 1;
-                }
-                digits(self)?;
-            }
-            let end = self.at;
-            self.at = start;
-            // (…parenthesized: `-0` stays negative zero, and a member access after none can follow it)
-            self.out.push('(');
-            self.take(end - start);
-            self.out.push(')');
-            Some(())
-        }
-    }
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut copy = Copy { bytes: text.as_bytes(), at: 0, out: String::with_capacity(text.len() + 16) };
-    copy.value(0)?;
-    copy.ws();
-    (copy.at == copy.bytes.len()).then_some(copy.out)
-}
 type Key = (String, ModuleType);
 
 // The global's module map, import map and resolved module set (`RealmState::modules`), and the graphs it fetches.
@@ -288,11 +102,11 @@ pub(crate) struct ModuleMap {
     entries: HashMap<Key, Entry>,
     graphs: Vec<Graph>,
     next_graph: u32,
-    // The fetch options of the scripts an `import()` may name as its referrer that are no entry of the map — a classic
-    // script's (by its name: its URL, an inline one's `inline://…`), an inline module script's (by its base URL, its
-    // document's) — None where two of one name have different ones: their `import()`s take the defaults (KNOWN GAP,
-    // rusty_racer: the engine's dynamic-import hook names a script by its resource name alone, no host-defined options).
-    referring: HashMap<String, Option<u32>>,
+    // The inline classic scripts an `import()` may name as its referrer, by the number their records carry as
+    // host-defined options (`referring_number`): each its fetch options (a request plan, subresource_plan.rs) and its base
+    // URL. One number per distinct pair, so a page that runs a script again and again keeps one.
+    referring: Vec<(u32, String)>,
+    referring_numbers: HashMap<(u32, String), i64>,
     // The realm's host steps (subresource-host.js), which a graph's fetches go on through as they are asked about.
     host: Option<v8::Global<v8::Function>>,
 }
@@ -326,19 +140,25 @@ struct Script {
     linked: bool,
 }
 
-// An error to rethrow, as the host reports it: its kind, its message, and where V8 found it.
+// An error to rethrow, as the host reports it: its kind, its message, where V8 found it — and, a module script's parse
+// error, which one it is: one value of the script's, which every graph it fails rethrows (Chrome and Firefox: two
+// `import()`s of one module that does not parse reject with the same SyntaxError, rr029p `e_dyn` `sameparse`), the host
+// making it once (bridge.entry.js `moduleError`).
 #[derive(Clone)]
 struct Rethrow {
     name: String,
     message: String,
     filename: Option<String>,
     lineno: Option<i32>,
+    parse_error: Option<u32>,
 }
 impl Rethrow {
     fn type_error(message: String) -> Rethrow {
-        Rethrow { name: "TypeError".to_owned(), message, filename: None, lineno: None }
+        Rethrow { name: "TypeError".to_owned(), message, filename: None, lineno: None, parse_error: None }
     }
 }
+// The number of the last parse error a module script was made with (`Rethrow::parse_error`): one series for the process.
+static PARSE_ERRORS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 // A graph being fetched (HTML "fetch the descendants of and link"): its root — an entry of the map, or an inline module
 // script of its own — its fetch options, the entries it waits on (each with the time it came to it), and those it has
@@ -366,8 +186,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "moduleResolve", module_resolve_op, context_id);
     register(scope, ns, "moduleScriptFetch", module_script_fetch_op, context_id);
     register(scope, ns, "moduleGraphResult", module_graph_result_op, context_id);
-    register(scope, ns, "moduleImport", module_import_op, context_id);
-    register(scope, ns, "noteReferringScript", note_referring_script_op, context_id);
+    register(scope, ns, "moduleImportBegin", module_import_begin_op, context_id);
+    register(scope, ns, "referringScript", referring_script_op, context_id);
     register(scope, ns, "moduleGraphBegin", module_graph_begin_op, context_id);
     register(scope, ns, "moduleGraphDue", module_graph_due_op, context_id);
     register(scope, ns, "modulePreloadBegin", module_preload_begin_op, context_id);
@@ -515,25 +335,49 @@ fn host_of<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32) -> Option<v8::Local<'
 }
 
 impl ModuleMap {
-    // …a script named `name`, of the fetch options `plan`, that an `import()` may name as its referrer.
-    fn note_referring(&mut self, name: &str, plan: u32) {
-        let kept = self.referring.entry(name.to_owned()).or_insert(Some(plan));
-        if *kept != Some(plan) {
-            *kept = None;
+    // The number of the referring script of the fetch options `plan` and the base URL `base` (none: its name's, a module's
+    // or an external classic script's) — what its record carries as host-defined options, 0 none: one named by its name,
+    // the plan itself (a number past 0), the same for the same script on every document, as the isolate's compilation
+    // cache keys a script on it; an inline one, the map's (a number below 0).
+    fn referring_number(&mut self, plan: u32, base: Option<String>) -> i64 {
+        let Some(base) = base else { return i64::from(plan) + 1 };
+        let key = (plan, base);
+        if let Some(&number) = self.referring_numbers.get(&key) {
+            return number;
+        }
+        self.referring.push(key.clone());
+        let number = -(self.referring.len() as i64);
+        self.referring_numbers.insert(key, number);
+        number
+    }
+    // …and what one names: its fetch options and base URL (none: its name's) — none for 0, or a number the map has none of.
+    fn referring_script(&self, number: i64) -> Option<(u32, Option<String>)> {
+        match number {
+            1.. => u32::try_from(number - 1).ok().map(|plan| (plan, None)),
+            0 => None,
+            _ => self.referring.get((-number - 1) as usize).map(|(plan, base)| (*plan, Some(base.clone()))),
         }
     }
 }
-// __dom.noteReferringScript(name, el) — the classic script `el`, named `name`, about to run: its fetch options (HTML
-// "script fetch options": its `crossorigin`'s credentials mode, its `referrerpolicy`) kept for an `import()` it makes.
-fn note_referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let name = args.get(0).to_rust_string_lossy(scope);
-    let Some(el) = crate::dom::nid_arg(scope, &args, 1) else { return };
+// __dom.referringScript(el, inline) -> the number the classic script `el`, about to run, is compiled with for the `import()`s
+// it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its `crossorigin`'s
+// credentials mode, its `referrerpolicy`) and — an `inline` one's — its base URL, its document's as it runs.
+fn referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_double(0.0);
+    let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let inline = args.get(1).is_true();
     let cid = realm_id(scope, &args);
     let doc = crate::node_handle::node_document_of(scope, el);
-    let plan = crate::subresource_plan::plan_in(realm(scope, cid), crate::subresource_plan::J_MODULE_SCRIPT, Some(el), doc, None);
+    let arena = realm(scope, cid);
+    let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, Some(el), doc, None);
+    let base = doc.filter(|_| inline).map(|doc| arena.document_base_url(doc));
     if let Some(map) = map_of(scope, cid) {
-        map.note_referring(&name, plan);
+        rv.set_double(map.referring_number(plan, base) as f64);
     }
+}
+// …a module script's, of the fetch options `plan`: named by its base URL, as its record is.
+fn referring_module(plan: u32) -> f64 {
+    (i64::from(plan) + 1) as f64
 }
 
 fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, plan: u32, waiting: Vec<(Key, f64)>) -> Option<u32> {
@@ -555,11 +399,9 @@ fn begin_external(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: String, plan:
 fn begin_inline(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: String, base: String, plan: u32, began: f64) -> Result<Option<u32>, Terminated> {
     let Some(host) = host_of(scope, cid) else { return Ok(None) };
     let (source_value, base_value) = (text(scope, &source), text(scope, &base));
-    let answer = call(scope, host, H_MODULE_INLINE, &[source_value, base_value])?;
+    let referring = v8::Number::new(scope, referring_module(plan)).into();
+    let answer = call(scope, host, H_MODULE_INLINE, &[source_value, base_value, referring])?;
     let Some(script) = script_of(scope, cid, answer, ModuleType::JavaScript, &base, plan) else { return Ok(None) };
-    if let Some(map) = map_of(scope, cid) {
-        map.note_referring(&base, plan);
-    }
     let Some(gid) = new_graph(scope, cid, Root::Inline(script), plan, Vec::new()) else { return Ok(None) };
     walk(scope, cid, gid, None, began)?;
     Ok(Some(gid))
@@ -598,8 +440,8 @@ fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32
     Ok(())
 }
 
-// A module script of what the host answered compiling one of `ty` (`H_MODULE_TAKE`) — its parse error where that is what
-// it answered, its requests read off a JavaScript one's source — None for none.
+// A module script of what the host answered making a record of one of `ty` (`H_MODULE_TAKE`) — its parse error where that
+// is what it answered, a JavaScript one's requests as its record has them — None for none.
 fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Global<v8::Value>>, ty: ModuleType, url: &str, plan: u32) -> Option<Script> {
     let answer = answer.map(|a| v8::Local::new(scope, a))?;
     let answer = v8::Local::<v8::Array>::try_from(answer).ok()?;
@@ -610,46 +452,27 @@ fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Glob
         let message = answer.get_index(scope, 1).map(|m| m.to_rust_string_lossy(scope)).unwrap_or_default();
         let filename = answer.get_index(scope, 2).filter(|f| f.is_string()).map(|f| f.to_rust_string_lossy(scope));
         let lineno = answer.get_index(scope, 3).filter(|l| l.is_number()).and_then(|l| l.int32_value(scope));
-        return Some(script(0, Some(Rethrow { name, message, filename, lineno }), url.to_owned(), Vec::new()));
+        let parse_error = Some(PARSE_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+        return Some(script(0, Some(Rethrow { name, message, filename, lineno, parse_error }), url.to_owned(), Vec::new()));
     }
     let record = first.uint32_value(scope).unwrap_or(0);
     let base = answer.get_index(scope, 2).filter(|b| b.is_string()).map_or_else(|| url.to_owned(), |b| b.to_rust_string_lossy(scope));
-    let requests = match answer.get_index(scope, 1).and_then(|s| v8::Local::<v8::String>::try_from(s).ok()) {
-        // (…a CSS module's type allowed where the realm has CSSStyleSheet: a window's, no worker's)
-        Some(source) if ty == ModuleType::JavaScript => {
+    let requests = match answer.get_index(scope, 1).and_then(|r| v8::Local::<v8::Array>::try_from(r).ok()) {
+        // (…each its type as "module type allowed" allows it: a CSS module's where the realm has CSSStyleSheet, a window's,
+        // no worker's — V8 refused any attribute but `type` as it compiled the module, HTML HostGetSupportedImportAttributes)
+        Some(pairs) if ty == ModuleType::JavaScript => {
             let css = realm(scope, cid).realm_document(cid).is_some();
-            module_requests(scope, source, &base, css)
+            let mut requests = Vec::with_capacity(pairs.length() as usize / 2);
+            for at in (0..pairs.length()).step_by(2) {
+                let specifier = pairs.get_index(scope, at).map(|s| s.to_rust_string_lossy(scope)).unwrap_or_default();
+                let ty = pairs.get_index(scope, at + 1).filter(|t| t.is_string()).map(|t| t.to_rust_string_lossy(scope));
+                requests.push((specifier, ModuleType::of_request(ty.as_deref(), css)));
+            }
+            requests
         }
         _ => Vec::new(),
     };
     Some(script(record, None, base, requests))
-}
-
-// A JavaScript module's requests, compiled from its `source` under its name `name` as the host compiled it — the
-// isolate's compilation cache answers — each its specifier and the module type its import attributes name: V8 has
-// refused, as a SyntaxError of the host's compile, any attribute but `type` (HTML HostGetSupportedImportAttributes).
-fn module_requests(scope: &mut v8::PinScope<'_, '_>, source: v8::Local<'_, v8::String>, name: &str, css: bool) -> Vec<(String, Option<ModuleType>)> {
-    let Some(name) = v8::String::new(scope, name) else { return Vec::new() };
-    let origin = v8::ScriptOrigin::new(scope, name.into(), 0, 0, false, -1, None, false, false, true, None);
-    let mut compiled = v8::script_compiler::Source::new(source, Some(&origin));
-    v8::tc_scope!(let tc, scope);
-    let Some(module) = v8::script_compiler::compile_module(tc, &mut compiled) else { return Vec::new() };
-    let requests = module.get_module_requests();
-    let mut out = Vec::with_capacity(requests.length());
-    for i in 0..requests.length() {
-        let Some(request) = requests.get(tc, i).and_then(|r| v8::Local::<v8::ModuleRequest>::try_from(r).ok()) else { continue };
-        let specifier = request.get_specifier().to_rust_string_lossy(tc);
-        let attributes = request.get_import_attributes();
-        let mut type_attribute = None;
-        for at in (0..attributes.length()).step_by(3) {
-            let key = attributes.get(tc, at).and_then(|k| v8::Local::<v8::String>::try_from(k).ok());
-            if key.is_some_and(|k| k.to_rust_string_lossy(tc) == "type") {
-                type_attribute = attributes.get(tc, at + 1).and_then(|v| v8::Local::<v8::String>::try_from(v).ok()).map(|v| v.to_rust_string_lossy(tc));
-            }
-        }
-        out.push((specifier, ModuleType::of_request(type_attribute.as_deref(), css)));
-    }
-    out
 }
 
 // The graph `gid` gone on with — as far as the event loop's clock has come (`sync`: every fetch it waits on taken now,
@@ -752,7 +575,8 @@ impl Queue {
 fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, slot: u32, due: f64, plan: u32) -> Result<(), Terminated> {
     let Some(host) = host_of(scope, cid) else { return Ok(()) };
     let (id, ty) = (v8::Integer::new_from_unsigned(scope, slot).into(), v8::Integer::new_from_unsigned(scope, key.1 as u32).into());
-    let answer = call(scope, host, H_MODULE_TAKE, &[id, ty])?;
+    let referring = v8::Number::new(scope, referring_module(plan)).into();
+    let answer = call(scope, host, H_MODULE_TAKE, &[id, ty, referring])?;
     // (…a controlling worker letting it through to a server that takes time: its fetch going on that much later)
     let later = answer.as_ref().map(|a| v8::Local::new(scope, a)).filter(|a| a.is_number());
     if let Some(later) = later {
@@ -1030,6 +854,7 @@ fn outcome_value<'s>(scope: &mut v8::PinScope<'s, '_>, outcome: Outcome) -> v8::
                 text(scope, &e.message),
                 crate::subresource_obtain::text_or_null(scope, e.filename.as_deref()),
                 e.lineno.map_or_else(|| v8::null(scope).into(), |l| v8::Integer::new(scope, l).into()),
+                e.parse_error.map_or_else(|| v8::null(scope).into(), |n| v8::Integer::new_from_unsigned(scope, n).into()),
             ];
             let error = v8::Array::new_with_elements(scope, &items);
             v8::Array::new_with_elements(scope, &[error.into()]).into()
@@ -1051,8 +876,9 @@ fn outcome_value<'s>(scope: &mut v8::PinScope<'s, '_>, outcome: Outcome) -> v8::
 }
 
 // __dom.moduleGraphResult(gid) -> what the graph `gid` came to, its every module in — taken: null where a module could not
-// be fetched (or there is no such graph); `[[name, message, filename, lineno]]`, its error to rethrow; else `[root, base,
-// [specifier, record, …], …]`, its root's record and the links the host is to link it by (`outcome`).
+// be fetched (or there is no such graph); `[[name, message, filename, lineno, parse error]]`, its error to rethrow (a
+// parse error's number, `Rethrow::parse_error`); else `[root, base, [specifier, record, …], …]`, its root's record and the
+// links the host is to link it by (`outcome`).
 fn module_graph_result_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let gid = args.get(0).uint32_value(scope).unwrap_or(0);
     let cid = realm_id(scope, &args);
@@ -1063,58 +889,58 @@ fn module_graph_result_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     rv.set(value);
 }
 
-// __dom.moduleImport(specifier, name, referrer, base, host) -> what an `import()` of `specifier` comes to
-// (`moduleGraphResult`'s answer), made by the script named `name` (a module's base URL, a classic script's name), referred
-// by `referrer` (the referring script's base URL; null: its client, where no script refers it) and resolved against `base`:
-// HostLoadImportedModule — its graph fetched now, as the script waits inside the import, with the referring script's
-// fetch options.
-// KNOWN GAP (rusty_racer): the engine's dynamic-import hook hands the host no import attributes, so an `import()`'s module
-// type is told by its URL's `.json` suffix — a JSON module of another URL, or a `type` naming none, is not told — and the
-// import is answered as the script waits, with none of its servers' time on the clock.
-fn module_import_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.moduleImportBegin(specifier, type, name, referring, host) -> the number of the graph an `import()` of `specifier`
+// begins (HTML HostLoadImportedModule): its module type the one its `type` import attribute names (null: none), made by
+// the script named `name` whose record carries the referring script `referring` (`referringScript`; 0: none, an event
+// handler's, the client's) — fetched with that script's fetch options and resolved against its base URL (a module's, an
+// external classic script's: its name; with none, the realm's document's base URL, a worker's its own URL) — in parallel,
+// each module landing as late as its server took, whatever the host awaits it with (`moduleGraphDue`,
+// `moduleGraphResult`); or `[[name, message]]`, its error to reject it with at once: a specifier that resolves to none, a
+// `type` no module type is (both a TypeError).
+fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let specifier = args.get(0).to_rust_string_lossy(scope);
-    let name = args.get(1).to_rust_string_lossy(scope);
-    let referrer = string_arg(scope, args.get(2));
-    let base = args.get(3).to_rust_string_lossy(scope);
+    let type_attribute = string_arg(scope, args.get(1));
+    let name = args.get(2).to_rust_string_lossy(scope);
+    let referring = args.get(3).integer_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) else { return };
     let cid = realm_id(scope, &args);
     keep_host(scope, cid, host);
+    let arena = realm(scope, cid);
+    let doc = arena.realm_document(cid);
+    // (…the realm's own: a window's document's base URL, a worker's URL)
+    let client_base = match doc {
+        Some(doc) => arena.document_base_url(doc),
+        None => arena.location.href().to_owned(),
+    };
+    let defaults = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, None, doc, None);
     let Some(map) = map_of(scope, cid) else { return };
+    // (…referred by its base URL, HostLoadImportedModule's referrer)
+    let (plan, base, referrer) = match map.referring_script(referring) {
+        Some((plan, base)) => {
+            let base = base.unwrap_or(name);
+            (plan, base.clone(), Some(base))
+        }
+        None => (defaults, client_base, None),
+    };
+    let css = doc.is_some();
+    let Some(ty) = ModuleType::of_request(type_attribute.as_deref(), css) else {
+        let error = Rethrow::type_error(format!("\"{specifier}\" is imported with a type that is no module type"));
+        let value = outcome_value(scope, Outcome::Rethrow(error));
+        return rv.set(value);
+    };
     let Some(url) = map.resolve(&specifier, &base) else {
         let value = outcome_value(scope, Outcome::Rethrow(unresolved(&specifier)));
         return rv.set(value);
     };
-    // (…the referring module's fetch options; a classic script's, an inline module's, the defaults)
-    // (…the referring script's fetch options — HostLoadImportedModule's originalFetchOptions: a fetched module's, an inline
-    // module's or a classic script's as it ran — the defaults for none, an event handler's)
-    let referring = match map.entries.get(&(name.clone(), ModuleType::JavaScript)) {
-        Some(Entry::Ready(script, _)) => Some(script.plan),
-        _ => map.referring.get(&name).copied().flatten().or_else(|| {
-            // (…a redirected one's by its base URL, the name it was compiled under)
-            map.entries.values().find_map(|e| match e {
-                Entry::Ready(script, _) if script.base == name => Some(script.plan),
-                _ => None,
-            })
-        }),
-    };
-    let arena = realm(scope, cid);
-    let doc = arena.realm_document(cid);
-    let plan = referring.unwrap_or_else(|| crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, None, doc, None));
-    let json = url.split(['?', '#']).next().is_some_and(|path| path.ends_with(".json"));
-    let key = (url, if json { ModuleType::Json } else { ModuleType::JavaScript });
+    let key = (url, ty);
     let now = realm(scope, cid).event_loop.clock;
     if ensure_fetch(scope, cid, &key, plan, referrer.as_deref(), None, now, 0).is_err() {
         return;
     }
-    let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), plan, vec![(key, now)]) else { return };
-    if advance(scope, cid, gid, true).is_err() {
-        return;
+    if let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), plan, vec![(key, now)]) {
+        rv.set_uint32(gid);
     }
-    let outcome = map_of(scope, cid).and_then(|map| outcome(map, gid)).unwrap_or(Outcome::Null);
-    drop_graph(scope, cid, gid, false);
-    let value = outcome_value(scope, outcome);
-    rv.set(value);
 }
 
 #[cfg(test)]
@@ -1131,19 +957,5 @@ mod tests {
         assert_eq!(ModuleType::of_request(Some("javascript-or-wasm"), true), None);
         assert_eq!(ModuleType::of_request(Some("JSON"), true), None);
         assert_eq!(ModuleType::of_code(1), ModuleType::Json);
-    }
-
-    #[test]
-    fn a_json_module_is_its_value_as_json_parse_makes_it() {
-        assert_eq!(json_literal(r#" {"__proto__": [1, -0, 2.5e3], "a": {}} "#).as_deref(), Some(r#"{["__proto__"]:[(1),(-0),(2.5e3)],["a"]:{}}"#));
-        assert_eq!(json_literal(r#""\u2028\ud800""#).as_deref(), Some(r#""\u2028\ud800""#));
-        assert_eq!(json_literal("true").as_deref(), Some("true"));
-        for bad in [r#"{"x": 1,}"#, "[1 2]", "01", "1.", "'a'", "{x: 1}", "\"a\tb\"", "", "nul", "[1] x", "+1"] {
-            assert_eq!(json_literal(bad), None, "{bad}");
-        }
-        assert!(module_body("x".into(), 3).unwrap().contains(r#"export default "x";"#));
-        assert_eq!(module_body("{".into(), 1), None);
-        let deep = format!("{}{}", "[".repeat(200_000), "]".repeat(200_000));
-        assert!(module_body(deep, 1).unwrap().starts_with("export default JSON.parse("));
     }
 }

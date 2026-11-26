@@ -216,10 +216,6 @@ module Capybara
         s.valid_encoding? ? s : s.scrub
       end
 
-      # A module graph the engine's module map handed over (module_map.rs `moduleGraphResult`: `[root, base, [specifier,
-      # record, …], …]`) taken into a realm's `table` — its records by number, the links of each module by its base URL —
-      # and its root's record returned linked: each module's requests resolved to the records the map handed over for them,
-      # in the order V8 asks — its module requests' (the map read them off the same compile) — none where one is missing.
       class ModuleLinkFailed < StandardError; end
       # A module's parse error (HTML "module script"'s), or its graph's link error to rethrow, of V8's message for a failure
       # of the module at `url` (`SyntaxError: Unexpected token ';' at http://…/m.js:1`): `[name, message, filename, lineno]` —
@@ -234,14 +230,18 @@ module Capybara
         name, message = 'SyntaxError', name.to_s unless message
         [name, message, at && url.to_s, at&.[](1)&.to_i]
       end
-      def self.linked_module(table, result)
+      # A module graph the engine's module map handed over (module_map.rs `moduleGraphResult`: `[root, base, [specifier,
+      # record, …], …]`) taken into a realm's `table` — its records by number, the links of each module by its base URL —
+      # and its root's record returned, with the block that links it: each module's requests resolved to the records the
+      # map handed over for them, in the order V8 asks — its module requests' (`Module#requests`, which the map took) —
+      # none where one is missing. Nil for no record.
+      def self.module_links(table, result)
         root, *links = result
         links.each_slice(2) {|base, pairs| table[:links][base.to_s] = pairs.each_slice(2).to_a }
         m = table[:records][root.to_i] or return nil
-        return m unless m.status == :uninstantiated
 
         asked = Hash.new(0)
-        m.instantiate do |specifier, referrer|
+        resolve = proc do |specifier, referrer|
           requests = table[:links][referrer.to_s] || []
           at = asked[referrer]
           at = requests.index {|s, _| s == specifier } unless requests[at]&.first == specifier
@@ -250,7 +250,66 @@ module Capybara
           asked[referrer] = at + 1
           table[:records][requests[at][1].to_i] or raise ModuleLinkFailed, "module not found: #{specifier}"
         end
+        [m, resolve]
+      end
+      # …its root's record, linked.
+      def self.linked_module(table, result)
+        m, resolve = module_links(table, result)
+        m.instantiate(&resolve) if m&.status == :uninstantiated
         m
+      end
+
+      # A module script's record (HTML "create a … module script"), of what came in for a module of the module type `type`
+      # (module_map.rs `ModuleType`) — `source`, UTF-8 decoded (its BOM, if any, dropped: HTML "fetch a single module
+      # script"), under its base URL `base` — in `ctx`'s realm: a JavaScript one's source
+      # compiled (by `compile`, the host's own path to the compile), its record carrying the referring script `referring`
+      # (module_map.rs `referringScript`) its `import()`s name; a JSON one's value — its source as the realm's own
+      # %JSON.parse% makes it, a parse error a SyntaxError — a text one's text, a CSS one's constructed sheet
+      # (bridge.entry.js `cssModuleSheet`) a synthetic module's default export. Raises RustyRacer::ParseError for none.
+      def self.module_record_of(ctx, source, base, type, referring, &compile)
+        source = utf8_text(source.to_s).delete_prefix("\uFEFF")
+        case type.to_i
+        when 1 then ctx.synthetic_module(json: source, filename: base)
+        when 2 then ctx.synthetic_module(call: ['@steps.cssModuleSheet', source], filename: base)
+        when 3 then ctx.synthetic_module(source, filename: base)
+        else compile.call(source, referring.to_i.zero? ? nil : referring)
+        end
+      end
+      # …and what the map takes of it (`H_MODULE_TAKE`'s answer): its requests `[specifier, type, …]`, each its `type`
+      # import attribute — none of a synthetic one's.
+      def self.module_requests(m)
+        m.requests.flat_map {|specifier, attributes| [specifier, attributes['type']] }
+      end
+
+      # The type an `import()` is of — its `type` import attribute's, nil for none — or, where its attributes name a key no
+      # module type is told by (HTML HostGetSupportedImportAttributes: `type` alone), false: the import rejected at once
+      # with a TypeError (ECMA-262 EvaluateImportCall; WPT import-attributes/dynamic-import-with-attributes-argument).
+      def self.import_type(import)
+        attributes = import.attributes
+        key = attributes.each_key.find {|k| k != 'type' } or return attributes['type']
+
+        import.reject_with('@steps.moduleError', 'TypeError', "Import attribute \"#{key}\" is not supported")
+        false
+      end
+
+      # How a realm's `import()` is settled with what its graph came to (bridge.entry.js `moduleImport`): fulfilled with its
+      # root's namespace — linked (`module_links`) and evaluated by the engine, a link's error or the evaluation's its
+      # rejection — or rejected with its error to rethrow, or, where a module could not be had, with a TypeError (HTML
+      # HostLoadImportedModule), each of the realm's own making (`moduleError`).
+      def self.settle_import(import, table, result)
+        case result
+        in [[name, message, *where]]
+          import.reject_with('@steps.moduleError', name.to_s, message.to_s, where[2])
+        in [_, *]
+          m, resolve = module_links(table, result)
+          if m
+            import.resolve(m, &resolve)
+          else
+            import.reject_with('@steps.moduleError', 'TypeError', "Failed to fetch dynamically imported module: #{import.specifier}")
+          end
+        else
+          import.reject_with('@steps.moduleError', 'TypeError', "Failed to fetch dynamically imported module: #{import.specifier}")
+        end
       end
     end
   end
