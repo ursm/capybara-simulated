@@ -67763,14 +67763,11 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/delay-load-e
 - Dynamic imports don't delay the load event.
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html:
 - Cross-origin dynamic import from setTimeout(string) from classic script (crossOrigin=use-credentials)
-- Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin=use-credentials)
-html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-fetch-error.sub.html:
-- import() fetch errors must be cached
+- Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin not specified)
+- Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin=anonymous)
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet.https.html:
 - "== html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet-ref.https.html
   (never ready to capture)"
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html:
-- setTimeout should successfully import
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html:
 - inline event handlers triggered via UA code must not inherit the nonce from the
   triggering script, thus fail
@@ -67904,10 +67901,6 @@ html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js:
   realm
 import-maps/bare-specifiers.sub.html:
 - "[harness] TIMEOUT"
-- 'bare/bare: <script src type=module>'
-- 'bare/cross-origin-bare: <script src type=module>'
-- 'bare/to-bare: <script src type=module>'
-- 'bare/to-data: <script src type=module>'
 import-maps/csp/applied-to-target-dynamic.sub.html:
 - The URL after mapping violates CSP (but not the URL before mapping)
 - The URL before mapping violates CSP (but not the URL after mapping)

@@ -979,10 +979,12 @@ module WptRunner
         sub  = File.basename(path).include?('.sub.') || req.GET['pipe'].to_s.split('|').any? {|fn| fn.strip.match?(/\Asub(\(|\z)/) }
         body = WptRunner.substitute(body, path, req.GET, host: req.host, scheme: req.scheme, headers: req.env) if sub
         resp_headers = {'content-type' => ct}
-        # wptserve serves a sibling `<file>.headers` as extra response headers
-        # (e.g. Last-Modified for document.lastModified). Merge any it declares.
-        hdr_file = "#{file}.headers"
-        if File.file?(hdr_file)
+        # wptserve serves its directory's `__dir__.headers` and a sibling `<file>.headers` as extra response headers
+        # (e.g. Last-Modified for document.lastModified; import-maps/bare's Content-Type for its extensionless
+        # modules) — the file's own after its directory's, a name it declares replacing the directory's.
+        ["#{File.dirname(file)}/__dir__.headers", "#{file}.headers"].each do |hdr_file|
+          next unless File.file?(hdr_file)
+
           declared = Hash.new {|fields, name| fields[name] = [] }
           File.read(hdr_file).each_line do |line|
             name, val = line.split(':', 2)

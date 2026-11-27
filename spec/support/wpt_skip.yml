@@ -177,4 +177,5 @@
 # the previous test put in the map — settled in a microtask, its ticker short — in one global or the other, run to run.
 "html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.js": >-
   Its "fetching a new module" tests reuse the previous test's `Date.now()` specifier where the virtual clock has not moved:
-  window and dedicated worker fail by turns.
+  window and dedicated worker fail by turns. Measured alone, 2026-11-27: 3 of 10 runs failed one subtest ("import()
+  should drain the microtask queue when fetching a new module": "expected 1000000 but got 4", its import a map hit).

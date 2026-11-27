@@ -118,9 +118,9 @@ enum Entry {
     // Its fetch under way: the host's slot, landing at `due` on the event loop's clock, made with the fetch options `plan`
     // (the referring module's, or its graph's), which its own imports are fetched with.
     Fetching { slot: u32, due: f64, plan: u32 },
-    // None to be had: what every graph that comes to it reads as a failure — HTML "fetch a single module script" keeps
-    // null in the map, so a later import of it fetches nothing (WPT dynamic-imports-fetch-error "import() fetch errors
-    // must be cached"), each rejected with a TypeError of its own.
+    // None to be had: what a graph waiting on it reads as a failure; the next one to ask fetches again — HTML "fetch a
+    // single module script" removes the map's entry of a fetch that failed (processResponseConsumeBody steps 1 and 9,
+    // whatwg/html 7600b24f3; Chrome and Firefox fetch it again, rr029p `t_refetch`).
     Failed,
     // A module script, which came in at `at`.
     Ready(Script, f64),
@@ -173,12 +173,11 @@ impl Rethrow {
 static KEPT_ERRORS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 // A graph being fetched (HTML "fetch the descendants of and link"): its root — an entry of the map, or an inline module
-// script of its own — its fetch options, the entries it waits on (each with the time it came to it), and those it has
-// come to.
+// script of its own — the entries it waits on (each with the time it came to it), and those it has come to. (Its fetch
+// options are each module's own, `Script::plan`.)
 struct Graph {
     id: u32,
     root: Root,
-    plan: u32,
     waiting: Vec<(Key, f64)>,
     visited: HashSet<Key>,
     // A modulepreload's: its entry alone, none of its descendants fetched (HTML "fetch a modulepreload module script
@@ -421,12 +420,12 @@ fn referring_module(plan: u32) -> f64 {
     (i64::from(plan) + 1) as f64
 }
 
-fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, plan: u32, waiting: Vec<(Key, f64)>) -> Option<u32> {
+fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, waiting: Vec<(Key, f64)>) -> Option<u32> {
     let map = map_of(scope, cid)?;
     map.next_graph += 1;
     let id = map.next_graph;
     let visited = waiting.iter().map(|(k, _)| k.clone()).collect();
-    map.graphs.push(Graph { id, root, plan, waiting, visited, single: false, failed: None, fetched: false });
+    map.graphs.push(Graph { id, root, waiting, visited, single: false, failed: None, fetched: false });
     Some(id)
 }
 // …an external one's: its entry's, as the map has it or as its fetch begins (`integrity` the element's, none of one with
@@ -434,7 +433,7 @@ fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, plan: u32, 
 fn begin_external(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: String, plan: u32, integrity: Option<String>, began: f64) -> Result<Option<u32>, Terminated> {
     let key = (url, ModuleType::JavaScript);
     ensure_fetch(scope, cid, &key, plan, None, integrity, began, 0)?;
-    Ok(new_graph(scope, cid, Root::Entry(key.clone()), plan, vec![(key, began)]))
+    Ok(new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]))
 }
 // …an inline one's: its source compiled now, its descendants' fetches begun.
 fn begin_inline(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: String, base: String, plan: u32, began: f64) -> Result<Option<u32>, Terminated> {
@@ -443,19 +442,19 @@ fn begin_inline(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: String, base
     let referring = v8::Number::new(scope, referring_module(plan)).into();
     let answer = call(scope, host, H_MODULE_INLINE, &[source_value, base_value, referring])?;
     let Some(script) = script_of(scope, cid, answer, ModuleType::JavaScript, &base, plan) else { return Ok(None) };
-    let Some(gid) = new_graph(scope, cid, Root::Inline(script), plan, Vec::new()) else { return Ok(None) };
+    let Some(gid) = new_graph(scope, cid, Root::Inline(script), Vec::new()) else { return Ok(None) };
     walk(scope, cid, gid, None, began)?;
     Ok(Some(gid))
 }
 
-// The entry `key` being fetched, or had — a failure kept, as HTML keeps null — its fetch begun at `began` where the map
-// has none: its request `plan`'s, referred by `referrer` (the
+// The entry `key` being fetched, or had: its fetch begun at `began` where the map has none — or one that failed, which
+// HTML removes from the map — its request `plan`'s, referred by `referrer` (the
 // referring script's base URL; none: its client), with `integrity` (none: the import map's).
 // (…`initiator` the consumer kind its Resource Timing entry is filed as, a link's for a modulepreload's — 0: a module
 // script's)
 fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32, referrer: Option<&str>, integrity: Option<String>, began: f64, initiator: u32) -> Result<(), Terminated> {
     let Some(map) = map_of(scope, cid) else { return Ok(()) };
-    if map.entries.contains_key(key) {
+    if matches!(map.entries.get(key), Some(Entry::Fetching { .. } | Entry::Ready(..))) {
         return Ok(());
     }
     let integrity = integrity.unwrap_or_else(|| map.integrity(&key.0).to_owned());
@@ -683,7 +682,7 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
             continue;
         }
         graph.waiting.push((child.clone(), began));
-        let had = map_of(scope, cid).and_then(|map| map.entries.get(&child)).is_some_and(|e| !matches!(e, Entry::Fetching { .. }));
+        let had = map_of(scope, cid).and_then(|map| map.entries.get(&child)).is_some_and(|e| matches!(e, Entry::Ready(..)));
         ensure_fetch(scope, cid, &child, plan, Some(&base), None, began, 0)?;
         // (…one begun for it — a failure at once too, which completes as a fetch does — or under way: a fetch it waits on)
         if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
@@ -792,7 +791,7 @@ fn module_preload_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     if ensure_fetch(scope, cid, &key, plan, None, integrity, began, kind).is_err() {
         return;
     }
-    let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), plan, vec![(key, began)]) else { return };
+    let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]) else { return };
     if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
         graph.single = true;
     }
@@ -931,6 +930,16 @@ fn module_graph_result_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let gid = args.get(0).uint32_value(scope).unwrap_or(0);
     let cid = realm_id(scope, &args);
     let _ = advance(scope, cid, gid, true);
+    // (…an inline root, about to run, named by its base URL as the referring script it is — what a string a timer of it
+    // compiles finds it by, `activeScript`: of the module script running, where inline ones of one base URL differ)
+    if let Some(map) = map_of(scope, cid)
+        && let Some((base, plan)) = map.graphs.iter().find(|g| g.id == gid).and_then(|g| match &g.root {
+            Root::Inline(script) => Some((script.base.clone(), script.plan)),
+            Root::Entry(_) => None,
+        })
+    {
+        map.referring_names.insert(base, i64::from(plan) + 1);
+    }
     let outcome = map_of(scope, cid).and_then(|map| outcome(map, gid)).unwrap_or(Outcome::Null);
     drop_graph(scope, cid, gid, false);
     let value = outcome_value(scope, outcome);
@@ -982,12 +991,12 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         return rv.set(value);
     };
     let key = (url, ty);
-    let had = map.entries.get(&key).is_some_and(|e| !matches!(e, Entry::Fetching { .. }));
+    let had = map.entries.get(&key).is_some_and(|e| matches!(e, Entry::Ready(..)));
     let now = realm(scope, cid).event_loop.clock;
     if ensure_fetch(scope, cid, &key, plan, referrer.as_deref(), None, now, 0).is_err() {
         return;
     }
-    if let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), plan, vec![(key, now)]) {
+    if let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, now)]) {
         if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
             graph.fetched = !had;
         }

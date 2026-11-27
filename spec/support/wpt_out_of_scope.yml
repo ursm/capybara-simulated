@@ -64152,6 +64152,14 @@ html/semantics/popovers/popover-top-layer-nesting-hints.html:
     — the hint here has none, so the auto closes. Upstream WPT updated the case to
     data-stay-open=false (2026-08-11, "Update existing tests for popovers reacting
     to fullscreen & dialog open"); Chrome and Firefox close it.'
+html/semantics/scripting-1/the-script-element/json-module/repeated-imports.any.js:
+- name: "[dedicatedworker] An import should always fail if the same specifier/type attribute pair failed previously"
+  reason: 'Holds the module map HTML withdrew: the text the pinned WPT (bbe4ce2) holds — "fetch a
+    single module script" ending "Set moduleMap[(url, moduleType)] to moduleScript", null kept for a
+    failed fetch — whatwg/html 7600b24f3 (2026-07-15) replaced with "Remove moduleMap[(url,
+    moduleType)]" on a failure (processResponseConsumeBody steps 1 and 9), so the next import
+    fetches again, as Chrome and Firefox do (rr029p `t_refetch`); WPT 855402fbf updated these tests.
+    CLAUDE.md rule 1.3.'
 html/semantics/scripting-1/the-script-element/module/dynamic-import/basic-deferred-evaluation.tentative.html:
 - name: "[harness] ERROR"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -64179,6 +64187,14 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/cyclic-tla-f
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-fetch-error.sub.html:
+- name: "import() fetch errors must be cached"
+  reason: 'Holds the module map HTML withdrew: the text the pinned WPT (bbe4ce2) holds — "fetch a
+    single module script" ending "Set moduleMap[(url, moduleType)] to moduleScript", null kept for a
+    failed fetch — whatwg/html 7600b24f3 (2026-07-15) replaced with "Remove moduleMap[(url,
+    moduleType)]" on a failure (processResponseConsumeBody steps 1 and 9), so the next import
+    fetches again, as Chrome and Firefox do (rr029p `t_refetch`); WPT 855402fbf updated these tests.
+    CLAUDE.md rule 1.3.'
 html/semantics/scripting-1/the-script-element/module/dynamic-import/tla-deferred-evaluation.tentative.html:
 - name: "[harness] ERROR"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -64188,6 +64204,14 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/tla-deferred
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/semantics/scripting-1/the-script-element/text-module/repeated-imports.any.js:
+- name: "[dedicatedworker] An import should always fail if the same specifier/type attribute pair failed previously"
+  reason: 'Holds the module map HTML withdrew: the text the pinned WPT (bbe4ce2) holds — "fetch a
+    single module script" ending "Set moduleMap[(url, moduleType)] to moduleScript", null kept for a
+    failed fetch — whatwg/html 7600b24f3 (2026-07-15) replaced with "Remove moduleMap[(url,
+    moduleType)]" on a failure (processResponseConsumeBody steps 1 and 9), so the next import
+    fetches again, as Chrome and Firefox do (rr029p `t_refetch`); WPT 855402fbf updated these tests.
+    CLAUDE.md rule 1.3.'
 html/webappapis/scripting/events/event-handler-onmove-01.tentative.html:
 - name: Window move event
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
