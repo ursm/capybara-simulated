@@ -306,6 +306,25 @@ RSpec.describe 'the module map' do
 
   # A controlling service worker that lets a module's request through: the network's response, landing as far after its
   # fetch as its server took — the event loop running on meanwhile — and one module however many ask for it.
+  # Update's "fetch a module worker script graph" waits for the whole graph before the job goes on: register() settles as
+  # late as a slow import's server took (Chrome and Firefox `t100 registered sw:2`, csim-bench mod8 `sw_mod`).
+  describe "a module service worker's graph" do
+    it "settles its registration as late as its imports' servers took" do
+      files = {'/z.js' => '', '/swm.js' => "import '/slow/200/z.js'; self.addEventListener('message', (e) => e.source.postMessage('sw:' + Math.round(performance.now() / 100)));"}
+      expect(log_of(<<~HTML, files)).to eq('t100 registered sw:2')
+        <script>
+          setTimeout(() => L.push('t100'), 100);
+          navigator.serviceWorker.register('/swm.js', { type: 'module' }).then((reg) => {
+            L.push('registered');
+            const w = reg.installing || reg.waiting || reg.active;
+            navigator.serviceWorker.onmessage = (e) => { L.push(e.data); done(); };
+            w.postMessage('hi');
+          }, (e) => { L.push('fail:' + e.name); done(); });
+        </script>
+      HTML
+    end
+  end
+
   describe 'under a service worker that lets its requests through' do
     it "lands a module's imports as late as their servers take" do
       files = {'/x.js' => "L.push('x-ran'); export const x = 1;", '/m.js' => "import '/slow/300/x.js'; L.push('m-ran', 'm-on-time:' + (performance.now() < 450));",

@@ -141,6 +141,7 @@ module Capybara
         'swWorker'                     => ->(b, *a) { b.sw_worker(a[0]) },
         # A version's next lifecycle step, the task the host queued for it (see sw_step).
         'swStep'                       => ->(b, *a) { b.sw_step(a[0]); nil },
+        'swJobEvaluated'               => ->(b, *a) { b.sw_job_evaluated(a[0], a[1], a[2]); nil },
         # The registration map as a client of an origin reads it — `[id, scope]` each, in registration order — the
         # registration a URL matches, and the one at a scope (see sw_registrations_of).
         'swRegistrations'              => ->(b, *a) { b.sw_registrations_of(a[0], a[1].to_s) },

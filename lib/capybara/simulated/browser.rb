@@ -6324,6 +6324,10 @@ module Capybara
           elsif e[:try_activate]
             try_clear_uninstalls
             sw_try_activate
+          # (…as late on the window's clock as its module graph's servers took, a task of the platform's then — at once
+          # where the window waits in place for its worker, which runs no task)
+          elsif e[:after].to_f.positive? && !@sw_waiting_in_place
+            @runtime.call('swJobEvaluatedAfter', e[:handle], !!e[:ok], e[:msg].to_s, e[:after].to_f)
           else sw_job_evaluated(e[:handle], e[:ok], e[:msg])
           end
         end
@@ -6406,7 +6410,8 @@ module Capybara
       end
 
       # The job's worker `handle` evaluated its script, `ok` or not (`message`).
-      private def sw_job_evaluated(handle, ok, message) = sw_run(Native.sw_job_evaluated(@sw_partition, handle.to_i, !!ok, message.to_s))
+      # (…public: sw-client.js `swJobEvaluatedAfter`'s task takes it as late as its graph's servers took)
+      def sw_job_evaluated(handle, ok, message) = sw_run(Native.sw_job_evaluated(@sw_partition, handle.to_i, !!ok, message.to_s))
 
       # ── A version's lifecycle (Service Workers §8 Install, Try Activate, Activate) ──
       # The registry takes each step (sw_registry.rs `step`) — the registration's versions moved, and
@@ -10249,17 +10254,28 @@ module Capybara
                 sw_note_import(handle, abs, body2)
                 [body2, abs, ct.to_s, slept.to_f]
               end
-              rt.eval_module_graph(body, url, sw_import_fetch)
+              # (…the time its graph's servers took, its clock moved on by as each module came in: how much later on the
+              # window's clock its job learns of the evaluation — Update's "fetch a module worker script graph" waits for
+              # the whole graph before the job goes on, Chrome and Firefox `t100 registered` for a 200 ms import, mod8
+              # `sw_mod`)
+              moved = 0.0
+              followed = record && record[:clock_moved_by]
+              record[:clock_moved_by] = ->(ms) { moved += ms.to_f; followed&.call(ms) } if record
+              begin
+                rt.eval_module_graph(body, url, sw_import_fetch)
+              ensure
+                record[:clock_moved_by] = followed if record
+              end
             else
               rt.eval_void(body)
             end
           rescue StandardError => e
-            sw_job_event({handle: handle, ok: false, msg: "#{e.class}: #{e.message}"})
+            sw_job_event({handle: handle, ok: false, msg: "#{e.class}: #{e.message}", after: moved.to_f})
             return
           end
           # (…run: the host's Install may reach it — sw_registry.rs `Own`)
           Native.sw_own_evaluated(@sw_partition, handle)
-          sw_job_event({handle: handle, ok: true})
+          sw_job_event({handle: handle, ok: true, after: moved.to_f})
         else
           # (…a module worker's graph of the worker's destination — HTML's fetch of its module worker script graph —
           # an `import()` of a script's, whatever script it is in)
