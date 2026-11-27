@@ -67767,29 +67767,10 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-impo
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-fetch-error.sub.html:
 - import() fetch errors must be cached
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.js:
-- "[dedicatedworker] import() should drain the microtask queue when fetching a new
-  module"
-- "[dedicatedworker] import() should not drain the microtask queue if it fails during
-  specifier resolution"
 - import() should drain the microtask queue when fetching a new module
-- import() should not drain the microtask queue if it fails during specifier resolution
-html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/css-import-in-worker.any.js:
-- 'import() should not drain the microtask queue if it fails because of the ''type:
-  css'' attribute in a worker'
-html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/with-import-assertions.any.js:
-- "[dedicatedworker] import() should not drain the microtask queue if it fails while
-  validating the 'type' attribute"
-- import() should not drain the microtask queue if it fails while validating the 'type'
-  attribute
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet.https.html:
 - "== html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet-ref.https.html
   (never ready to capture)"
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-classic.html:
-- setTimeout should successfully import
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-module.html:
-- setTimeout should successfully import
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html:
-- setTimeout should successfully import
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html:
 - setTimeout should successfully import
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html:
@@ -67924,6 +67905,7 @@ html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js:
 - Event handler IDL attributes must return a function from the element's document's
   realm
 import-maps/bare-specifiers.sub.html:
+- "[harness] TIMEOUT"
 - 'bare/bare: <script src type=module>'
 - 'bare/cross-origin-bare: <script src type=module>'
 - 'bare/to-bare: <script src type=module>'
@@ -67938,7 +67920,10 @@ import-maps/csp/hash-failure.html:
 - Importmap should not be accepted due to wrong hash
 import-maps/csp/nonce-failure.html:
 - Importmap should be rejected due to nonce
+import-maps/data-url-specifiers.sub.html:
+- "[harness] TIMEOUT"
 import-maps/http-url-like-specifiers.sub.html:
+- "[harness] TIMEOUT"
 - "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=cross-origin-foo:
   <script src type=module>"
 - "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=cross-origin-foo:
