@@ -312,9 +312,11 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     expect(shown.call('i.png?embed')).to eq([0, ''])
   end
 
-  # A fetch a `<link>` made serves an `@import` or a module graph of its URL only where it is one the memory cache keeps
-  # for it: of the same mode, and loaded — a CORS sheet, a missing one and a failed module preload are fetched again,
-  # each fetch an entry (Chrome).
+  # A fetch a `<link>` made serves an `@import` of its URL only where it is one the memory cache keeps for it: of the same
+  # mode, and loaded — a CORS sheet and a missing one are fetched again, each fetch an entry (Chrome). A failed module
+  # preload is its document's module map's entry, null, which HTML keeps: a module script of its URL fetches nothing
+  # more (WPT dynamic-imports-fetch-error "import() fetch errors must be cached"; Chrome and Firefox fetch it again,
+  # rr029p `t_refetch` — the spec wins).
   it "files the entry of a fetch a link's could not serve" do
     s = session
     s.execute_script(<<~JS)
@@ -330,7 +332,7 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     JS
     expect(filed(s, '/cors.css', 2)).to eq(%w[link:200 css:200])
     expect(filed(s, '/missing.css', 2)).to eq(%w[link:404 css:404])
-    expect(filed(s, '/flip.js', 2)).to eq(%w[other:404 script:200])
+    expect(filed(s, '/flip.js', 2)).to eq(%w[other:404])
   end
 
   it 'serves a repeated fetch from the HTTP cache with no transfer' do

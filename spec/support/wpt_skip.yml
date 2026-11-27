@@ -172,3 +172,9 @@
   Well-known-Symbol enumeration over the Storage proxy spins past the harness timeout.
 "webstorage/storage_supported_property_names.window.js": >-
   Supported-property-name enumeration over the Storage proxy spins past the harness timeout.
+# A timing flake of the virtual clock, not a crash: its tests name a fresh module `?${Date.now()}`, and the clock may
+# not move between two of them (a module whose server took no time lands without moving it), so "a new module" is one
+# the previous test put in the map — settled in a microtask, its ticker short — in one global or the other, run to run.
+"html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.js": >-
+  Its "fetching a new module" tests reuse the previous test's `Date.now()` specifier where the virtual clock has not moved:
+  window and dedicated worker fail by turns.

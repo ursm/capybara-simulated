@@ -67766,8 +67766,6 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-impo
 - Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin=use-credentials)
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-fetch-error.sub.html:
 - import() fetch errors must be cached
-html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.js:
-- import() should drain the microtask queue when fetching a new module
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet.https.html:
 - "== html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet-ref.https.html
   (never ready to capture)"
