@@ -107,6 +107,9 @@ pub(crate) struct ModuleMap {
     // URL. One number per distinct pair, so a page that runs a script again and again keeps one.
     referring: Vec<(u32, String)>,
     referring_numbers: HashMap<(u32, String), i64>,
+    // …and the number each classic script that may make one was compiled with, by its name (`referringScript`): what a
+    // string a timer of it compiles is compiled with (`activeScript`).
+    referring_names: HashMap<String, i64>,
     // The realm's host steps (subresource-host.js), which a graph's fetches go on through as they are asked about.
     host: Option<v8::Global<v8::Function>>,
 }
@@ -201,6 +204,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "moduleImportBegin", module_import_begin_op, context_id);
     register(scope, ns, "moduleGraphFetched", module_graph_fetched_op, context_id);
     register(scope, ns, "referringScript", referring_script_op, context_id);
+    register(scope, ns, "activeScript", active_script_op, context_id);
     register(scope, ns, "moduleGraphBegin", module_graph_begin_op, context_id);
     register(scope, ns, "moduleGraphDue", module_graph_due_op, context_id);
     register(scope, ns, "modulePreloadBegin", module_preload_begin_op, context_id);
@@ -372,21 +376,45 @@ impl ModuleMap {
         }
     }
 }
-// __dom.referringScript(el, inline) -> the number the classic script `el`, about to run, is compiled with for the `import()`s
-// it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its `crossorigin`'s
-// credentials mode, its `referrerpolicy`) and — an `inline` one's — its base URL, its document's as it runs.
+// __dom.referringScript(el, inline, name) -> the number the classic script `el` named `name`, about to run, is compiled
+// with for the `import()`s it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its
+// `crossorigin`'s credentials mode, its `referrerpolicy`) and — an `inline` one's — its base URL, its document's as it
+// runs; kept by its name for a string a timer of it compiles (`activeScript`).
 fn referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_double(0.0);
     let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let inline = args.get(1).is_true();
+    let name = args.get(2).to_rust_string_lossy(scope);
     let cid = realm_id(scope, &args);
     let doc = crate::node_handle::node_document_of(scope, el);
     let arena = realm(scope, cid);
     let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, Some(el), doc, None);
     let base = doc.filter(|_| inline).map(|doc| arena.document_base_url(doc));
     if let Some(map) = map_of(scope, cid) {
-        rv.set_double(map.referring_number(plan, base) as f64);
+        let number = map.referring_number(plan, base);
+        map.referring_names.insert(name, number);
+        rv.set_double(number as f64);
     }
+}
+// __dom.activeScript() -> `[name, referring]`: HTML's active script — the page's script the topmost frame not the driver's
+// is of (script.rs `driver_frame`; code an `eval` of it compiles its own) — by its name and the referring script number its
+// record carries (a classic one's as `referringScript` gave it, a module's of its fetch options): what a timer's string
+// handler is compiled as (HTML timer initialization steps: the initiating script's base URL and fetch options); null where
+// no page's script is on the stack.
+fn active_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let cid = realm_id(scope, &args);
+    let Some(name) = crate::script::page_script_name(scope) else { return };
+    let Some(map) = map_of(scope, cid) else { return };
+    let number = match map.referring_names.get(&name) {
+        Some(&number) => number,
+        None => match map.entries.get(&(name.clone(), ModuleType::JavaScript)) {
+            Some(Entry::Ready(script, _)) => i64::from(script.plan) + 1,
+            _ => 0,
+        },
+    };
+    let items = [text(scope, &name), v8::Number::new(scope, number as f64).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // …a module script's, of the fetch options `plan`: named by its base URL, as its record is.
 fn referring_module(plan: u32) -> f64 {

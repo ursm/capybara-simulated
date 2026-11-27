@@ -70340,114 +70340,123 @@ shadow-dom/accesskey.tentative.html:
     neither the tentative accesskey behaviour nor real input injection is modeled.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-disconnect-iframe.html:
 - name: Destroying iframe during async adoptedStyleSheets fetch does not crash.
-  reason: Asserts an in-flight async CSS module fetch from shadowrootadoptedstylesheets
-    failing when the iframe browsing context is destroyed mid-fetch; needs real async
-    runtime/network.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-disconnect.html:
 - name: Disconnecting and reconnecting host during async fetch still applies styles.
-  reason: Requires async CSS-module fetch (import {type:css}) populating adoptedStyleSheets
-    (driver stub returns []) + cascade getComputedStyle; unmodeled module-loading
-    runtime.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 ? shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-duplicate-bare-specifier.html
 : - name: Bare specifier and resolved URL are not deduplicated but share the same
       CSSStyleSheet.
-    reason: Needs import-map resolution + async CSS-module fetch sharing one CSSStyleSheet
-      in adoptedStyleSheets (driver stub discards); unmodeled module-loading subsystem.
+    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+      path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-duplicate-importmap.html:
 - name: Duplicate bare specifiers via import map are deduplicated and applied.
-  reason: Requires import-map CSS-module resolution populating adoptedStyleSheets
-    (driver stub returns []) + getComputedStyle cascade from adopted sheet; unmodeled
-    module-loading.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-duplicate.html:
 - name: Duplicate specifiers in the attribute are deduplicated.
-  reason: shadowrootadoptedstylesheets ordered-set dedup feeding async CSS-module
-    fetch into adoptedStyleSheets (driver stub discards) + getComputedStyle; unmodeled
-    module-loading.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-failure-shared.html:
 - name: Failed fetch initiated by shadowrootadoptedstylesheets stays failed for later
     declarative consumers.
-  reason: Requires async CSS-module fetch failure persisting in module map + adoptedStyleSheets
-    placeholder semantics (driver stub returns []); unmodeled module-loading.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: Failed import() is observed by subsequent shadowrootadoptedstylesheets.
-  reason: Needs cross-consumer CSS-module map failure state between import() and declarative
-    attribute; no async module-loading runtime modeled.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-mutation-clear.html:
 - name: Clearing adoptedStyleSheets before fetch prevents styles from being applied.
-  reason: Requires mutable populated adoptedStyleSheets (driver stub discards) + async
-    CSS-module fetch + getComputedStyle cascade; unmodeled module-loading.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-mutation-insertrule.html:
 - name: Fetched sheet replaces placeholder including manually-inserted rules.
-  reason: Asserts CSS-module async fetch (import url {type:css}) replaces shadowrootadoptedstylesheets
-    placeholder; needs real async module-loading runtime.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 ? shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-mutation-reinsert-same.html
 : - name: Placeholder removed and reinserted at same position is replaced by fetched
       sheet.
-    reason: Final state depends on async CSS-module import resolving and replacing
-      the reinserted placeholder; out-of-scope async module-fetch runtime.
+    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+      path/suffix. CLAUDE.md rule 1.
 ? shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-mutation-reinsert-swap.html
 : - name: Placeholders reinserted in swapped positions reflect new cascade order after
       fetch.
-    reason: Cascade result asserted only after async CSS-module fetch (import {type:css})
-      replaces swapped placeholders; needs async module-loading runtime.
+    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+      path/suffix. CLAUDE.md rule 1.
 ? shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-mutation-remove-middle.html
 : - name: Removing middle placeholder before fetch excludes it from final adoptedStyleSheets.
-    reason: Final adoptedStyleSheets state asserted after async CSS-module fetch completes
-      for remaining placeholders; out-of-scope async module-fetch runtime.
+    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+      path/suffix. CLAUDE.md rule 1.
 ? shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-mutation-removed-still-updates.html
 : - name: Removed original_sheet is still updated by fetch and applies styles when
       re-adopted.
-    reason: Asserts an async CSS-module fetch updates a removed sheet object; relies
-      on real async module-loading runtime not modeled.
+    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+      path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-mutation-replacesync.html:
 - name: Fetched sheet replaces placeholder including replaceSync content.
-  reason: Asserts async CSS-module import replaces placeholder (incl replaceSync content)
-    after fetch; needs out-of-scope async module-loading runtime.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-ordering.html:
 - name: Multiple async-fetched CSS modules maintain attribute order in adoptedStyleSheets.
-  reason: Ordering/cascade asserted only after multiple async CSS-module imports resolve;
-    needs real async module-loading runtime not modeled.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-shared.html:
 - name: Shared CSS module specifier across shadow roots produces the same CSSStyleSheet.
-  reason: Needs real async fetch of a CSS module URL into a shared module-map CSSStyleSheet;
-    driver has no network async runtime or module map.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch.html:
 - name: Async-fetched CSS module replaces placeholder and applies styles.
-  reason: Asserts async-fetched CSS module replaces a placeholder sheet and applies
-    styles; requires real async fetch + CSS-module loading the driver doesn't model.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-clonenode-async-fetch.html:
 - name: cloneNode handles both placeholder and resolved async-fetched adoptedStyleSheets.
-  reason: Drives an async CSS-module fetch to resolve placeholder->resolved sheet
-    across clones; needs real async fetch + module map, not modeled.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-clonenode.html:
 - name: Adopted stylesheets resolved from the cloned shadow root style the cloned
     tree.
-  reason: Tentative WICG shadowrootadoptedstylesheets proposal (declarative adoptedStyleSheets
-    on a shadow root via import-map/CSS-module specifiers); unshipped feature — not
-    modeled (rule 1). The async CSS-module-graph + scoped cascade is the lift; the
-    IDL-reflection/serialization surface is part of the same unshipped feature.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: cloneNode(true) preserves order of multiple shadowrootadoptedstylesheets specifiers.
-  reason: Tentative WICG shadowrootadoptedstylesheets proposal (declarative adoptedStyleSheets
-    on a shadow root via import-map/CSS-module specifiers); unshipped feature — not
-    modeled (rule 1). The async CSS-module-graph + scoped cascade is the lift; the
-    IDL-reflection/serialization surface is part of the same unshipped feature.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: cloneNode(true) preserves resolution semantics for whitespace-padded shadowrootadoptedstylesheets
     values.
-  reason: Tentative WICG shadowrootadoptedstylesheets proposal (declarative adoptedStyleSheets
-    on a shadow root via import-map/CSS-module specifiers); unshipped feature — not
-    modeled (rule 1). The async CSS-module-graph + scoped cascade is the lift; the
-    IDL-reflection/serialization surface is part of the same unshipped feature.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: cloneNode(true) re-processes shadowrootadoptedstylesheets and the clone shares
     the resolved sheet.
-  reason: Tentative WICG shadowrootadoptedstylesheets proposal (declarative adoptedStyleSheets
-    on a shadow root via import-map/CSS-module specifiers); unshipped feature — not
-    modeled (rule 1). The async CSS-module-graph + scoped cascade is the lift; the
-    IDL-reflection/serialization surface is part of the same unshipped feature.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: cloneNode(true) reflects only the shadowrootadoptedstylesheets attribute,
     not script mutations to adoptedStyleSheets.
-  reason: Tentative WICG shadowrootadoptedstylesheets proposal (declarative adoptedStyleSheets
-    on a shadow root via import-map/CSS-module specifiers); unshipped feature — not
-    modeled (rule 1). The async CSS-module-graph + scoped cascade is the lift; the
-    IDL-reflection/serialization surface is part of the same unshipped feature.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-fetched-module.html:
 - name: Already-fetched module populates adoptedStyleSheets synchronously and applies
     styles.
@@ -70456,34 +70465,40 @@ shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadopteds
     path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-modulepreload-async.html:
 - name: Modulepreload after shadow root creation resolves the placeholder.
-  reason: Requires <link rel=modulepreload as=style> async CSS-module fetch populating
-    the module map and replacing a placeholder adoptedStyleSheets entry; module-loading
-    not modeled.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-modulepreload-failure.html:
 - name: Failed modulepreload (404) is skipped by shadowrootadoptedstylesheets.
-  reason: Asserts 404 modulepreload error event + skipped adoptedStyleSheets entry;
-    requires real CSS-module fetch/error pipeline, not modeled.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: 'Mixed valid/invalid modulepreloads: failed ones are skipped and valid ones
     work.'
-  reason: Asserts mixed modulepreload load/error outcomes feeding adoptedStyleSheets;
-    requires CSS-module fetch/module-map loading pipeline, not modeled.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-modulepreload-identity.html:
 - name: Modulepreload, import(), and shadowrootadoptedstylesheets all share the same
     CSSStyleSheet.
-  reason: Asserts CSS-module-map identity sharing across modulepreload/import()/adoptedStyleSheets;
-    requires the CSS module loading pipeline, not modeled.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-modulepreload-shared.html:
 - name: Modulepreloaded CSS module is shared across multiple shadow roots.
-  reason: Asserts a modulepreload-fetched CSS module is the same instance across roots
-    via the module map; module-loading/async-fetch outcome.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-nested-async.html:
 - name: Nested shadow roots independently resolve async adoptedStyleSheets.
-  reason: Asserts empty placeholders before fetchAndWait then rule population after
-    async fetch completes; async-fetch outcome.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-placeholder-identity.html:
 - name: Sheet identity does not change after fetch completes.
-  reason: Awaits fetchAndWait and asserts the pre-fetch placeholder sheet object survives
-    the async CSS fetch; async-fetch outcome.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 shadow-dom/dragleave-related-target.html:
 - name: dragleave relatedTarget should be retargeted to shadow host when entering
     shadow DOM

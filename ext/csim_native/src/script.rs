@@ -485,6 +485,18 @@ fn script_on_stack_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
     }
 }
 const STACK_FRAMES: usize = 32;
+// The name of the page's script the topmost frame not the driver's is of (`driver_frame`) — an `eval`'s, its script's —
+// none where none is on the stack.
+pub(crate) fn page_script_name(scope: &mut v8::PinScope<'_, '_>) -> Option<String> {
+    let trace = v8::StackTrace::current_stack_trace(scope, STACK_FRAMES)?;
+    for i in 0..trace.get_frame_count() {
+        let Some(frame) = trace.get_frame(scope, i) else { continue };
+        if !driver_frame(scope, &frame) {
+            return frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope));
+        }
+    }
+    None
+}
 // Whether `frame` is the driver's own code: the snapshot's (`<snapshot>`), the host's script runners' (`<eval>`), or of
 // no script name — never code evaluated, which is the page's. Any other name is a page's script, whatever it holds (a
 // `data:` URL's spaces: `page_script` reads names out of a stack's text, which these come from V8 apart from).

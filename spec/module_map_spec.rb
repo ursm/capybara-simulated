@@ -465,6 +465,54 @@ RSpec.describe 'the module map' do
       HTML
     end
 
+    # HostLoadImportedModule's FinishLoadingImportedModule inside import() for one that fails as it begins (Chrome and
+    # Firefox, rvp `p_sync`).
+    it 'rejects one that fails as it begins at once' do
+      expect(log_of(<<~HTML, files)).to eq('bare:TypeError bogus:TypeError foo:TypeError badurl:TypeError micro t0')
+        <script>
+          setTimeout(() => L.push('t0'), 0);
+          import('nobare').catch((e) => L.push('bare:' + e.name));
+          import('/x.js', { with: { type: 'bogus' } }).catch((e) => L.push('bogus:' + e.name));
+          import('/x.js', { with: { foo: 'x' } }).catch((e) => L.push('foo:' + e.name));
+          import('http://[bad').catch((e) => L.push('badurl:' + e.name));
+          Promise.resolve().then(() => L.push('micro'));
+          setTimeout(done, 300);
+        </script>
+      HTML
+    end
+
+    # HTML timer initialization steps: a string a timer compiles takes the initiating script's base URL — the inline
+    # script's, as it was made, not the document's after a <base> came (Firefox and HTML; Chrome the document's: rvp
+    # `sub/p_eh`).
+    it "resolves a string timer's import against the script that set it" do
+      log_of(<<~HTML, files.merge('/sub/x.js' => "export default 1;"))
+        <script>
+          window.go = () => setTimeout("import('./x.js?st').catch(() => {})", 0);
+        </script>
+        <script>
+          document.head.append(Object.assign(document.createElement('base'), { href: '/sub/' }));
+          go();
+          setTimeout(done, 300);
+        </script>
+      HTML
+      expect(counts.keys.grep(/x\.js\?st/)).to eq(['/x.js?st'])
+    end
+
+    # …and a CSS module's sheet resolves its url()s against the module's URL (Chrome and Firefox, rvp `p_cssurl`; WPT
+    # css-module/relative-urls).
+    it "resolves a CSS module's url()s against the module" do
+      css = {'/sub/u.css' => '.u { background-image: url(img.png) }'}
+      expect(log_of(<<~HTML, files.merge(css))).to eq('bg:url("/sub/img.png")')
+        <script type="module">
+          const sheet = (await import('/sub/u.css', { with: { type: 'css' } })).default;
+          document.adoptedStyleSheets = [sheet];
+          const d = document.createElement('div'); d.className = 'u'; document.body.append(d);
+          L.push('bg:' + getComputedStyle(d).backgroundImage.replace(location.origin, ''));
+          done();
+        </script>
+      HTML
+    end
+
     it 'makes JSON, CSS and text modules of their own values, whatever a page made of JSON.parse or CSSStyleSheet' do
       expect(log_of(<<~HTML, files)).to eq('json:{"x":1} css:CSSStyleSheet:1 text:hello')
         <script>
