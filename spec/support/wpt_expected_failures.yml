@@ -67756,9 +67756,6 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha/base-u
 - Relative URL-like from cross origin classic <script> with crossorigin attribute
 - Relative URL-like from cross origin classic <script> without crossorigin attribute
 - Relative URL-like from same origin classic <script>
-html/semantics/scripting-1/the-script-element/module/dynamic-import/code-cache-base-url.html:
-- beta - Function
-- gamma - Function
 html/semantics/scripting-1/the-script-element/module/dynamic-import/delay-load-event.html:
 - Dynamic imports don't delay the load event.
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html:
@@ -67779,10 +67776,6 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compi
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-of-promise-result.html:
 - Evaled the script via Function, successful import
 - Evaled the script via eval, successful import
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-other-document.html:
-- eval should successfully import
-- setTimeout should successfully import
-- the Function constructor should successfully import
 html/semantics/scripting-1/the-script-element/module/error-type-1.html:
 - network error has higher priority than parse error
 html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html:

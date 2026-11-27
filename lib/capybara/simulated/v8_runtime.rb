@@ -1950,6 +1950,8 @@ module Capybara
             end
             @compiled_script_keys[key] = true
           end
+          # (…its code's script id the referring script a frame of it is: module_map.rs `activeScript`)
+          V8Runtime.engine_call(c, 'noteReferringScript', script.script_id, host_defined) if host_defined
           begin
             # run_void, not run: a `<script>`'s completion value is nobody's
             # answer, and marshalling it would drag a large inline script's

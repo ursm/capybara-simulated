@@ -109,11 +109,10 @@ pub(crate) struct ModuleMap {
     referring: Vec<(u32, String)>,
     referring_numbers: HashMap<(u32, String), i64>,
     // …and the number each script was compiled with, by the id V8's stack frames name its code by — a classic one's the
-    // engine compiled (script.rs `runClassicScript`), a module's (its record's `Module#script_id`) — and, for a classic one
-    // the host compiled (no id to be had of it: `runScriptCached`), by its name (`referringScript`): what a string a timer
-    // of it compiles is compiled with (`activeScript`).
+    // engine compiled (script.rs `runClassicScript`) or the host did (`runScriptCached`, its `Script#script_id`), a
+    // module's (its record's `Module#script_id`): what a string a timer of it compiles, or an `import()` of code an `eval`
+    // of it made, is compiled with (`activeScript`, `moduleImportBegin`).
     referring_scripts: HashMap<i32, i64>,
-    referring_names: HashMap<String, i64>,
     // The realm's host steps (subresource-host.js), which a graph's fetches go on through as they are asked about.
     host: Option<v8::Global<v8::Function>>,
 }
@@ -208,6 +207,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "moduleGraphFetched", module_graph_fetched_op, context_id);
     register(scope, ns, "referringScript", referring_script_op, context_id);
     register(scope, ns, "activeScript", active_script_op, context_id);
+    register(scope, ns, "noteReferringScript", note_referring_script_op, context_id);
     register(scope, ns, "moduleGraphBegin", module_graph_begin_op, context_id);
     register(scope, ns, "moduleGraphDue", module_graph_due_op, context_id);
     register(scope, ns, "modulePreloadBegin", module_preload_begin_op, context_id);
@@ -379,54 +379,60 @@ impl ModuleMap {
         }
     }
 }
-// __dom.referringScript(el, inline, name) -> the number the classic script `el` named `name`, about to run, is compiled
-// with for the `import()`s it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its
+// __dom.referringScript(el, inline) -> the number the classic script `el`, about to run, is compiled with for the
+// `import()`s it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its
 // `crossorigin`'s credentials mode, its `referrerpolicy`) and — an `inline` one's — its base URL, its document's as it
-// runs; kept by its name for a string a timer of it compiles (`activeScript`).
+// runs.
 fn referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_double(0.0);
     let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let inline = args.get(1).is_true();
-    let name = args.get(2).to_rust_string_lossy(scope);
     let cid = realm_id(scope, &args);
     let doc = crate::node_handle::node_document_of(scope, el);
     let arena = realm(scope, cid);
     let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, Some(el), doc, None);
     let base = doc.filter(|_| inline).map(|doc| arena.document_base_url(doc));
     if let Some(map) = map_of(scope, cid) {
-        let number = map.referring_number(plan, base);
-        map.referring_names.insert(name, number);
-        rv.set_double(number as f64);
+        rv.set_double(map.referring_number(plan, base) as f64);
     }
 }
 // __dom.activeScript() -> `[name, referring]`: HTML's active script — the page's script the topmost frame not the driver's
-// is of (script.rs `page_frame`; code an `eval` of it compiles carries its script's, through V8's eval cache) — by its
-// name and the referring script number its record carries: by the id V8 names its code by, as its compile kept it;
-// failing that, by its name — a classic one the host compiled, a module's of the map. What a timer's string handler is
+// is of, code an `eval` or a `Function` made looked through to the script that made it (script.rs `page_frame`) — by
+// its name and the referring script number its record carries (`referring_of`). What a timer's string handler is
 // compiled as (HTML timer initialization steps: the initiating script's base URL and fetch options); null where no
 // page's script is on the stack.
 fn active_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let cid = realm_id(scope, &args);
-    let Some((id, name)) = crate::script::page_frame(scope) else { return };
-    let Some(map) = map_of(scope, cid) else { return };
-    let number = map
-        .referring_scripts
-        .get(&id)
-        .or_else(|| map.referring_names.get(&name))
-        .copied()
-        .unwrap_or_else(|| match map.entries.get(&(name.clone(), ModuleType::JavaScript)) {
-            Some(Entry::Ready(script, _)) => i64::from(script.plan) + 1,
-            _ => 0,
-        });
-    let items = [text(scope, &name), v8::Number::new(scope, number as f64).into()];
+    let Some(frame) = crate::script::page_frame(scope) else { return };
+    let number = referring_of(scope, cid, frame.id);
+    let items = [text(scope, &frame.name), v8::Number::new(scope, number as f64).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
-// …a classic script the engine compiled, its code's script id `id`, recorded as the referring script `number` it carries.
+// The referring script number, of realm `cid`'s map, of the page's script whose code has the script id `id`: the fetch
+// options and base URL the map of the realm it ran in recorded it with (`referring_scripts`; the realm's own first, a
+// script of another's — a parent's calling a frame's `setTimeout` — made one of this map's) — 0 for one none recorded.
+fn referring_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32) -> i64 {
+    let arena = realm(scope, cid);
+    let found = arena.realm_states_mut().find_map(|state| {
+        let map = &state.modules;
+        map.referring_scripts.get(&id).and_then(|&number| map.referring_script(number))
+    });
+    let Some((plan, base)) = found else { return 0 };
+    map_of(scope, cid).map_or(0, |map| map.referring_number(plan, base))
+}
+// …a classic script about to run, its code's script id `id`, recorded as the referring script `number` it carries — one
+// the engine compiled (script.rs `runClassicScript`).
 pub(crate) fn note_referring_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32, number: i64) {
     if let Some(map) = map_of(scope, cid) {
         map.referring_scripts.insert(id, number);
     }
+}
+// __dom.noteReferringScript(id, number) — …one the host compiled (v8_runtime.rb `runScriptCached`).
+fn note_referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let (Some(id), Some(number)) = (args.get(0).int32_value(scope), args.get(1).integer_value(scope)) else { return };
+    let cid = realm_id(scope, &args);
+    note_referring_script(scope, cid, id, number);
 }
 // …a module script's, of the fetch options `plan`: named by its base URL, as its record is.
 fn referring_module(plan: u32) -> f64 {
@@ -967,10 +973,19 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     rv.set_null();
     let specifier = args.get(0).to_rust_string_lossy(scope);
     let type_attribute = string_arg(scope, args.get(1));
-    let name = args.get(2).to_rust_string_lossy(scope);
-    let referring = args.get(3).integer_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) else { return };
     let cid = realm_id(scope, &args);
+    let (mut name, mut referring) = (args.get(2).to_rust_string_lossy(scope), args.get(3).integer_value(scope).unwrap_or(0));
+    // (…of code an `eval` or a `Function` of a page's script made, the script that made it — ECMA-262's ScriptOrModule of
+    // such code, its record's host-defined options, which it has of that script, no witness of it: V8's eval cache hands
+    // one source's code, a later document's too, the options of the first that compiled it. Code of none — an event
+    // handler the driver compiled — has its realm as its referrer, as HTML has it.)
+    if referring != 0
+        && let Some(frame) = crate::script::page_frame(scope)
+        && frame.through_eval
+    {
+        (name, referring) = (frame.name, referring_of(scope, cid, frame.id));
+    }
     keep_host(scope, cid, host);
     let arena = realm(scope, cid);
     let doc = arena.realm_document(cid);

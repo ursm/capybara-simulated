@@ -517,6 +517,65 @@ RSpec.describe 'the module map' do
       expect(counts.keys.grep(/x\.js\?st/)).to eq(['/x.js?st'])
     end
 
+    # A server of the HTML `pages` by path, every other request answered with an empty module and kept in `requests`.
+    def pages_session(pages, requests)
+      simulated_session(lambda {|env|
+        path = env['PATH_INFO']
+        next [200, {'content-type' => 'text/html'}, [pages.fetch(path)]] if pages.key?(path)
+
+        requests << path
+        [200, {'content-type' => 'text/javascript'}, ['export default 1;']]
+      })
+    end
+
+    # ECMA-262: code an indirect `eval` or a `Function` makes has the script that made it as its ScriptOrModule — not the
+    # record V8's eval cache hands one source's code compiled again, whose host-defined options are those of the first
+    # document that compiled it.
+    it 'resolves an import() of code an eval or a Function made against the script that made it, in a later document too' do
+      script = <<~HTML
+        <script>
+          (0, eval)("import('./ev.js')");
+          new Function("return import('./fn.js')")();
+          setTimeout(() => { document.title = 'done'; }, 300);
+        </script>
+      HTML
+      requests = []
+      session = pages_session({
+        '/one/page' => %(<!DOCTYPE html><meta charset="utf-8">#{script}),
+        # (…a script of its own first, so that the second one's record is not the one the first page's had)
+        '/two/page' => %(<!DOCTYPE html><meta charset="utf-8"><script>/* import */</script><base href="/else/">#{script})
+      }, requests)
+      session.visit '/one/page'
+      expect(session).to have_title('done', wait: 10)
+      session.visit '/two/page'
+      expect(session).to have_title('done', wait: 10)
+      expect(requests.sort).to eq(['/else/ev.js', '/else/fn.js', '/one/ev.js', '/one/fn.js'])
+    end
+
+    # HTML timer initialization steps: the initiating script is the active script — the caller's, a script of the parent
+    # calling a frame's setTimeout or an eval of the frame's (HTML and Firefox; Chrome the frame's base URL: csim-bench
+    # `xrealm` probe, 2026-11-27).
+    it "resolves a frame's string timer's import against the parent's script that set it" do
+      requests = []
+      session = pages_session({
+        '/par/page' => <<~HTML,
+          <!DOCTYPE html><meta charset="utf-8"><iframe src="/fr/frame"></iframe>
+          <script>
+            onload = () => {
+              const w = frames[0];
+              w.setTimeout("import('./st.js')", 0);
+              w.eval(`setTimeout("import('./ev.js')", 0)`);
+              setTimeout(() => { document.title = 'done'; }, 300);
+            };
+          </script>
+        HTML
+        '/fr/frame' => '<!DOCTYPE html><meta charset="utf-8"><p>frame</p>'
+      }, requests)
+      session.visit '/par/page'
+      expect(session).to have_title('done', wait: 10)
+      expect(requests.sort).to eq(['/par/ev.js', '/par/st.js'])
+    end
+
     # …and a CSS module's sheet resolves its url()s against the module's URL (Chrome and Firefox, rvp `p_cssurl`; WPT
     # css-module/relative-urls).
     it "resolves a CSS module's url()s against the module" do
