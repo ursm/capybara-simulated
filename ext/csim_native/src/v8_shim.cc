@@ -9,6 +9,7 @@
 #include "v8-microtask-queue.h"
 #include "v8-object.h"
 #include "v8-proxy.h"
+#include "v8-script.h"
 #include "v8-template.h"
 #include "v8-traced-handle.h"
 
@@ -26,6 +27,13 @@ extern "C" bool csim_node_branded(const v8::Object* obj, const v8::Data* brand) 
   auto object = *reinterpret_cast<const v8::Local<v8::Object>*>(&obj);
   auto expected = *reinterpret_cast<const v8::Local<v8::Data>*>(&brand);
   return object->InternalFieldCount() == 1 && object->GetInternalField(0) == expected;
+}
+
+// The id of the compiled script `script` (UnboundScript::GetId), which its code's stack frames name it by
+// (StackFrame::GetScriptId) — rusty_v8 binds none.
+extern "C" int csim_script_id(const v8::Script* script) {
+  auto local = *reinterpret_cast<const v8::Local<v8::Script>*>(&script);
+  return local->GetUnboundScript()->GetId();
 }
 
 // Clear `self` — which needs no isolate, as a roots handler has none to give.

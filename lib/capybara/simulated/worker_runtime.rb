@@ -138,7 +138,7 @@ module Capybara
         end
         id = (@module_seq += 1)
         @modules[:records][id] = m
-        [id, RuntimeShared.module_requests(m), base]
+        [id, RuntimeShared.module_requests(m), base, m.script_id]
       rescue RustyRacer::ParseError => e
         RuntimeShared.module_error(e.message, base)
       end

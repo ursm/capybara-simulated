@@ -1761,7 +1761,8 @@ module Capybara
       # What a module of `target` came in as — `source`, its base URL `base` (its response's URL; an inline one's its
       # document's), its module type `type` (module_map.rs `ModuleType`) — made a module script (HTML "create a … module
       # script", `RuntimeShared.module_record_of`), its record carrying the referring script `referring` its `import()`s
-      # name: `[record, requests, base]` (its requests the map takes: `RuntimeShared.module_requests`); or its parse error
+      # name: `[record, requests, base, script id]` (its requests the map takes: `RuntimeShared.module_requests`; its
+      # script id what a stack frame of it names it by, module_map.rs `activeScript`); or its parse error
       # `[name, message, filename, lineno]`.
       def module_record(target, source, base, type, referring, inline: false)
         target ||= ctx
@@ -1771,7 +1772,7 @@ module Capybara
         end
         id = (@module_record_seq += 1)
         module_table(target)[:records][id] = m
-        [id, RuntimeShared.module_requests(m), base]
+        [id, RuntimeShared.module_requests(m), base, m.script_id]
       rescue RustyRacer::ParseError => e
         RuntimeShared.module_error(e.message, base)
       end

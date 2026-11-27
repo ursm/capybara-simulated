@@ -28,9 +28,10 @@ use crate::subresource_obtain::{call, next_slot, slept_ms, text};
 //                                     a module's fetch begun at `began`, its request made now, filed as slot `id`: the
 //                                     time its server took — null where none began (a URL that resolves to none)
 //   H_MODULE_TAKE (id, type, referring)
-//                                     its answer as it lands, made a record: `[record, requests, base URL]` — the record's
-//                                     number, its requests `[specifier, type, …]` (`type` its `type` import attribute, null
-//                                     for none), the response's URL — or a parse error `[name, message, filename, lineno]`,
+//                                     its answer as it lands, made a record: `[record, requests, base URL, script id]` — the
+//                                     record's number, its requests `[specifier, type, …]` (`type` its `type` import
+//                                     attribute, null for none), the response's URL, the id its code's stack frames name it
+//                                     by (none: a synthetic one) — or a parse error `[name, message, filename, lineno]`,
 //                                     null for none (a network error, a MIME type no module of its type is, an integrity
 //                                     mismatch) — or how many milliseconds later it lands (a controlling worker let it
 //                                     through to a server that took time); the record named the referring script
@@ -107,8 +108,11 @@ pub(crate) struct ModuleMap {
     // URL. One number per distinct pair, so a page that runs a script again and again keeps one.
     referring: Vec<(u32, String)>,
     referring_numbers: HashMap<(u32, String), i64>,
-    // …and the number each classic script that may make one was compiled with, by its name (`referringScript`): what a
-    // string a timer of it compiles is compiled with (`activeScript`).
+    // …and the number each script was compiled with, by the id V8's stack frames name its code by — a classic one's the
+    // engine compiled (script.rs `runClassicScript`), a module's (its record's `Module#script_id`) — and, for a classic one
+    // the host compiled (no id to be had of it: `runScriptCached`), by its name (`referringScript`): what a string a timer
+    // of it compiles is compiled with (`activeScript`).
+    referring_scripts: HashMap<i32, i64>,
     referring_names: HashMap<String, i64>,
     // The realm's host steps (subresource-host.js), which a graph's fetches go on through as they are asked about.
     host: Option<v8::Global<v8::Function>>,
@@ -396,24 +400,33 @@ fn referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     }
 }
 // __dom.activeScript() -> `[name, referring]`: HTML's active script — the page's script the topmost frame not the driver's
-// is of (script.rs `driver_frame`; code an `eval` of it compiles its own) — by its name and the referring script number its
-// record carries (a classic one's as `referringScript` gave it, a module's of its fetch options): what a timer's string
-// handler is compiled as (HTML timer initialization steps: the initiating script's base URL and fetch options); null where
-// no page's script is on the stack.
+// is of (script.rs `page_frame`; code an `eval` of it compiles carries its script's, through V8's eval cache) — by its
+// name and the referring script number its record carries: by the id V8 names its code by, as its compile kept it;
+// failing that, by its name — a classic one the host compiled, a module's of the map. What a timer's string handler is
+// compiled as (HTML timer initialization steps: the initiating script's base URL and fetch options); null where no
+// page's script is on the stack.
 fn active_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let cid = realm_id(scope, &args);
-    let Some(name) = crate::script::page_script_name(scope) else { return };
+    let Some((id, name)) = crate::script::page_frame(scope) else { return };
     let Some(map) = map_of(scope, cid) else { return };
-    let number = match map.referring_names.get(&name) {
-        Some(&number) => number,
-        None => match map.entries.get(&(name.clone(), ModuleType::JavaScript)) {
+    let number = map
+        .referring_scripts
+        .get(&id)
+        .or_else(|| map.referring_names.get(&name))
+        .copied()
+        .unwrap_or_else(|| match map.entries.get(&(name.clone(), ModuleType::JavaScript)) {
             Some(Entry::Ready(script, _)) => i64::from(script.plan) + 1,
             _ => 0,
-        },
-    };
+        });
     let items = [text(scope, &name), v8::Number::new(scope, number as f64).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// …a classic script the engine compiled, its code's script id `id`, recorded as the referring script `number` it carries.
+pub(crate) fn note_referring_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32, number: i64) {
+    if let Some(map) = map_of(scope, cid) {
+        map.referring_scripts.insert(id, number);
+    }
 }
 // …a module script's, of the fetch options `plan`: named by its base URL, as its record is.
 fn referring_module(plan: u32) -> f64 {
@@ -497,6 +510,12 @@ fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Glob
     }
     let record = first.uint32_value(scope).unwrap_or(0);
     let base = answer.get_index(scope, 2).filter(|b| b.is_string()).map_or_else(|| url.to_owned(), |b| b.to_rust_string_lossy(scope));
+    // (…its code's script id, the referring script a frame of it is: `activeScript`)
+    if let Some(id) = answer.get_index(scope, 3).filter(|i| i.is_int32()).and_then(|i| i.int32_value(scope))
+        && let Some(map) = map_of(scope, cid)
+    {
+        map.referring_scripts.insert(id, i64::from(plan) + 1);
+    }
     let requests = match answer.get_index(scope, 1).and_then(|r| v8::Local::<v8::Array>::try_from(r).ok()) {
         // (…each its type as "module type allowed" allows it: a CSS module's where the realm has CSSStyleSheet, a window's,
         // no worker's — V8 refused any attribute but `type` as it compiled the module, HTML HostGetSupportedImportAttributes)
@@ -930,16 +949,6 @@ fn module_graph_result_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let gid = args.get(0).uint32_value(scope).unwrap_or(0);
     let cid = realm_id(scope, &args);
     let _ = advance(scope, cid, gid, true);
-    // (…an inline root, about to run, named by its base URL as the referring script it is — what a string a timer of it
-    // compiles finds it by, `activeScript`: of the module script running, where inline ones of one base URL differ)
-    if let Some(map) = map_of(scope, cid)
-        && let Some((base, plan)) = map.graphs.iter().find(|g| g.id == gid).and_then(|g| match &g.root {
-            Root::Inline(script) => Some((script.base.clone(), script.plan)),
-            Root::Entry(_) => None,
-        })
-    {
-        map.referring_names.insert(base, i64::from(plan) + 1);
-    }
     let outcome = map_of(scope, cid).and_then(|map| outcome(map, gid)).unwrap_or(Outcome::Null);
     drop_graph(scope, cid, gid, false);
     let value = outcome_value(scope, outcome);

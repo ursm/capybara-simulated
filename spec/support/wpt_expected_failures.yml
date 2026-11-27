@@ -67763,8 +67763,6 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/delay-load-e
 - Dynamic imports don't delay the load event.
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html:
 - Cross-origin dynamic import from setTimeout(string) from classic script (crossOrigin=use-credentials)
-- Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin not specified)
-- Cross-origin dynamic import from setTimeout(string) from module script (crossOrigin=anonymous)
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet.https.html:
 - "== html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet-ref.https.html
   (never ready to capture)"

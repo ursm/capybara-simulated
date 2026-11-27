@@ -352,6 +352,7 @@ fn take_script_line_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // src/v8_shim.cc: the function a bound function calls.
 unsafe extern "C" {
     fn csim_bound_target(f: *const v8::Function) -> *const v8::Function;
+    fn csim_script_id(script: *const v8::Script) -> i32;
 }
 // The name of the script the function `f` was compiled in — a bound one's or a callable proxy's target's — where it is a
 // page script's of a URL (`page_script`).
@@ -485,14 +486,15 @@ fn script_on_stack_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
     }
 }
 const STACK_FRAMES: usize = 32;
-// The name of the page's script the topmost frame not the driver's is of (`driver_frame`) — an `eval`'s, its script's —
-// none where none is on the stack.
-pub(crate) fn page_script_name(scope: &mut v8::PinScope<'_, '_>) -> Option<String> {
+// The script id and name of the page's script the topmost frame not the driver's is of (`driver_frame`) — none where
+// none is on the stack.
+pub(crate) fn page_frame(scope: &mut v8::PinScope<'_, '_>) -> Option<(i32, String)> {
     let trace = v8::StackTrace::current_stack_trace(scope, STACK_FRAMES)?;
     for i in 0..trace.get_frame_count() {
         let Some(frame) = trace.get_frame(scope, i) else { continue };
         if !driver_frame(scope, &frame) {
-            return frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope));
+            let name = frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope)).unwrap_or_default();
+            return Some((frame.get_script_id() as i32, name));
         }
     }
     None
@@ -571,8 +573,15 @@ fn run_classic_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
         options.set(scope, 0, number.into());
         options.into()
     });
+    let number = args.get(2).number_value(scope).unwrap_or(0.0) as i64;
     let origin = v8::ScriptOrigin::new(scope, args.get(0), 0, 0, false, -1, None, false, false, false, referring);
     if let Some(script) = v8::Script::compile(scope, source, Some(&origin)) {
+        // (…its code's script id the referring script a frame of it is: module_map.rs `activeScript`)
+        if number != 0 {
+            let cid = crate::dom::realm_id(scope, &args);
+            let id = unsafe { csim_script_id(&*script) };
+            crate::module_map::note_referring_script(scope, cid, id, number);
+        }
         script.run(scope);
     }
 }
