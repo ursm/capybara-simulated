@@ -133,6 +133,12 @@ const TREES = [
                                        // request kind — navigations, frames, forms, subresources, redirects, sandboxed and
                                        // opaque initiators — the request metadata browser.rb's navigation paths and
                                        // `rack_fetch` compute
+  'html/semantics/scripting-1/the-script-element/module',            // module scripts (HTML §8.1.4): the module
+  'html/semantics/scripting-1/the-script-element/import-attributes', // map, graph fetching, import() and its
+  'html/semantics/scripting-1/the-script-element/json-module',       // import attributes, import.meta, and the
+  'html/semantics/scripting-1/the-script-element/css-module',        // JSON / CSS / text module scripts — the
+  'html/semantics/scripting-1/the-script-element/text-module',       // engine's module map (module_map.rs) and
+  'import-maps',                                                     // its import maps (import_map.rs)
   'cookies',                           // the cookie store (cookie_jar.rs): attributes, domain / path / prefix rules,
                                        // ordering, document.cookie, SameSite
   'html/webappapis/atob',              // base64 btoa/atob (binary-string round-trip)
@@ -341,6 +347,12 @@ const SUPPORT_TREES = [
 // the vendored common/dispatcher framework; neither tree is in TREES.
 const SUPPORT_FILES = [
   'html/resources/common.js',
+  // The module script trees' handlers in their parent directory (whose classic script tests we don't vendor): a module
+  // served with a given Content-Type, and one served as JSON then as JavaScript (json-module/repeated-imports).
+  'html/semantics/scripting-1/the-script-element/serve-with-content-type.py',
+  'html/semantics/scripting-1/the-script-element/serve-json-then-js.py',
+  'html/semantics/scripting-1/the-script-element/external-script-utf8.js',      // module/charset-0*: served through
+  'html/semantics/scripting-1/the-script-element/external-script-windows1250.js', // serve-with-content-type.py
   // dom/nodes/insertion-removing-steps' meta-referrer test reads the Referer its fetches carried through this echo
   // handler, from a tree we don't vendor (its other tests are of base URLs).
   'html/infrastructure/urls/terminology-0/resources/echo-referrer-text.py',
