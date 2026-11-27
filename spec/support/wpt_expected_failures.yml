@@ -67756,6 +67756,9 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha/base-u
 - Relative URL-like from cross origin classic <script> with crossorigin attribute
 - Relative URL-like from cross origin classic <script> without crossorigin attribute
 - Relative URL-like from same origin classic <script>
+html/semantics/scripting-1/the-script-element/module/dynamic-import/code-cache-base-url.html:
+- beta - Function
+- gamma - Function
 html/semantics/scripting-1/the-script-element/module/dynamic-import/delay-load-event.html:
 - Dynamic imports don't delay the load event.
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html:

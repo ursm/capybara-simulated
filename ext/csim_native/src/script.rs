@@ -486,32 +486,38 @@ fn script_on_stack_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
     }
 }
 const STACK_FRAMES: usize = 32;
-// The page's script the topmost frame not the driver's is of (`driver_frame`), code an `eval` or a `Function` made looked
-// through to the page's frame that called it — ECMA-262's ScriptOrModule of such code, the script active as it was made,
-// which made it there, as an `eval` does. None where no page's script is on the stack, nor for such code the driver
-// called (a listener, a timer's callback, an event handler the driver compiled), whose maker the stack does not hold.
+// The page's script the topmost frame not the driver's is of (`driver_frame`), by the script id and name of its code —
+// code an `eval` or a `Function` made looked through to the page's frame that called it (the script that made it, as an
+// `eval` does; a `Function` made earlier, its caller's: the stack holds no maker, nor can a frame's host-defined options
+// be read). None where no page's script is on the stack, nor for such code the driver called (a listener, a timer's
+// callback, an event handler the driver compiled).
 pub(crate) struct PageFrame {
-    // …the script id and name of its code,
     pub(crate) id: i32,
     pub(crate) name: String,
-    // …and whether code an `eval` or a `Function` made was what ran above it.
-    pub(crate) through_eval: bool,
 }
 pub(crate) fn page_frame(scope: &mut v8::PinScope<'_, '_>) -> Option<PageFrame> {
-    let trace = v8::StackTrace::current_stack_trace(scope, STACK_FRAMES)?;
-    let mut through_eval = false;
-    for i in 0..trace.get_frame_count() {
-        let Some(frame) = trace.get_frame(scope, i) else { continue };
-        if frame.is_eval() {
-            through_eval = true;
-        } else if !driver_frame(scope, &frame) {
-            let name = frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope)).unwrap_or_default();
-            return Some(PageFrame { id: frame.get_script_id() as i32, name, through_eval });
-        } else if through_eval {
+    // (…asked of more frames where the driver's and the evals' were all there were: `script_on_stack`)
+    let mut limit = STACK_FRAMES;
+    loop {
+        let trace = v8::StackTrace::current_stack_trace(scope, limit)?;
+        let count = trace.get_frame_count();
+        let mut through_eval = false;
+        for i in 0..count {
+            let Some(frame) = trace.get_frame(scope, i) else { continue };
+            if frame.is_eval() {
+                through_eval = true;
+            } else if !driver_frame(scope, &frame) {
+                let name = frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope)).unwrap_or_default();
+                return Some(PageFrame { id: frame.get_script_id() as i32, name });
+            } else if through_eval {
+                return None;
+            }
+        }
+        if count < limit {
             return None;
         }
+        limit *= 4;
     }
-    None
 }
 // Whether `frame` is the driver's own code: the snapshot's (`<snapshot>`), the host's script runners' (`<eval>`), or of
 // no script name — never code evaluated, which is the page's. Any other name is a page's script, whatever it holds (a

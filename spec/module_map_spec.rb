@@ -517,15 +517,32 @@ RSpec.describe 'the module map' do
       expect(counts.keys.grep(/x\.js\?st/)).to eq(['/x.js?st'])
     end
 
-    # A server of the HTML `pages` by path, every other request answered with an empty module and kept in `requests`.
-    def pages_session(pages, requests)
+    # A server of the HTML `pages` and the `scripts` by path, every other request answered with an empty module and kept in
+    # `requests`.
+    def pages_session(pages, requests, scripts = {})
       simulated_session(lambda {|env|
         path = env['PATH_INFO']
         next [200, {'content-type' => 'text/html'}, [pages.fetch(path)]] if pages.key?(path)
+        next [200, {'content-type' => 'text/javascript'}, [scripts.fetch(path)]] if scripts.key?(path)
 
         requests << path
         [200, {'content-type' => 'text/javascript'}, ['export default 1;']]
       })
+    end
+
+    # …the script that MADE it, not the one that calls it (ECMA-262: a Function's ScriptOrModule is the active one as it
+    # was created; Chrome and Firefox, rvp `fx` probes).
+    it 'resolves an import() of a Function against the script that made it, not one that calls it' do
+      requests = []
+      session = pages_session({
+        '/b/page' => <<~HTML
+          <!DOCTYPE html><meta charset="utf-8"><script src="/b/x/mk.js"></script><base href="/b/s/">
+          <script type="module">mk('./t.js'); setTimeout(() => { document.title = 'done'; }, 300);</script>
+        HTML
+      }, requests, {'/b/x/mk.js' => 'window.mk = new Function("u", "return import(u)");'})
+      session.visit '/b/page'
+      expect(session).to have_title('done', wait: 10)
+      expect(requests).to eq(['/b/x/t.js'])
     end
 
     # ECMA-262: code an indirect `eval` or a `Function` makes has the script that made it as its ScriptOrModule — not the

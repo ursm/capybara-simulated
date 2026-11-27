@@ -101,7 +101,7 @@ module Capybara
 
           token = (@import_seq += 1)
           @imports[token] = import
-          call('moduleImport', token, import.specifier, type, import.referrer.to_s, import.host_defined || 0)
+          call('moduleImport', token, import.specifier, type, import.host_defined || 0)
         end
       end
 
@@ -125,15 +125,15 @@ module Capybara
           # (…how long its server took: `fetch_import`'s fourth, the sleeps it counted — what the module lands after)
           @fetched[id] && @fetched[id][3].to_f
         })
-        @ctx.attach('@moduleFetchTake', ->(id, type, referring, _now) {
+        @ctx.attach('@moduleFetchTake', ->(id, type, plan, _now) {
           source, base, content_type = @fetched.delete(id.to_i)
           next nil unless source && Native.module_content(content_type.to_s, type.to_i)
 
-          module_record(source, base.to_s, type, referring)
+          module_record(source, base.to_s, type, plan)
         })
       end
-      def module_record(source, base, type, referring)
-        m = RuntimeShared.module_record_of(@ctx, source, base, type, referring) do |body, host_defined|
+      def module_record(source, base, type, plan)
+        m = RuntimeShared.module_record_of(@ctx, source, base, type, plan) do |body, host_defined|
           @ctx.compile_module(body, filename: base, host_defined: host_defined)
         end
         id = (@module_seq += 1)

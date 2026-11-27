@@ -466,6 +466,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("forbidden_response_header", magnus::function!(fetch_rules::forbidden_response_header_for_ruby, 1))?;
     native.define_module_function("http_token", magnus::function!(fetch_rules::http_token_for_ruby, 1))?;
     native.define_module_function("javascript_content", magnus::function!(script::javascript_content_for_ruby, 1))?;
+    native.define_module_function("referring_number", magnus::function!(module_map::referring_number_for_ruby, 2))?;
     native.define_module_function("module_content", magnus::function!(script::module_content_for_ruby, 2))?;
     // What a module script of a module type compiles as (module_map.rs).
     native.define_module_function("integrity_refuses", magnus::function!(integrity::integrity_refuses_for_ruby, 2))?;

@@ -1760,14 +1760,14 @@ module Capybara
 
       # What a module of `target` came in as — `source`, its base URL `base` (its response's URL; an inline one's its
       # document's), its module type `type` (module_map.rs `ModuleType`) — made a module script (HTML "create a … module
-      # script", `RuntimeShared.module_record_of`), its record carrying the referring script `referring` its `import()`s
-      # name: `[record, requests, base, script id]` (its requests the map takes: `RuntimeShared.module_requests`; its
+      # script", `RuntimeShared.module_record_of`), its record carrying the referring script of the fetch options `plan`
+      # and its base its `import()`s name: `[record, requests, base, script id]` (its requests the map takes: `RuntimeShared.module_requests`; its
       # script id what a stack frame of it names it by, module_map.rs `activeScript`); or its parse error
       # `[name, message, filename, lineno]`.
-      def module_record(target, source, base, type, referring, inline: false)
+      def module_record(target, source, base, type, plan, inline: false)
         target ||= ctx
         base = base.to_s
-        m = RuntimeShared.module_record_of(target, source, base, type, referring) do |body, host_defined|
+        m = RuntimeShared.module_record_of(target, source, base, type, plan) do |body, host_defined|
           inline ? compile_inline_module(body, base, target, host_defined) : compile_fetched_module(body, base, target, host_defined)
         end
         id = (@module_record_seq += 1)
@@ -1843,14 +1843,14 @@ module Capybara
       # inline one's source compiled (`H_MODULE_INLINE`), a module script's graph run, an `import()`'s graph come to what
       # it settles it with (`settleImport`).
       def attach_module_steps(c, realm = nil)
-        c.attach('@moduleFetchTake', ->(id, type, referring, now) {
+        c.attach('@moduleFetchTake', ->(id, type, plan, now) {
           RuntimeShared.safe_call {
             answer = @browser.module_fetch_take(id, now)
-            answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], type, referring) : answer
+            answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], type, plan) : answer
           }
         })
-        c.attach('@moduleInline', ->(source, base, referring) {
-          RuntimeShared.safe_call { module_record(realm, source, base, 0, referring, inline: true) }
+        c.attach('@moduleInline', ->(source, base, plan) {
+          RuntimeShared.safe_call { module_record(realm, source, base, 0, plan, inline: true) }
         })
         c.attach('@evalModuleGraph', ->(result) { RuntimeShared.safe_call { eval_module_graph(realm, result) } })
         c.attach('@settleImport', ->(token, result) {
@@ -1874,7 +1874,7 @@ module Capybara
           target = context.id.zero? ? ctx : context
           token = (@import_seq = (@import_seq || 0) + 1)
           module_table(target)[:imports][token] = import
-          V8Runtime.engine_call(target, 'moduleImport', token, import.specifier, type, import.referrer.to_s, import.host_defined || 0)
+          V8Runtime.engine_call(target, 'moduleImport', token, import.specifier, type, import.host_defined || 0)
         end
       end
 

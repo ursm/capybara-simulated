@@ -263,17 +263,17 @@ module Capybara
       # A module script's record (HTML "create a … module script"), of what came in for a module of the module type `type`
       # (module_map.rs `ModuleType`) — `source`, UTF-8 decoded (its BOM, if any, dropped: HTML "fetch a single module
       # script"), under its base URL `base` — in `ctx`'s realm: a JavaScript one's source
-      # compiled (by `compile`, the host's own path to the compile), its record carrying the referring script `referring`
-      # (module_map.rs `referringScript`) its `import()`s name; a JSON one's value — its source as the realm's own
+      # compiled (by `compile`, the host's own path to the compile), its record carrying the referring script of the fetch
+      # options `plan` and its base URL (module_map.rs `referring_number`) its `import()`s name; a JSON one's value — its source as the realm's own
       # %JSON.parse% makes it, a parse error a SyntaxError — a text one's text, a CSS one's constructed sheet
       # (bridge.entry.js `cssModuleSheet`) a synthetic module's default export. Raises RustyRacer::ParseError for none.
-      def self.module_record_of(ctx, source, base, type, referring, &compile)
+      def self.module_record_of(ctx, source, base, type, plan, &compile)
         source = utf8_text(source.to_s).delete_prefix("\uFEFF")
         case type.to_i
         when 1 then ctx.synthetic_module(json: source, filename: base)
         when 2 then ctx.synthetic_module(call: ['@steps.cssModuleSheet', source, base], filename: base)
         when 3 then ctx.synthetic_module(source, filename: base)
-        else compile.call(source, referring.to_i.zero? ? nil : referring)
+        else compile.call(source, Native.referring_number(plan.to_i, base.to_s))
         end
       end
       # …and what the map takes of it (`H_MODULE_TAKE`'s answer): its requests `[specifier, type, …]`, each its `type`
