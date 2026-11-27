@@ -59,6 +59,8 @@ Gem::Specification.new do |spec|
   # lacks. (0.2.6: `Context#function`, and a host argument's elements and entries defined, through no setter a
   # page put on `Array.prototype` / `Object.prototype`; 0.2.7: a Ruby fiber's stack bounds looked up once per stack,
   # not by reading /proc/self/maps for each new fiber; 0.2.8: a host object per realm, which `@` paths start from and
-  # no script of a page's can reach.)
-  spec.add_dependency 'rusty_racer', '0.2.8'
+  # no script of a page's can reach; 0.2.9: `import()` the host settles later, with import attributes and its own
+  # errors, synthetic JSON / CSS / text modules, an `import.meta` handler, host-defined options per script or module,
+  # `Module#requests`, `Module#script_id` / `Script#script_id`.)
+  spec.add_dependency 'rusty_racer', '0.2.9'
 end
