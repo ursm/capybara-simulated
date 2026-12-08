@@ -118,7 +118,7 @@ RSpec.describe 'Worker global scope' do
   end
 
   it "tells every window the session's device, a pop-up too" do
-    Capybara.register_driver(:simulated_device) {|a| Capybara::Simulated::Driver.new(a, viewport: [425, 694], user_agent: 'MyUA/1.0', popup_blocking: false) }
+    Capybara.register_driver(:simulated_device) {|a| Capybara::Simulated::Driver.new(a, viewport: [425, 694], user_agent: 'MyUA/1.0') }
     s = simulated_session(app, mode: :simulated_device)
     s.visit '/'
     probe = '[navigator.userAgent, innerWidth]'

@@ -11,16 +11,10 @@ require 'json'
 #
 # Prefer these over `Capybara::Session.new(:simulated, …)` in any spec that builds its own session;
 # the sessions Capybara pools (the DSL / shared-spec suites) are untouched.
-# The driver the suite's own sessions run on: the gem's, with its pop-up blocker off — as the web-platform-tests' runner
-# and every WebDriver start their browsers — so a spec whose subject is a window opens one from a script
-# (`execute_script("window.open(…)")`), which has no user activation. The default, the blocker on, is
-# popup_blocking_spec.rb's, and the pooled sessions' (the DSL / shared-spec suites).
-Capybara.register_driver(:simulated_spec) {|app| Capybara::Simulated::Driver.new(app, popup_blocking: false) }
-
 module SimulatedSessionTeardown
   # A session disposed when the example ends. `mode` names the registered driver, so a spec with its
   # own `Capybara.register_driver` (a fixed viewport, a custom user agent) is covered too.
-  def simulated_session(app, mode: :simulated_spec)
+  def simulated_session(app, mode: :simulated)
     session = Capybara::Session.new(mode, app)
     (@__simulated_sessions ||= []) << session
     session
@@ -28,7 +22,7 @@ module SimulatedSessionTeardown
 
   # A helper that only needs a VALUE out of a throwaway session can hand it back immediately
   # instead of waiting for the example to end.
-  def with_simulated_session(app, mode: :simulated_spec)
+  def with_simulated_session(app, mode: :simulated)
     session = Capybara::Session.new(mode, app)
     begin
       result = yield session

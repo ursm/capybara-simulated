@@ -4,13 +4,13 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 
-Capybara.register_driver(:simulated_popups_blocked) {|app| Capybara::Simulated::Driver.new(app) }
+Capybara.register_driver(:simulated_popups_blocked) {|app| Capybara::Simulated::Driver.new(app, popup_blocking: true) }
 
 # HTML "the rules for choosing a navigable": a new top-level traversable is chosen only where the choosing window has
 # transient activation, with a pop-up blocker on — the engine's (navigables.rs `popup_allowed`), as Chrome 157 and
 # Firefox 159 ship it (measured 2026-12-08, csim-bench win15/p `scen.mjs`: every example below but the last two is one
-# of its scenarios, the two browsers agreeing on each) — and choosing one consumes that activation. The driver's
-# default; `popup_blocking: false` turns it off, as a WebDriver's browser has it.
+# of its scenarios, the two browsers agreeing on each) — and choosing one consumes that activation. On where the driver
+# says `popup_blocking: true`; off by default, as a WebDriver's browser has it.
 RSpec.describe 'the pop-up blocker' do
   page = <<~HTML
     <!doctype html><meta charset="utf-8">
@@ -113,7 +113,7 @@ RSpec.describe 'the pop-up blocker' do
     expect(session.evaluate_script('navigator.userActivation.isActive')).to be(false)
   end
 
-  it 'opens a window for any script where the driver turns the blocker off' do
+  it 'opens a window for any script by default, the blocker off' do
     s = simulated_session(app)
     s.visit('/')
     s.execute_script("log.push(said(window.open('/popup')), said(window.open('/popup')))")

@@ -159,13 +159,13 @@ end
   element's `play()` is rejected with a `NotAllowedError` (and `autoplay` starts nothing) until the user clicks, types
   or taps on the page — a muted element, or one at volume 0, plays either way, and one made audible while it plays is
   paused. A test that calls `play()` from a script with no click before it either mutes the element or turns this on.
-- `popup_blocking:` — `false` lets a script open a window though no user has interacted with the page, as Chrome's
-  `--disable-popup-blocking` does (Selenium, Playwright and Cuprite all start their browsers with it). On by default,
-  as in the Chrome and Firefox a user runs: `window.open`, a `target="_blank"` link's `click()` or such a form's
-  `submit()` opens nothing — `window.open` returns `null` — unless the page's window has transient activation (a click,
-  a key or a tap within the last five seconds), which the window it opens consumes: a second one in the same handler
-  is blocked too, and the console says which. Capybara's own actions are a user's — `window_opened_by { click_link … }`
-  opens its window — but `execute_script("window.open(…)")` is a script's, and opens one only with this off.
+- `popup_blocking:` — `true` turns the pop-up blocker on, as the Chrome and Firefox a user runs have it: `window.open`,
+  a `target="_blank"` link's `click()` or such a form's `submit()` opens nothing — `window.open` returns `null` —
+  unless the page's window has transient activation (a click, a key or a tap within the last five seconds), which the
+  window it opens consumes: a second one in the same handler is blocked too, and the console says which. Capybara's
+  own actions are a user's, so `window_opened_by { click_link … }` opens its window either way; a script the test
+  runs (`execute_script("window.open(…)")`) is a script's, and is blocked. Off by default, as in every test driver's
+  browser: Selenium, Playwright and Cuprite start Chrome with `--disable-popup-blocking`.
 - `external_network:` — whether a request may go to a host your app does not serve (a CDN, a video embed, a payment
   widget, an API). Off by default: nothing leaves the process. Such a request fails as a browser's does when the
   network refuses it: a page or a frame gets the browser's network-error document (a frame's `load` still fires), an

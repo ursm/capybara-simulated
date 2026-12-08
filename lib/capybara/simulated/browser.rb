@@ -2427,7 +2427,7 @@ module Capybara
       attr_reader :default_viewport, :default_user_agent, :session_partition, :client_space, :window_number
       # Whether the session's pointer is a touchscreen (the driver's `touch:`), whether its media elements play with no
       # user activation (the driver's `autoplay:`), and whether a script opens no window without one (the driver's
-      # `popup_blocking:`), told every document as it boots.
+      # `popup_blocking:`, off unless it says so), told every document as it boots.
       attr_accessor :touch_input, :autoplay, :popup_blocking
 
       def default_viewport=(vp)
@@ -13101,7 +13101,7 @@ module Capybara
         opts['autoplay'] = true if @autoplay
         opts['mail'] = @mailbox.id
         opts['blobWindow'] = @blob_window
-        opts['popupBlocking'] = false if @popup_blocking == false
+        opts['popupBlocking'] = true if @popup_blocking
         @document_handle = @runtime.call('bootContext', opts).to_i
         # Drain the app's deferred external-script (chunk) boot chain to quiescence.
         # A dynamically-inserted external <script> runs async (setTimeout 0; HTML

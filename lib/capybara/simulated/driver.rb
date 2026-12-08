@@ -99,12 +99,12 @@ module Capybara
       # `autoplay: true` lets a media element play with no user having interacted with the page, audible or not — as
       # Chrome's `--autoplay-policy=no-user-gesture-required` and Firefox's `media.autoplay.default` 0 do, which the
       # web-platform-tests' runner sets; by default an audible one's play() is rejected (media.rs `allowed_to_play`).
-      # `popup_blocking: false` lets a script open a window with no user having interacted with the page — as Chrome's
-      # `--disable-popup-blocking` and Firefox's `dom.disable_open_during_load` false do, which Selenium, Playwright,
-      # Cuprite and the web-platform-tests' runner all set; by default, as in the browsers a user runs, a `window.open`,
-      # a `target=_blank` link's `click()` or such a form's `submit()` made with no transient activation opens nothing
-      # (navigables.rs `popup_allowed`).
-      def initialize(app, viewport: nil, user_agent: nil, touch: false, external_network: false, autoplay: false, popup_blocking: true)
+      # `popup_blocking: true` turns the pop-up blocker on, as the browsers a user runs have it: a `window.open`, a
+      # `target=_blank` link's `click()` or such a form's `submit()` made with no transient activation opens nothing
+      # (navigables.rs `popup_allowed`). Off by default, as a test driver's browser is — Chrome's
+      # `--disable-popup-blocking` and Firefox's `dom.disable_open_during_load` false, which Selenium, Playwright, Cuprite
+      # and the web-platform-tests' runner all set.
+      def initialize(app, viewport: nil, user_agent: nil, touch: false, external_network: false, autoplay: false, popup_blocking: false)
         # `Capybara.disable_animation` is delivered to the real drivers by a SERVER
         # middleware (session.rb adds AnimationDisabler to the Puma stack), which
         # injects `animation-duration: 0s !important` CSS into every HTML response.
