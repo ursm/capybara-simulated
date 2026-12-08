@@ -34,6 +34,12 @@ pub(crate) struct Lifecycle {
     // container's `load` was being fired, the load its written document comes to fires none at that container.
     opened: bool,
     mute_iframe_load: bool,
+    // Its window's `load` is being fired (`docLoadSteps` to `docShowPage`) — and it was opened as that was: the load its
+    // written document comes to fires none at its window either. HTML's "the end" fires it with no such condition, and
+    // asserts the page is not showing, which one opened in its own load handler is about to be: a case its steps do not
+    // cover, where Chrome and Firefox both fire no second `load` (csim-bench rvpp `q22_onload_write`).
+    load_firing: bool,
+    mute_load: bool,
     // Its DOMContentLoaded's task over: "the end" has only its load left to do.
     content_loaded_over: bool,
     // How many aborts have come to it: what a fetch of its begun before the last of them finds cancelled (`docAborts`).
@@ -57,6 +63,8 @@ impl Default for Lifecycle {
             completely_loaded: false,
             opened: false,
             mute_iframe_load: false,
+            load_firing: false,
+            mute_load: false,
             content_loaded_over: false,
             aborts: 0,
             aborted: false,
@@ -134,6 +142,7 @@ impl Lifecycle {
         self.opened = true;
         self.content_loaded_over = false;
         self.mute_iframe_load |= muted;
+        self.mute_load = self.load_firing;
         self.update_readiness(READY_LOADING)
     }
 }
@@ -300,14 +309,6 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
     let states = &mut crate::dom::dom(scope).arena.document_states;
     let generation = states.next_generation();
     let changed = states.lifecycle_mut(doc).open(generation, muted);
-    // (…and, a child navigable's, delaying its container's document's load from here until its own has fired, as one
-    // being parsed does: HTML's iframe "delays the load event" of its node document while its content document's is to
-    // come. Chrome and Firefox: `w t100 ext inl fload load` for a frame written as its parent parses, the parent's load
-    // after the frame's whether it is closed at once or 400 ms on, csim-bench pp15 `p31_parent_load`,
-    // `p32_parent_load_noclose`)
-    if container.is_some() {
-        hold_load(crate::dom::realm(scope, cid), cid);
-    }
     let flag = |on: bool, bit: u32| if on { bit } else { 0 };
     rv.set_uint32(flag(changed, OPENED_READY_CHANGED) | flag(moved, OPENED_URL_MOVED) | flag(streaming, OPENED_STREAMING) | parser << OPENED_PARSER_SHIFT);
 }
@@ -379,12 +380,13 @@ fn load_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 }
 
 // What the load steps of a document come to (`docLoadSteps`) — `LOAD_FIRE` with `READY_CHANGED` where its readiness
-// changed to complete.
+// changed to complete, and `LOAD_MUTED` where no `load` is fired at its window for it (`Lifecycle::mute_load`).
 const LOAD_NONE: u32 = 0;
 const LOAD_ABORTED: u32 = 1;
 const LOAD_DELAYED_NOW: u32 = 2;
 const LOAD_FIRE: u32 = 3;
 const READY_CHANGED: u32 = 4;
+const LOAD_MUTED: u32 = 8;
 
 // __dom.docLoadSteps(runGate) -> what HTML "the end" steps 8-9 come to for the calling realm's document as its load task
 // runs: nothing where its load fired already; `LOAD_ABORTED` where a navigation aborted it as it parsed — its load
@@ -443,8 +445,23 @@ fn load_steps(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     set_load_delay(scope, cid, 0);
     let lc = lifecycle_of(scope, doc);
     lc.load_fired = true;
+    lc.load_firing = !lc.mute_load;
     let changed = lc.update_readiness(READY_COMPLETE);
-    rv.set_uint32(LOAD_FIRE | if changed { READY_CHANGED } else { 0 });
+    rv.set_uint32(LOAD_FIRE | if changed { READY_CHANGED } else { 0 } | if lc.mute_load { LOAD_MUTED } else { 0 });
+}
+// A child navigable's document `doc`, opened and written into, has something of what was written delaying its load — a
+// pending parsing-blocking script its parser is paused for, a deferred one "the end" waits on: its container's
+// document's load waits for its own from here (HTML's iframe "delays the load event" of its node document while
+// "anything is delaying the load event" of its content document; Chrome and Firefox `w t100 ext inl fload load`,
+// csim-bench pp15 `p31_parent_load`). The open alone holds nothing: "The document open steps do not affect whether a
+// Document is ready for post-load tasks or completely loaded" — so a document opened, written text and never closed
+// lets its parent's load fire, where Chrome and Firefox both hold it for as long as it is open (rvpp
+// `q04_open_noclose_parent`).
+pub(crate) fn hold_written_load(arena: &mut crate::dom::RealmArena, cid: i32, doc: NodeId) {
+    let contained = arena.realm_document(cid) == Some(doc) && arena.live_container(cid).is_some_and(|c| arena.frame_realm(c) == Some(cid));
+    if contained && arena.document_states.lifecycle(doc).opened {
+        hold_load(arena, cid);
+    }
 }
 // Realm `cid`'s load delayed: its parent's waits for it (a container's load owed stays owed).
 fn hold_load(arena: &mut crate::dom::RealmArena, cid: i32) {
@@ -461,7 +478,9 @@ fn set_load_delay(scope: &mut v8::PinScope<'_, '_>, cid: i32, delay: u8) {
 // __dom.docShowPage(docNid) — the document's page showing (HTML "the end" step 9, as `pageshow` fires).
 fn show_page(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    lifecycle_of(scope, doc).page_showing = true;
+    let lc = lifecycle_of(scope, doc);
+    lc.load_firing = false;
+    lc.page_showing = true;
 }
 
 // __dom.docHidePage(docNid) -> whether the document's page was showing, which it is no more (HTML "unload a document":

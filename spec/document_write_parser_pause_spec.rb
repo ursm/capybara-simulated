@@ -22,7 +22,8 @@ RSpec.describe 'a script document.write wrote that is not ready' do
   HTML
   PARSER_PAUSE_FILES = {
     '/wr.js'  => %q{parent.L.push('wr'); document.write('<scr' + 'ipt src="/log/e2.js"></scr' + 'ipt><scr' + 'ipt>parent.L.push("inl-w")</scr' + 'ipt>X'); parent.L.push('wr-after');},
-    '/cur.js' => %q{parent.L.push('ext:' + document.currentScript.id);}
+    '/cur.js' => %q{parent.L.push('ext:' + document.currentScript.id);},
+    '/lv2.js' => %q{parent.L.push('A'); document.write('<link rel=stylesheet href="/slow/200/css/l.css"><scr' + 'ipt>parent.L.push("i")</scr' + 'ipt>x'); parent.L.push('A-after:' + document.body.lastChild.nodeName);}
   }.freeze
 
   # The page `body` (a script's source, or markup where it begins with one) run, and the log it left once `done` is set.
@@ -37,6 +38,7 @@ RSpec.describe 'a script document.write wrote that is not ready' do
       case path
       when %r{\A/log/([\w-]+)\.js\z} then [200, {'content-type' => 'text/javascript'}, ["(window.L || parent.L).push(#{Regexp.last_match(1).dump});"]]
       when %r{\A/css/} then [200, {'content-type' => 'text/css'}, ['']]
+      when '/imp.css' then [200, {'content-type' => 'text/css'}, ['@import "/slow/300/css/i.css";']]
       when '/' then [200, {'content-type' => 'text/html'}, [PARSER_PAUSE_HEAD + markup]]
       else PARSER_PAUSE_FILES.key?(path) ? [200, {'content-type' => 'text/javascript'}, [PARSER_PAUSE_FILES[path]]] : [404, {}, ['']]
       end
@@ -114,10 +116,12 @@ RSpec.describe 'a script document.write wrote that is not ready' do
     JS
   end
 
-  # pp15 `p16_at_script_sheet`: …one a script the parser runs wrote, too, which runs as that script returns. Chrome
-  # (whose write returns before the script's element is in, `w:LINK`); Firefox runs it inside the write.
-  it 'holds a sheet-blocked inline script a parser-run script wrote until that script has returned' do
-    expect(log_of(<<~HTML)).to eq('w:SCRIPT i next')
+  # pp15 `p16_at_script_sheet`: …but not one a script the parser runs wrote, prepared at script nesting level two: HTML
+  # "prepare the script element" makes the pending parsing-blocking script of it only where "the script nesting level is
+  # not greater than one", and has it run otherwise, "even if other scripts are already executing". Firefox; Chrome holds
+  # it until the writer has returned (`w:LINK i next`).
+  it 'runs a sheet-blocked inline script a parser-run script wrote inside that write' do
+    expect(log_of(<<~HTML)).to eq('i w:#text next')
       <script>document.write('<link rel=stylesheet href="/slow/200/css/b.css">' + S + '>L.push("i")' + E + 'x'); L.push('w:' + document.body.lastChild.nodeName);</script>
       <script>L.push('next'); #{PARSER_PAUSE_DONE};</script>
     HTML
@@ -182,6 +186,58 @@ RSpec.describe 'a script document.write wrote that is not ready' do
       const f = frame(), d = f.contentDocument;
       d.write(S + ' id=x src="/cur.js">' + E + S + ' src="/nope.js" onerror="parent.L.push(\\'err\\')">' + E + S + ' id=y>parent.L.push("inl:" + document.currentScript.id)' + E);
       L.push('w:' + (d.currentScript && d.currentScript.id)); d.close(); setTimeout(() => { #{PARSER_PAUSE_DONE} }, 400);
+    JS
+  end
+
+  # rvpp `y02_level2_in_created`: …an inline script the paused script's own write wrote, a sheet blocking scripts or
+  # none, runs inside that write (script nesting level two) — Chrome and Firefox.
+  it 'runs an inline script the script it paused for wrote inside that write' do
+    expect(log_of(<<~JS)).to eq('w A i A-after:#text after')
+      const f = frame(), d = f.contentDocument;
+      d.write(S + ' src="/lv2.js">' + E + inl('after')); L.push('w'); d.close(); setTimeout(() => { #{PARSER_PAUSE_DONE} }, 500);
+    JS
+  end
+
+  # rvpp `r04_import_sheet`, `r07_import_stale2`: a sheet's `@import` is learnt only as the sheet's own load task runs, so
+  # the task a paused parser goes on from can come before its script is ready: it queues the next and stays paused — the
+  # writes of the tasks that run meanwhile only insert, their scripts run in document order, and the document still loads
+  # (the parser spun in that task instead: a later write's script ran first, and its stale task left the parser paused for
+  # ever). Chrome and Firefox `w1 w2:nobody A … B w3:ab C`.
+  it 'stays paused, later writes only inserting, where its task comes before the script is ready' do
+    expect(log_of(<<~JS)).to eq('w1 w2:nobody A t450 B w3:ab C c:interactive fload end:abc:complete')
+      const f = frame(), d = f.contentDocument, text = () => (d.body ? d.body.textContent : 'nobody');
+      f.onload = () => L.push('fload');
+      d.write('<link rel=stylesheet href="/imp.css">' + ext('A') + 'a'); L.push('w1');
+      setTimeout(() => { d.write(slow(300, 'B') + 'b'); L.push('w2:' + text()) }, 100);
+      setTimeout(() => L.push('t450'), 450);
+      setTimeout(() => { d.write(slow(50, 'C') + 'c'); L.push('w3:' + text()) }, 800);
+      setTimeout(() => { d.close(); L.push('c:' + d.readyState) }, 1000);
+      setTimeout(() => { L.push('end:' + text() + ':' + d.readyState); #{PARSER_PAUSE_DONE} }, 1300);
+    JS
+  end
+
+  # rvpp `q04_open_noclose_parent`: the open alone delays no load — HTML: "The document open steps do not affect whether a
+  # Document is ready for post-load tasks or completely loaded" (Chrome and Firefox both hold the parent's load for as long
+  # as the frame's document is open); what was written delaying the opened document's load does (pp15 `p32`).
+  it "holds the parent's load for what was written, not for the open" do
+    expect(log_of(<<~JS)).to eq('w load t200:complete:loading')
+      window.onload = () => L.push('load');
+      const f = frame(), d = f.contentDocument;
+      d.open(); d.write('x'); L.push('w');
+      setTimeout(() => { L.push('t200:' + document.readyState + ':' + d.readyState); #{PARSER_PAUSE_DONE} }, 200);
+    JS
+  end
+
+  # rvpp `q22_onload_write`: a document opened and closed inside its window's `load` handler fires no second `load`
+  # (Chrome and Firefox; HTML's "the end" states no condition, and asserts a page not showing).
+  it 'fires no second load for a document opened in its own load handler' do
+    expect(log_of(<<~JS)).to eq('w c:loading ext inl:loading end:complete')
+      window.onload = () => {
+        document.write(S + ' src="/log/ext.js">' + E + S + '>L.push("inl:" + document.readyState)' + E); L.push('w');
+        document.close(); L.push('c:' + document.readyState);
+        window.onload = () => L.push('load2');
+        setTimeout(() => { L.push('end:' + document.readyState); #{PARSER_PAUSE_DONE} }, 300);
+      };
     JS
   end
 end

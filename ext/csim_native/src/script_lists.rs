@@ -804,10 +804,23 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
 // Whether the script prepared `id` of realm `cid` is ready to run where its end tag stands (HTML "prepare the script
 // element", the branch of a classic script with no `src`: "immediately", unless it is parser-inserted and its document "has
 // a style sheet that is blocking scripts" — then, as an external one whose fetch has begun, it is "the pending
-// parsing-blocking script" of its parser, html_parse.rs `pending_script`). One it has no more is none to wait for.
-pub(crate) fn prepared_ready(arena: &mut RealmArena, cid: i32, id: u32) -> bool {
+// parsing-blocking script" of its parser, html_parse.rs `pending_script`) — where "the script nesting level is not
+// greater than one": above it (`nested`) an inline one runs "even if other scripts are already executing". One it has
+// no more is none to wait for.
+pub(crate) fn prepared_ready(arena: &mut RealmArena, cid: i32, id: u32, nested: bool) -> bool {
     let Some(lists) = lists_of(arena, cid) else { return true };
-    lists.prepared.iter().find(|p| p.id == id).is_none_or(|p| p.fetch == 0 && !(p.waits_sheets && lists.blocks_scripts()))
+    lists.prepared.iter().find(|p| p.id == id).is_none_or(|p| p.fetch == 0 && (nested || !(p.waits_sheets && lists.blocks_scripts())))
+}
+// …and whether the pending one `id` is ready by now: its fetch landed by the clock, no style sheet whose load task is
+// queued blocking it — nothing left for the parser's wait on it to spin for (`scriptWaitNext`).
+pub(crate) fn prepared_ready_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> bool {
+    let Some(lists) = lists_of(realm(scope, cid), cid) else { return true };
+    let Some(p) = lists.prepared.iter().find(|p| p.id == id) else { return true };
+    let fetch = p.fetch;
+    if p.waits_sheets && lists.sheets.iter().any(|s| s.queued) {
+        return false;
+    }
+    crate::script_fetch::due_in(scope, cid, fetch).is_none_or(|due| due <= 0.0)
 }
 // __dom.scriptPreparedDue(id) -> how many ms after now the script prepared `id` is ready, as far as can be told: its
 // fetch landed, the style sheets that block it in — when the task a paused parser goes on from is due (html_parse.rs
@@ -1211,6 +1224,7 @@ fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, on_stack: b
                     end.suspended_on = fetch.unwrap_or(0);
                 }
                 if fetch.is_some() || sheets.is_some() {
+                    crate::document_lifecycle::hold_written_load(arena, cid, doc);
                     let fetched = fetch.and_then(|f| crate::script_fetch::due_in(scope, cid, f)).unwrap_or(0.0);
                     let due = fetched.max(sheets.unwrap_or(0.0));
                     return (END_SUSPEND, None, due.ceil().clamp(0.0, f64::from(u32::MAX)) as u32);
