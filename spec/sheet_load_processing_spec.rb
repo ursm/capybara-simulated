@@ -126,8 +126,11 @@ RSpec.describe 'a style sheet made as its load task processes it' do
   # (…and a frame's scripts, its parser's and its deferred ones, a sheet blocking scripts in its container's document:
   # HTML "has a style sheet that is blocking scripts", "containerDocument's script-blocking style sheet set is not empty"
   # — Chrome and Firefox `css dcl fd fdcl`, `css pinl fi0 fe fi1`, csim-bench rvpp `d16_frame_parent_sheet`, pp15
-  # `p46_frame_blocking_parent_sheet`; the frame's run before its parent's parser has gone on, where both browsers have
-  # the parent's first: the frame's wait is nested in the parent's)
+  # `p46_frame_blocking_parent_sheet`. KNOWN GAP: a frame is built — fetched, parsed — inside its parent's parse, as its
+  # element is inserted, where a browser's frame loads in parallel; so once the sheet is in the frame's scripts, its
+  # DOMContentLoaded and its load come before the parent's sheet-blocked inline script and DOMContentLoaded, where
+  # Chrome and Firefox have the parent's first: `css pinl dcl fi fd fdcl fwload load`, here `css fi fd fdcl fwload pinl
+  # dcl load`, rvpp `n01_frame_scripts`)
   it "holds a frame's scripts behind a sheet blocking scripts in its container's document" do
     head = '<link rel=stylesheet href="/s.css" onload="R.push(\'css\')"><iframe src="/frame.html"></iframe>'
     expect(log_of(head)).to eq('dcl css fi load')

@@ -35,6 +35,18 @@ RSpec.describe 'a script document.write wrote that is not ready' do
     </script>
   HTML
 
+  PARSER_PAUSE_SELF_OPEN_TWICE = <<~HTML
+    <!DOCTYPE html><meta charset=utf-8><body>orig<script>
+    window.onload = () => {
+      parent.L.push('fw-load1'); document.open(); document.write('opened'); document.close();
+      setTimeout(() => {
+        document.open(); window.onload = () => parent.L.push('fw-load3');
+        document.write('again'); document.close(); parent.L.push('reclosed');
+      }, 200);
+    };
+    </script>
+  HTML
+
   # The page `body` (a script's source, or markup where it begins with one) run, and the log it left once `done` is set.
   def log_of(body)
     markup = body.start_with?('<') ? body : "<script>#{body}</script>"
@@ -50,6 +62,7 @@ RSpec.describe 'a script document.write wrote that is not ready' do
       when '/imp.css' then [200, {'content-type' => 'text/css'}, ['@import "/slow/300/css/i.css";']]
       when '/' then [200, {'content-type' => 'text/html'}, [PARSER_PAUSE_HEAD + markup]]
       when '/selfopen.html' then [200, {'content-type' => 'text/html'}, [PARSER_PAUSE_SELF_OPEN]]
+      when '/selfopen2.html' then [200, {'content-type' => 'text/html'}, [PARSER_PAUSE_SELF_OPEN_TWICE]]
       else PARSER_PAUSE_FILES.key?(path) ? [200, {'content-type' => 'text/javascript'}, [PARSER_PAUSE_FILES[path]]] : [404, {}, ['']]
       end
     }
@@ -285,6 +298,25 @@ RSpec.describe 'a script document.write wrote that is not ready' do
       <iframe id=fr src="/selfopen.html"></iframe><script>
       const f = document.getElementById('fr'); f.onload = () => L.push('fload');
       setTimeout(() => { L.push('end:' + f.contentDocument.readyState + ':' + f.contentDocument.body.textContent); #{PARSER_PAUSE_DONE} }, 400);
+      </script>
+    HTML
+  end
+
+  # rvpp `k01_self_open_then_later`, `k02_parent_reopens_after_self`: …the load of what THAT open wrote alone — a later
+  # open of the document, its own timer's or its parent's, has its load at the window and at the frame again (Chrome and
+  # Firefox, which differ in where `reclosed` comes).
+  it "fires a frame's load again for a later open than the one in its load handler" do
+    expect(log_of(<<~HTML)).to eq('fw-load1 fload1 reclosed fw-load3 fload2 end:complete:again')
+      <iframe id=fr src="/selfopen2.html"></iframe><script>
+      const f = document.getElementById('fr'); let n = 0; f.onload = () => L.push('fload' + (++n));
+      setTimeout(() => { L.push('end:' + f.contentDocument.readyState + ':' + f.contentDocument.body.textContent); #{PARSER_PAUSE_DONE} }, 500);
+      </script>
+    HTML
+    expect(log_of(<<~HTML)).to eq('fw-load fload1 so pc fload2 end:complete:p')
+      <iframe id=fr src="/selfopen.html"></iframe><script>
+      const f = document.getElementById('fr'); let n = 0; f.onload = () => L.push('fload' + (++n));
+      setTimeout(() => { const d = f.contentDocument; d.open(); d.write('p'); d.close(); L.push('pc') }, 300);
+      setTimeout(() => { L.push('end:' + f.contentDocument.readyState + ':' + f.contentDocument.body.textContent); #{PARSER_PAUSE_DONE} }, 600);
       </script>
     HTML
   end

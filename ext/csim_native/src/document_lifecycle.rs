@@ -145,9 +145,10 @@ impl Lifecycle {
         self.completely_loaded = false;
         self.opened = true;
         self.content_loaded_over = false;
-        // (…its container's too where its own window's is: Chrome and Firefox fire the frame's `load` once for a frame
-        // whose own load handler opens and closes it, rvpp `z13_frame_onload_opens_frame_doc_from_frame`)
-        self.mute_iframe_load |= muted || self.load_firing;
+        // (…HTML's mute iframe load flag, which nothing unsets; an open as its own window's `load` is fired mutes the load
+        // of what THAT open writes alone, at its window and at its container — `load_due` — a later open's fires again:
+        // Chrome and Firefox `fw-load1 fload1 load … fw-load3 fload2`, rvpp `z13`, `k01_self_open_then_later`)
+        self.mute_iframe_load |= muted;
         self.mute_load = self.load_firing;
         self.update_readiness(READY_LOADING)
     }
@@ -388,7 +389,7 @@ fn load_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     rv.set_uint32(match () {
         _ if lc.generation != generation || lc.ready != READY_INTERACTIVE || lc.load_fired => NOT_DUE,
         _ if !lc.opened => DUE_PARSED,
-        _ if lc.mute_iframe_load => DUE_WRITTEN_MUTED,
+        _ if lc.mute_iframe_load || lc.mute_load => DUE_WRITTEN_MUTED,
         _ => DUE_WRITTEN,
     });
 }
