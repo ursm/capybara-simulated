@@ -89,6 +89,9 @@ pub(crate) struct Navigables {
     // …and, a frame's document having made it, that frame's navigable, which outlives the realm of the document it had
     // then (`opener_now`).
     frame_openers: HashMap<i32, u32>,
+    // …and the opener a `window.open` gave a child navigable it chose (`set_opener`), by that navigable: the opener as
+    // `openers` has one, and its navigable where it is a frame's.
+    child_openers: HashMap<u32, (i32, Option<u32>)>,
     // …which a script may close, as no other top-level traversable (HTML "script-closable": one a script created), and
     // those it has: their proxies reporting them closed at once, stepped until the task the close queued discards them
     // (`discard_window`), their realms lingering inert after.
@@ -777,9 +780,14 @@ impl RealmArena {
     // browsing context, discarded, is no WindowProxy's — WPT opener-closed.html).
     fn opener_now(&self, key: i32) -> Option<i32> {
         let nav = &self.navigables;
-        let opener = *nav.openers.get(&key)?;
+        self.opener_realm(*nav.openers.get(&key)?, nav.frame_openers.get(&key).copied())
+    }
+    // …an opener as `openers` has one (a window's key, a frame's or the page's realm) — `frame` its navigable, a
+    // frame's — as the realm of the document it shows now.
+    fn opener_realm(&self, opener: i32, frame: Option<u32>) -> Option<i32> {
+        let nav = &self.navigables;
         // (…a frame's navigable's active document now, whatever it navigated to: none once the frame is removed)
-        if let Some(&navigable) = nav.frame_openers.get(&key) {
+        if let Some(navigable) = frame {
             return self.navigable_active_realm(navigable).filter(|&r| !self.is_dropped(r) && !nav.lost.contains(&r));
         }
         match nav.window_realms.get(&opener) {
@@ -788,6 +796,48 @@ impl RealmArena {
             None if opener == 0 => (nav.history == 0 || !crate::session_history::closed(nav.history)).then_some(0),
             None => (!self.is_dropped(opener) && !nav.lost.contains(&opener)).then_some(opener),
         }
+    }
+    // HTML's window open steps, a navigable there was chosen: "If noopener is false, then set targetNavigable's active
+    // browsing context's opener browsing context to sourceDocument's browsing context" — realm `target`'s navigable's,
+    // to realm `source`'s: a top-level one's as the window that opened one has it (its page having disowned an earlier
+    // one no matter), a child navigable's by that navigable (`child_openers`). Its own where it chose itself, as the
+    // steps say and Firefox 159 has it; Chrome 157 sets a named frame's and another window's, not its own or its
+    // top's (measured 2026-12-08).
+    pub(crate) fn set_opener(&mut self, target: i32, source: i32) {
+        let nav = &mut self.navigables;
+        let frame = nav.navigable_ids.get(&source).copied();
+        let opener = nav.window_keys.get(&source).copied().unwrap_or(source);
+        match nav.navigable_ids.get(&target).copied() {
+            Some(child) => {
+                nav.child_openers.insert(child, (opener, frame));
+            }
+            None => {
+                let key = nav.window_keys.get(&target).copied().unwrap_or(target);
+                nav.openers.insert(key, opener);
+                match frame {
+                    Some(navigable) => nav.frame_openers.insert(key, navigable),
+                    None => nav.frame_openers.remove(&key),
+                };
+                nav.disowned.remove(&key);
+            }
+        }
+    }
+    // The realm whose document's browsing context is the opener of realm `realm`'s — a child navigable's, which has one
+    // only as a `window.open` chose it (`set_opener`) — None for none, or once it is gone or disowned (`disown_child`).
+    pub(crate) fn child_opener(&self, realm: i32) -> Option<i32> {
+        let nav = &self.navigables;
+        let &(opener, frame) = nav.child_openers.get(nav.navigable_ids.get(&realm)?)?;
+        self.opener_realm(opener, frame)
+    }
+    pub(crate) fn disown_child(&mut self, realm: i32) {
+        if let Some(child) = self.navigables.navigable_ids.get(&realm).copied() {
+            self.navigables.child_openers.remove(&child);
+        }
+    }
+    // Whether a task of the agent's is unloading a document or asking whether one may be (HTML: the event loop's
+    // termination nesting level is nonzero).
+    pub(crate) fn terminating(&self) -> bool {
+        !self.navigables.unloading.is_empty() || !self.navigables.prompting.is_empty()
     }
     // (…HTML's opener browsing context is the browsing context's, null once disowned whatever document it shows next)
     // The window realm `realm`'s document is of let go of the session history it owns, which a Browser of its own takes as
@@ -1581,6 +1631,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "locationAccess", location_access, context_id);
     crate::dom::register(scope, ns, "incumbentOperation", incumbent_operation, context_id);
     crate::dom::register(scope, ns, "disownOpener", disown_opener, context_id);
+    crate::dom::register(scope, ns, "childOpener", child_opener, context_id);
+    crate::dom::register(scope, ns, "disownChildOpener", disown_child_opener, context_id);
     crate::dom::register(scope, ns, "ownContainer", own_container, context_id);
     crate::dom::register(scope, ns, "unloading", unloading, context_id);
     crate::dom::register(scope, ns, "ancestorUnloading", ancestor_unloading, context_id);
@@ -1835,42 +1887,63 @@ fn navigation_verdict(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let verdict = crate::dom::realm(scope, cid).navigation_verdict(source, target, &url, check_allowed);
     rv.set(v8::String::new(scope, verdict).unwrap().into());
 }
-// A new window as the bindings and the host take it: [opener, name, sandbox] (`NewWindow`).
-fn new_window_value<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) -> v8::Local<'s, v8::Value> {
-    let items = [
-        v8::Boolean::new(scope, window.opener).into(),
-        crate::dom::utf16_value(scope, &window.name),
-        v8::Integer::new_from_unsigned(scope, window.sandbox).into(),
-    ];
-    v8::Array::new_with_elements(scope, &items).into()
+// A record for the bindings and the host: an object of the members given.
+fn record<'s>(scope: &mut v8::PinScope<'s, '_>, members: &[(&str, v8::Local<'s, v8::Value>)]) -> v8::Local<'s, v8::Object> {
+    let object = v8::Object::new(scope);
+    for &(name, value) in members {
+        let key = v8::String::new(scope, name).unwrap();
+        object.set(scope, key.into(), value);
+    }
+    object
+}
+// A new window as the bindings and the host take it: `{opener, name, sandbox}` (`NewWindow`).
+fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) -> [(&'static str, v8::Local<'s, v8::Value>); 3] {
+    [
+        ("opener", v8::Boolean::new(scope, window.opener).into()),
+        ("name", crate::dom::utf16_value(scope, &window.name)),
+        ("sandbox", v8::Integer::new_from_unsigned(scope, window.sandbox).into()),
+    ]
 }
 // __dom.windowOpen(url, target, features) -> HTML's window open steps for `window.open` in the calling realm, from its
-// URL parsed (`url`, absolute; '' for none) to the navigable its target chooses (`RealmArena::open_route`):
-// `[route, at, window, container, noopener, made, noreferrer, size, activated, at_url, base]` — `route` "own"; "navigable" (`at` the
-// realm its document is in, -1 for none yet; `window` "top", "parent", "container" — `container` it — or "window");
-// "none" (one its sandbox does not let it navigate, or the calling realm's document not fully active: it has no
-// browsing context to choose a navigable from); "refused" (a new one its sandbox lets it make none of); "blocked" (a
-// new one the pop-up blocker refuses: `popup_allowed`); or "new" — `made` the window the host makes (`NewWindow`, with
-// its opener unless the features say `noopener`), `noreferrer` whether its navigation sends no Referer, `size` what
-// the features ask its content area to be ([width, height], each null for the default: `open_size` — null for
-// neither), `activated` whether the calling window had transient activation, which choosing it consumed, `at_url` the
-// URL the host opens it at — none ('') for a `javascript:` URL, whose script its initial about:blank runs where the
-// calling document may (focus_update.rs `windowOpened`), no document of its own made — and `base` the calling
-// document's base URL, which an about:blank window's document takes as an empty frame's does (its origin too:
-// realm_location.rs `takeOpenerOrigins`). `noopener` what the features set: the call returns no WindowProxy.
+// URL parsed (`url`, absolute; '' for none) to the navigable its target chooses (`RealmArena::open_route`), as a record:
+// - `route`: "own"; "navigable" — `realm` the one its document is in (-1 for none yet), `window` "top", "parent",
+//   "container" (`container` it) or "window"; "none" (step 1, the event loop's termination nesting level nonzero: a
+//   document of the agent being unloaded or asked whether it may be; one its sandbox does not let it navigate; or the
+//   calling realm's document not fully active: it has no browsing context to choose a navigable from); "refused" (a
+//   new one its sandbox lets it make none of); "blocked" (a new one the pop-up blocker refuses: `popup_allowed`); or
+//   "new";
+// - `noopener`: what the features set — the call returns no WindowProxy. Without it, a navigable there was has the
+//   calling document's browsing context its opener from here on (`set_opener`);
+// - `made`, for "new": the window the host makes — `opener`, `name`, `sandbox` (`NewWindow`, with its opener unless the
+//   features say `noopener`), `noreferrer` whether its navigation sends no Referer, `size` what the features ask its
+//   content area to be ([width, height], each null for the default: `open_size` — null for neither), `activated`
+//   whether the calling window had transient activation, which choosing it consumed, `url` the URL the host opens it
+//   at — none ('') for a `javascript:` URL, whose script its initial about:blank runs where the calling document may
+//   (focus_update.rs `windowOpened`), no document of its own made — and `base` the calling document's base URL, which
+//   an about:blank window's document takes as an empty frame's does (its origin too: realm_location.rs
+//   `takeOpenerOrigins`).
 fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let target = utf16_arg(scope, args.get(1));
     let tokens = tokenize_features(&args.get(2).to_rust_string_lossy(scope));
     let set = features_set(&tokens);
+    let noopener = set & OPEN_NOOPENER != 0;
     let cid = realm_id(scope, &args);
     let arena = crate::dom::realm(scope, cid);
-    let route = if arena.navigables.fully_active(cid) { arena.open_route(cid, &target) } else { OpenRoute::None };
+    let route = if arena.terminating() || !arena.navigables.fully_active(cid) { OpenRoute::None } else { arena.open_route(cid, &target) };
     let mut made = None;
     let (kind, at, window, container) = match route {
-        OpenRoute::Own => ("own", None, "", None),
+        OpenRoute::Own => {
+            if !noopener {
+                arena.set_opener(cid, cid);
+            }
+            ("own", None, "", None)
+        }
         OpenRoute::Navigable(realm, window) => {
-            let at = Some(v8::Integer::new(scope, realm.unwrap_or(-1)).into());
+            if let Some(realm) = realm.filter(|_| !noopener) {
+                arena.set_opener(realm, cid);
+            }
+            let at = Some(realm.unwrap_or(-1));
             match window {
                 OpenWindow::Top => ("navigable", at, "top", None),
                 OpenWindow::Parent => ("navigable", at, "parent", None),
@@ -1883,7 +1956,8 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         OpenRoute::New(name) => {
             let activated = arena.transiently_activated(cid);
             if arena.popup_allowed(cid, activated) {
-                made = Some((arena.new_window(cid, &url, name, set & OPEN_NOOPENER == 0), activated));
+                let base = arena.realm_document(cid).map(|doc| arena.document_base_url(doc)).unwrap_or_default();
+                made = Some((arena.new_window(cid, &url, name, !noopener), activated, base));
                 ("new", None, "", None)
             } else {
                 ("blocked", None, "", None)
@@ -1895,43 +1969,48 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         return;
     }
     let null: v8::Local<'_, v8::Value> = v8::null(scope).into();
-    let mut items = [null; 11];
-    items[0] = v8::String::new(scope, kind).unwrap().into();
-    items[1] = at.unwrap_or(null);
-    items[2] = v8::String::new(scope, window).unwrap().into();
-    items[3] = container;
-    items[4] = v8::Boolean::new(scope, set & OPEN_NOOPENER != 0).into();
-    if let Some((window, activated)) = made {
-        items[5] = new_window_value(scope, &window);
-        items[6] = v8::Boolean::new(scope, set & OPEN_NOREFERRER != 0).into();
-        if let Some((w, h)) = features_size(&tokens) {
-            let size = [w, h].map(|d| d.map_or(null, |d| v8::Integer::new_from_unsigned(scope, d).into()));
-            items[7] = v8::Array::new_with_elements(scope, &size).into();
+    let made = match made {
+        Some((window, activated, base)) => {
+            let size = features_size(&tokens).map_or(null, |(w, h)| {
+                let size = [w, h].map(|d| d.map_or(null, |d| v8::Integer::new_from_unsigned(scope, d).into()));
+                v8::Array::new_with_elements(scope, &size).into()
+            });
+            let [opener, name, sandbox] = new_window_members(scope, &window);
+            let members = [
+                opener,
+                name,
+                sandbox,
+                ("noreferrer", v8::Boolean::new(scope, set & OPEN_NOREFERRER != 0).into()),
+                ("size", size),
+                ("activated", v8::Boolean::new(scope, activated).into()),
+                ("url", v8::String::new(scope, if url.starts_with("javascript:") { "" } else { &url }).unwrap().into()),
+                ("base", v8::String::new(scope, &base).unwrap().into()),
+            ];
+            record(scope, &members).into()
         }
-        items[8] = v8::Boolean::new(scope, activated).into();
-        items[9] = v8::String::new(scope, if url.starts_with("javascript:") { "" } else { &url }).unwrap().into();
-        let arena = crate::dom::realm(scope, cid);
-        let base = arena.realm_document(cid).map(|doc| arena.document_base_url(doc)).unwrap_or_default();
-        items[10] = v8::String::new(scope, &base).unwrap().into();
-    }
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+        None => null,
+    };
+    let members = [
+        ("route", v8::String::new(scope, kind).unwrap().into()),
+        ("realm", at.map_or(null, |realm| v8::Integer::new(scope, realm).into())),
+        ("window", v8::String::new(scope, window).unwrap().into()),
+        ("container", container),
+        ("noopener", v8::Boolean::new(scope, noopener).into()),
+        ("made", made),
+    ];
+    rv.set(record(scope, &members).into());
 }
-// __dom.newWindow(url, name, opener, activated) -> the new window the calling realm's document opens for a hyperlink
-// followed or a form submitted, as the host makes it ([opener, name, sandbox]: `RealmArena::new_window`) — or, given
-// `activated` (a form's, whether its window had transient activation as it was submitted: its navigable chosen only now,
-// as the host routes it), null where the pop-up blocker refuses it (`popup_allowed`, which a hyperlink's was asked as
-// it was followed: `linkRoute`, navigation_plan.rs `planNavigation`).
+// __dom.newWindow(url, name, opener) -> the new window the calling realm's document opens for a hyperlink followed or a
+// form submitted, as the host makes it (`{opener, name, sandbox}`: `RealmArena::new_window`) — the pop-up blocker
+// asked as each was planned (`linkRoute`, navigation_plan.rs `planNavigation`, `planFormSubmission`).
 fn new_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let name = utf16_arg(scope, args.get(1));
     let opener = args.get(2).is_true();
     let cid = realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
-    if args.get(3).is_boolean() && !arena.popup_allowed(cid, args.get(3).is_true()) {
-        return rv.set_null();
-    }
-    let window = arena.new_window(cid, &url, name, opener);
-    rv.set(new_window_value(scope, &window));
+    let window = crate::dom::realm(scope, cid).new_window(cid, &url, name, opener);
+    let members = new_window_members(scope, &window);
+    rv.set(record(scope, &members).into());
 }
 // __dom.setHostWindow(mail, blobWindow, popupBlocking): what the host tells the isolate of its window as each document
 // boots — its mailbox (window_mail.rs), the number of its blob URL registry (blob_registry.rs), and whether the session
@@ -2150,6 +2229,17 @@ fn disown_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(realm) = args.get(0).int32_value(scope) else { return };
     let cid = realm_id(scope, &args);
     crate::dom::realm(scope, cid).disown_opener(realm);
+}
+
+// __dom.childOpener() -> the realm whose browsing context is the calling realm's child navigable's opener, -1 for none
+// (`child_opener`); __dom.disownChildOpener(): none from here on (`opener = null`).
+fn child_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    rv.set_int32(crate::dom::realm(scope, cid).child_opener(cid).unwrap_or(-1));
+}
+fn disown_child_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    crate::dom::realm(scope, cid).disown_child(cid);
 }
 
 // __dom.ownContainer() -> the container whose navigable this realm's document is the active document of — its

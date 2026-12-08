@@ -30,9 +30,15 @@ struct Channel {
     object: v8::Weak<v8::Value>,
 }
 
+// The number the last channel made was given — one count across the process, so a channel's number also tells whether
+// it was there as a post of another window's was made (`made_so_far`, window_mail.rs `Post::made`).
+static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) fn made_so_far() -> u64 {
+    LAST.load(std::sync::atomic::Ordering::Acquire)
+}
+
 #[derive(Default)]
 pub(crate) struct BroadcastChannels {
-    next: u64,
     // (…in creation order, which its numbers are)
     of: BTreeMap<u64, Channel>,
     // The channels of each name and storage key, in creation order: what a post looks up.
@@ -44,13 +50,14 @@ pub(crate) struct BroadcastChannels {
 
 impl BroadcastChannels {
     // The channels a post to `name` of storage key `key` reaches, in creation order: every open one but the poster
-    // (`except`, its number, unique in the isolate, whichever realm's method posted — 0 for a post from beyond it), each
-    // its realm and its number.
-    fn targets(&self, name: &str, key: &str, except: u64) -> Vec<(i32, u64)> {
+    // (`except`, its number, whichever realm's method posted — 0 for a post from beyond the isolate), each its realm
+    // and its number — those made by the time it was posted (`made`, the last channel's number then: a post reaches the
+    // channels there are as it is made, and another window's is taken here only later).
+    fn targets(&self, name: &str, key: &str, except: u64, made: u64) -> Vec<(i32, u64)> {
         let Some(ids) = self.by_key.get(&(name.to_owned(), key.to_owned())) else { return Vec::new() };
         ids.iter()
             .filter_map(|id| Some((*id, self.of.get(id)?)))
-            .filter(|(id, c)| !c.closed && !c.object.is_empty() && *id != except)
+            .filter(|(id, c)| !c.closed && !c.object.is_empty() && *id != except && *id <= made)
             .map(|(id, c)| (c.realm, id))
             .collect()
     }
@@ -139,15 +146,16 @@ fn post_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let channel = d.broadcast_channels.of.get(&id).filter(|c| !c.closed);
     // (…nor one not eligible for messaging: a channel made in a frame removed since, or before)
     let Some((realm, name, key)) = channel.filter(|c| d.arena.navigables.fully_active(c.realm)).map(|c| (c.realm, c.name.clone(), c.key.clone())) else { return };
-    let targets = d.broadcast_channels.targets(&name, &key, id);
+    let targets = d.broadcast_channels.targets(&name, &key, id, u64::MAX);
     let origin = args.get(2).to_rust_string_lossy(scope);
     queue(scope, targets, args.get(1), &origin, false);
     let others = dom(scope).arena.mail.as_ref().filter(|_| reaches_other_windows(&key)).map(|mail| mail.others()).unwrap_or_default();
     if !others.is_empty() {
         let data = args.get(1).to_rust_string_lossy(scope);
         let sent = crate::agent_clock::step_date(dom(scope), realm).0;
+        let made = made_so_far();
         for other in others {
-            other.post(crate::window_mail::Post { name: name.clone(), data: data.clone(), key: key.clone(), sent, relay: true });
+            other.post(crate::window_mail::Post { name: name.clone(), data: data.clone(), key: key.clone(), sent, made, relay: true });
         }
     }
     if let Some(key) = v8::String::new(scope, &key) {
@@ -156,19 +164,20 @@ fn post_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 }
 
 // A post from beyond the isolate — another window's, a worker's, or, in a worker, its window's — of the storage key
-// `key`, queued for the channels of its name and that key here, in creation order: its origin the one the key
-// serializes.
-pub(crate) fn receive(scope: &mut v8::PinScope<'_, '_>, name: &str, data: &str, key: &str) {
+// `key`, queued for the channels of its name and that key here that there were as it was made (`made`), in creation
+// order: its origin the one the key serializes.
+pub(crate) fn receive(scope: &mut v8::PinScope<'_, '_>, name: &str, data: &str, key: &str, made: u64) {
     let channels = &mut dom(scope).broadcast_channels;
     channels.sweep();
-    let targets = channels.targets(name, key, 0);
+    let targets = channels.targets(name, key, 0, made);
     let Some(message) = v8::String::new(scope, data) else { return };
     queue(scope, targets, message.into(), crate::realm_location::key_origin(key), true);
 }
-// __dom.bcReceive(name, data, key): `receive` — a worker's, which the host hands each post of its window's.
+// __dom.bcReceive(name, data, key): `receive` — a worker's, which the host hands each post of its window's as it takes
+// it: the channels it has then.
 fn receive_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let [name, data, key] = [0, 1, 2].map(|i| args.get(i).to_rust_string_lossy(scope));
-    receive(scope, &name, &data, &key);
+    receive(scope, &name, &data, &key, u64::MAX);
 }
 
 fn id_arg(scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>) -> u64 {
@@ -183,8 +192,7 @@ fn new_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let key = crate::realm_location::storage_key_text(&mut dom(scope).arena, realm);
     let channels = &mut dom(scope).broadcast_channels;
     channels.sweep();
-    channels.next += 1;
-    let id = channels.next;
+    let id = LAST.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
     let collected = Rc::clone(&channels.collected);
     let object = v8::Weak::with_finalizer(scope, args.get(0), Box::new(move |_| collected.borrow_mut().push(id)));
     let channels = &mut dom(scope).broadcast_channels;

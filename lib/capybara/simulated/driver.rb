@@ -607,7 +607,7 @@ module Capybara
 
       # Open a new top-level window. `target="_blank"` clicks, a name no window has, and `window.open` land here — the
       # engine has chosen no navigable of its browsing context group by that name already (navigables.rs `find_navigable`),
-      # and says how the window is made (`made`, `[opener, name, sandbox]`: navigables.rs `new_window`). With its opener
+      # and says how the window is made (`made`, its `opener`, `name` and `sandbox`: navigables.rs `new_window`). With its opener
       # (a script's `window.open`, a hyperlink's or a form's whose noopener HTML "get an element's noopener" leaves unset —
       # `rel=opener`, a named target), a window of `source`'s browsing context group: a realm of its isolate
       # (`open_realm_window`), whatever its site — its opener reaching it through a WindowProxy gated by the
@@ -622,7 +622,7 @@ module Capybara
       # may close, not the driver's `open_new_window`: HTML "is created by web content", its traversable's)
       def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, referrer: nil, referrer_policy: nil, creator: nil,
                           by_script: true, planned: false)
-        opener, name, sandbox = made
+        opener, name, sandbox = made.values_at('opener', 'name', 'sandbox')
         # (…the policy the opening hyperlink sets, else its document's)
         referrer_policy = source&.main_document_referrer_policy if referrer_policy.to_s.empty?
         about_blank = url.to_s.empty? || Native.about_blank_url(url.to_s)
@@ -754,26 +754,27 @@ module Capybara
       end
 
       # `window.open` from the JS of `source`'s realm `realm`, which chose a new window (platform-globals.js
-      # `openNewWindow`), `made` as the engine says (navigables.rs `windowOpen`) — at `url`, the one the call parsed ('' for
-      # none): the window a realm of its isolate — its number returned, which the script's `open()` hands out as a
-      # WindowProxy of that realm, its navigation, if any, planned as a task of its own — or, without its opener, a
+      # `openNewWindow`), `made` as the engine says (navigables.rs `windowOpen`) — at its `url`, the one the call parsed
+      # ('' for none): the window a realm of its isolate — its number returned, which the script's `open()` hands out as
+      # a WindowProxy of that realm, its navigation, if any, planned as a task of its own — or, without its opener, a
       # Browser of its own, nil returned: `window.open` returns null, its about:blank document a new opaque origin, not
-      # the opener's. (…`about_base` the opener document's base URL, which its about:blank takes, and `referrer` /
+      # the opener's. (…its `base` the opener document's base URL, which its about:blank takes, and `referrer` /
       # `referrer_policy` its navigation's, the calling document's)
-      def open_script_window(source, url, made:, realm:, activated:, about_base:, referrer:, referrer_policy:, size:)
+      def open_script_window(source, made, realm:, referrer:, referrer_policy:)
         handle = open_aux_window(
-          url,
+          made['url'].to_s,
           made:            made,
           source:          source,
           realm:           realm,
-          activated:       activated,
+          activated:       made['activated'] == true,
           referrer:        referrer,
           referrer_policy: referrer_policy,
-          creator:         {base: about_base, url: referrer},
+          creator:         {base: made['base'].to_s, url: referrer},
           planned:         true
         )
         window = window_browser(handle)
         # (…its content area the size its features asked for, the default's for a dimension they left at 0)
+        size = made['size']
         window.set_viewport(size[0] || window.viewport_width, size[1] || window.viewport_height) if size && window
         window.realm if window.is_a?(RealmWindow)
       end
@@ -889,7 +890,7 @@ module Capybara
       # test then `switch_to_window` + `visit`s the real URL. We don't
       # distinguish `:tab` from `:window` (no window-chrome semantics here).
       def open_new_window(_kind = :tab)
-        open_aux_window('about:blank', made: [false, '', 0], by_script: false)
+        open_aux_window('about:blank', made: {'opener' => false, 'name' => '', 'sandbox' => 0}, by_script: false)
       end
       # Every window has its own viewport, so these address the window the
       # handle names — not the active one. `Capybara::Window#resize_to` on a

@@ -2165,12 +2165,11 @@ module Capybara
         )
       end
       # The new window the document of realm `realm` opens for `url` under the target name `name`, as the engine says it
-      # is made — `[opener, name, sandbox]` (navigables.rs `new_window`): with its opener where `opener`, unless a
-      # cross-partition `blob:` URL or its opener policy severs it. Given `activated` — a form's, whether its window had
-      # transient activation as it was submitted — nil where the pop-up blocker refuses it (`popup_allowed`); a
-      # hyperlink's was asked as it was followed.
-      def new_window(realm, url, name, opener, activated = nil)
-        @runtime.realm_direct_call(realm.to_i, 'newWindow', url.to_s, name.to_s, opener == true, activated)
+      # is made — its `opener`, `name` and `sandbox` (navigables.rs `new_window`): with its opener where `opener`, unless
+      # a cross-partition `blob:` URL or its opener policy severs it. (The pop-up blocker was asked as the hyperlink was
+      # followed or the form submitted.)
+      def new_window(realm, url, name, opener)
+        @runtime.realm_direct_call(realm.to_i, 'newWindow', url.to_s, name.to_s, opener == true)
       end
 
       # …followed: its URL the one the engine parsed as it was planned, against its document's base URL then
@@ -6664,27 +6663,15 @@ module Capybara
         Native.port_forget_window(@session_partition, @window_number)
       end
 
-      # A time `at` on window `from`'s `Date` — its own, or a worker's of it — on this window's: each window's `Date` runs on
-      # a virtual clock of its own, which may stand far from another's (one that ran a 30 s timer chain is 29 s on), so a
-      # time crosses from one window to another by the distance between the two as their last steps left them — to within
-      # the steps a worker of `from` took since, beside this window's. Carried as it was, it held this window's clock at
-      # the other's time, and pushed its timers out by the whole distance. (0 a time not given.) A service worker's
-      # answer carries no time at all, but the lengths of it (timers.rs `swAnswered`).
-      def date_at(at, from)
-        return at if !at.positive? || from.nil? || from.equal?(self)
-
-        mine, theirs = clock_date, from.clock_date
-        mine.positive? && theirs.positive? ? at + mine - theirs : at
-      end
-      # …and a message's wire, its time (workers.js `encodeMessage`'s `a`, the last of it) so carried.
+      # A message's wire from window `from` — its own, or a worker's of it — with its time (workers.js `encodeMessage`'s
+      # `a`, the last of it) moved onto this window's `Date`: each window's runs on a virtual clock of its own, which may
+      # stand far from another's, so a time crosses by the distance between the two as their last steps left them — the
+      # engine's (window_mail.rs `restamped`). A service worker's answer carries no time at all, but the lengths of it
+      # (timers.rs `swAnswered`).
       def restamped(data, from)
-        return data if from.nil? || from.equal?(self) || !data.is_a?(String) || !(i = data.rindex('"a":'))
+        return data if from.nil? || from.equal?(self) || !data.is_a?(String)
 
-        j = k = i + 4
-        k += 1 while k < data.size && '-+.0123456789eE'.include?(data[k])
-        at = data[j...k].to_f
-        moved = date_at(at, from)
-        moved == at ? data : "#{data[0...j]}#{moved}#{data[k..]}"
+        Native.message_restamped(data, from.clock_date, clock_date)
       end
       # This window's `Date` as its last step left it, before any offset (V8Runtime#clock_date).
       def clock_date = @runtime ? @runtime.clock_date : 0.0
@@ -8286,25 +8273,14 @@ module Capybara
       # frame's kind; one opened without its opener a Browser of its own, which no script here reaches.
 
       # `window.open` choosing a new window (platform-globals.js `openNewWindow`), `made` as the engine says the host is to
-      # make it (navigables.rs `windowOpen`): its realm's number, or nil for one opened without its opener
-      # (Driver#open_script_window). `url` is the one the call parsed, '' for none; its navigation's referrer the calling
-      # document — none for `noreferrer` (the features', which imply `noopener`).
-      # (…`size` the [width, height] its features ask its content area to be, each nil for the default: navigables.rs
-      # `open_size`; `activated` whether the calling window had transient activation as it chose the window)
-      def open_child_window(url, opener_realm_id, about_base, made, activated, noreferrer, size)
+      # make it (navigables.rs `windowOpen`: its opener, name and sandboxing, the URL it opens at, the base URL its
+      # about:blank takes, whether its navigation sends no Referer, the size its features ask for, the activation it was
+      # chosen with): its realm's number, or nil for one opened without its opener (Driver#open_script_window). Its
+      # navigation's referrer the calling document, realm `opener_realm_id`'s — none for `noreferrer`.
+      def open_child_window(opener_realm_id, made)
         return nil unless @driver.respond_to?(:open_script_window)
-        referrer, policy = noreferrer == true ? ['', 'no-referrer'] : realm_referrer_initiator(opener_realm_id.to_i)
-        @driver.open_script_window(
-          self,
-          url.to_s,
-          made:            made,
-          realm:           opener_realm_id.to_i,
-          activated:       activated == true,
-          about_base:      about_base.to_s,
-          referrer:        referrer || '',
-          referrer_policy: policy,
-          size:            size.is_a?(Array) ? size : nil
-        )
+        referrer, policy = made['noreferrer'] ? ['', 'no-referrer'] : realm_referrer_initiator(opener_realm_id.to_i)
+        @driver.open_script_window(self, made, realm: opener_realm_id.to_i, referrer: referrer || '', referrer_policy: policy)
       end
 
       # A `target=_blank`/named link/area activation from frame or window realm `realm_id` in THIS browser opens a new
@@ -12174,13 +12150,12 @@ module Capybara
       # …into a new window the driver opens (or reuses, by its name `name`) — with the opener HTML "get an element's
       # noopener" leaves it (token_list.rs `noopener`: `noopener` / `noreferrer` drop it, `_blank` without `opener` too, a
       # named target keeps it), told its initiator under that document's policy (the default where it sets none), its
-      # request a POST's where it is one. None where the pop-up blocker refuses it — the form submitted with no
-      # transient activation (`new_window`).
+      # request a POST's where it is one.
       private def submit_into_new_window(realm_id, spec, name, url, post, initiator, activated)
         unless @driver.respond_to?(:open_aux_window)
           return log_console('warn', "form submit (target=#{spec['target'].to_s.inspect}) into a new window is not modeled")
         end
-        made = new_window(realm_id, url, name, !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s), activated) or return
+        made = new_window(realm_id, url, name, !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
 
         @driver.open_aux_window(
           url,

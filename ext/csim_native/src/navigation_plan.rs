@@ -384,9 +384,8 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     arena.navigation_plan.navigation = Some(Navigation { url, opens_window, name, opener, referrer_policy, blob, activated, planned: next_planned() });
 }
 
-// …a form's request told whether its realm's window has transient activation now.
-fn note_activation(scope: &mut v8::PinScope<'_, '_>, cid: i32, request: v8::Local<'_, v8::Object>) {
-    let activated = realm(scope, cid).transiently_activated(cid);
+// …a form's request told whether its realm's window had transient activation as it was submitted.
+fn note_activation(scope: &mut v8::PinScope<'_, '_>, request: v8::Local<'_, v8::Object>, activated: bool) {
     if let Some(key) = v8::String::new(scope, "userActivated") {
         let value = v8::Boolean::new(scope, activated);
         request.set(scope, key.into(), value.into());
@@ -833,10 +832,11 @@ fn take_reload(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     }
 }
 // What `planFormSubmission` made of a submission: nothing the event loop's navigation turn takes, one it does, or none at all,
-// a new window its document's sandbox refuses (what the bindings say so of).
+// a new window its document's sandbox refuses or the pop-up blocker does (what the bindings say so of).
 const FORM_PLANNED: u32 = 0;
 const FORM_PLANNED_TURN: u32 = 1;
 const FORM_POPUP_REFUSED: u32 = 2;
+const FORM_POPUP_BLOCKED: u32 = 3;
 // __dom.planFormSubmission(formNid, request, interactive) -> FORM_*: HTML "submit" from its action on, the calling realm's
 // document's form's, its request as the bindings made it (form-fields.js `formSerialize`) — ended where the action is no
 // URL (step 14) or the navigable it chooses is being unloaded ("navigate"; a teardown handler's submit: `unloading`) — planned
@@ -863,7 +863,14 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     // its own: HTML "plan to navigate" of "submit" — the host applies it to that navigable alone)
     let replace = arena.realm_document(cid).is_some_and(|doc| !arena.document_states.lifecycle(doc).completely_loaded);
     let (route, referrer) = target_route(&mut crate::dom::dom(scope).arena, cid, &target, &rel);
-    note_activation(scope, cid, object);
+    let activated = realm(scope, cid).transiently_activated(cid);
+    // (…a new window chosen now, as it is submitted — HTML "submit" applies the rules for choosing a navigable — none
+    // where the pop-up blocker refuses it, and the activation it was chosen with consumed: navigables.rs
+    // `popup_allowed`)
+    if matches!(route, Route::NewWindow(_)) && !realm(scope, cid).popup_allowed(cid, activated) {
+        return rv.set_uint32(FORM_POPUP_BLOCKED);
+    }
+    note_activation(scope, object, activated);
     if let Some(key) = v8::String::new(scope, "replace") {
         let value = v8::Boolean::new(scope, replace);
         object.set(scope, key.into(), value.into());

@@ -141,4 +141,18 @@ RSpec.describe 'storage events and BroadcastChannel posts as tasks' do
     poll_until { session.evaluate_script('got.length') == 3 }
     expect(session.evaluate_script('got')).to contain_exactly('ready', 'frame:x', 'worker:x')
   end
+
+  # (…a post reaches the channels there are as it is made: one another window takes later, as its event loop next
+  # runs, is for none made since — broadcast_channels.rs `made_so_far`)
+  it "delivers another window's post to no channel made after it, nor to a document loaded after it" do
+    other = session.open_new_window
+    session.within_window(other) { session.visit('/') }
+    session.execute_script("new BroadcastChannel('late').postMessage('early')")
+    session.within_window(other) do
+      session.execute_script("new BroadcastChannel('late').onmessage = (e) => got.push('late:' + e.data)")
+      session.execute_script("new BroadcastChannel('late').postMessage('own')")
+      poll_until { session.evaluate_script('got.length') > 0 }
+      expect(session.evaluate_script('got')).to eq(%w[late:own])
+    end
+  end
 end

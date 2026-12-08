@@ -18,6 +18,7 @@ RSpec.describe 'the pop-up blocker' do
     <a id="blank" href="/popup" target="_blank">blank</a>
     <a id="named" href="/popup" target="named">named</a>
     <form id="f" action="/popup" target="_blank"></form>
+    <select id="s" onchange="log.push(said(window.open('/popup')))"><option>one</option><option>two</option></select>
     <iframe src="/frame"></iframe>
     <script>
       var log = [];
@@ -92,11 +93,29 @@ RSpec.describe 'the pop-up blocker' do
     session.within_window(session.windows.last) { expect(session.evaluate_script('window.name')).to eq('') }
   end
 
-  it "opens no window for a script's submit of a `target=_blank` form with no activation, and one in a click" do
+  # (…the form's new window chosen as it is submitted, HTML "submit": its activation consumed there, before the
+  # navigation it plans is taken — Chrome 157; Firefox 159 consumes it as the window opens, and reads false a task on)
+  it "opens no window for a script's submit of a `target=_blank` form with no activation, and one in a click, which consumes it" do
     session.execute_script("document.getElementById('f').submit()")
     expect(windows).to eq(1)
-    session.execute_script("on(() => { document.getElementById('f').submit(); })")
+    session.execute_script(<<~JS)
+      on(() => {
+        const f = document.getElementById('f');
+        f.submit();
+        log.push(navigator.userActivation.isActive);
+        f.submit();
+        setTimeout(() => log.push(said(window.open('/popup'))), 0);
+      });
+    JS
     session.find('#b').click
+    poll_until { session.evaluate_script('log.length') == 2 }
+    expect(log).to eq([false, 'null'])
+    expect(windows).to eq(2)
+  end
+
+  it "opens a window from the change handler of a select the driver picked an option of, a user's press" do
+    session.select('two', from: 's')
+    expect(log).to eq(%w[window])
     expect(windows).to eq(2)
   end
 

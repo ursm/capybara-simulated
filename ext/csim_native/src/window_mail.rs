@@ -17,7 +17,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
 // A BroadcastChannel post from beyond the isolate: its channel's name, the message as it was serialized (workers.js
 // `encodeMessage`), the poster's storage key (realm_location.rs `bcKey`), and what the poster's `Date` read as it was
-// posted, on its agent's scale — 0 for a post of this window's own worker, whose clock is the window's. And whether
+// posted, on its agent's scale — 0 for a post of this window's own worker, whose clock is the window's — and the number
+// of the last channel made by then (broadcast_channels.rs `made_so_far`): a channel made since is none it reaches. And whether
 // this window's workers are still to be told of it (`relay`): another window's post, which the host of that window
 // relayed to its own workers alone.
 pub(crate) struct Post {
@@ -25,6 +26,7 @@ pub(crate) struct Post {
     pub(crate) data: String,
     pub(crate) key: String,
     pub(crate) sent: f64,
+    pub(crate) made: u64,
     pub(crate) relay: bool,
 }
 
@@ -125,7 +127,7 @@ fn mail_take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         let here = crate::agent_clock::step_date(crate::dom::dom(scope), cid).0;
         for post in &held.posts {
             let data = restamped(&post.data, post.sent, here);
-            crate::broadcast_channels::receive(scope, &post.name, &data, &post.key);
+            crate::broadcast_channels::receive(scope, &post.name, &data, &post.key, post.made);
             if relays && post.relay {
                 items.extend([&post.name, &*data, &post.key].map(|text| -> v8::Local<'_, v8::Value> { v8::String::new(scope, text).map_or_else(|| v8::null(scope).into(), Into::into) }));
             }
@@ -197,17 +199,25 @@ impl WindowMailbox {
     // (broadcast_channels.rs `reaches_other_windows`), of the session's other windows and their workers: `sent` what
     // this window's `Date` read as it was relayed, the clock its workers follow.
     fn broadcast(&self, name: String, data: String, key: String, sent: f64) {
+        let made = crate::broadcast_channels::made_so_far();
         if crate::broadcast_channels::reaches_other_windows(&key) {
             for other in self.0.others() {
-                other.post(Post { name: name.clone(), data: data.clone(), key: key.clone(), sent, relay: true });
+                other.post(Post { name: name.clone(), data: data.clone(), key: key.clone(), sent, made, relay: true });
             }
         }
-        self.0.post(Post { name, data, key, sent: 0.0, relay: false });
+        self.0.post(Post { name, data, key, sent: 0.0, made, relay: false });
     }
+}
+
+// Native.message_restamped(data, sent, here) -> `restamped`: what the host carries from one window to another itself — a
+// service worker's client's message, a port's across isolates.
+fn restamped_for_ruby(data: String, sent: f64, here: f64) -> String {
+    restamped(&data, sent, here).into_owned()
 }
 
 pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(), magnus::Error> {
     use magnus::{function, method, Module, Object};
+    native.define_module_function("message_restamped", function!(restamped_for_ruby, 3))?;
     let class = native.define_class("WindowMailbox", ruby.class_object())?;
     class.define_singleton_method("new", function!(WindowMailbox::new, 2))?;
     class.define_method("id", method!(WindowMailbox::id, 0))?;
@@ -223,7 +233,7 @@ mod tests {
     use super::*;
 
     fn post(name: &str) -> Post {
-        Post { name: name.into(), data: String::new(), key: "http://a.test http://a.test".into(), sent: 0.0, relay: false }
+        Post { name: name.into(), data: String::new(), key: "http://a.test http://a.test".into(), sent: 0.0, made: 0, relay: false }
     }
 
     #[test]

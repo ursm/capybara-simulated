@@ -1040,6 +1040,12 @@ fn option_pick(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     if select.is_some_and(|s| arena.option_disabled(option) || arena.is_actually_disabled(s)) || (select.is_none() && how == CLICK) {
         return;
     }
+    // (…the driver's own pick, with no event of a press before it, is a user's press on the option all the same — a
+    // mousedown in the select's list — and activates its window as one does: HTML "activation notification"; a click in
+    // the list had its own)
+    if how != CLICK {
+        arena.activation_notify(cid);
+    }
     let selected = arena.get(option).is_some_and(|n| n.state & STATE_SELECTED != 0);
     let multiple = select.is_some_and(|s| arena.get(s).is_some_and(|n| n.plain_attr("multiple").is_some()));
     let on = match how {
