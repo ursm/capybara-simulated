@@ -41,6 +41,23 @@ RSpec.describe 'storage events and BroadcastChannel posts as tasks' do
     expect(session.evaluate_script('got')).to eq(%w[storage:k=v@local storage:s=w@session timer])
   end
 
+  # (…a frame's task queued by its container's `load` handler in its place among the page's, though the frame's own
+  # load task — ahead of its document's others — was queued after it: timers.rs `agent_first_by`)
+  it "fires the storage event of a change the frame's load handler made ahead of a timer set after it" do
+    session.execute_script(<<~JS)
+      const frame = document.createElement('iframe');
+      frame.src = '/frame';
+      frame.onload = () => {
+        got.length = 0;
+        localStorage.setItem('loaded', '1');
+        setTimeout(() => got.push('timer'), 0);
+      };
+      document.body.append(frame);
+    JS
+    poll_until { session.evaluate_script('got.includes("timer")') }
+    expect(session.evaluate_script('got')).to eq(%w[storage:loaded=1@local storage:loaded=1@local timer])
+  end
+
   # Chrome 157 and Firefox 159 (measured 2026-12-08): a zero timer set after the post runs ahead of its deliveries — the
   # posting realm's own channel's too — and a 4 ms one after them.
   it "delivers a post to a frame's channel and the page's in creation order, behind a zero timer set after it" do

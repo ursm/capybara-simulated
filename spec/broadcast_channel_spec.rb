@@ -142,7 +142,7 @@ RSpec.describe 'BroadcastChannel delivery' do
   end
 
   # …a post queued while another realm of the isolate was live delivered once that realm is gone too (broadcast_channels.rs
-  # `queue`: each delivery a task of its channel's top-level realm's, whatever other realm lives as it runs).
+  # `queue`: each delivery a task of its channel's own realm's, whatever other realm lives as it runs).
   it 'delivers a post made just before the only frame is removed' do
     session.execute_script(<<~JS)
       window.got = [];

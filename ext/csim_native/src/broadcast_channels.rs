@@ -102,13 +102,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "bcState", state_op, context_id);
 }
 
-// A delivery of `message` to each channel of `targets`, a task of the event loop (broadcast-channel.js `bcTask`) —
-// `crossed` one from beyond the isolate, another agent's, run at the time it was sent at; the isolate's own realms are
-// one agent's, on one clock. Each is queued on the list of its channel's top-level traversable's realm, which the event
-// loop steps from the moment it is made: a frame's own list is stepped only once its document's load has run (its
-// realm linked as its build returns: navigables.rs `set_frame_realm`), and a post made meanwhile — by the page's
-// handler of that very load — reached its channel after everything else due, out of creation order (WPT
-// webmessaging/broadcastchannel/ordering.html).
+// A delivery of `message` to each channel of `targets`, a task of its realm's event loop (broadcast-channel.js
+// `bcTask`) — `crossed` one from beyond the isolate, another agent's, run at the time it was sent at; the isolate's own
+// realms are one agent's, on one clock.
 fn queue(scope: &mut v8::PinScope<'_, '_>, targets: Vec<(i32, u64)>, message: v8::Local<'_, v8::Value>, origin: &str, crossed: bool) {
     if targets.is_empty() {
         return;
@@ -116,13 +112,10 @@ fn queue(scope: &mut v8::PinScope<'_, '_>, targets: Vec<(i32, u64)>, message: v8
     let Some(origin) = v8::String::new(scope, origin) else { return };
     for (realm, id) in targets {
         // (…none for a channel not eligible for messaging: its document no longer fully active — a removed frame's)
-        let arena = &dom(scope).arena;
-        if !arena.navigables.fully_active(realm) {
+        if !dom(scope).arena.navigables.fully_active(realm) {
             continue;
         }
-        let top = arena.top_level_realm(realm);
         let args = [
-            v8::Integer::new(scope, top).into(),
             v8::Integer::new(scope, realm).into(),
             v8::Number::new(scope, id as f64).into(),
             message,

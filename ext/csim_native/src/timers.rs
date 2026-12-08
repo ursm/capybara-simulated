@@ -418,19 +418,28 @@ impl RealmArena {
     fn agent_first_task(&self) -> Option<((Due, u8, u64, i64), i32)> {
         self.agent_first_by(|t| t.order.iter().find(|&&(.., key)| t.sources.get(&key) != Some(&Source::Turn)).copied())
     }
+    // (…a realm's place among the realms that of the task of its list queued first of those due with its head: a task
+    // `AHEAD` is ahead of its own document's tasks, and takes their place in the agent's sequence with it — ranked by
+    // its own, queued later, it held every task of its realm queued before it behind the other realms' later ones: a
+    // message posted to a frame from its container's `load` handler ran after a timer the page set after the post)
     fn agent_first_by(&self, first_of: impl Fn(&Timers) -> Option<(Due, u8, u64, i64)>) -> Option<((Due, u8, u64, i64), i32)> {
-        let head = |realm: i32| self.realm_state(realm).and_then(|s| first_of(&s.timers));
+        let head = |realm: i32| {
+            let timers = &self.realm_state(realm)?.timers;
+            let h = first_of(timers)?;
+            let place = if h.1 == AHEAD { timers.order.range((h.0, IN_TURN, 0, i64::MIN)..).next().filter(|t| t.0 == h.0 && t.1 == IN_TURN).map_or(h.2, |t| t.2.min(h.2)) } else { h.2 };
+            Some((h, place))
+        };
         if self.page_alone() {
-            return head(0).map(|h| (h, 0));
+            return head(0).map(|(h, _)| (h, 0));
         }
-        let mut first: Option<((Due, u8, u64, i64), i32)> = None;
+        let mut first: Option<((Due, u8, u64, i64), u64, i32)> = None;
         self.each_event_loop_realm(|realm| {
-            let Some(h) = head(realm) else { return };
-            if first.is_none_or(|(f, _)| (h.0, h.1 == BEHIND, h.2) < (f.0, f.1 == BEHIND, f.2)) {
-                first = Some((h, realm));
+            let Some((h, place)) = head(realm) else { return };
+            if first.is_none_or(|(f, at, _)| (h.0, h.1 == BEHIND, place) < (f.0, f.1 == BEHIND, at)) {
+                first = Some((h, place, realm));
             }
         });
-        first
+        first.map(|(h, _, realm)| (h, realm))
     }
     // A task of key `key` taken: its own wait over, where it was `BEHIND`; the wait of those it ran past counted, and those
     // waiting `BEHIND_WAITS` made tasks in turn, ahead by when they were queued.
