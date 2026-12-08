@@ -99,7 +99,12 @@ module Capybara
       # `autoplay: true` lets a media element play with no user having interacted with the page, audible or not — as
       # Chrome's `--autoplay-policy=no-user-gesture-required` and Firefox's `media.autoplay.default` 0 do, which the
       # web-platform-tests' runner sets; by default an audible one's play() is rejected (media.rs `allowed_to_play`).
-      def initialize(app, viewport: nil, user_agent: nil, touch: false, external_network: false, autoplay: false)
+      # `popup_blocking: false` lets a script open a window with no user having interacted with the page — as Chrome's
+      # `--disable-popup-blocking` and Firefox's `dom.disable_open_during_load` false do, which Selenium, Playwright,
+      # Cuprite and the web-platform-tests' runner all set; by default, as in the browsers a user runs, a `window.open`,
+      # a `target=_blank` link's `click()` or such a form's `submit()` made with no transient activation opens nothing
+      # (navigables.rs `popup_allowed`).
+      def initialize(app, viewport: nil, user_agent: nil, touch: false, external_network: false, autoplay: false, popup_blocking: true)
         # `Capybara.disable_animation` is delivered to the real drivers by a SERVER
         # middleware (session.rb adds AnimationDisabler to the Puma stack), which
         # injects `animation-duration: 0s !important` CSS into every HTML response.
@@ -142,6 +147,7 @@ module Capybara
         @user_agent      = user_agent
         @touch           = touch
         @autoplay        = autoplay
+        @popup_blocking  = popup_blocking
         # …and whether its requests may go to hosts the app does not serve (Browser#dispatched).
         @external_network = external_network
         # …and how many windows it has made: each mints its contexts' ids in a space of its own (Browser#client_space),
@@ -181,6 +187,7 @@ module Capybara
           @windows_by_number[b.window_number] = b
           b.touch_input        = @touch
           b.autoplay           = @autoplay
+          b.popup_blocking     = @popup_blocking
           b.default_viewport   = @viewport   if @viewport
           b.default_user_agent = @user_agent if @user_agent
         end
@@ -599,40 +606,25 @@ module Capybara
       end
 
       # Open a new top-level window. `target="_blank"` clicks, a name no window has, and `window.open` land here — the
-      # engine has chosen no navigable of its browsing context group by that name already (navigables.rs `find_navigable`).
-      # With its `opener` (a script's `window.open`, a hyperlink's or a form's whose noopener HTML "get an element's
-      # noopener" leaves unset — `rel=opener`, a named target), a window of `source`'s browsing context group: a realm of
-      # its isolate (`open_realm_window`), whatever its site — its opener reaching it through a WindowProxy gated by the
+      # engine has chosen no navigable of its browsing context group by that name already (navigables.rs `find_navigable`),
+      # and says how the window is made (`made`, `[opener, name, sandbox]`: navigables.rs `new_window`). With its opener
+      # (a script's `window.open`, a hyperlink's or a form's whose noopener HTML "get an element's noopener" leaves unset —
+      # `rel=opener`, a named target), a window of `source`'s browsing context group: a realm of its isolate
+      # (`open_realm_window`), whatever its site — its opener reaching it through a WindowProxy gated by the
       # CrossOriginProperties as a frame's is, its storage partitioned by its own top-level site (realm_location.rs
       # `storage_key`). Without one, a browsing context group of its own: a Browser of its own, which no script of
-      # another window reaches.
-      # (…`activation_realm` the realm of `source`'s whose window chose the new one, whose user activation a new window
-      # consumes)
+      # another window reaches — sandboxed as the document that opened it is, where that one's sandbox propagates to the
+      # windows it opens (HTML's popup sandboxing flag set, its every document's).
+      # (…`realm` the realm of `source`'s whose document opened it, and `activated` whether that document's window had
+      # transient activation as it chose the window, which the choice consumed: the source snapshot's of the window's
+      # own navigation, and what gives the window the system focus — the driver's own window as a user's gesture's)
       # (…`by_script` whether web content made it — a script's `window.open`, a link's or a form's target — which a script
       # may close, not the driver's `open_new_window`: HTML "is created by web content", its traversable's)
-      def open_aux_window(url = nil, name: nil, source: nil, blob_snapshot: nil, post: nil, opener: false, referrer: nil, referrer_policy: nil, creator: nil, activation_realm: nil,
-                          user_activated: nil, by_script: true, planned: false)
-        name = name.to_s
+      def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, referrer: nil, referrer_policy: nil, creator: nil,
+                          by_script: true, planned: false)
+        opener, name, sandbox = made
         # (…the policy the opening hyperlink sets, else its document's)
         referrer_policy = source&.main_document_referrer_policy if referrer_policy.to_s.empty?
-        # A blob: URL opened from a different storage partition is forced noopener
-        # (cross-partition-navigation), overriding an explicit rel=opener — the new
-        # top-level window is the blob's own partition (so the blob still loads), but
-        # the opener relationship is severed.
-        opener = false if opener && url.to_s.start_with?('blob:') && source && cross_partition_blob?(url, source, activation_realm.to_i)
-        # (…and none from a document of another origin than its top-level one's under a same-origin opener policy: HTML
-        # "the rules for choosing a navigable", Browser#opener_policy_isolates?)
-        # (…"Set noopener to true. Set name to "_blank"": a window of no name)
-        if opener && source&.opener_policy_isolates?(activation_realm.to_i)
-          opener = false
-          name   = ''
-        end
-        # (…the window's own navigation carrying whether its opener had it: the source snapshot's — its plan's, where a
-        # hyperlink or a form planned it, else taken as it opens)
-        # (…the driver's own window had it, of no opener; one a document opened consumes its window's, which one of
-        # another window's choosing has none of)
-        had = source.nil? || (!activation_realm.nil? && source.consume_user_activation(activation_realm))
-        activated = user_activated.nil? ? had : user_activated
         about_blank = url.to_s.empty? || Native.about_blank_url(url.to_s)
         # A window of its opener's browsing context group: a realm of the opener's isolate, its documents that isolate's —
         # its initial about:blank made with it (HTML "create a new auxiliary browsing context"), and the navigation it was
@@ -643,26 +635,24 @@ module Capybara
           return open_realm_window(
             source,
             url.to_s,
-            name:             name,
-            activation_realm: activation_realm.to_i,
-            creator:          creator,
-            planned:          planned,
-            referrer:         referrer,
-            referrer_policy:  referrer_policy,
-            activated:        activated,
-            blob:             blob_snapshot,
-            post:             post && [post[:body].to_s, post[:content_type].to_s]
+            name:            name.to_s,
+            opener_realm:    realm.to_i,
+            creator:         creator,
+            planned:         planned,
+            referrer:        referrer,
+            referrer_policy: referrer_policy,
+            activated:       activated,
+            blob:            blob_snapshot,
+            post:            post && [post[:body].to_s, post[:content_type].to_s]
           )
         end
         @next_window_seq += 1
         handle = "csim-window-#{@next_window_seq}"
         aux = build_window_browser
         aux.window_handle = handle
-        aux.window_name = name
+        aux.window_name = name.to_s
         aux.traversable.by_web_content = by_script
-        # (…and sandboxed as the document that opened it is, where that one's sandbox propagates to the windows it opens:
-        # HTML's popup sandboxing flag set, its every document's)
-        aux.traversable.popup_sandbox = source.popup_flags(activation_realm) if source && activation_realm
+        aux.traversable.popup_sandbox = sandbox.to_i
         @aux_windows << {handle: handle, window: aux}
         # (…another window of the session now, which may resolve the URLs the others made before it: their bytes entered in
         # the registry, for its workers' threads to read — Browser#partition_blob)
@@ -687,7 +677,7 @@ module Capybara
         unless about_blank
           plan = {
             source:          source,
-            initiator_realm: activation_realm,
+            initiator_realm: realm,
             referrer:        referrer,
             referrer_policy: referrer_policy,
             user_activated:  activated
@@ -702,17 +692,17 @@ module Capybara
         handle
       end
 
-      # A new window of `host`'s browsing context group, opened by the document of its realm `activation_realm`, in its
+      # A new window of `host`'s browsing context group, opened by the document of its realm `opener_realm`, in its
       # isolate: its initial about:blank of its creator's origin and base URL, named `name` — at `url` where that is
       # about:blank or none (Browser#initial_document_at), its initial about:blank still — or, opened for another, that
       # navigation, by the same document, referred as `referrer` and `referrer_policy` say, its source snapshot's
       # activation `activated`, a blob: URL's `blob` as it began and a form's `post`: begun now, or — `planned` — planned
       # for the window, which its event loop takes once the script that opened it is done
       # (Browser#consume_pending_window_nav). Its handle returned, nil where the isolate made no realm for it.
-      private def open_realm_window(host, url, name:, activation_realm:, creator:, planned:, referrer:, referrer_policy:, activated:, blob:, post:)
+      private def open_realm_window(host, url, name:, opener_realm:, creator:, planned:, referrer:, referrer_policy:, activated:, blob:, post:)
         realm = host.open_window_realm(
           name:            name,
-          opener_realm_id: activation_realm,
+          opener_realm_id: opener_realm,
           about_base:      creator&.fetch(:base, nil),
           creator_url:     creator&.fetch(:url, nil) || referrer
         )
@@ -723,10 +713,10 @@ module Capybara
           host.initial_document_at(realm, url)
         # (…a `javascript:` URL's run as the window's own task, a hyperlink's or a form's too: location.js `navigateFrom`)
         elsif planned || url.match?(/\Ajavascript:/i)
-          host.plan_window_realm_navigation(realm, url, activation_realm, activated == true)
+          host.plan_window_realm_navigation(realm, url, opener_realm, activated == true)
         else
           # (…the window's location plan, as its realm's plan gives one: Browser#navigate_window_realm)
-          host.navigate_window_realm(realm, 'location', [url, false, activation_realm, referrer, referrer_policy, activated, blob], post: post)
+          host.navigate_window_realm(realm, 'location', [url, false, opener_realm, referrer, referrer_policy, activated, blob], post: post)
         end
         window.window_handle
       end
@@ -763,30 +753,24 @@ module Capybara
         window
       end
 
-      # `window.open(url, name)` from the JS of `opener_browser`'s realm `opener_realm_id`, which chose a new window
-      # (platform-globals.js `windowOpenSteps`): the URL resolved against its document, the window a realm of its isolate —
-      # its number returned, which the script's `open()` hands out as a WindowProxy of that realm, its navigation, if any,
-      # planned as a task of its own — or, `noopener`, a Browser of its own, nil returned: `window.open` returns null, its
-      # about:blank document a new opaque origin, not the opener's. (…`about_base` the opener document's base URL, which
-      # its about:blank takes, and `referrer` / `referrer_policy` its navigation's, the calling document's)
-      def open_window_from_js(opener_browser, url, name, opener_realm_id = 0, about_base = nil, noopener: false, referrer: nil, referrer_policy: nil, size: nil)
-        resolved = url.to_s.empty? ? nil : opener_browser.resolve_document_url(url)
-        # Opening a blob: URL whose storage partition differs from the opener's
-        # top-level site is forced NOOPENER (cross-partition-navigation): the new
-        # auxiliary window is its own top-level context in the blob's partition, so the
-        # blob still loads — but there is no opener relationship and `window.open`
-        # returns null. Same-partition keeps the normal opener.
-        noopener ||= resolved.to_s.start_with?('blob:') && cross_partition_blob?(resolved, opener_browser, opener_realm_id)
+      # `window.open` from the JS of `source`'s realm `realm`, which chose a new window (platform-globals.js
+      # `openNewWindow`), `made` as the engine says (navigables.rs `windowOpen`) — at `url`, the one the call parsed ('' for
+      # none): the window a realm of its isolate — its number returned, which the script's `open()` hands out as a
+      # WindowProxy of that realm, its navigation, if any, planned as a task of its own — or, without its opener, a
+      # Browser of its own, nil returned: `window.open` returns null, its about:blank document a new opaque origin, not
+      # the opener's. (…`about_base` the opener document's base URL, which its about:blank takes, and `referrer` /
+      # `referrer_policy` its navigation's, the calling document's)
+      def open_script_window(source, url, made:, realm:, activated:, about_base:, referrer:, referrer_policy:, size:)
         handle = open_aux_window(
-          noopener ? resolved || 'about:blank' : resolved,
-          name:             name,
-          opener:           !noopener,
-          source:           opener_browser,
-          activation_realm: opener_realm_id,
-          referrer:         referrer,
-          referrer_policy:  referrer_policy,
-          creator:          {base: about_base, url: referrer},
-          planned:          true
+          url,
+          made:            made,
+          source:          source,
+          realm:           realm,
+          activated:       activated,
+          referrer:        referrer,
+          referrer_policy: referrer_policy,
+          creator:         {base: about_base, url: referrer},
+          planned:         true
         )
         window = window_browser(handle)
         # (…its content area the size its features asked for, the default's for a dimension they left at 0)
@@ -819,7 +803,7 @@ module Capybara
       # in the creator's isolate, not necessarily the navigator's). Used to load a blob
       # document into a TOP-LEVEL window (window.open / a window navigation): that new
       # context is the blob's own partition, so no partition gate applies here — the
-      # cross-partition rule for windows is the noopener severing above. (A nested frame
+      # cross-partition rule for windows is the engine's noopener severing (navigables.rs `new_window`). (A nested frame
       # resolves another window's URL only in its own partition: Browser#partition_blob.)
       # Falls back to the accessor's own store for an unpartitioned URL (worker / legacy
       # path).
@@ -905,7 +889,7 @@ module Capybara
       # test then `switch_to_window` + `visit`s the real URL. We don't
       # distinguish `:tab` from `:window` (no window-chrome semantics here).
       def open_new_window(_kind = :tab)
-        open_aux_window('about:blank', by_script: false)
+        open_aux_window('about:blank', made: [false, '', 0], by_script: false)
       end
       # Every window has its own viewport, so these address the window the
       # handle names — not the active one. `Capybara::Window#resize_to` on a

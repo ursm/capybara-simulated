@@ -949,6 +949,11 @@ pub(crate) struct RealmArena {
     pub(crate) media_arrived: std::collections::HashMap<NodeId, crate::media::MediaResource>,
     // …and whether they play with no user activation, the session's say (the driver's `autoplay:`).
     pub(crate) autoplay: bool,
+    // …and whether a script may open a window with no user activation, the session's say too (the driver's
+    // `popup_blocking: false`; navigables.rs `popup_allowed`).
+    pub(crate) popups_allowed: bool,
+    // The number of the isolate's window's blob URL registry (blob_registry.rs), which its contexts' URLs resolve in.
+    pub(crate) blob_window: Option<u64>,
     // The mailbox of the isolate's window: what the session's other windows post and change for it, and whom its own
     // posts and changes go on to (window_mail.rs).
     pub(crate) mail: Option<std::sync::Arc<crate::window_mail::Mail>>,

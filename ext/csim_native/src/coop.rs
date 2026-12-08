@@ -116,14 +116,10 @@ pub(crate) fn inherited<E>(top_level: Value, facts: impl FnOnce() -> Result<(Str
 }
 
 // Whether a window a document opens is opened without its opener (HTML "the rules for choosing a navigable"): its top-level
-// document of a policy "same-origin" or "same-origin-plus-COEP", and its own origin (`facts`, with that document's) not
-// that one's.
-pub(crate) fn isolates_opener<E>(top_level: Value, facts: impl FnOnce() -> Result<(String, String), E>) -> Result<bool, E> {
-    if !matches!(top_level, Value::SameOrigin | Value::SameOriginPlusCoep) {
-        return Ok(false);
-    }
-    let (origin, top_level_origin) = facts()?;
-    Ok(origin != top_level_origin)
+// document of a policy "same-origin" or "same-origin-plus-COEP", and its own origin not same origin with that one's
+// (`same_origin`).
+pub(crate) fn isolates_opener(top_level: Value, same_origin: bool) -> bool {
+    matches!(top_level, Value::SameOrigin | Value::SameOriginPlusCoep) && !same_origin
 }
 
 #[cfg(test)]
@@ -235,10 +231,10 @@ mod tests {
     #[test]
     fn only_a_same_origin_top_level_document_isolates_a_frame_of_another_origin_s_openings() {
         use Value::*;
-        assert_eq!(isolates_opener(SameOrigin, origins("http://b.test", "http://a.test")), Ok(true));
-        assert_eq!(isolates_opener(SameOriginPlusCoep, origins("http://b.test", "http://a.test")), Ok(true));
-        assert_eq!(isolates_opener(SameOrigin, origins("http://a.test", "http://a.test")), Ok(false));
-        assert_eq!(isolates_opener(SameOriginAllowPopups, || Err(())), Ok(false));
-        assert_eq!(isolates_opener(UnsafeNone, || Err(())), Ok(false));
+        assert!(isolates_opener(SameOrigin, false));
+        assert!(isolates_opener(SameOriginPlusCoep, false));
+        assert!(!isolates_opener(SameOrigin, true));
+        assert!(!isolates_opener(SameOriginAllowPopups, false));
+        assert!(!isolates_opener(UnsafeNone, false));
     }
 }

@@ -2148,20 +2148,29 @@ module Capybara
       # for `_blank` — a second link of the name navigates the window the first opened — with the opener `opener` says
       # (token_list.rs `noopener`), and loaded with its document's URL as the referrer (steps 8-9), under the policy its
       # `rel` / `referrerpolicy` set (`link_policy`: '' for its document's) — the document of realm `realm_id`'s — and with
-      # its plan's activation (`user_activated`, navigation_plan.rs), where it was planned.
-      def open_hyperlink_window(url, name:, opener:, link_policy:, blob: nil, realm_id: @current_realm_id.to_i, user_activated: nil)
+      # the activation its window had as it was followed (`user_activated`: navigation_plan.rs, navigables.rs `linkRoute`).
+      def open_hyperlink_window(url, name:, opener:, link_policy:, user_activated:, blob: nil, realm_id: @current_realm_id.to_i)
+        # (…none of a realm gone since it was followed)
+        made = new_window(realm_id, url, name, opener) or return
         referrer, document_policy = realm_referrer_initiator(realm_id)
         @driver.open_aux_window(
           url,
-          name:             name.to_s.empty? ? nil : name.to_s,
-          source:           self,
-          activation_realm: realm_id,
-          opener:           !!opener,
-          blob_snapshot:    blob,
-          referrer:         referrer || '',
-          referrer_policy:  link_policy.to_s.empty? ? document_policy : link_policy.to_s,
-          user_activated:   user_activated
+          made:            made,
+          source:          self,
+          realm:           realm_id,
+          activated:       user_activated,
+          blob_snapshot:   blob,
+          referrer:        referrer || '',
+          referrer_policy: link_policy.to_s.empty? ? document_policy : link_policy.to_s
         )
+      end
+      # The new window the document of realm `realm` opens for `url` under the target name `name`, as the engine says it
+      # is made — `[opener, name, sandbox]` (navigables.rs `new_window`): with its opener where `opener`, unless a
+      # cross-partition `blob:` URL or its opener policy severs it. Given `activated` — a form's, whether its window had
+      # transient activation as it was submitted — nil where the pop-up blocker refuses it (`popup_allowed`); a
+      # hyperlink's was asked as it was followed.
+      def new_window(realm, url, name, opener, activated = nil)
+        @runtime.realm_direct_call(realm.to_i, 'newWindow', url.to_s, name.to_s, opener == true, activated)
       end
 
       # …followed: its URL the one the engine parsed as it was planned, against its document's base URL then
@@ -2171,7 +2180,7 @@ module Capybara
       def follow_pending_hyperlink(pending)
         url = pending['url'].to_s
         if pending['opensWindow'] && @driver.respond_to?(:open_aux_window)
-          # (…`opener` the link's noopener's answer; open_aux_window forces noopener anyway for a cross-partition blob)
+          # (…`opener` the link's noopener's answer)
           open_hyperlink_window(
             url,
             name:           pending['name'],
@@ -2416,9 +2425,10 @@ module Capybara
       # on every VM rebuild so JS-side UA branches (Discourse's
       # `viewport_based_mobile_mode = false` path) resolve correctly.
       attr_reader :default_viewport, :default_user_agent, :session_partition, :client_space, :window_number
-      # Whether the session's pointer is a touchscreen (the driver's `touch:`), and whether its media elements play with no
-      # user activation (the driver's `autoplay:`), told every document as it boots.
-      attr_accessor :touch_input, :autoplay
+      # Whether the session's pointer is a touchscreen (the driver's `touch:`), whether its media elements play with no
+      # user activation (the driver's `autoplay:`), and whether a script opens no window without one (the driver's
+      # `popup_blocking:`), told every document as it boots.
+      attr_accessor :touch_input, :autoplay, :popup_blocking
 
       def default_viewport=(vp)
         @default_viewport = vp
@@ -8275,22 +8285,22 @@ module Capybara
       # A window of this window's browsing context group is a realm of this isolate (RealmWindow), its WindowProxy a
       # frame's kind; one opened without its opener a Browser of its own, which no script here reaches.
 
-      # `window.open(url, name)` from JS — the new window's realm, or nil for one opened without its opener (Driver#
-      # open_window_from_js). The URL is resolved against THIS document so a relative `window.open('/x')` targets the
-      # right origin/path. Its navigation's referrer the calling document — none for `noreferrer` (the features'), which
-      # implies `noopener`: a window with no opener.
+      # `window.open` choosing a new window (platform-globals.js `openNewWindow`), `made` as the engine says the host is to
+      # make it (navigables.rs `windowOpen`): its realm's number, or nil for one opened without its opener
+      # (Driver#open_script_window). `url` is the one the call parsed, '' for none; its navigation's referrer the calling
+      # document — none for `noreferrer` (the features', which imply `noopener`).
       # (…`size` the [width, height] its features ask its content area to be, each nil for the default: navigables.rs
-      # `open_size`)
-      def open_child_window(url, name, opener_realm_id = 0, about_base = nil, noopener = false, noreferrer = false, size = nil)
-        return nil unless @driver.respond_to?(:open_window_from_js)
+      # `open_size`; `activated` whether the calling window had transient activation as it chose the window)
+      def open_child_window(url, opener_realm_id, about_base, made, activated, noreferrer, size)
+        return nil unless @driver.respond_to?(:open_script_window)
         referrer, policy = noreferrer == true ? ['', 'no-referrer'] : realm_referrer_initiator(opener_realm_id.to_i)
-        @driver.open_window_from_js(
+        @driver.open_script_window(
           self,
           url.to_s,
-          name.to_s,
-          opener_realm_id.to_i,
-          about_base.to_s,
-          noopener:        noopener == true || noreferrer == true,
+          made:            made,
+          realm:           opener_realm_id.to_i,
+          activated:       activated == true,
+          about_base:      about_base.to_s,
           referrer:        referrer || '',
           referrer_policy: policy,
           size:            size.is_a?(Array) ? size : nil
@@ -8299,17 +8309,18 @@ module Capybara
 
       # A `target=_blank`/named link/area activation from frame or window realm `realm_id` in THIS browser opens a new
       # top-level auxiliary window (`open_hyperlink_window`) named `name` ('' for `_blank`). `opener` is the link's
-      # noopener's answer; the Driver forces noopener for a cross-partition blob: target. `blob` is an optional
-      # click-time blob snapshot.
-      def open_aux_from_realm(url, opener, blob, name, link_policy, realm_id)
+      # noopener's answer, `blob` an optional click-time blob snapshot, `activated` whether its window had transient
+      # activation as it was followed.
+      def open_aux_from_realm(url, opener, blob, name, link_policy, realm_id, activated)
         return unless @driver.respond_to?(:open_aux_window)
         open_hyperlink_window(
           resolve_document_url(url.to_s),
-          name:        name,
-          opener:      opener,
-          link_policy: link_policy,
-          blob:        blob.is_a?(Hash) ? blob : nil,
-          realm_id:    realm_id.to_i
+          name:           name,
+          opener:         opener,
+          link_policy:    link_policy,
+          blob:           blob.is_a?(Hash) ? blob : nil,
+          realm_id:       realm_id.to_i,
+          user_activated: activated == true
         )
       end
 
@@ -8347,10 +8358,6 @@ module Capybara
       def initial_document_at(realm, url)
         @runtime.realm_call(realm, 'updateLocation', url.to_s) unless url.to_s.empty? || url.to_s == 'about:blank'
       end
-      # The sandboxing a window the document of realm `realm` opens is made with (realm_location.rs `popupFlags`), which a
-      # window of a browsing context group of its own is given (Driver#open_aux_window).
-      def popup_flags(realm) = @runtime.realm_direct_call(realm.to_i, 'popupFlags').to_i
-
       # ── The windows `window.open` made in this isolate, as the driver addresses them (RealmWindow) ──
       # The realm of the document window `key` shows now — the one its first document's was, a navigation's after each
       # (v8_runtime.rb `window_realm_meta`) — none for one gone: closed by a script or the user, its realm
@@ -8412,11 +8419,6 @@ module Capybara
         realm = window_realm_made(key) or return
         @runtime.dispose_frame_realm_tree(realm)
       end
-      # Whether a window the document of realm `realm` opens is opened without its opener (coop.rs `isolates_opener`) — a
-      # cross-origin frame's of a page of an isolating policy.
-      def opener_policy_isolates?(realm)
-        document_traversable(realm)&.opener_policy_isolates? { top_level_origins(realm) }
-      end
       # The top-level traversable of window realm `realm`, whose navigation response left its browsing context group for a
       # Browser of its own (Driver#move_window_to_new_group) — kept by the switch, which replaces the browsing context, not
       # the traversable: its session history, its target name, its session storage, the sandboxing its documents are made
@@ -8452,18 +8454,10 @@ module Capybara
         boot_response_into_ctx(body.to_s, coop_switch: true, client_id: made[:client_id], **made[:init])
       end
 
-      # HTML "rules for choosing a navigable": a new top-level traversable made consumes the user activation of the
-      # window that chose it, realm `realm_id`'s — the engine's (user_activation.rs), in every window of its page.
-      # …whether that window has it now, unconsumed: the source snapshot of a navigation its document begins of another
-      # window (HTML's "has transient activation").
+      # Whether the window of realm `realm_id`'s document has transient activation now, unconsumed: the source snapshot of
+      # a navigation its document begins of another window (HTML's "has transient activation").
       def source_activated?(realm_id)
         @runtime.realm_call(realm_id.to_i, 'sourceActivation') == true
-      rescue StandardError
-        false
-      end
-      # …whether that window had it.
-      def consume_user_activation(realm_id)
-        @runtime.realm_call(realm_id.to_i, 'consumeTransientActivation') == true
       rescue StandardError
         false
       end
@@ -12184,22 +12178,23 @@ module Capybara
       # …into a new window the driver opens (or reuses, by its name `name`) — with the opener HTML "get an element's
       # noopener" leaves it (token_list.rs `noopener`: `noopener` / `noreferrer` drop it, `_blank` without `opener` too, a
       # named target keeps it), told its initiator under that document's policy (the default where it sets none), its
-      # request a POST's where it is one.
+      # request a POST's where it is one. None where the pop-up blocker refuses it — the form submitted with no
+      # transient activation (`new_window`).
       private def submit_into_new_window(realm_id, spec, name, url, post, initiator, activated)
         unless @driver.respond_to?(:open_aux_window)
           return log_console('warn', "form submit (target=#{spec['target'].to_s.inspect}) into a new window is not modeled")
         end
+        made = new_window(realm_id, url, name, !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s), activated) or return
 
         @driver.open_aux_window(
           url,
-          name:             name.to_s,
-          source:           self,
-          activation_realm: realm_id,
-          opener:           !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s),
-          referrer:         initiator[0].to_s,
-          referrer_policy:  initiator[1].to_s.empty? ? DEFAULT_REFERRER_POLICY : initiator[1],
-          user_activated:   activated,
-          post:             post && {body: post[0], content_type: post[1]}
+          made:            made,
+          source:          self,
+          realm:           realm_id,
+          activated:       activated,
+          referrer:        initiator[0].to_s,
+          referrer_policy: initiator[1].to_s.empty? ? DEFAULT_REFERRER_POLICY : initiator[1],
+          post:            post && {body: post[0], content_type: post[1]}
         )
       end
 
@@ -13105,6 +13100,8 @@ module Capybara
         opts['touch'] = true if @touch_input
         opts['autoplay'] = true if @autoplay
         opts['mail'] = @mailbox.id
+        opts['blobWindow'] = @blob_window
+        opts['popupBlocking'] = false if @popup_blocking == false
         @document_handle = @runtime.call('bootContext', opts).to_i
         # Drain the app's deferred external-script (chunk) boot chain to quiescence.
         # A dynamically-inserted external <script> runs async (setTimeout 0; HTML

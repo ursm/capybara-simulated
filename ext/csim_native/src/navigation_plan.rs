@@ -347,8 +347,9 @@ fn plan<'a>(scope: &'a mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgu
 // "follow the hyperlink"): its own navigable or one of its tree's top (superseding what the page planned before where
 // that is the page's own), or a new top-level one. None for a frame's — the bindings navigate a frame they reach
 // (dom-nodes.js `namedFrameNavigate`), and one they cannot build (past the nesting limit, deferred by an activating
-// service worker) is navigated by nothing — nor for one its sandbox keeps it from navigating.
-fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// service worker) is navigated by nothing — nor for one its sandbox keeps it from navigating. False for a new window the
+// pop-up blocker refuses.
+fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     use crate::navigables::{target_keyword, Choice, TARGET_BLANK};
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).to_rust_string_lossy(scope);
     let (url, referrer_policy) = (text(scope, 0), text(scope, 3));
@@ -367,6 +368,11 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let name = if target_keyword(&target) == TARGET_BLANK { String::new() } else { target };
     let page = arena.is_page(cid);
     let activated = arena.transiently_activated(cid);
+    // (…a new window the pop-up blocker refuses none, what was planned before left as it was: navigables.rs
+    // `popup_allowed`, which consumes the activation one it lets through was chosen with)
+    if opens_window && !arena.popup_allowed(cid, activated) {
+        return rv.set_bool(false);
+    }
     // (…none of a navigable traversing: HTML "navigate" ignores it)
     if page && !opens_window && arena.navigation_plan.traversal_planned() {
         return;

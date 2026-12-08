@@ -1995,12 +1995,6 @@ impl SessionHistory {
     pub(crate) fn entry_at_step(&self, step: i64) -> Option<u64> {
         self.lock().state.entries.iter().filter(|e| e.step <= step).max_by_key(|e| e.step).map(|e| e.id)
     }
-    // #opener_policy_isolates? { [origin, top-level origin] } -> whether a window a document of it opens is opened without
-    // its opener (coop.rs `isolates_opener`), the block giving that document's facts.
-    fn opener_policy_isolates(ruby: &magnus::Ruby, rb_self: &Self) -> Result<bool, magnus::Error> {
-        let top_level = rb_self.lock().opener_policy;
-        crate::coop::isolates_opener(top_level, || ruby.yield_value(ruby.qnil()))
-    }
     // #close!: it closed (HTML "close a top-level traversable") — or was parked, its page gone: nothing asked of it is
     // taken any more.
     fn close(&self) {
@@ -2150,7 +2144,6 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("commit_opener_policy", method!(SessionHistory::commit_opener_policy, 1))?;
     class.define_method("inherited_opener_policy", method!(SessionHistory::inherited_opener_policy, 0))?;
     class.define_method("entry_at_step", method!(SessionHistory::entry_at_step, 1))?;
-    class.define_method("opener_policy_isolates?", method!(SessionHistory::opener_policy_isolates, 0))?;
     class.define_method("session_storage=", method!(SessionHistory::set_session_storage, 1))?;
     class.define_method("session_storage", method!(SessionHistory::session_storage, 0))?;
     class.define_method("own!", method!(SessionHistory::own, 0))?;

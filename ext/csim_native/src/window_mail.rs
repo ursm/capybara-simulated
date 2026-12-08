@@ -7,7 +7,7 @@
 // (broadcast_channels.rs `receive`, storage_areas.rs `fire_at`). A window of an isolate another window's page hosts
 // (`window.open`'s) shares its host's mailbox, as it shares its event loop: what is posted there reaches it at once.
 //
-// The host makes a window's mailbox with it and tells its isolate of it as each document boots (`windowMail`); it relays
+// The host makes a window's mailbox with it and tells its isolate of it as each document boots (`setHostWindow`); it relays
 // nothing itself but a worker's post (`#broadcast`), whose isolate is a thread of its own.
 
 use std::collections::HashMap;
@@ -94,15 +94,13 @@ impl Mail {
     }
 }
 
-// The mailbox of number `id`, for the isolate of its window to hold (`windowMail`).
-pub(crate) fn of(id: u64) -> Option<Arc<Mail>> {
+// The mailbox of number `id`, for the isolate of its window to hold (`attach`).
+fn of(id: u64) -> Option<Arc<Mail>> {
     windows().of.get(&id).and_then(Weak::upgrade)
 }
 
-// __dom.windowMail(id): the mailbox of the calling isolate's window, the host's `WindowMailbox#id`.
-fn window_mail_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let id = args.get(0).number_value(scope).map_or(0, |n| n as u64);
-    let arena = &mut crate::dom::dom(scope).arena;
+// The isolate's window's mailbox the one of number `id`, the host's `WindowMailbox#id` (navigables.rs `setHostWindow`).
+pub(crate) fn attach(arena: &mut crate::dom::RealmArena, id: u64) {
     if arena.mail.as_ref().is_none_or(|m| m.id != id) {
         arena.mail = of(id);
     }
@@ -148,7 +146,6 @@ fn restamped(data: &str, sent: f64, here: f64) -> std::borrow::Cow<'_, str> {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "windowMail", window_mail_op, context_id);
     crate::dom::register(scope, ns, "mailTake", mail_take_op, context_id);
 }
 
@@ -166,7 +163,7 @@ impl WindowMailbox {
         reg.of.insert(mail.id, Arc::downgrade(&mail));
         WindowMailbox(mail)
     }
-    // #id — what its window's isolate is told (`windowMail`).
+    // #id — what its window's isolate is told (`setHostWindow`).
     fn id(&self) -> u64 {
         self.0.id
     }

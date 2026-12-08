@@ -1030,7 +1030,7 @@ module WptRunner
       ENV['CSIM_LOCAL_ALL_HOSTS'] = '1'
       begin
         # (…its media elements allowed to play with no user activation, as wptrunner runs Chrome and Firefox)
-        Capybara.register_driver(:simulated_wpt) {|a| Capybara::Simulated::Driver.new(a, autoplay: true) }
+        Capybara.register_driver(:simulated_wpt) {|a| Capybara::Simulated::Driver.new(a, autoplay: true, popup_blocking: false) }
         Capybara::Session.new(:simulated_wpt, app)
       ensure
         if prev.nil? then ENV.delete('CSIM_LOCAL_ALL_HOSTS') else ENV['CSIM_LOCAL_ALL_HOSTS'] = prev end

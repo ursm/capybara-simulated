@@ -70,15 +70,15 @@ module Capybara
         'wsClose'                      => ->(b, *a) { b.ws_close(a[0], a[1], a[2]); nil },
         'rackFetchAsync'               => ->(b, *a) { b.rack_fetch_async(a[0], a[1]) },
         'rackFetchAsyncAbort'          => ->(b, *a) { b.rack_fetch_async_abort(a[0]); nil },
-        # `window.open`: a new window of this window's browsing context group, a realm of this isolate (its number), or —
-        # noopener — a browsing context group of its own (nil). a[2] is the opener's realm id (for wiring window.opener);
-        # a[3] the opener document's base URL, which an about:blank popup inherits.
+        # `window.open` choosing a new window (navigables.rs `windowOpen`), which the host makes: one of this window's
+        # browsing context group a realm of this isolate (its number), one without its opener a browsing context group
+        # of its own (nil). a[1] is the opener's realm id (for wiring window.opener), a[2] the opener document's base
+        # URL, which an about:blank popup inherits, a[3] the window as the engine says it is made.
         'windowOpen'                   => ->(b, *a) { b.open_child_window(*a[0, 7]) },
         # A `target=_blank`/named link/area activation from a frame or window realm:
         # open a new auxiliary window (the realm's VM isn't rebuilt — a fresh window
-        # is). `opener` = rel=opener (target=_blank defaults to noopener); the Driver
-        # forces noopener for a cross-partition blob: target.
-        'openAuxFromRealm'             => ->(b, *a) { b.open_aux_from_realm(*a[0, 6]); nil },
+        # is). `opener` = rel=opener (target=_blank defaults to noopener).
+        'openAuxFromRealm'             => ->(b, *a) { b.open_aux_from_realm(*a[0, 7]); nil },
         # A BroadcastChannel post of this window's, relayed to its workers — isolates on threads of their own; its other
         # destinations are the engine's (broadcast_channels.rs `bcPost`).
         'broadcast'                    => ->(b, *a) { b.broadcast_to_workers(a[0], a[1], a[2]) == true },

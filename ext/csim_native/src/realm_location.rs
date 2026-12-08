@@ -227,7 +227,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "documentCommitOrder", document_commit_order, context_id);
     register(scope, ns, "pageSandbox", page_sandbox, context_id);
     register(scope, ns, "sandboxByPolicy", sandbox_by_policy, context_id);
-    register(scope, ns, "popupFlags", popup_flags_op, context_id);
     register(scope, ns, "sandboxed", sandboxed_op, context_id);
     register(scope, ns, "setDocumentOrigin", set_document_origin, context_id);
     register(scope, ns, "originKey", origin_key, context_id);
@@ -411,12 +410,6 @@ fn sandbox_by_policy(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let location = &mut realm(scope, cid).location;
     let flags = location.sandbox | added;
     location.set_sandbox(flags);
-}
-// __dom.popupFlags() -> the popup sandboxing flag set of a window the calling realm's document opens
-// (`sandbox::popup_flags`): what the host gives a window it opens as a Browser of its own (`SessionHistory#popup_sandbox=`).
-fn popup_flags_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_uint32(crate::sandbox::popup_flags(realm(scope, cid).location.sandbox));
 }
 // __dom.seedTopLevelDocument(url, csp, origin, locationOrigin) — the calling realm's document, one a navigation of a
 // top-level traversable (the page's, a window's `window.open` made in this isolate) makes at `url` whose policy
