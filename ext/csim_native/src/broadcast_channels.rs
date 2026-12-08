@@ -154,7 +154,7 @@ fn post_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         let data = args.get(1).to_rust_string_lossy(scope);
         let sent = crate::agent_clock::step_date(dom(scope), realm).0;
         for other in others {
-            other.post(crate::window_mail::Post { name: name.clone(), data: data.clone(), key: key.clone(), sent });
+            other.post(crate::window_mail::Post { name: name.clone(), data: data.clone(), key: key.clone(), sent, relay: true });
         }
     }
     if let Some(key) = v8::String::new(scope, &key) {

@@ -799,6 +799,29 @@ impl WorkerHost {
     fn bc_listening(&self, handle: i64, name: String) -> bool {
         self.with(handle, false, |r| r.channels.get(&name).is_some_and(|n| *n > 0))
     }
+    // #broadcast_receivers(name, except) -> [handles, asked]: the workers a BroadcastChannel post to `name` is relayed to
+    // — every one whose thread has not ended (one still booting among them: its inbox is there, and its thread will
+    // drain it; one ended never would), but `except`, the worker that posted it — in the order they were made, each
+    // owing the host the reply it sends once it has taken it (`BROADCAST`: what a settle waits for). One with a channel
+    // of that name is asked (`worker_asked`: due at once, taken at the time it was posted at) — not every worker of the
+    // window: one idle worker beside a page whose frames chatter on a channel made each post a round trip to it —
+    // `asked` whether any was. Which of its channels hear it is the worker's isolate's to say, by the post's storage
+    // key (broadcast_channels.rs `receive`).
+    fn broadcast_receivers(&self, name: String, except: Option<i64>) -> (Vec<i64>, bool) {
+        let mut records = self.records();
+        let mut asked = false;
+        let mut handles = Vec::new();
+        for (&handle, r) in records.map.iter_mut().filter(|(handle, r)| r.alive() && Some(**handle) != except) {
+            handles.push(handle);
+            if r.channels.get(&name).is_some_and(|n| *n > 0) {
+                r.asked = true;
+                asked = true;
+            }
+        }
+        handles.sort_unstable();
+        self.owe(crate::worker_host::BROADCAST, handles.len());
+        (handles, asked)
+    }
 }
 
 pub(crate) fn new_records() -> (std::sync::Mutex<Records>, Condvar) {
@@ -876,6 +899,7 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_posts_answered", method!(WorkerHost::worker_posts_answered, 1))?;
     class.define_method("bc_listen", method!(WorkerHost::bc_listen, 3))?;
     class.define_method("bc_listening?", method!(WorkerHost::bc_listening, 2))?;
+    class.define_method("broadcast_receivers", method!(WorkerHost::broadcast_receivers, 2))?;
     Ok(())
 }
 

@@ -1140,7 +1140,7 @@ impl RealmArena {
     // its caller throws), "ignored" for a `javascript:` URL across origins (HTML "navigate to a javascript: URL": the
     // initiator origin same origin-domain with the target's document — a `document.domain` write may make two origins
     // so, or no longer so: realm_location.rs `same_origin_domain`), else "navigate".
-    fn navigation_verdict(&self, source: i32, target: i32, url: &str, check_allowed: bool) -> &'static str {
+    pub(crate) fn navigation_verdict(&self, source: i32, target: i32, url: &str, check_allowed: bool) -> &'static str {
         if check_allowed && !self.navigation_allowed(source, target) {
             return "refused";
         }
@@ -1846,15 +1846,18 @@ fn new_window_value<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) ->
 }
 // __dom.windowOpen(url, target, features) -> HTML's window open steps for `window.open` in the calling realm, from its
 // URL parsed (`url`, absolute; '' for none) to the navigable its target chooses (`RealmArena::open_route`):
-// `[route, at, window, container, noopener, made, noreferrer, size, activated]` — `route` "own"; "navigable" (`at` the
+// `[route, at, window, container, noopener, made, noreferrer, size, activated, at_url, base]` — `route` "own"; "navigable" (`at` the
 // realm its document is in, -1 for none yet; `window` "top", "parent", "container" — `container` it — or "window");
 // "none" (one its sandbox does not let it navigate, or the calling realm's document not fully active: it has no
 // browsing context to choose a navigable from); "refused" (a new one its sandbox lets it make none of); "blocked" (a
 // new one the pop-up blocker refuses: `popup_allowed`); or "new" — `made` the window the host makes (`NewWindow`, with
 // its opener unless the features say `noopener`), `noreferrer` whether its navigation sends no Referer, `size` what
 // the features ask its content area to be ([width, height], each null for the default: `open_size` — null for
-// neither), `activated` whether the calling window had transient activation, which choosing it consumed. `noopener`
-// what the features set: the call returns no WindowProxy.
+// neither), `activated` whether the calling window had transient activation, which choosing it consumed, `at_url` the
+// URL the host opens it at — none ('') for a `javascript:` URL, whose script its initial about:blank runs where the
+// calling document may (focus_update.rs `windowOpened`), no document of its own made — and `base` the calling
+// document's base URL, which an about:blank window's document takes as an empty frame's does (its origin too:
+// realm_location.rs `takeOpenerOrigins`). `noopener` what the features set: the call returns no WindowProxy.
 fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let target = utf16_arg(scope, args.get(1));
@@ -1892,7 +1895,7 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         return;
     }
     let null: v8::Local<'_, v8::Value> = v8::null(scope).into();
-    let mut items = [null; 9];
+    let mut items = [null; 11];
     items[0] = v8::String::new(scope, kind).unwrap().into();
     items[1] = at.unwrap_or(null);
     items[2] = v8::String::new(scope, window).unwrap().into();
@@ -1906,6 +1909,10 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
             items[7] = v8::Array::new_with_elements(scope, &size).into();
         }
         items[8] = v8::Boolean::new(scope, activated).into();
+        items[9] = v8::String::new(scope, if url.starts_with("javascript:") { "" } else { &url }).unwrap().into();
+        let arena = crate::dom::realm(scope, cid);
+        let base = arena.realm_document(cid).map(|doc| arena.document_base_url(doc)).unwrap_or_default();
+        items[10] = v8::String::new(scope, &base).unwrap().into();
     }
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }

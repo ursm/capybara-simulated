@@ -583,14 +583,20 @@ fn system_focus_away_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     lose_system_focus(scope, cid);
 }
 
-// __dom.windowOpened(realm, activated): a new window `window.open` made — realm `realm`'s — the system focus's where the
-// script that opened it ran with transient activation (`activated`: as `open` began, before the pop-up's own steps
-// consumed it), as a window manager gives it to a window a user's gesture opened (`window_takes_system_focus`).
-fn window_opened_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.windowOpened(realm, activated, url) -> whether the new window is to run `url`'s script: a new window
+// `window.open` made — realm `realm`'s — the system focus's where the script that opened it ran with transient activation
+// (`activated`: as `open` began, before the pop-up's own steps consumed it), as a window manager gives it to a window a
+// user's gesture opened (`window_takes_system_focus`); and, opened for a `javascript:` URL, to run it in its initial
+// about:blank where that is of the calling document's origin (HTML "navigate to a javascript: URL": navigables.rs
+// `navigation_verdict`) — the bindings' to run.
+fn window_opened_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(realm) = args.get(0).int32_value(scope) else { return };
     if args.get(1).is_true() && crate::dom::dom(scope).arena.focus_chain().first() != Some(&realm) {
         window_takes_system_focus(scope, realm);
     }
+    let url = args.get(2).to_rust_string_lossy(scope);
+    let cid = crate::dom::realm_id(scope, &args);
+    rv.set_bool(url.starts_with("javascript:") && crate::dom::dom(scope).arena.navigation_verdict(cid, realm, &url, false) == "navigate");
 }
 
 // Whether what the focusing steps focused (`area`) is a focusable area no more — a `:focus`-conditioned style took its

@@ -395,15 +395,20 @@ RSpec.describe 'unloading the page as a navigation replaces it', engine_global: 
     browser = s.driver.instance_variable_get(:@browser)
     runtime = browser.instance_variable_get(:@runtime)
     # (…a host call the post reaches making a call of its own that fails)
+    failed = 0
     browser.singleton_class.prepend(Module.new {
       define_method(:broadcast_to_workers) do |name, *args|
-        runtime.call('__csimNoSuchFunction') rescue nil if name == 'fail-inside'
+        if name == 'fail-inside'
+          failed += 1
+          runtime.call('__csimNoSuchFunction') rescue nil
+        end
         super(name, *args)
       end
     })
     s.execute_script("setTimeout(() => { document.querySelector('iframe').srcdoc = '<p>next</p>' }, 50)")
     poll_until { s.evaluate_script("document.querySelector('iframe').contentDocument.body.textContent") == 'next' && beacons.size == 3 }
 
+    expect(failed).to eq(1)
     expect(beacons.sort).to eq(%w[a c1 c2])
   end
 

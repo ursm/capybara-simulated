@@ -4,7 +4,8 @@
 // a window opened without its opener, the driver's — has a mailbox here, by its session: what another window's isolate
 // did is put in it from that isolate's thread, and taken by its own as its event loop next runs (`mailTake`, which the
 // host asks for where `pending?`), each a task queued then on the event loop of the realm it is for
-// (broadcast_channels.rs `receive`, storage_areas.rs `fire_at`). A window of an isolate another window's page hosts
+// (broadcast_channels.rs `receive`, storage_areas.rs `fire`) — and a post handed on to the host for that window's
+// workers, the session's service workers among them, which the window that hosts them takes it for. A window of an isolate another window's page hosts
 // (`window.open`'s) shares its host's mailbox, as it shares its event loop: what is posted there reaches it at once.
 //
 // The host makes a window's mailbox with it and tells its isolate of it as each document boots (`setHostWindow`); it relays
@@ -16,12 +17,15 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
 // A BroadcastChannel post from beyond the isolate: its channel's name, the message as it was serialized (workers.js
 // `encodeMessage`), the poster's storage key (realm_location.rs `bcKey`), and what the poster's `Date` read as it was
-// posted, on its agent's scale — 0 for a post of this window's own worker, whose clock is the window's.
+// posted, on its agent's scale — 0 for a post of this window's own worker, whose clock is the window's. And whether
+// this window's workers are still to be told of it (`relay`): another window's post, which the host of that window
+// relayed to its own workers alone.
 pub(crate) struct Post {
     pub(crate) name: String,
     pub(crate) data: String,
     pub(crate) key: String,
     pub(crate) sent: f64,
+    pub(crate) relay: bool,
 }
 
 // A change to a storage area: the area (its shed and its storage key: storage_areas.rs), the key changed (none for a
@@ -106,24 +110,31 @@ pub(crate) fn attach(arena: &mut crate::dom::RealmArena, id: u64) {
     }
 }
 
-// __dom.mailTake() -> how many posts and changes the window's mailbox held, each now tasks of the realms it reaches: a
-// post's deliveries in the order its channels were made, at the time it was sent at on this window's clock; a change's
-// `storage` events at the documents of its area there were as it was made.
+// __dom.mailTake(relays) -> `[taken, name, data, key, …]`: how many posts and changes the window's mailbox held, each
+// now tasks of the realms it reaches — a post's deliveries in the order its channels were made, at the time it was sent
+// at on this window's clock; a change's `storage` events at the documents of its area there were as it was made — and,
+// where the host has workers to relay to (`relays`), each post of another window's they are still to be told of
+// (`Post::relay`), as its name, its message on this window's clock, and its storage key.
 fn mail_take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(mail) = crate::dom::dom(scope).arena.mail.clone() else { return rv.set_uint32(0) };
+    let Some(mail) = crate::dom::dom(scope).arena.mail.clone() else { return };
     let held = mail.take();
-    let taken = held.posts.len() + held.changes.len();
+    let relays = args.get(0).is_true();
+    let mut items: Vec<v8::Local<'_, v8::Value>> = vec![v8::Integer::new_from_unsigned(scope, (held.posts.len() + held.changes.len()) as u32).into()];
     if !held.posts.is_empty() {
         let cid = crate::dom::realm_id(scope, &args);
         let here = crate::agent_clock::step_date(crate::dom::dom(scope), cid).0;
         for post in &held.posts {
-            crate::broadcast_channels::receive(scope, &post.name, &restamped(&post.data, post.sent, here), &post.key);
+            let data = restamped(&post.data, post.sent, here);
+            crate::broadcast_channels::receive(scope, &post.name, &data, &post.key);
+            if relays && post.relay {
+                items.extend([&post.name, &*data, &post.key].map(|text| -> v8::Local<'_, v8::Value> { v8::String::new(scope, text).map_or_else(|| v8::null(scope).into(), Into::into) }));
+            }
         }
     }
     for change in &held.changes {
         crate::storage_areas::fire(scope, change, None);
     }
-    rv.set_uint32(taken as u32);
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // A message's wire with the time it was sent at (workers.js `encodeMessage`'s `a`, the last of it) moved from its
@@ -183,15 +194,15 @@ impl WindowMailbox {
     }
     // #broadcast(name, data, key, sent): a post of a worker of this window's — an isolate of its own, whose posts the host
     // relays — for the channels of this window's isolate and, where its storage key is one another window may share
-    // (broadcast_channels.rs `reaches_other_windows`), of the session's other windows: `sent` what this window's `Date`
-    // read as it was relayed, the clock its workers follow.
+    // (broadcast_channels.rs `reaches_other_windows`), of the session's other windows and their workers: `sent` what
+    // this window's `Date` read as it was relayed, the clock its workers follow.
     fn broadcast(&self, name: String, data: String, key: String, sent: f64) {
         if crate::broadcast_channels::reaches_other_windows(&key) {
             for other in self.0.others() {
-                other.post(Post { name: name.clone(), data: data.clone(), key: key.clone(), sent });
+                other.post(Post { name: name.clone(), data: data.clone(), key: key.clone(), sent, relay: true });
             }
         }
-        self.0.post(Post { name, data, key, sent: 0.0 });
+        self.0.post(Post { name, data, key, sent: 0.0, relay: false });
     }
 }
 
@@ -212,7 +223,7 @@ mod tests {
     use super::*;
 
     fn post(name: &str) -> Post {
-        Post { name: name.into(), data: String::new(), key: "http://a.test http://a.test".into(), sent: 0.0 }
+        Post { name: name.into(), data: String::new(), key: "http://a.test http://a.test".into(), sent: 0.0, relay: false }
     }
 
     #[test]
@@ -240,7 +251,7 @@ mod tests {
         a.broadcast("n".into(), "d".into(), "http://a.test http://a.test".into(), 5.0);
         a.broadcast("n".into(), "d".into(), "http://a.test opaque:3".into(), 5.0);
         assert_eq!(a.0.take().posts.iter().map(|p| p.sent).collect::<Vec<_>>(), [0.0, 0.0]);
-        assert_eq!(b.0.take().posts.iter().map(|p| p.sent).collect::<Vec<_>>(), [5.0]);
+        assert_eq!(b.0.take().posts.iter().map(|p| (p.sent, p.relay)).collect::<Vec<_>>(), [(5.0, true)]);
     }
 
     #[test]

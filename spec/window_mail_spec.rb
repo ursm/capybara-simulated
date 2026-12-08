@@ -108,4 +108,20 @@ RSpec.describe 'storage events and BroadcastChannel posts as tasks' do
     poll_until { session.evaluate_script('got.length') == 2 }
     expect(session.evaluate_script('got')).to eq(%w[frame:x page:x])
   end
+
+  # (…the session's service workers, which one window hosts, hear every window's posts by the same relay)
+  it "relays another window's post to this one's workers" do
+    session.execute_script(<<~JS)
+      const source = "const c = new BroadcastChannel('c'); c.onmessage = (e) => postMessage('worker:' + e.data); postMessage('ready');";
+      new Worker(URL.createObjectURL(new Blob([source], {type: 'text/javascript'}))).onmessage = (e) => got.push(e.data);
+    JS
+    poll_until { session.evaluate_script('got.includes("ready")') }
+    other = session.open_new_window
+    session.within_window(other) do
+      session.visit('/')
+      session.execute_script("new BroadcastChannel('c').postMessage('x')")
+    end
+    poll_until { session.evaluate_script('got.length') == 3 }
+    expect(session.evaluate_script('got')).to contain_exactly('ready', 'frame:x', 'worker:x')
+  end
 end

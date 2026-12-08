@@ -8640,37 +8640,33 @@ module Capybara
 
       # What crossed to this window — what was asked of the session's other windows taken, and this window's mail: the
       # BroadcastChannel posts and the `storage` events of the other windows and its workers, each queued as a task of
-      # the realm it is for (window_mail.rs `mailTake`), which the event loop's next step runs.
+      # the realm it is for (window_mail.rs `mailTake`), which the event loop's next step runs — and another window's
+      # post relayed to this window's workers: the session's service workers, which this window hosts (`sw_host`), hear
+      # every window's posts so.
       def deliver_window_messages
         n = deliver_asked_tasks
-        n += @runtime.call('takeWindowMail').to_i if @mailbox.pending?
-        n
+        return n unless @mailbox.pending?
+
+        taken, *posts = @runtime.call('takeWindowMail', !@workers.empty?)
+        posts.each_slice(3) {|name, data, key| broadcast_to_workers(name, data, key) }
+        n + taken.to_i
       end
 
-      # A BroadcastChannel post of this window's documents relayed to its workers — each an isolate on a thread of its
-      # own, reached by its thread-safe inbox — of the storage key `key` (realm_location.rs `bcKey`: top-level site and
-      # origin key, an opaque one's a token), which each matches on: whether one listening on its name took it.
-      # (…its other destinations, this isolate's channels and the other windows', are the engine's: broadcast_channels.rs
-      # `bcPost`)
+      # A BroadcastChannel post relayed to this window's workers — each an isolate on a thread of its own, reached by its
+      # thread-safe inbox — of the storage key `key` (realm_location.rs `bcKey`: top-level site and origin key, an opaque
+      # one's a token), which each matches on. Which workers take it is the engine's (worker_records.rs
+      # `broadcast_receivers`: all whose threads run, but `except`, the one that posted it): whether one listening on
+      # its name was asked.
+      # (…its other destinations, this isolate's channels and the other windows', are the engine's too:
+      # broadcast_channels.rs `bcPost`)
       def broadcast_to_workers(name, data, key, except: nil)
-        # Skip a worker whose thread has already exited (self-close / termination in flight): it will
-        # never drain its inbox, so pushing would leak. Counted in a dedicated pending tally so `settle`
-        # waits until the worker acks the delivery (a `bcack`).
-        asked = false
-        @workers.each do |h, w|
-          # A nil thread is a worker still SPAWNING (worker_spawn registers the record just
-          # before Thread.new): its inbox exists and the thread will drain it — deliver.
-          thread = w[:thread]
-          next if h == except || (thread && !thread.alive?)
-          @worker_host.owe(WorkerHost::BROADCAST, 1)
-          w[:inbox] << {kind: 'broadcast', name: name.to_s, data: data, origin: key}
-          # (…taken at the time it was posted at, as a message to the worker itself is, where it has a channel of that name
-          # — `workerBcListen` — not by every worker of the window: one idle worker beside a page whose frames
-          # chatter on a channel made each post a round trip to it)
-          next unless @worker_host.bc_listening?(h, name.to_s)
+        handles, asked = @worker_host.broadcast_receivers(name.to_s, except)
+        workers = @workers
+        handles.each do |h|
+          # (…one between its record and its registry entry — being made, or dropped — takes none, and owes no reply)
+          next @worker_host.release(WorkerHost::BROADCAST, 1) unless (worker = workers[h])
 
-          @worker_host.worker_asked(h)
-          asked = true
+          worker[:inbox] << {kind: 'broadcast', name: name.to_s, data: data, origin: key}
         end
         asked
       end

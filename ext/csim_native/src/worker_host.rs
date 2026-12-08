@@ -24,7 +24,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 // What is owed the host, by kind — `owe` / `release` take one of these.
-const BROADCAST: usize = 0;
+pub(crate) const BROADCAST: usize = 0;
 const MESSAGE: usize = 1;
 const FETCH: usize = 2;
 const POSTED: usize = 3;
@@ -145,7 +145,7 @@ impl WorkerHost {
 
     // ── What is owed ──
     // #owe(kind, n) -> `n` more of `kind` owed — and the epoch it was owed in, which `release_from` takes.
-    fn owe(&self, kind: usize, n: usize) -> u64 {
+    pub(crate) fn owe(&self, kind: usize, n: usize) -> u64 {
         let epoch = self.epoch();
         if let Some(count) = self.owed.get(kind) {
             count.fetch_add(n, Ordering::AcqRel);
