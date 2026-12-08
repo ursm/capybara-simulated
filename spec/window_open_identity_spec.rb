@@ -76,6 +76,8 @@ RSpec.describe 'window.open choosing an existing navigable' do
         return [...before, ...framed, disowned, top, window.opener === window];
       })()
     JS
+    # (…step 18: `noopener` returns none but for `_self`, `_parent` and `_top` — Chrome and Firefox alike)
+    expect(session.evaluate_script("[window.open('', '_self', 'noopener') === window, frames[0].open('', '_parent', 'noopener') === window, window.open('', 'fr', 'noopener')]")).to eq([true, true, nil])
     session.execute_script("window.name = 'main'; window.popup = window.open('/popup')")
     poll_until { session.evaluate_script("popup.location.pathname === '/popup'") }
     expect(session.evaluate_script("popup.open('', 'main') === window && window.opener === popup")).to be(true)

@@ -65177,10 +65177,6 @@ html/browsers/the-window-object/named-access-on-the-window-object/navigated-name
   with browsing ccontext via srcdoc <iframe)>
 html/browsers/the-window-object/open-close/close_script_defer.html:
 - Running defer script in window.close()
-html/browsers/the-window-object/open-close/no_window_open_when_term_nesting_level_nonzero.window.js:
-- no popups from another synchronously reachable window
-- no popups from synchronously reachable window
-- no popups with frame navigation
 html/browsers/the-window-object/open-close/open-features-is-popup-condition.html:
 - '"close" should set BarProp visibility to false'
 - '"close=no" should set BarProp visibility to false'

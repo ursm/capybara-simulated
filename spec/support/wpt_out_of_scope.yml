@@ -53773,6 +53773,21 @@ html/browsers/the-window-object/window-reuse.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/browsers/windows/browsing-context-names/choose-_parent-003.html:
+- name: _parent should reuse window.parent context
+  reason: 'Holds a window whose frame ran `window.open(url, "_parent")` to its ORIGINAL
+    opener (the navigated window posts `window.opener.postMessage(…)` back to the
+    test page). The current window open steps say the opposite, step 16.2: "If noopener
+    is false, then set targetNavigable''s active browsing context''s opener browsing
+    context to sourceDocument''s browsing context" — the frame''s, which the navigation
+    it asked for discards, so `opener` is null in the document that reads it. Firefox
+    159 follows the step (no message arrives: csim-bench win15/p `scen_par` Q1, measured
+    2026-12-08); Chrome 157 leaves the opener of a `_self` / `_parent` / `_top` target
+    as it was, and passes. Re-check when the test or the step changes.'
+- name: "[harness] TIMEOUT"
+  reason: 'Its one test waits for the message above, which the current window open
+    steps leave unsent (step 16.2: "set targetNavigable''s active browsing context''s
+    opener browsing context to sourceDocument''s browsing context").'
 html/canvas/element/fill-and-stroke-styles/2d.fillStyle.CSSHSL.html:
 - name: CSSHSL works as color input
   reason: CSSHSL / CSSRGB were dropped from CSS Typed OM and no browser ships them

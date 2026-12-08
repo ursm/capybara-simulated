@@ -1912,8 +1912,9 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 //   calling realm's document not fully active: it has no browsing context to choose a navigable from); "refused" (a
 //   new one its sandbox lets it make none of); "blocked" (a new one the pop-up blocker refuses: `popup_allowed`); or
 //   "new";
-// - `noopener`: what the features set — the call returns no WindowProxy. Without it, a navigable there was has the
-//   calling document's browsing context its opener from here on (`set_opener`);
+// - `silent`: whether the call returns no WindowProxy of a navigable there was — the features set `noopener`, and the
+//   target is none of `_self`, `_parent` and `_top` (step 18). Without `noopener`, that navigable has the calling
+//   document's browsing context its opener from here on (step 16.2, `set_opener`);
 // - `made`, for "new": the window the host makes — `opener`, `name`, `sandbox` (`NewWindow`, with its opener unless the
 //   features say `noopener`), `noreferrer` whether its navigation sends no Referer, `size` what the features ask its
 //   content area to be ([width, height], each null for the default: `open_size` — null for neither), `activated`
@@ -1928,6 +1929,7 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let tokens = tokenize_features(&args.get(2).to_rust_string_lossy(scope));
     let set = features_set(&tokens);
     let noopener = set & OPEN_NOOPENER != 0;
+    let keyword = matches!(target_keyword(&String::from_utf16_lossy(&target)), TARGET_TOP | TARGET_PARENT) || String::from_utf16_lossy(&target).eq_ignore_ascii_case("_self");
     let cid = realm_id(scope, &args);
     let arena = crate::dom::realm(scope, cid);
     let route = if arena.terminating() || !arena.navigables.fully_active(cid) { OpenRoute::None } else { arena.open_route(cid, &target) };
@@ -1995,7 +1997,7 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         ("realm", at.map_or(null, |realm| v8::Integer::new(scope, realm).into())),
         ("window", v8::String::new(scope, window).unwrap().into()),
         ("container", container),
-        ("noopener", v8::Boolean::new(scope, noopener).into()),
+        ("silent", v8::Boolean::new(scope, noopener && !keyword).into()),
         ("made", made),
     ];
     rv.set(record(scope, &members).into());
