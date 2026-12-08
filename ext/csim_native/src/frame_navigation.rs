@@ -274,6 +274,11 @@ impl FrameNavigations {
             .map(|&(at, _)| at)
             .min()
     }
+    // …and of the first one still to fall due — planned since the navigation turn last ran — none for none: what a
+    // window's plan made after it waits behind (navigation_plan.rs `plannedNext`).
+    pub(crate) fn first_awaited(&self) -> Option<u64> {
+        self.0.values().flat_map(|n| n.host.iter().chain(&n.superseded)).map(|&(at, _)| at).filter(|&at| at > self.1.through).min()
+    }
     // Whether a navigation planned in order `at` is due: the navigation turn has run since.
     pub(crate) fn due(&self, at: u64) -> bool {
         at <= self.1.through

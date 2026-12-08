@@ -26,8 +26,10 @@ end
 
 # The navigation a new window was opened for is the window's own, the rest of it run in parallel with the opener's event
 # loop (HTML "navigate"): what the opener queued as it opened the window comes before the new document's script — a
-# script's `open()` and a hyperlink followed alike. Chrome 158 and Firefox 159, rvw `L01`, `L05` (2026-12-09): `t0 t4
-# popup-script`.
+# script's `open()` and a hyperlink followed alike — and the new document no later than a response takes, here none:
+# a task of the window's at the event loop's navigation turn, ahead of what falls due later. Chrome 158 and Firefox 159,
+# rvw `L01`, `L05`, `R13` (2026-12-09): the zero timer first, then the pop-up's script before a 30 ms one (a 4 ms one
+# before or after it, as their network has it).
 RSpec.describe "a new window's navigation beside its opener's timers" do
   def log_after_click(body)
     s = simulated_session(lambda {|env|
@@ -36,23 +38,49 @@ RSpec.describe "a new window's navigation beside its opener's timers" do
     })
     s.visit '/'
     s.find('#go').click
-    s.document.synchronize(3) { s.evaluate_script('L.includes("popup-script")') or raise Capybara::ElementNotFound }
+    s.document.synchronize(3) { s.evaluate_script('L.includes("popup-script") && L.includes("t30")') or raise Capybara::ElementNotFound }
     s.evaluate_script('L.join(" ")')
   end
 
   it "runs the opener's zero timers before the script of a document open() navigated it to" do
     log = log_after_click(<<~HTML)
       <button id="go">go</button>
-      <script>document.getElementById('go').onclick = () => { open('/p'); setTimeout(() => L.push('t0'), 0); setTimeout(() => L.push('t4'), 4); };</script>
+      <script>document.getElementById('go').onclick = () => { open('/p'); setTimeout(() => L.push('t0'), 0); setTimeout(() => L.push('t30'), 30); };</script>
     HTML
-    expect(log).to eq('t0 t4 popup-script')
+    expect(log).to eq('t0 popup-script t30')
   end
 
   it "runs them before the script of a document a followed hyperlink opened" do
     log = log_after_click(<<~HTML)
       <a id="go" href="/p" target="_blank" rel="opener">go</a>
-      <script>document.getElementById('go').onclick = () => { setTimeout(() => L.push('t0'), 0); setTimeout(() => L.push('t4'), 4); };</script>
+      <script>document.getElementById('go').onclick = () => { setTimeout(() => L.push('t0'), 0); setTimeout(() => L.push('t30'), 30); };</script>
     HTML
-    expect(log).to eq('t0 t4 popup-script')
+    expect(log).to eq('t0 popup-script t30')
+  end
+end
+
+# Each hyperlink followed makes its window as it is followed (HTML "follow the hyperlink": the navigable chosen, a new one
+# made, before it is navigated) — three clicked in one task three windows, and one clicked before an `open()` navigated
+# before that one's. Chrome 158 and Firefox 159, rvw `R11`, `R13`.
+RSpec.describe 'the windows hyperlinks followed in one task open' do
+  it 'opens one each, navigated in the order they were followed' do
+    s = simulated_session(lambda {|env|
+      doc = if env['PATH_INFO'] == '/p'
+        %q(<script>opener.L.push(location.search)</script>)
+      else
+        <<~HTML
+          <script>const L = window.L = [];</script>
+          <a id="a" href="/p?1" target="_blank" rel="opener">a</a><a id="c" href="/p?2" target="_blank" rel="opener">c</a><button id="go">go</button>
+          <script>document.getElementById('go').onclick = () => { document.getElementById('a').click(); document.getElementById('c').click(); open('/p?3'); };</script>
+        HTML
+      end
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\"><body>#{doc}"]]
+    })
+    s.visit '/'
+    opened = s.windows.size
+    s.find('#go').click
+    s.document.synchronize(3) { s.evaluate_script('L.length') == 3 or raise Capybara::ElementNotFound }
+    expect(s.evaluate_script('L.join(" ")')).to eq('?1 ?2 ?3')
+    expect(s.windows.size - opened).to eq(3)
   end
 end

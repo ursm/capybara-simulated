@@ -1340,9 +1340,11 @@ impl RealmArena {
             return LinkRoute::Refused;
         }
         match keyword {
-            TARGET_NAME | TARGET_BLANK if (nested || window) && auxiliary_opens => {
-                LinkRoute::Auxiliary(if keyword == TARGET_BLANK { Vec::new() } else { target })
-            }
+            // (…the page's too, the window made as the link is followed, as `open()` makes one: HTML "follow the
+            // hyperlink" chooses the navigable — a new one made there — before it navigates it. Left to a plan the host
+            // took once the click's script was done, three links clicked in one task opened one window, and one clicked
+            // before an `open()` navigated its window after that one's: Chrome and Firefox, rvw `R11`, `R13`)
+            TARGET_NAME | TARGET_BLANK if auxiliary_opens => LinkRoute::Auxiliary(if keyword == TARGET_BLANK { Vec::new() } else { target }),
             TARGET_SELF if nested || window => LinkRoute::Navigate(current),
             TARGET_TOP | TARGET_PARENT if nested => self.keyword_navigable(current, keyword).map_or(LinkRoute::None, LinkRoute::Navigate),
             _ => LinkRoute::Plan(target),
@@ -2443,7 +2445,8 @@ mod tests {
         arena.enter(3);
         arena.location.set_document_origin(Some("http://b.test".to_owned()));
         arena.navigables.windows.push(3);
-        assert_eq!(route(&arena, 3, "pop", true), LinkRoute::Plan(units("pop")));
+        assert_eq!(route(&arena, 3, "pop", true), LinkRoute::Auxiliary(units("pop")));
+        assert_eq!(route(&arena, 3, "pop", false), LinkRoute::Plan(units("pop")));
         // (…each navigable of another window judged by its own document: in a window of another origin (realm 4) no one
         // opened, a frame "x" of its origin (realm 5) the page is not familiar with, and one after it of the page's origin
         // (realm 6) that it is — the search going on past the first to the second, HTML "find a navigable by target name")

@@ -1180,7 +1180,11 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     consider(K::FrameSubmission, routed.into_iter().chain(framed).min());
     let others: Vec<i32> = arena.linked_frame_realms().into_iter().chain(arena.stepped_windows()).filter(|&r| r != own).collect();
     let windows = arena.stepped_windows();
-    let window_at = windows.into_iter().filter_map(|w| window_planned_at(scope, w)).min();
+    // (…a window's behind a frame's planned before it that the navigation turn has yet to make due: the one queue's
+    // order, `/f /w /g` for a frame's, a window's and a frame's `location` set in one task — where a turn that ran at this
+    // instant already paces the next, a drain before it took the window's alone)
+    let awaited = frames.first_awaited();
+    let window_at = windows.into_iter().filter_map(|w| window_planned_at(scope, w)).min().filter(|&at| awaited.is_none_or(|frame| at < frame));
     consider(K::Window, window_at);
     let download = std::iter::once(own).chain(others).filter_map(|cid| realm(scope, cid).navigation_plan.download.front().map(|d| d.3)).min();
     consider(K::Download, download);

@@ -65474,10 +65474,6 @@ html/browsers/windows/nested-browsing-contexts/window-top-null.html:
 html/browsers/windows/nested-browsing-contexts/window-top.html:
 - One nested iframe
 - Two nested iframes
-html/browsers/windows/noreferrer-window-name.html:
-- Following a noreferrer link with a named target should not cause creation of a window
-  that can be targeted by another noreferrer link with the same named target
-- "[harness] TIMEOUT"
 html/browsers/windows/opener-string.window.js:
 - Setting popup.opener to a string
 html/canvas/element/color-type/2d.color.type.u8p3.to.f16srgb.to.u8p3.html:
