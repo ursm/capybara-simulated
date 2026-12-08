@@ -263,14 +263,13 @@ pub(crate) enum Choice {
 // - `Frame`: a frame a name chose, the realm's navigable — or `Unbuilt`, its container in the realm's document, which
 //   has no document yet (its caller makes one, and navigates nothing where it cannot: past the nesting limit, deferred
 //   by an activating service worker) — which the document navigates as the host navigates a frame;
-// - `Auxiliary`: a new window the host opens, so named ('' for `_blank`), for a name or `_blank` followed in a frame or
-//   a window `window.open` made, where the host opens one (the frame's VM not rebuilt, a fresh window);
+// - `Auxiliary`: a new window the host opens as the link is followed, so named ('' for `_blank`), for a name no
+//   navigable has or `_blank`;
 // - `Navigate`: the realm's navigable — `_self` from a frame or such a window, `_top` or `_parent` from a frame, a name
 //   the top-level traversable of a frame's has, a name another top-level traversable of this isolate has — which the
 //   document navigates as its location navigates it;
-// - `Plan`: the top-level page's link (or such a window's own, `_top`, `_parent` or new one's, where the host opens
-//   none), whose navigation its caller plans
-//   (navigation_plan.rs `planNavigation`) with this target — `_top` for a name the page has.
+// - `Plan`: a top-level document's link into its own navigable — the page's, a window's `_top` or `_parent` — whose
+//   navigation its caller plans (navigation_plan.rs `planNavigation`) with this target — `_top` for a name the page has.
 #[derive(Debug, PartialEq)]
 pub(crate) enum LinkRoute {
     None,
@@ -1319,10 +1318,9 @@ impl RealmArena {
         }
     }
     // Where a hyperlink followed in realm `current`'s document — the link in realm `link_realm`'s — with the target
-    // `target` goes (`LinkRoute`), where the host opens new windows for a frame's or a window's (`auxiliary_opens`): a
-    // name's frame first (the page's own name as `_top`), then the sandbox's popup refusal, then the keyword's
-    // navigable.
-    pub(crate) fn link_route(&self, current: i32, link_realm: i32, mut target: Vec<u16>, auxiliary_opens: bool) -> LinkRoute {
+    // `target` goes (`LinkRoute`): a name's frame first (the page's own name as `_top`), then the sandbox's popup
+    // refusal, then the keyword's navigable.
+    pub(crate) fn link_route(&self, current: i32, link_realm: i32, mut target: Vec<u16>) -> LinkRoute {
         let nested = self.live_container(current).is_some();
         let window = self.realm_state(current).is_some_and(|s| s.identity.is_window());
         let mut keyword = target_keyword(&String::from_utf16_lossy(&target));
@@ -1351,7 +1349,7 @@ impl RealmArena {
             // hyperlink" chooses the navigable — a new one made there — before it navigates it. Left to a plan the host
             // took once the click's script was done, three links clicked in one task opened one window, and one clicked
             // before an `open()` navigated its window after that one's: Chrome and Firefox, rvw `R11`, `R13`)
-            TARGET_NAME | TARGET_BLANK if auxiliary_opens => LinkRoute::Auxiliary(if keyword == TARGET_BLANK { Vec::new() } else { target }),
+            TARGET_NAME | TARGET_BLANK => LinkRoute::Auxiliary(if keyword == TARGET_BLANK { Vec::new() } else { target }),
             TARGET_SELF if nested || window => LinkRoute::Navigate(current),
             TARGET_TOP | TARGET_PARENT if nested => self.keyword_navigable(current, keyword).map_or(LinkRoute::None, LinkRoute::Navigate),
             _ => LinkRoute::Plan(target),
@@ -1849,20 +1847,19 @@ fn download_allowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     });
     rv.set_bool(crate::dom::dom(scope).arena.download_allowed(source, target, begun.as_ref().map(Option::as_deref)));
 }
-// __dom.linkRoute(target, nid, auxiliaryOpens) -> `[route, at, container]`: `RealmArena::link_route` of a hyperlink — the
+// __dom.linkRoute(target, nid) -> `[route, at, container]`: `RealmArena::link_route` of a hyperlink — the
 // element `nid` — followed in the calling realm: "none", "refused", "frame" (`at` its realm), "unbuilt" (`at` the realm
 // its container `container` is in), "auxiliary" (`at` the name, and whether the link's window had transient activation,
 // which choosing a new window consumed), "blocked" (a new window the pop-up blocker refuses), "navigate" (`at` the
 // realm), "plan" (`at` the target).
 fn link_route(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let target = utf16_arg(scope, args.get(0));
-    let auxiliary_opens = args.get(2).is_true();
     let cid = realm_id(scope, &args);
     let id = crate::dom::nid_arg(scope, &args, 1);
     let arena = crate::dom::realm(scope, cid);
     let link_realm = id.and_then(|id| arena.get(id)).map_or(cid, |n| n.realm);
     let mut activated = false;
-    let (kind, at, container) = match arena.link_route(cid, link_realm, target, auxiliary_opens) {
+    let (kind, at, container) = match arena.link_route(cid, link_realm, target) {
         LinkRoute::None => ("none", None, None),
         LinkRoute::Refused => ("refused", None, None),
         LinkRoute::Frame(realm) => ("frame", Some(v8::Integer::new(scope, realm).into()), None),
@@ -2016,7 +2013,7 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 }
 // __dom.newWindow(url, name, opener) -> the new window the calling realm's document opens for a hyperlink followed or a
 // form submitted, as the host makes it (`{opener, name, sandbox}`: `RealmArena::new_window`) — the pop-up blocker
-// asked as each was planned (`linkRoute`, navigation_plan.rs `planNavigation`, `planFormSubmission`).
+// asked as each was chosen (`linkRoute`, navigation_plan.rs `planFormSubmission`).
 fn new_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let name = utf16_arg(scope, args.get(1));
@@ -2402,28 +2399,27 @@ mod tests {
         arena.location.sandbox = crate::sandbox::sandboxing(None, Some("allow-top-navigation"));
         assert_eq!(choose(&arena, 1, "_top"), Choice::TopLevel(0));
         // (…and where a link followed in either goes: a name's frame — one with no document yet its container — the
-        // keyword's navigable from a frame, a new window the host opens for one, the page's own plan)
+        // keyword's navigable from a frame, a new window the host opens, the page's own plan)
         arena.location.sandbox = 0;
-        let route = |arena: &RealmArena, from: i32, target: &str, opens: bool| arena.link_route(from, from, units(target), opens);
-        assert_eq!(route(&arena, 0, "a", true), LinkRoute::Frame(1));
-        assert_eq!(route(&arena, 0, "b", true), LinkRoute::Unbuilt(1, b));
-        assert_eq!(route(&arena, 1, "_parent", true), LinkRoute::Navigate(0));
-        assert_eq!(route(&arena, 1, "", true), LinkRoute::Navigate(1));
-        assert_eq!(route(&arena, 1, "w", true), LinkRoute::Auxiliary(units("w")));
-        assert_eq!(route(&arena, 1, "_BLANK", true), LinkRoute::Auxiliary(Vec::new()));
-        assert_eq!(route(&arena, 1, "w", false), LinkRoute::Plan(units("w")));
-        assert_eq!(route(&arena, 0, "_self", true), LinkRoute::Plan(units("_self")));
+        let route = |arena: &RealmArena, from: i32, target: &str| arena.link_route(from, from, units(target));
+        assert_eq!(route(&arena, 0, "a"), LinkRoute::Frame(1));
+        assert_eq!(route(&arena, 0, "b"), LinkRoute::Unbuilt(1, b));
+        assert_eq!(route(&arena, 1, "_parent"), LinkRoute::Navigate(0));
+        assert_eq!(route(&arena, 1, ""), LinkRoute::Navigate(1));
+        assert_eq!(route(&arena, 1, "w"), LinkRoute::Auxiliary(units("w")));
+        assert_eq!(route(&arena, 1, "_BLANK"), LinkRoute::Auxiliary(Vec::new()));
+        assert_eq!(route(&arena, 0, "_self"), LinkRoute::Plan(units("_self")));
         // (…the page's own name `_top`: the page navigated from a frame, planned from the page — its session history's)
         let history = crate::session_history::SessionHistory::new();
         arena.navigables.history = history.id();
         arena.set_window_name(0, units("p"));
-        assert_eq!(route(&arena, 1, "p", true), LinkRoute::Navigate(0));
-        assert_eq!(route(&arena, 0, "p", true), LinkRoute::Plan(units("_top")));
+        assert_eq!(route(&arena, 1, "p"), LinkRoute::Navigate(0));
+        assert_eq!(route(&arena, 0, "p"), LinkRoute::Plan(units("_top")));
         // (…a frame's link refused a new window without `allow-popups`, and none past its sandbox)
         arena.location.sandbox = crate::sandbox::sandboxing(None, Some(""));
-        assert_eq!(route(&arena, 1, "w", true), LinkRoute::Refused);
-        assert_eq!(route(&arena, 1, "s", true), LinkRoute::None);
-        assert_eq!(route(&arena, 1, "_top", true), LinkRoute::None);
+        assert_eq!(route(&arena, 1, "w"), LinkRoute::Refused);
+        assert_eq!(route(&arena, 1, "s"), LinkRoute::None);
+        assert_eq!(route(&arena, 1, "_top"), LinkRoute::None);
         // (…a target its own — `_self`, a top-level one's `_top`, its own name — and a frame of its own document)
         arena.location.sandbox = 0;
         assert!(arena.targets_own(1, &units("")) && arena.targets_own(1, &units("a")) && arena.targets_own(0, &units("_top")));
@@ -2447,13 +2443,12 @@ mod tests {
         arena.location.set_document_origin(Some("http://a.test".to_owned()));
         arena.set_stepped_window(2, true, Some(0), 2);
         arena.set_window_name(2, units("pop"));
-        assert_eq!(route(&arena, 0, "pop", true), LinkRoute::Navigate(2));
-        assert_eq!(route(&arena, 2, "p", true), LinkRoute::Navigate(0));
+        assert_eq!(route(&arena, 0, "pop"), LinkRoute::Navigate(2));
+        assert_eq!(route(&arena, 2, "p"), LinkRoute::Navigate(0));
         arena.enter(3);
         arena.location.set_document_origin(Some("http://b.test".to_owned()));
         arena.navigables.windows.push(3);
-        assert_eq!(route(&arena, 3, "pop", true), LinkRoute::Auxiliary(units("pop")));
-        assert_eq!(route(&arena, 3, "pop", false), LinkRoute::Plan(units("pop")));
+        assert_eq!(route(&arena, 3, "pop"), LinkRoute::Auxiliary(units("pop")));
         // (…each navigable of another window judged by its own document: in a window of another origin (realm 4) no one
         // opened, a frame "x" of its origin (realm 5) the page is not familiar with, and one after it of the page's origin
         // (realm 6) that it is — the search going on past the first to the second, HTML "find a navigable by target name")

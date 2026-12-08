@@ -1497,12 +1497,9 @@ module Capybara
                 "element click intercepted: #{action['target']} is not clickable at point " \
                 "(#{action['x']}, #{action['y']}); other element would receive the click: #{action['other']}"
         when 'navigate'
-          # What the page planned is the page's navigation or a new window's — a frame's own link navigates within it,
-          # its realm routing it as it is followed (dom-nodes.js `anchorActivateNavigate`, navigables.rs `linkRoute`).
-          # A link whose target chose a new top-level navigable as it was followed (navigation_plan.rs `planNavigation`)
-          # opens in a new browsing context (its own Browser/VM); the primary stays put (per HTML spec — original window
-          # is unaffected), with the opener the link's noopener leaves it (`action['opener']`), as the scripted click /
-          # dispatchEvent activation paths do.
+          # What the page planned is the page's own navigation — a frame's own link navigates within it, and a link
+          # whose target chose a new window had it made as it was followed, each routed by its realm
+          # (dom-nodes.js `anchorActivateNavigate`, navigables.rs `linkRoute`).
           follow_pending_hyperlink(action)
         when 'submit'
           # Drain any work the click handler queued before the form
@@ -2149,7 +2146,7 @@ module Capybara
       # (token_list.rs `noopener`), and loaded with its document's URL as the referrer (steps 8-9), under the policy its
       # `rel` / `referrerpolicy` set (`link_policy`: '' for its document's) — the document of realm `realm_id`'s — and with
       # the activation its window had as it was followed (`user_activated`: navigation_plan.rs, navigables.rs `linkRoute`).
-      def open_hyperlink_window(url, name:, opener:, link_policy:, user_activated:, blob: nil, realm_id: @current_realm_id.to_i)
+      def open_hyperlink_window(url, name:, opener:, link_policy:, user_activated:, realm_id:, blob: nil)
         # (…none of a realm gone since it was followed)
         made = new_window(realm_id, url, name, opener) or return
         referrer, document_policy = realm_referrer_initiator(realm_id)
@@ -2173,25 +2170,17 @@ module Capybara
       end
 
       # …followed: its URL the one the engine parsed as it was planned, against its document's base URL then
-      # (dom-nodes.js `anchorActivateNavigate`) — a new window opened for it, else the page navigated, by the page's
-      # document, with the blob a `blob:` one was clicked with (a revoke by a handler of the click no matter), the work
-      # the click's handlers queued drained first (`tick_real_time`: an analytics flush timer's POST).
+      # (dom-nodes.js `anchorActivateNavigate`) — the page navigated, by the page's document, with the blob a `blob:` one
+      # was clicked with (a revoke by a handler of the click no matter), the work the click's handlers queued drained
+      # first (`tick_real_time`: an analytics flush timer's POST).
       def follow_pending_hyperlink(pending)
-        url = pending['url'].to_s
-        if pending['opensWindow'] && @driver.respond_to?(:open_aux_window)
-          # (…`opener` the link's noopener's answer)
-          open_hyperlink_window(
-            url,
-            name:           pending['name'],
-            opener:         pending['opener'],
-            link_policy:    pending['referrerPolicy'],
-            blob:           pending['blob'],
-            user_activated: pending['userActivated'] == true
-          )
-        else
-          tick_real_time
-          navigate_top_from_page(url, blob: host_blob(pending['blob']), policy: pending['referrerPolicy'], user_activated: pending['userActivated'] == true)
-        end
+        tick_real_time
+        navigate_top_from_page(
+          pending['url'].to_s,
+          blob:           host_blob(pending['blob']),
+          policy:         pending['referrerPolicy'],
+          user_activated: pending['userActivated'] == true
+        )
       end
 
       # `<a download>` clicked synthetically (file-saver's saveAs ships
@@ -12455,7 +12444,6 @@ module Capybara
         'frame_to_page'    => :consume_pending_page_submission,
         'submission'       => :consume_pending_form_submit,
         'navigation'       => :consume_pending_navigation,
-        'new_window'       => :consume_pending_aux_window,
         'download'         => :consume_pending_download,
         'frame_navigation' => :consume_pending_frame_nav,
         'frame_reload'     => :consume_pending_frame_reload,
@@ -12467,25 +12455,6 @@ module Capybara
       # …those the event loop's navigation turn makes due: the frames' and the windows'.
       TURN_PLANS = %i[consume_pending_frame_nav consume_pending_frame_reload consume_pending_frame_submit consume_pending_window_nav].sum {|k| 1 << PLAN_TAKES.index(k) }
 
-      # A script-driven `anchor.click()` / `target=_blank` navigation with no
-      # Capybara action behind it (e.g. a WPT test) — open the aux window from the
-      # event-loop drain. Safe mid-call (builds a separate Browser). Same-window /
-      # frame navs are left untouched (handled by drain_after_user_action).
-      def consume_pending_aux_window
-        pending = @runtime.call('takePendingAuxWindow')
-        return unless pending.is_a?(Hash) && pending['url'] && @driver.respond_to?(:open_aux_window)
-        open_hyperlink_window(
-          pending['url'].to_s,
-          name:           pending['name'],
-          opener:         pending['opener'],
-          link_policy:    pending['referrerPolicy'],
-          blob:           pending['blob'],
-          realm_id:       0,
-          user_activated: pending['userActivated'] == true
-        )
-      rescue StandardError => e
-        log_console('warn', "aux-window open failed: #{e.message}")
-      end
       # POST-after-POST resubmits with the original body; GET-after-GET
        # is just a re-GET. Replay the current history entry.
       # (…`user_activated` whether the page had transient activation as the reload began: the driver's own reload asks it now;

@@ -15,12 +15,6 @@ use crate::session_history::{begin_navigation_of, navigation_ongoing_of};
 
 pub(crate) struct Navigation {
     url: String,
-    // Whether the navigable its target chose as it was followed is a new top-level one — `_blank`, a name none has, or
-    // another top-level traversable's a name found (its navigation not modeled: a new one all the same) — the host
-    // opens, named (but for `_blank`) by its target.
-    opens_window: bool,
-    name: String,
-    opener: bool,
     referrer_policy: String,
     blob: Option<v8::Global<v8::Value>>,
     // Whether the realm's window had transient activation as it was planned: HTML's source snapshot params' "has
@@ -343,46 +337,34 @@ fn plan<'a>(scope: &'a mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgu
     &mut realm(scope, cid).navigation_plan
 }
 
-// __dom.planNavigation(url, target, opener, referrerPolicy, blob): a hyperlink's navigation planned — `blob` a `blob:`
-// URL's bytes and type taken as it was followed, or undefined — the navigable its target chooses chosen now (HTML
-// "follow the hyperlink"): its own navigable or one of its tree's top (superseding what the page planned before where
-// that is the page's own), or a new top-level one. None for a frame's — the bindings navigate a frame they reach
-// (dom-nodes.js `namedFrameNavigate`), and one they cannot build (past the nesting limit, deferred by an activating
-// service worker) is navigated by nothing — nor for one its sandbox keeps it from navigating. False for a new window the
-// pop-up blocker refuses.
-fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    use crate::navigables::{target_keyword, Choice, TARGET_BLANK};
+// __dom.planNavigation(url, target, referrerPolicy, blob): a hyperlink's navigation planned — `blob` a `blob:` URL's
+// bytes and type taken as it was followed, or undefined — where the navigable its target chooses (HTML "follow the
+// hyperlink") is its own or its tree's top, superseding what the page planned before where that is the page's own. None
+// for any other the bindings route before they plan (navigables.rs `linkRoute`): a frame's, which they navigate where
+// they reach it (dom-nodes.js `namedFrameNavigate`), another top-level traversable's, a new one — made as the link is
+// followed — or one its sandbox keeps it from navigating.
+fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    use crate::navigables::Choice;
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).to_rust_string_lossy(scope);
-    let (url, referrer_policy) = (text(scope, 0), text(scope, 3));
+    let (url, referrer_policy) = (text(scope, 0), text(scope, 2));
     let target = crate::dom::utf16_arg(scope, args.get(1));
-    let opener = args.get(2).is_true();
-    let blob = (!args.get(4).is_null_or_undefined()).then(|| v8::Global::new(scope, args.get(4)));
+    let blob = (!args.get(3).is_null_or_undefined()).then(|| v8::Global::new(scope, args.get(3)));
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
-    let opens_window = match arena.choose_navigable(cid, &target) {
-        Choice::Current | Choice::TopLevel(_) => false,
-        Choice::New => true,
-        // (…another top-level traversable's routed before it is planned: navigables.rs `linkRoute`)
-        Choice::Frame(_) | Choice::Window(_) | Choice::Blocked => return,
-    };
-    let target = String::from_utf16_lossy(&target);
-    let name = if target_keyword(&target) == TARGET_BLANK { String::new() } else { target };
-    let page = arena.is_page(cid);
-    let activated = arena.transiently_activated(cid);
-    // (…a new window the pop-up blocker refuses none, what was planned before left as it was: navigables.rs
-    // `popup_allowed`, which consumes the activation one it lets through was chosen with)
-    if opens_window && !arena.popup_allowed(cid, activated) {
-        return rv.set_bool(false);
-    }
-    // (…none of a navigable traversing: HTML "navigate" ignores it)
-    if page && !opens_window && arena.navigation_plan.traversal_planned() {
+    if !matches!(arena.choose_navigable(cid, &target), Choice::Current | Choice::TopLevel(_)) {
         return;
     }
-    if page && !opens_window {
+    let page = arena.is_page(cid);
+    let activated = arena.transiently_activated(cid);
+    // (…none of a navigable traversing: HTML "navigate" ignores it)
+    if page && arena.navigation_plan.traversal_planned() {
+        return;
+    }
+    if page {
         arena.navigation_plan.supersede();
         begin_navigation_of(arena, cid, None);
     }
-    arena.navigation_plan.navigation = Some(Navigation { url, opens_window, name, opener, referrer_policy, blob, activated, planned: next_planned() });
+    arena.navigation_plan.navigation = Some(Navigation { url, referrer_policy, blob, activated, planned: next_planned() });
 }
 
 // …a form's request told whether its realm's window had transient activation as it was submitted.
@@ -427,26 +409,15 @@ fn navigation_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     rv.set_bool(framed || plan.navigation.is_some() || plan.submission.is_some());
 }
 
-// __dom.takeNavigation(newWindowOnly) -> [url, opensWindow, name, opener, referrerPolicy, blob, activated] of the
-// navigation planned, which the realm plans no more — or, `newWindowOnly`, only where it opens a new window (what a
-// script's `click()` with no user action behind it opens mid-task) — or null.
+// __dom.takeNavigation() -> [url, referrerPolicy, blob, activated] of the navigation planned, which the realm plans no
+// more — or null.
 fn take_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let new_window_only = args.get(0).is_true();
-    let plan = plan(scope, &args);
-    if new_window_only && !plan.navigation.as_ref().is_some_and(|n| n.opens_window) {
-        return;
-    }
-    let Some(n) = plan.navigation.take() else { return };
+    let Some(n) = plan(scope, &args).navigation.take() else { return };
     let blob = n.blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
-    let (Some(url), Some(name), Some(policy)) = (v8::String::new(scope, &n.url), v8::String::new(scope, &n.name), v8::String::new(scope, &n.referrer_policy))
-    else {
-        return;
-    };
-    let opens_window = v8::Boolean::new(scope, n.opens_window).into();
-    let opener = v8::Boolean::new(scope, n.opener).into();
+    let (Some(url), Some(policy)) = (v8::String::new(scope, &n.url), v8::String::new(scope, &n.referrer_policy)) else { return };
     let activated = v8::Boolean::new(scope, n.activated).into();
-    rv.set(v8::Array::new_with_elements(scope, &[url.into(), opens_window, name.into(), opener, policy.into(), blob, activated]).into());
+    rv.set(v8::Array::new_with_elements(scope, &[url.into(), policy.into(), blob, activated]).into());
 }
 
 // __dom.submissionPlanned() -> whether a submission of the calling realm's page is planned (`planSubmission`'s, the page's
@@ -540,7 +511,7 @@ fn plan_javascript(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         return rv.set_double(-1.0);
     }
     let (submission, reload) = (plan.own.submission.take(), plan.own.reload.take());
-    plan.navigation = plan.navigation.take().filter(|n| n.opens_window);
+    plan.navigation = None;
     // (…not a `javascript:` URL's document planned already, whose navigation is past its step 2: "navigate to a javascript: URL"
     // finalizes it with no more asked of the ongoing navigation — both browsers end on the first, a `void` or another's after it)
     let location = plan.own.location.take().filter(|l| l.document.is_some());
@@ -1120,7 +1091,7 @@ fn own_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 }
 // What the host takes of what the documents of this isolate planned, kind by kind — each a take of the host's, by name
 // (`Native.plan_take_kinds`, browser.rb `PLAN_TAKES`): the page's location navigation, its reload, a frame's form
-// submitted to it, its own form's submission, its hyperlink's navigation, one into a new window, a download, the frames'
+// submitted to it, its own form's submission, its hyperlink's navigation, a download, the frames'
 // navigations, their reloads, the forms' submissions the host routes, the windows' own.
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -1130,20 +1101,18 @@ pub(crate) enum TakeKind {
     FrameToPage,
     Submission,
     Navigation,
-    NewWindow,
     Download,
     FrameNavigation,
     FrameReload,
     FrameSubmission,
     Window,
 }
-pub(crate) const TAKE_KIND_NAMES: [&str; 11] = [
+pub(crate) const TAKE_KIND_NAMES: [&str; 10] = [
     "location",
     "reload",
     "frame_to_page",
     "submission",
     "navigation",
-    "new_window",
     "download",
     "frame_navigation",
     "frame_reload",
@@ -1217,8 +1186,7 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     consider(K::Reload, own.reload.as_ref().map(|_| own.planned));
     consider(K::FrameToPage, own.submission.as_ref().map(|_| own.planned));
     consider(K::Submission, plan.submission.as_ref().map(|s| s.1));
-    consider(K::Navigation, plan.navigation.as_ref().filter(|n| !n.opens_window).map(|n| n.planned));
-    consider(K::NewWindow, plan.navigation.as_ref().filter(|n| n.opens_window).map(|n| n.planned));
+    consider(K::Navigation, plan.navigation.as_ref().map(|n| n.planned));
     rv.set_int32(best.map_or(-1, |b| i32::from(b.1 as u8)));
 }
 // __dom.plannedThrough() -> the order of the last plan made so far (`next_planned`): what a pass of the host's takes
@@ -1232,7 +1200,7 @@ fn planned_through(_scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
 // (navigate.rs `awaited`).
 fn navigation_awaited(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let plan = plan(scope, &args);
-    rv.set_bool(plan.own.reload.is_some() || plan.own.submission.is_some() || plan.submission.is_some() || plan.navigation.as_ref().is_some_and(|n| !n.opens_window));
+    rv.set_bool(plan.own.reload.is_some() || plan.own.submission.is_some() || plan.submission.is_some() || plan.navigation.is_some());
 }
 // __dom.flushedLocation() -> whether the tasks of the flush just over planned a location navigation of the calling realm's
 // document (`flushEnd`): what goes on after a `javascript:` URL's document, in its place here (browser.rb
