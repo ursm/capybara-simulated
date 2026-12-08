@@ -152,7 +152,9 @@ extern "C" void csim_watch_checkpoints(v8::Isolate* isolate, const v8::Context* 
 // naming the id of the script that calls for it — not part of the function `toString` shows, nor of any position in it
 // — and only where the text names `import` at all, a keyword no escape can spell: the rest shares its code as before.
 // (…as does code that spells `import` only as it runs — `eval("eval('imp' + 'ort(…)')")` of one text in two scripts: the
-// outer code is shared, and the inner one made by it is the first maker's.)
+// outer code is shared, and the inner one made by it is the first maker's. Keying every source closes that, and costs
+// each `eval` and `Function` call a string and a script id: an eval loop of short sources ran 3.3 times as long, a direct
+// eval's 5 times, +27% and +24% instructions — csim-bench pp15 `ab_all.txt`, 2026-12-08.)
 // (…Blink's hook for the same: V8 calls it for a context that does not allow code generation from strings, which
 // `csim_key_generated_code` makes every realm's — and allows it all, WebAssembly's too.)
 #include "v8-callbacks.h"
