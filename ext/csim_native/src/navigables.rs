@@ -245,7 +245,7 @@ pub(crate) enum Chosen {
 // among them); the top-level traversable of its own tree — the realm its document is in: 0 the page's, else a window's
 // of this isolate (or a discarded frame's own, which is its own top); another top-level traversable of its browsing
 // context group a name found — a window's of this isolate, or the page's from a window's; a new one (`_blank`, a name
-// none has); or none its sandboxing lets it navigate.
+// none has); or none — one its sandboxing does not let it navigate, a new one while a document is being unloaded.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Choice {
     Current,
@@ -1285,9 +1285,13 @@ impl RealmArena {
     }
     // What the navigable target name or keyword `target` chooses from realm `current`'s navigable (`Choice`): the one a
     // keyword names where its document may navigate it (`keyword_navigable`), else the one `find_navigable` finds.
+    // A new one none while a document of the agent is being unloaded, or asked whether it may be (`terminating`): the
+    // window open steps say so of `open()` (step 1), and the rules it shares with a hyperlink's and a form's target say
+    // nothing of it — where Chrome and Firefox open none for a link clicked in an `unload` handler either (rvw `W02`;
+    // in `pagehide` Firefox alone, which is `open()`'s answer there too).
     pub(crate) fn choose_navigable(&self, current: i32, target: &[u16]) -> Choice {
         let keyword = target_keyword(&String::from_utf16_lossy(target));
-        match keyword {
+        let choice = match keyword {
             TARGET_SELF => Choice::Current,
             TARGET_BLANK => Choice::New,
             TARGET_TOP | TARGET_PARENT => match self.keyword_navigable(current, keyword) {
@@ -1301,7 +1305,8 @@ impl RealmArena {
                 Chosen::Frame(_, (_, container)) => Choice::Frame(container),
                 Chosen::TopLevel(r) => Choice::TopLevel(r),
             },
-        }
+        };
+        if choice == Choice::New && self.terminating() { Choice::Blocked } else { choice }
     }
     // …the realm the active document of the navigable `choice` names is in, from realm `current`'s — none for a new one,
     // none chosen, or a frame's with no document yet.
@@ -1340,6 +1345,8 @@ impl RealmArena {
             return LinkRoute::Refused;
         }
         match keyword {
+            // (…a new one none where none may be chosen now: `choose_navigable`)
+            TARGET_NAME | TARGET_BLANK if self.choose_navigable(current, &target) == Choice::Blocked => LinkRoute::None,
             // (…the page's too, the window made as the link is followed, as `open()` makes one: HTML "follow the
             // hyperlink" chooses the navigable — a new one made there — before it navigates it. Left to a plan the host
             // took once the click's script was done, three links clicked in one task opened one window, and one clicked

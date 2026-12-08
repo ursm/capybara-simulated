@@ -123,4 +123,28 @@ RSpec.describe 'window.open choosing an existing navigable' do
     expect(session.evaluate_script("['beforeunload', 'pagehide', 'unload'].map((type) => localStorage.getItem(type))")).to eq(%w[null null null])
     expect(session.windows.size).to eq(1)
   end
+
+  # …and the rules for choosing a navigable, which `open()`, a hyperlink and a form share, choose no new one then either:
+  # the spec says so of `open()` alone, and Chrome 158 and Firefox 159 open none for a link clicked in an `unload`
+  # handler (rvw `W02`; in `pagehide` Firefox alone — `W01`, `W03` — which is `open()`'s answer there too).
+  %w[pagehide unload].each do |type|
+    it "opens no window for a hyperlink followed or a form submitted in a #{type} handler" do
+      page = <<~HTML
+        <a id="a" href="/popup?link" target="named">a</a><form id="f" action="/popup" target="_blank" rel="opener"></form>
+        <script>
+          addEventListener('#{type}', () => {
+            document.getElementById('a').click();
+            document.getElementById('f').submit();
+            localStorage.setItem('ran', '#{type}');
+          });
+        </script>
+      HTML
+      app = ->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{page if env['PATH_INFO'] == '/'}"]] }
+      session = simulated_session(app)
+      session.visit '/'
+      session.visit '/next'
+      expect(session.evaluate_script("localStorage.getItem('ran')")).to eq(type)
+      expect(session.windows.size).to eq(1)
+    end
+  end
 end

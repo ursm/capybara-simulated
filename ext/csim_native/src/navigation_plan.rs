@@ -863,6 +863,9 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     // its own: HTML "plan to navigate" of "submit" — the host applies it to that navigable alone)
     let replace = arena.realm_document(cid).is_some_and(|doc| !arena.document_states.lifecycle(doc).completely_loaded);
     let (route, referrer) = target_route(&mut crate::dom::dom(scope).arena, cid, &target, &rel);
+    if matches!(route, Route::Blocked) {
+        return;
+    }
     let activated = realm(scope, cid).transiently_activated(cid);
     // (…a new window chosen now, as it is submitted — HTML "submit" applies the rules for choosing a navigable — none
     // where the pop-up blocker refuses it, and the activation it was chosen with consumed: navigables.rs
@@ -914,7 +917,6 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     }
     match route {
         Route::Top => plan_top_level_submission(scope, 0, cid, request, referrer),
-        Route::Blocked => return,
         route => {
             let entries = &mut crate::dom::dom(scope).arena.routed_submissions.entries;
             entries.retain(|e| e.form != form);
