@@ -179,6 +179,20 @@ impl ScriptLists {
     }
 }
 
+// The style sheets blocking realm `cid`'s document's scripts (HTML "has a style sheet that is blocking scripts"): its own
+// script-blocking style sheet set and, a child navigable's, its container document's — each whether its load task is
+// queued, and when that is due. (Chrome and Firefox: a frame's deferred script after its parent's slow sheet, `css dcl fd
+// fdcl`, csim-bench rvpp `d16_frame_parent_sheet`.)
+fn sheets_blocking(arena: &RealmArena, cid: i32) -> Vec<(bool, f64)> {
+    let container = arena.live_container(cid).and_then(|c| arena.get(c)).map(|n| n.realm).filter(|&parent| parent != cid);
+    let of = |realm: i32| arena.realm_state(realm).into_iter().flat_map(|s| s.script_lists.sheets.iter().map(|s| (s.queued, s.due)));
+    of(cid).chain(container.into_iter().flat_map(of)).collect()
+}
+// …how many ms after `clock` the last of those whose load task is queued lands — none for none.
+fn sheets_late(arena: &RealmArena, cid: i32) -> Option<f64> {
+    let clock = arena.event_loop.clock;
+    sheets_blocking(arena, cid).into_iter().filter(|s| s.0).map(|s| (s.1 - clock).max(0.0)).reduce(f64::max)
+}
 fn lists_of(arena: &mut RealmArena, cid: i32) -> Option<&mut ScriptLists> {
     arena.realm_state_mut(cid).map(|s| &mut s.script_lists)
 }
@@ -649,9 +663,7 @@ fn waiters_parsed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 fn sheets_blocking_late_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
-    let clock = arena.event_loop.clock;
-    let late = lists_of(arena, cid).and_then(|lists| lists.sheets.iter().filter(|s| s.queued).map(|s| (s.due - clock).max(0.0)).reduce(f64::max));
-    rv.set_double(late.unwrap_or(-1.0));
+    rv.set_double(sheets_late(arena, cid).unwrap_or(-1.0));
 }
 // __dom.parserSheetWait() -> the mark the parser's next script waits by (script.rs `parser_waits`, one its `async` scripts
 // land with) where a style sheet came to block scripts since it last asked, -1 where none did.
@@ -808,16 +820,19 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
 // greater than one": above it (`nested`) an inline one runs "even if other scripts are already executing". One it has
 // no more is none to wait for.
 pub(crate) fn prepared_ready(arena: &mut RealmArena, cid: i32, id: u32, nested: bool) -> bool {
+    let blocked = !sheets_blocking(arena, cid).is_empty();
     let Some(lists) = lists_of(arena, cid) else { return true };
-    lists.prepared.iter().find(|p| p.id == id).is_none_or(|p| p.fetch == 0 && (nested || !(p.waits_sheets && lists.blocks_scripts())))
+    lists.prepared.iter().find(|p| p.id == id).is_none_or(|p| p.fetch == 0 && (nested || !(p.waits_sheets && blocked)))
 }
 // …and whether the pending one `id` is ready by now: its fetch landed by the clock, no style sheet whose load task is
 // queued blocking it — nothing left for the parser's wait on it to spin for (`scriptWaitNext`).
 pub(crate) fn prepared_ready_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> bool {
-    let Some(lists) = lists_of(realm(scope, cid), cid) else { return true };
+    let arena = realm(scope, cid);
+    let late = sheets_late(arena, cid).is_some();
+    let Some(lists) = lists_of(arena, cid) else { return true };
     let Some(p) = lists.prepared.iter().find(|p| p.id == id) else { return true };
     let fetch = p.fetch;
-    if p.waits_sheets && lists.sheets.iter().any(|s| s.queued) {
+    if p.waits_sheets && late {
         return false;
     }
     crate::script_fetch::due_in(scope, cid, fetch).is_none_or(|due| due <= 0.0)
@@ -829,11 +844,11 @@ fn prepared_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
-    let clock = arena.event_loop.clock;
+    let late = sheets_late(arena, cid).unwrap_or(0.0);
     let Some(lists) = lists_of(arena, cid) else { return rv.set_double(0.0) };
     let Some(p) = lists.prepared.iter().find(|p| p.id == id) else { return rv.set_double(0.0) };
     let (fetch, waits_sheets) = (p.fetch, p.waits_sheets);
-    let sheets = if waits_sheets { lists.sheets.iter().filter(|s| s.queued).map(|s| s.due - clock).fold(0.0, f64::max) } else { 0.0 };
+    let sheets = if waits_sheets { late } else { 0.0 };
     let fetched = crate::script_fetch::due_in(scope, cid, fetch).unwrap_or(0.0);
     rv.set_double(fetched.max(sheets));
 }
@@ -910,7 +925,7 @@ fn wait_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Loca
         // tasks learn of it; a deferred script "the end" waits on likewise, none for an `async` one out of its lists)
         Wait::Sheets => {
             set(arena, Wait::Over);
-            if waits_sheets && lists_of(arena, cid).is_some_and(|lists| lists.sheets.iter().any(|s| s.queued)) {
+            if waits_sheets && sheets_late(arena, cid).is_some() {
                 return Ok((WAIT_SHEETS, 0.0));
             }
             wait_next(scope, cid, id, host)
@@ -1216,8 +1231,7 @@ fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, on_stack: b
                 // `p18_module`)
                 // (…or a style sheet blocks scripts still: `p35_sheet_defer`)
                 let next = if on_stack { arena.peek_parser_next(cid) } else { None };
-                let clock = arena.event_loop.clock;
-                let sheets = lists_of(arena, cid).filter(|_| next.is_some()).and_then(|lists| lists.sheets.iter().filter(|s| s.queued).map(|s| (s.due - clock).max(0.0)).reduce(f64::max));
+                let sheets = next.and_then(|_| sheets_late(arena, cid));
                 let fetch = next.map(|s| crate::script_fetch::fetch_of(scope, cid, s)).filter(|&f| f != 0 && !crate::script_fetch::landed(scope, cid, f, false));
                 let arena = realm(scope, cid);
                 if let Some(end) = lists_of(arena, cid).and_then(|lists| lists.ends.iter_mut().find(|e| e.id == id)) {

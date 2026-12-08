@@ -25,6 +25,8 @@ RSpec.describe 'a style sheet made as its load task processes it' do
       when '/imp.css' then [200, {'content-type' => 'text/css'}, ['@import url(/i.css);']]
       when '/imp2.css' then [200, {'content-type' => 'text/css'}, ['@import url(/imp.css);']]
       when '/missing.css' then [404, {'content-type' => 'text/css'}, ['']]
+      when '/frame.html'
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><script>parent.R.push("fi")</script>']]
       else [200, {'content-type' => 'text/html'}, [<<~HTML]]
         <!DOCTYPE html><meta charset=utf-8><title>t</title><p id=p>x</p>
         <script>window.R = []; window.C = () => getComputedStyle(document.getElementById('p')).color === 'rgb(255, 0, 0)' ? 'R' : 'B';
@@ -119,5 +121,15 @@ RSpec.describe 'a style sheet made as its load task processes it' do
     head = '<script>setTimeout(() => R.push("t100"), 100)</script><script defer src="/a.js"></script>' \
            '<link rel=stylesheet href="/s.css" onload="R.push(\'css\')">'
     expect(log_of(head)).to eq('t100 css a dcl load')
+  end
+
+  # (…and a frame's scripts, its parser's and its deferred ones, a sheet blocking scripts in its container's document:
+  # HTML "has a style sheet that is blocking scripts", "containerDocument's script-blocking style sheet set is not empty"
+  # — Chrome and Firefox `css dcl fd fdcl`, `css pinl fi0 fe fi1`, csim-bench rvpp `d16_frame_parent_sheet`, pp15
+  # `p46_frame_blocking_parent_sheet`; the frame's run before its parent's parser has gone on, where both browsers have
+  # the parent's first: the frame's wait is nested in the parent's)
+  it "holds a frame's scripts behind a sheet blocking scripts in its container's document" do
+    head = '<link rel=stylesheet href="/s.css" onload="R.push(\'css\')"><iframe src="/frame.html"></iframe>'
+    expect(log_of(head)).to eq('dcl css fi load')
   end
 end

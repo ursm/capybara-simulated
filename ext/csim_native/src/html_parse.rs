@@ -703,6 +703,12 @@ pub(crate) fn active_parser(scope: &mut v8::PinScope<'_, '_>, doc: crate::dom::N
     })
 }
 
+// Whether `doc`'s active parser is paused for a pending parsing-blocking script.
+pub(crate) fn paused(scope: &mut v8::PinScope<'_, '_>, doc: crate::dom::NodeId) -> bool {
+    let id = crate::dom::dom(scope).arena.document_states.parser(doc);
+    parses(scope).active(doc, id).is_some_and(|p| p.pending_script.is_some())
+}
+
 fn parse_id(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> u32 {
     args.get(0).uint32_value(scope).unwrap_or(0)
 }

@@ -26,6 +26,15 @@ RSpec.describe 'a script document.write wrote that is not ready' do
     '/lv2.js' => %q{parent.L.push('A'); document.write('<link rel=stylesheet href="/slow/200/css/l.css"><scr' + 'ipt>parent.L.push("i")</scr' + 'ipt>x'); parent.L.push('A-after:' + document.body.lastChild.nodeName);}
   }.freeze
 
+  PARSER_PAUSE_SELF_OPEN = <<~HTML
+    <!DOCTYPE html><meta charset=utf-8><body>orig<script>
+    window.onload = () => {
+      parent.L.push('fw-load'); document.open();
+      document.write('opened<scr' + 'ipt src="/slow/50/log/so.js"></scr' + 'ipt>'); document.close();
+    };
+    </script>
+  HTML
+
   # The page `body` (a script's source, or markup where it begins with one) run, and the log it left once `done` is set.
   def log_of(body)
     markup = body.start_with?('<') ? body : "<script>#{body}</script>"
@@ -40,6 +49,7 @@ RSpec.describe 'a script document.write wrote that is not ready' do
       when %r{\A/css/} then [200, {'content-type' => 'text/css'}, ['']]
       when '/imp.css' then [200, {'content-type' => 'text/css'}, ['@import "/slow/300/css/i.css";']]
       when '/' then [200, {'content-type' => 'text/html'}, [PARSER_PAUSE_HEAD + markup]]
+      when '/selfopen.html' then [200, {'content-type' => 'text/html'}, [PARSER_PAUSE_SELF_OPEN]]
       else PARSER_PAUSE_FILES.key?(path) ? [200, {'content-type' => 'text/javascript'}, [PARSER_PAUSE_FILES[path]]] : [404, {}, ['']]
       end
     }
@@ -239,5 +249,43 @@ RSpec.describe 'a script document.write wrote that is not ready' do
         setTimeout(() => { L.push('end:' + document.readyState); #{PARSER_PAUSE_DONE} }, 300);
       };
     JS
+  end
+
+  # rvpp `z01_paused_noclose_parent`: …and once the script the parser paused for has run, the document still open,
+  # nothing written delays its load any more, nor its parent's (Chrome holds the parent's load for as long as the frame's
+  # document is open).
+  it "lets the parent's load go once the script it paused for has run, the document not closed" do
+    expect(log_of(<<~JS)).to eq('w ext load t300:complete:loading')
+      window.onload = () => L.push('load');
+      const f = frame(), d = f.contentDocument;
+      d.write(slow(100, 'ext') + 'x'); L.push('w');
+      setTimeout(() => { L.push('t300:' + document.readyState + ':' + d.readyState); #{PARSER_PAUSE_DONE} }, 300);
+    JS
+  end
+
+  # rvpp `z10_rsc_open`: …but one opened in a `readystatechange` handler, before the `load` is fired, has a load of its own
+  # (Firefox, and HTML's steps as they stand; Chrome fires neither).
+  it 'fires the load of a document opened as its readiness became complete' do
+    expect(log_of(<<~JS)).to eq('rsc load2 rs2:complete load2 end:complete')
+      document.addEventListener('readystatechange', () => {
+        if (document.readyState !== 'complete' || window.X) return;
+        window.X = 1; L.push('rsc');
+        document.open(); document.write('x'); document.close();
+        window.onload = () => L.push('load2');
+        document.addEventListener('readystatechange', () => L.push('rs2:' + document.readyState));
+        setTimeout(() => { L.push('end:' + document.readyState); #{PARSER_PAUSE_DONE} }, 300);
+      });
+    JS
+  end
+
+  # rvpp `z13_frame_onload_opens_frame_doc_from_frame`: a frame whose own load handler opens it and writes a script has
+  # its element's `load` fired for the document that loaded — before that script runs, and once (Chrome and Firefox).
+  it "fires a frame's load once, before the script its own load handler wrote runs" do
+    expect(log_of(<<~HTML)).to eq('fw-load fload so end:complete:opened')
+      <iframe id=fr src="/selfopen.html"></iframe><script>
+      const f = document.getElementById('fr'); f.onload = () => L.push('fload');
+      setTimeout(() => { L.push('end:' + f.contentDocument.readyState + ':' + f.contentDocument.body.textContent); #{PARSER_PAUSE_DONE} }, 400);
+      </script>
+    HTML
   end
 end
