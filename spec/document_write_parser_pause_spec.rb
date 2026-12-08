@@ -1,0 +1,187 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+
+# The parser pause (HTML "An end tag whose tag name is 'script'", the pending parsing-blocking script): a script
+# `document.write` wrote that is not ready at its end tag — an external one, an inline one a style sheet blocks — does
+# not run inside `write`. The parser stays paused, `write` returns to the script that called it, and the pending script
+# runs from the event loop once it is ready, the parse going on behind it. It used to be fetched and run synchronously
+# inside `write`. Every expectation is Chrome's and Firefox's (csim-bench pp15, the probe each names), but where the two
+# part and the spec says which.
+RSpec.describe 'a script document.write wrote that is not ready' do
+  PARSER_PAUSE_HEAD = <<~HTML
+    <!DOCTYPE html><meta charset=utf-8><title>t</title><body><script>
+    window.L = [];
+    const S = '<scr' + 'ipt', E = '</scr' + 'ipt>';
+    const ext = (n, a = '') => S + ' ' + a + ' src="/log/' + n + '.js">' + E;
+    const slow = (ms, n, a = '') => S + ' ' + a + ' src="/slow/' + ms + '/log/' + n + '.js">' + E;
+    const inl = (n) => S + '>parent.L.push("' + n + '")' + E;
+    function frame() { const f = document.createElement('iframe'); document.body.append(f); return f; }
+    </script>
+  HTML
+  PARSER_PAUSE_FILES = {
+    '/wr.js'  => %q{parent.L.push('wr'); document.write('<scr' + 'ipt src="/log/e2.js"></scr' + 'ipt><scr' + 'ipt>parent.L.push("inl-w")</scr' + 'ipt>X'); parent.L.push('wr-after');},
+    '/cur.js' => %q{parent.L.push('ext:' + document.currentScript.id);}
+  }.freeze
+
+  # The page `body` (a script's source, or markup where it begins with one) run, and the log it left once `done` is set.
+  def log_of(body)
+    markup = body.start_with?('<') ? body : "<script>#{body}</script>"
+    app = lambda {|env|
+      path = env['PATH_INFO']
+      if (m = path.match(%r{\A/slow/(\d+)(/.*)\z}))
+        sleep(m[1].to_i / 1000.0)
+        path = m[2]
+      end
+      case path
+      when %r{\A/log/([\w-]+)\.js\z} then [200, {'content-type' => 'text/javascript'}, ["(window.L || parent.L).push(#{Regexp.last_match(1).dump});"]]
+      when %r{\A/css/} then [200, {'content-type' => 'text/css'}, ['']]
+      when '/' then [200, {'content-type' => 'text/html'}, [PARSER_PAUSE_HEAD + markup]]
+      else PARSER_PAUSE_FILES.key?(path) ? [200, {'content-type' => 'text/javascript'}, [PARSER_PAUSE_FILES[path]]] : [404, {}, ['']]
+      end
+    }
+    s = simulated_session(app)
+    s.visit '/'
+    expect(s).to have_no_css('html:not([data-done])', visible: :all, wait: 10)
+    s.evaluate_script('L.join(" ")')
+  end
+  PARSER_PAUSE_DONE = 'document.documentElement.dataset.done = 1'
+
+  # pp15 `p01_basic`, `p24_timer_order`, `p31_parent_load`: a zero timer set before or after the write runs first, and the
+  # parent's load waits for the written frame's.
+  it 'runs after write and close have returned, from the event loop' do
+    expect(log_of(<<~JS)).to eq('w c micro t0-before t0-after ext inl fload load')
+      window.onload = () => { L.push('load'); #{PARSER_PAUSE_DONE} };
+      const f = frame(), d = f.contentDocument;
+      f.onload = () => L.push('fload');
+      setTimeout(() => L.push('t0-before'));
+      d.write(ext('ext') + inl('inl')); L.push('w'); d.close(); L.push('c');
+      Promise.resolve().then(() => L.push('micro')); setTimeout(() => L.push('t0-after'));
+    JS
+  end
+
+  # pp15 `p09_partial`, `p05_close_events`: nothing past the pending script is tokenized, and the document closed
+  # meanwhile is loading until the script has run and the parse reached its end.
+  it 'leaves what follows it unparsed, and the document loading, until it has run' do
+    expect(log_of(<<~JS)).to eq('w:a:false:loading c:loading t50:loading ext inl frame-load:complete end:ab')
+      const f = frame(), d = f.contentDocument;
+      f.onload = () => L.push('frame-load:' + d.readyState);
+      d.write('a' + slow(150, 'ext') + 'b<p id=p></p>' + inl('inl'));
+      L.push('w:' + d.body.textContent + ':' + !!d.getElementById('p') + ':' + d.readyState);
+      d.close(); L.push('c:' + d.readyState);
+      setTimeout(() => L.push('t50:' + d.readyState), 50);
+      setTimeout(() => { L.push('end:' + d.body.firstChild.data + d.getElementById('p').previousSibling.data); #{PARSER_PAUSE_DONE} }, 500);
+    JS
+  end
+
+  # pp15 `p03_nested`: a further write only inserts while a script is pending.
+  it 'only inserts what further writes write while it is pending' do
+    expect(log_of(<<~JS)).to eq('w1 w2:nobody c e1 i2 e2 body:AB')
+      const f = frame(), d = f.contentDocument;
+      d.write(ext('e1') + 'A'); L.push('w1');
+      d.write(inl('i2') + ext('e2') + 'B'); L.push('w2:' + (d.body ? 'body' : 'nobody'));
+      d.close(); L.push('c');
+      setTimeout(() => { L.push('body:' + [...d.body.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('')); #{PARSER_PAUSE_DONE} }, 400);
+    JS
+  end
+
+  # pp15 `p04_selfwrite`: the paused script's own write is at its insertion point, and what it wrote that is not ready
+  # runs as it returns — before the rest of what the first write wrote.
+  it 'lets the script it paused for write at its own insertion point' do
+    expect(log_of(<<~JS)).to eq('w c wr wr-after e2 inl-w after')
+      const f = frame(), d = f.contentDocument;
+      d.write(S + ' src="/wr.js">' + E + inl('after') + 'T'); L.push('w'); d.close(); L.push('c');
+      setTimeout(() => { #{PARSER_PAUSE_DONE} }, 400);
+    JS
+  end
+
+  # pp15 `p06_inline`: an inline script is ready as its end tag comes, and runs inside `write`.
+  it 'runs an inline script inside write still' do
+    expect(log_of(<<~JS)).to eq('i1 i2 w c')
+      const f = frame(), d = f.contentDocument;
+      d.write(inl('i1') + 'x' + inl('i2')); L.push('w'); d.close(); L.push('c'); #{PARSER_PAUSE_DONE};
+    JS
+  end
+
+  # pp15 `p08_sheet_inline`: Chrome, and HTML's "has a style sheet that is blocking scripts" (Firefox runs it at once).
+  it 'pauses for an inline script a style sheet blocks' do
+    expect(log_of(<<~JS)).to eq('w:nobody c t50 inl body:tail')
+      const f = frame(), d = f.contentDocument;
+      d.write('<link rel=stylesheet href="/slow/200/css/a.css">' + inl('inl') + 'tail');
+      L.push('w:' + (d.body ? d.body.textContent : 'nobody')); d.close(); L.push('c');
+      setTimeout(() => L.push('t50'), 50); setTimeout(() => { L.push('body:' + d.body.textContent); #{PARSER_PAUSE_DONE} }, 500);
+    JS
+  end
+
+  # pp15 `p16_at_script_sheet`: …one a script the parser runs wrote, too, which runs as that script returns. Chrome
+  # (whose write returns before the script's element is in, `w:LINK`); Firefox runs it inside the write.
+  it 'holds a sheet-blocked inline script a parser-run script wrote until that script has returned' do
+    expect(log_of(<<~HTML)).to eq('w:SCRIPT i next')
+      <script>document.write('<link rel=stylesheet href="/slow/200/css/b.css">' + S + '>L.push("i")' + E + 'x'); L.push('w:' + document.body.lastChild.nodeName);</script>
+      <script>L.push('next'); #{PARSER_PAUSE_DONE};</script>
+    HTML
+  end
+
+  # pp15 `p10_timer_self`: a task's write into its own, loaded document — its script nesting level zero.
+  it "pauses a timer's write into its own document" do
+    expect(log_of(<<~JS)).to eq('w c:loading ext inl')
+      setTimeout(() => {
+        document.write(S + ' src="/log/ext.js">' + E + S + '>L.push("inl")' + E); L.push('w');
+        document.close(); L.push('c:' + document.readyState);
+        setTimeout(() => { #{PARSER_PAUSE_DONE} }, 300);
+      }, 0);
+    JS
+  end
+
+  # pp15 `p07_async_defer`, `p18_module`: "the end" `close()` reaches waits for its deferred scripts from a task.
+  it 'runs the deferred scripts of a written document after close has returned' do
+    expect(log_of(<<~JS)).to eq('inl w c t0 d m a')
+      const f = frame(), d = f.contentDocument;
+      d.write(slow(100, 'a', 'async') + ext('d', 'defer') + S + ' type=module src="/log/m.js">' + E + inl('inl')); L.push('w');
+      d.close(); L.push('c'); setTimeout(() => L.push('t0')); setTimeout(() => { #{PARSER_PAUSE_DONE} }, 400);
+    JS
+  end
+
+  # pp15 `p17_two_frames`: each paused parser goes on as its own script lands, whichever was written first.
+  it 'resumes two paused parsers each as its script lands' do
+    expect(log_of(<<~JS)).to eq('w B bi t200 A ai')
+      const a = frame(), b = frame();
+      a.contentDocument.write(slow(300, 'A') + inl('ai')); b.contentDocument.write(slow(100, 'B') + inl('bi')); L.push('w');
+      a.contentDocument.close(); b.contentDocument.close();
+      setTimeout(() => L.push('t200'), 200); setTimeout(() => { #{PARSER_PAUSE_DONE} }, 600);
+    JS
+  end
+
+  # pp15 `p14_open_paused`, `p28_stop`, `p20_remove`: a document opened anew, stopped, or gone runs it no more.
+  it 'never runs it once the document is opened anew, stopped or removed' do
+    expect(log_of(<<~JS)).to eq('w o new c stop:complete removed body:fresh')
+      const f = frame(), d = f.contentDocument;
+      d.write(slow(100, 'ext1') + inl('inl1') + 'old'); L.push('w');
+      d.open(); L.push('o'); d.write(inl('new') + 'fresh'); d.close(); L.push('c');
+      const g = frame(); g.contentDocument.write(slow(100, 'ext2') + inl('inl2')); g.contentWindow.stop(); L.push('stop:' + g.contentDocument.readyState);
+      const h = frame(); h.contentDocument.write(slow(100, 'ext3') + inl('inl3')); h.remove(); L.push('removed');
+      setTimeout(() => { L.push('body:' + d.body.textContent); #{PARSER_PAUSE_DONE} }, 400);
+    JS
+  end
+
+  # pp15 `p22_write_after_close`: the insertion point is defined until the parse reaches its end, so a write after
+  # `close()` goes in before the end of the input (Firefox, HTML's document write steps; Chrome opens the document anew).
+  it 'takes a write after close at the insertion point while it is pending' do
+    expect(log_of(<<~JS)).to eq('c:loading w2:nobody ext i2 end:AB:complete')
+      const f = frame(), d = f.contentDocument;
+      d.write(slow(100, 'ext') + 'A'); d.close(); L.push('c:' + d.readyState);
+      d.write('B' + inl('i2')); L.push('w2:' + (d.body ? 'body' : 'nobody'));
+      setTimeout(() => { L.push('end:' + d.body.firstChild.data + ':' + d.readyState); #{PARSER_PAUSE_DONE} }, 400);
+    JS
+  end
+
+  # pp15 `p21_current`, `p23_error`: it runs as the parser's script — `currentScript` it — and one that fails fires `error`.
+  it 'runs it as the current script, and fires error for one that fails' do
+    expect(log_of(<<~JS)).to eq('w:null ext:x err inl:y')
+      const f = frame(), d = f.contentDocument;
+      d.write(S + ' id=x src="/cur.js">' + E + S + ' src="/nope.js" onerror="parent.L.push(\\'err\\')">' + E + S + ' id=y>parent.L.push("inl:" + document.currentScript.id)' + E);
+      L.push('w:' + (d.currentScript && d.currentScript.id)); d.close(); setTimeout(() => { #{PARSER_PAUSE_DONE} }, 400);
+    JS
+  end
+end

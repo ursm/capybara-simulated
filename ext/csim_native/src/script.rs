@@ -170,11 +170,6 @@ pub(crate) fn blocks_parser(n: &crate::dom::NodeData) -> bool {
     let deferred = n.plain_attr("src").is_some() && (n.plain_attr("defer").is_some() || n.plain_attr("async").is_some());
     script_type(n) == CLASSIC && !deferred
 }
-// …one with a source, which the parser waits on (the pending parsing-blocking script) where an inline one runs where it
-// stands.
-pub(crate) fn blocks_parser_from_source(n: &crate::dom::NodeData) -> bool {
-    n.plain_attr("src").is_some() && blocks_parser(n)
-}
 
 // What the parser's end tag decided a script it lists is (HTML "prepare the script element", run once, there): a module
 // script or a classic one, of the "set of scripts that will execute as soon as possible" (`async`) or the list of scripts
@@ -767,6 +762,11 @@ impl RealmArena {
         let state = self.realm_state(cid)?;
         let at = state.parser_list.iter().position(|id| !listed_async(state, *id))?;
         Some(self.realm_state_mut(cid)?.parser_list.remove(at))
+    }
+    // …and which that is, left on the list.
+    pub(crate) fn peek_parser_next(&self, cid: i32) -> Option<NodeId> {
+        let state = self.realm_state(cid)?;
+        state.parser_list.iter().copied().find(|id| !listed_async(state, *id))
     }
     // None of realm `cid`'s listed scripts runs: its parser aborted (HTML "abort a parser").
     pub(crate) fn forget_parser_scripts(&mut self, cid: i32) {

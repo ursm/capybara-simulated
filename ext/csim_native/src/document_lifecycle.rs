@@ -300,6 +300,14 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
     let states = &mut crate::dom::dom(scope).arena.document_states;
     let generation = states.next_generation();
     let changed = states.lifecycle_mut(doc).open(generation, muted);
+    // (…and, a child navigable's, delaying its container's document's load from here until its own has fired, as one
+    // being parsed does: HTML's iframe "delays the load event" of its node document while its content document's is to
+    // come. Chrome and Firefox: `w t100 ext inl fload load` for a frame written as its parent parses, the parent's load
+    // after the frame's whether it is closed at once or 400 ms on, csim-bench pp15 `p31_parent_load`,
+    // `p32_parent_load_noclose`)
+    if container.is_some() {
+        hold_load(crate::dom::realm(scope, cid), cid);
+    }
     let flag = |on: bool, bit: u32| if on { bit } else { 0 };
     rv.set_uint32(flag(changed, OPENED_READY_CHANGED) | flag(moved, OPENED_URL_MOVED) | flag(streaming, OPENED_STREAMING) | parser << OPENED_PARSER_SHIFT);
 }

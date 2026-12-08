@@ -130,8 +130,12 @@ impl ScriptLists {
     }
     // …the fetches of those still to land (script_fetch.rs): what the document's load waits on (frame_navigation.rs
     // `loadDueIn`).
+    // (…and of the scripts its parser has prepared and not run — the pending parsing-blocking script of one paused beneath
+    // a script, html_parse.rs `PENDING_QUEUE` — and the deferred one "the end" goes on from a task for, `END_SUSPEND`)
     pub(crate) fn landing_fetches(&self) -> Vec<u32> {
-        self.landings.iter().filter(|l| l.kind != Kind::Deferred && l.state == State::Queued && l.fetch != 0).map(|l| l.fetch).collect()
+        let landing = self.landings.iter().filter(|l| l.kind != Kind::Deferred && l.state == State::Queued).map(|l| l.fetch);
+        let waited = self.prepared.iter().map(|p| p.fetch).chain(self.ends.iter().map(|e| e.suspended_on));
+        landing.chain(waited).filter(|&fetch| fetch != 0).collect()
     }
     // The number of the last style sheet blocking scripts now (0 for none) — which a script prepared now waits for…
     fn sheets_now(&self) -> u32 {
@@ -158,6 +162,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "parserSheetWait", parser_sheet_wait_op, context_id);
     register(scope, ns, "sheetsBlockingLate", sheets_blocking_late_op, context_id);
     register(scope, ns, "scriptPrepare", prepare_op, context_id);
+    register(scope, ns, "scriptPreparedDue", prepared_due_op, context_id);
     register(scope, ns, "scriptWaitNext", wait_next_op, context_id);
     register(scope, ns, "scriptRun", run_op, context_id);
     register(scope, ns, "scriptRelease", release_op, context_id);
@@ -793,6 +798,30 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
     Ok((if module { PREPARED_MODULE } else { PREPARED_CLASSIC }, id))
 }
 
+// Whether the script prepared `id` of realm `cid` is ready to run where its end tag stands (HTML "prepare the script
+// element", the branch of a classic script with no `src`: "immediately", unless it is parser-inserted and its document "has
+// a style sheet that is blocking scripts" — then, as an external one whose fetch has begun, it is "the pending
+// parsing-blocking script" of its parser, html_parse.rs `pending_script`). One it has no more is none to wait for.
+pub(crate) fn prepared_ready(arena: &mut RealmArena, cid: i32, id: u32) -> bool {
+    let Some(lists) = lists_of(arena, cid) else { return true };
+    lists.prepared.iter().find(|p| p.id == id).is_none_or(|p| p.fetch == 0 && !(p.at_end_tag && lists.blocks_scripts()))
+}
+// __dom.scriptPreparedDue(id) -> how many ms after now the script prepared `id` is ready, as far as can be told: its
+// fetch landed, the style sheets that block it in — when the task a paused parser goes on from is due (html_parse.rs
+// `PENDING_QUEUE`), which waits out what is left (`scriptWaitNext`).
+fn prepared_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let id = args.get(0).uint32_value(scope).unwrap_or(0);
+    let cid = realm_id(scope, &args);
+    let arena = realm(scope, cid);
+    let clock = arena.event_loop.clock;
+    let Some(lists) = lists_of(arena, cid) else { return rv.set_double(0.0) };
+    let Some(p) = lists.prepared.iter().find(|p| p.id == id) else { return rv.set_double(0.0) };
+    let (fetch, at_end_tag) = (p.fetch, p.at_end_tag);
+    let sheets = if at_end_tag { lists.sheets.iter().filter(|s| s.queued).map(|s| s.due - clock).fold(0.0, f64::max) } else { 0.0 };
+    let fetched = crate::script_fetch::due_in(scope, cid, fetch).unwrap_or(0.0);
+    rv.set_double(fetched.max(sheets));
+}
+
 // What the parser's wait on its script comes to next (`scriptWaitNext`): spin the event loop past the tasks queued by the
 // mark `arg` (bridge.entry.js `parserSpin`); run it on for the `arg` ms its server took past the clock (the host's tick,
 // Browser#server_slept_ms); spin it until the fetch `arg` has landed (`awaitLanding`); the wait over, the script to run;
@@ -999,6 +1028,8 @@ struct TheEnd {
     queue: VecDeque<NodeId>,
     // Its document's number as its deferred scripts began: one a task their waits ran opened again runs none of them.
     generation: u32,
+    // The fetch of the deferred script it goes on from a task for (`END_SUSPEND`), 0 for none.
+    suspended_on: u32,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Stage {
@@ -1016,7 +1047,8 @@ enum Stage {
 // parser's script `el` (`arg` 1 at its end tag, `BY_PARSER`); put it on the list of scripts to execute after parsing as its
 // end tag would, its fetch begun (`arg` script.rs `listParserScript`'s); its readiness `interactive`; run the listed one
 // `el` (`arg` 1 where "the end" waits on it); queue the task of one that fetches nothing; deliver the mutation records
-// queued; queue its DOMContentLoaded (`arg` its document's number).
+// queued; queue its DOMContentLoaded (`arg` its document's number); go on from a task, `arg` ms on (`the_end_next`'s
+// `on_stack`).
 const END_DONE: u32 = 0;
 const END_ABORTED: u32 = 1;
 const END_RUN: u32 = 2;
@@ -1026,6 +1058,7 @@ const END_RUN_LISTED: u32 = 5;
 const END_UNFETCHED: u32 = 6;
 const END_DELIVER: u32 = 7;
 const END_CONTENT_LOADED: u32 = 8;
+const END_SUSPEND: u32 = 9;
 
 // __dom.theEndBegin(docNid) -> the number of "the end" begun for the document.
 fn the_end_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1035,7 +1068,7 @@ fn the_end_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Some(lists) = lists_of(realm(scope, cid), cid) else { return };
     lists.next += 1;
     let id = lists.next;
-    lists.ends.push(TheEnd { id, doc, stage: Stage::Begin, queue: Default::default(), generation: 0 });
+    lists.ends.push(TheEnd { id, doc, stage: Stage::Begin, queue: Default::default(), generation: 0, suspended_on: 0 });
     rv.set_uint32(id);
 }
 // __dom.theEndOver(id) — "the end" `id` over, however it ended.
@@ -1047,16 +1080,18 @@ fn the_end_over_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     }
 }
 
-// __dom.theEndNext(id) -> `[what, el, arg]`: what "the end" `id` comes to next (`END_*`).
+// __dom.theEndNext(id, onStack) -> `[what, el, arg]`: what "the end" `id` comes to next (`END_*`) — `onStack` where it is
+// the end of a script-created parser's parse that `document.close()`, or a `document.write`, reached beneath a script.
 fn the_end_next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
+    let on_stack = args.get(1).is_true();
     let cid = realm_id(scope, &args);
-    let (what, el, arg) = the_end_next(scope, cid, id);
+    let (what, el, arg) = the_end_next(scope, cid, id, on_stack);
     let el = crate::dom::node_value(scope, el);
     let items = [v8::Integer::new_from_unsigned(scope, what).into(), el, v8::Integer::new_from_unsigned(scope, arg).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
-fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> (u32, Option<NodeId>, u32) {
+fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, on_stack: bool) -> (u32, Option<NodeId>, u32) {
     use crate::script::{BY_PARSER, SCRIPT_RUN};
     const DONE: (u32, Option<NodeId>, u32) = (END_DONE, None, 0);
     loop {
@@ -1158,6 +1193,22 @@ fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> (u32, Op
                     set(arena, Stage::Over, Vec::new());
                     return DONE;
                 }
+                // (…beneath a script — `document.close()`'s caller — the spin for one whose fetch has not landed is that
+                // caller's return, "the end" going on from a task as it lands: HTML's close steps run the tokenizer
+                // "stopping when the tokenizer reaches the explicit EOF character or spins the event loop". Chrome and
+                // Firefox: `inl w c t0 d a` for a deferred script written and closed, csim-bench pp15 `p07_async_defer`,
+                // `p18_module`)
+                let waits = if on_stack { arena.peek_parser_next(cid) } else { None };
+                let waits = waits.map(|s| crate::script_fetch::fetch_of(scope, cid, s)).filter(|&f| f != 0 && !crate::script_fetch::landed(scope, cid, f, false));
+                let arena = realm(scope, cid);
+                if let Some(end) = lists_of(arena, cid).and_then(|lists| lists.ends.iter_mut().find(|e| e.id == id)) {
+                    end.suspended_on = waits.unwrap_or(0);
+                }
+                if let Some(fetch) = waits {
+                    let due = crate::script_fetch::due_in(scope, cid, fetch).unwrap_or(0.0);
+                    return (END_SUSPEND, None, due.ceil().clamp(0.0, f64::from(u32::MAX)) as u32);
+                }
+                let arena = realm(scope, cid);
                 let Some(s) = arena.take_parser_next(cid) else {
                     let taken = crate::script::take_parser_async(scope, cid, false);
                     set(realm(scope, cid), Stage::Unfetched, taken);

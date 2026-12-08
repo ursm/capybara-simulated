@@ -422,11 +422,16 @@ struct Parse {
     // …and, where a build paused (`Pause`), the steps of its batch left and the status the parse stopped with
     // (`htmlRunBuilt`).
     pending: Option<(std::vec::IntoIter<Operand>, i32)>,
-    // The pending parsing-blocking script a parser-run script's `document.write` inserted (HTML "the end tag of a script
-    // in the text insertion mode": an external parser-blocking one), which runs once the nesting level is back to zero,
-    // and until it has, nothing past it is tokenized — a node of this parse's, which `held` keeps.
+    // The pending parsing-blocking script (HTML "An end tag whose tag name is 'script'" in the text insertion mode): a
+    // script prepared at its end tag that was not ready to run there — an external one, whose fetch is under way; an
+    // inline one a style sheet blocks — by the number of what was prepared (script_lists.rs `Prepared`). Until it has run
+    // nothing past it is tokenized: the PARSER PAUSE FLAG is this being some. It runs once the script nesting level is
+    // back to zero and the event loop can be spun for it (`pending_next`).
     // (…a parse a panic dropped drops it: what it would have run with it — a parser bug's cost, not a script's)
-    blocking: Option<crate::dom::NodeId>,
+    pending_script: Option<u32>,
+    // …and, of a script-created parser paused beneath a script (`document.write`'s caller, whose run to completion holds
+    // the event loop): whether the task that goes on with it is queued (`PENDING_QUEUE`, `htmlResume`).
+    resuming: bool,
     // Whether what it tokenizes now is input a script wrote — a `document.write`'s at an insertion point, a script-created
     // parser's — rather than what the network delivered, which a preload scanner sees as the parse begins.
     written: bool,
@@ -434,10 +439,10 @@ struct Parse {
 
 impl Parse {
     // HTML "abort a parser": its input thrown away, nothing more of it built — ended, as one whose input ran out is.
+    // (…its pending parsing-blocking script kept for the bindings to let go of, its fetch with it: `PENDING_DROP`)
     fn abort(&mut self) {
         self.ended = true;
         self.pending = None;
-        self.blocking = None;
     }
     // Tokenize until the input runs out (-1) or a script has to run first (its handle). The input running out with
     // none set aside is the end of the document.
@@ -512,8 +517,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "htmlScriptEnd", html_script_end, context_id);
     register(scope, ns, "htmlWrite", html_write, context_id);
     register(scope, ns, "htmlParserState", html_parser_state, context_id);
-    register(scope, ns, "htmlScriptStopped", html_script_stopped, context_id);
-    register(scope, ns, "htmlTakeBlockingScript", html_take_blocking_script, context_id);
+    register(scope, ns, "htmlPendingNext", html_pending_next, context_id);
+    register(scope, ns, "htmlResume", html_resume, context_id);
     register(scope, ns, "htmlDone", html_done, context_id);
     register(scope, ns, "docParser", doc_parser, context_id);
     register(scope, ns, "htmlLiveParses", html_live_parses, context_id);
@@ -618,7 +623,8 @@ fn begin_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::Node
         handles: Vec::new(),
         held: Vec::new(),
         pending: None,
-        blocking: None,
+        pending_script: None,
+        resuming: false,
     });
     crate::dom::dom(scope).arena.document_states.set_parser(doc, id);
     id
@@ -846,8 +852,9 @@ fn html_handle(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let node = parses(scope).live.get(&id).and_then(|p| p.handles.get(handle).copied().flatten());
     rv.set(crate::dom::node_value(scope, node));
 }
-// __dom.htmlScriptBegin(id): a script runs with an insertion point — just past its `</script>`, or before the next
-// input character for the pending parsing-blocking one: the input after it is set aside until `htmlScriptEnd`.
+// __dom.htmlScriptBegin(id): a script is prepared, or runs, with an insertion point — just past its `</script>`, or
+// before the next input character for the pending parsing-blocking one: the input after it is set aside until
+// `htmlScriptEnd`.
 fn html_script_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = parse_id(scope, &args);
     parser_op(scope, Some(id), &mut rv, &[], |scope, _| {
@@ -861,16 +868,31 @@ fn html_script_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     });
 }
 
-// __dom.htmlScriptEnd(id): …and has run: what it wrote and the parse did not take stays where it is, and the input set
-// aside goes back after it.
+// __dom.htmlScriptEnd(id, prepared) -> whether the script prepared runs where it stands: …and has run, or — `prepared`,
+// the number of what its preparation came to (0: nothing to run) — has been prepared: what it wrote and the parse did not
+// take stays where it is, and the input set aside goes back after it. One prepared that is ready (an inline script no
+// style sheet blocks: HTML's "immediately" branch of "prepare the script element") runs at once, whatever the nesting
+// level; one that is not is the parse's pending parsing-blocking script from here (`pending_next`).
 fn html_script_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = parse_id(scope, &args);
-    parser_op(scope, Some(id), &mut rv, &[], |scope, _| {
-        if let Some(p) = parses(scope).live.get_mut(&id) {
-            for chunk in p.set_aside.pop().unwrap_or_default() {
-                p.input.push_back(chunk);
+    let prepared = args.get(1).uint32_value(scope).unwrap_or(0);
+    rv.set_bool(false);
+    parser_op(scope, Some(id), &mut rv, &[], |scope, rv| {
+        let Some(p) = parses(scope).live.get_mut(&id) else { return };
+        for chunk in p.set_aside.pop().unwrap_or_default() {
+            p.input.push_back(chunk);
+        }
+        if prepared == 0 {
+            return;
+        }
+        let realm = p.realm;
+        let ready = crate::script_lists::prepared_ready(crate::dom::realm(scope, realm), realm, prepared);
+        if !ready {
+            if let Some(p) = parses(scope).live.get_mut(&id) {
+                p.pending_script = Some(prepared);
             }
         }
+        rv.set_bool(ready);
     });
 }
 
@@ -898,7 +920,7 @@ fn html_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 
 // What `htmlParserState` answers of a parse: a script runs with an insertion point — the script nesting level is above
-// zero — a pending parsing-blocking script waits, and its input has run out at its end.
+// zero — a pending parsing-blocking script waits (the parser pause flag), and its input has run out at its end.
 const PARSER_NESTED: u32 = 1;
 const PARSER_BLOCKED: u32 = 2;
 const PARSER_ENDED: u32 = 4;
@@ -907,28 +929,65 @@ fn html_parser_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let id = parse_id(scope, &args);
     let state = parses(scope).live.get(&id).map_or(0, |p| {
         let flag = |on: bool, bit: u32| if on { bit } else { 0 };
-        flag(!p.set_aside.is_empty(), PARSER_NESTED) | flag(p.blocking.is_some(), PARSER_BLOCKED) | flag(p.ended, PARSER_ENDED)
+        flag(!p.set_aside.is_empty(), PARSER_NESTED) | flag(p.pending_script.is_some(), PARSER_BLOCKED) | flag(p.ended, PARSER_ENDED)
     });
     rv.set_uint32(state);
 }
-// __dom.htmlScriptStopped(id, script) -> whether the script the parse stopped for in what a script wrote is the pending
-// parsing-blocking script — an external parser-blocking one (script.rs `blocks_parser`), which runs as the writer and
-// every script it is nested in have returned — rather than one that runs where it stands.
-fn html_script_stopped(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let id = parse_id(scope, &args);
-    let script = crate::node_handle::nid_of(scope, args.get(1));
-    let blocks = script.and_then(|s| crate::dom::dom(scope).arena.get(s)).is_some_and(crate::script::blocks_parser_from_source);
-    if let Some(p) = parses(scope).live.get_mut(&id).filter(|_| blocks) {
-        p.blocking = script;
+// What becomes of a parse's pending parsing-blocking script next (`htmlPendingNext`, `what + prepared * 8`): none is
+// pending; it runs now — taken, the parser's wait on it the event loop's to spin; its parser was aborted — taken, to let
+// go of; it waits on — for the scripts it is nested in to return, or for the task queued for it; or the parser stays
+// paused and that task is to be queued.
+const PENDING_NONE: u32 = 0;
+const PENDING_RUN: u32 = 1;
+const PENDING_DROP: u32 = 2;
+const PENDING_WAITS: u32 = 3;
+const PENDING_QUEUE: u32 = 4;
+// HTML "An end tag whose tag name is 'script'", from "if the pending parsing-blocking script is not null": with the script
+// nesting level above zero the parser stays paused, its caller — the `document.write` that reentered it — returning to
+// the script that runs; at zero it spins the event loop until the script is ready, and runs it.
+// A script-created parser that `document.write` runs beneath a script (`on_stack`: a timer's, a listener's, another
+// document's — at nesting level zero, as no parser runs that script) pauses too, and goes on from a task once the script
+// is ready (`PENDING_QUEUE`, once a pause). "Spin the event loop" there would hold the running script mid-call while other
+// tasks run, which no script's run to completion allows and neither engine does: Chrome and Firefox both return from
+// `write` and run the script from the event loop (csim-bench pp15 `p01_basic`, `p10_timer_self`, `p29_listener_write`,
+// `p30_micro_write`; WPT document-write/iframe_005.html), as HTML's `document.close()` steps have their run of the
+// tokenizer do — "stopping when the tokenizer reaches the explicit EOF character or spins the event loop" — and as the
+// same end tag's streaming branch does, a task queued for the pending scripts: "Queuing a task avoids spinning the event
+// loop while script might be on the call stack".
+// A page load's parser is no task's to go on with: beneath a script (a frame its parent's script builds) its wait is
+// over as it begins.
+fn pending_next(p: &mut Parse, on_stack: bool) -> (u32, u32) {
+    let Some(prepared) = p.pending_script else { return (PENDING_NONE, 0) };
+    if p.ended {
+        p.pending_script = None;
+        return (PENDING_DROP, prepared);
     }
-    rv.set_bool(blocks);
+    if !p.set_aside.is_empty() {
+        return (PENDING_WAITS, prepared);
+    }
+    if on_stack && p.script_created {
+        return (if std::mem::replace(&mut p.resuming, true) { PENDING_WAITS } else { PENDING_QUEUE }, prepared);
+    }
+    p.pending_script = None;
+    (PENDING_RUN, prepared)
 }
-// __dom.htmlTakeBlockingScript(id) -> the pending parsing-blocking script, taken — the nesting level back to zero, it
-// runs now — or null for none, or one that waits on.
-fn html_take_blocking_script(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.htmlPendingNext(id, onStack) -> `pending_next` of the parse, `onStack` whether a script runs beneath the caller.
+fn html_pending_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = parse_id(scope, &args);
-    let script = parses(scope).live.get_mut(&id).filter(|p| p.set_aside.is_empty()).and_then(|p| p.blocking.take());
-    rv.set(crate::dom::node_value(scope, script));
+    let on_stack = args.get(1).is_true();
+    let (what, prepared) = parses(scope).live.get_mut(&id).map_or((PENDING_NONE, 0), |p| pending_next(p, on_stack));
+    rv.set_double(f64::from(what) + f64::from(prepared) * 8.0);
+}
+// __dom.htmlResume(id, docNid, prepared) -> whether the task queued for the paused parse `id` goes on with it: the parse
+// is the document's active parser still and `prepared` its pending parsing-blocking script — not where the document was
+// opened anew or went meanwhile, what was prepared then the caller's to let go of.
+fn html_resume(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let id = parse_id(scope, &args);
+    let prepared = args.get(2).uint32_value(scope).unwrap_or(0);
+    let Some(doc) = crate::dom::nid_arg(scope, &args, 1) else { return rv.set_bool(false) };
+    let active = crate::dom::dom(scope).arena.document_states.parser(doc) == id;
+    let resumed = parses(scope).active_mut(doc, id).filter(|p| active && p.pending_script == Some(prepared)).map(|p| p.resuming = false);
+    rv.set_bool(resumed.is_some());
 }
 
 // __dom.htmlClose(id): a script-created parse's input stream has its end (`document.close()`): it ends where the input
