@@ -286,7 +286,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "timeOrigin", time_origin, context_id);
     register(scope, ns, "clockAtLeast", clock_at_least, context_id);
     register(scope, ns, "caughtUp", caught_up, context_id);
-    register(scope, ns, "stepDate", step_date, context_id);
+    register(scope, ns, "stepDate", step_date_op, context_id);
     register(scope, ns, "clockEpochSet", clock_epoch_set, context_id);
     register(scope, ns, "clockWorkerRealm", clock_worker_realm, context_id);
     register(scope, ns, "timeTravel", time_travel, context_id);
@@ -470,20 +470,23 @@ fn caught_up(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
 }
 
-// __dom.stepDate() -> `[date, held]`: the calling realm's own time as an event loop step leaves it, and where it is held
-// (0 for nowhere ahead of it), on the agent's `Date` scale — what the time a worker reads runs on from, and what it is
-// held at with it (`caughtUp`). Read by the host, which opens no turn: what runs next in the realm, if anything, is the
-// next document's.
-fn step_date(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let d = dom(scope);
+// Realm `cid`'s own time as an event loop step leaves it, and where it is held (0 for nowhere ahead of it), on the
+// agent's `Date` scale — what the time a worker reads runs on from, and what it is held at with it (`caughtUp`); and what
+// a message from another window's clock is moved onto this one's by (window_mail.rs). It opens no turn: what runs next
+// in the realm, if anything, is the next document's.
+pub(crate) fn step_date(d: &mut Dom, cid: i32) -> (f64, f64) {
     let read = read(d, cid, false);
     let own = read.epoch + read.hr;
     let held_until = read.clock.held_until;
     let shift = agent_shift_of(d, cid);
-    let date = v8::Number::new(scope, own + shift).into();
-    let held = v8::Number::new(scope, if held_until > own { held_until + shift } else { 0.0 }).into();
-    rv.set(v8::Array::new_with_elements(scope, &[date, held]).into());
+    (own + shift, if held_until > own { held_until + shift } else { 0.0 })
+}
+// __dom.stepDate() -> `[date, held]`: `step_date` of the calling realm, read by the host.
+fn step_date_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let (date, held) = step_date(dom(scope), cid);
+    let items = [v8::Number::new(scope, date).into(), v8::Number::new(scope, held).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // __dom.clockEpochSet(ms, since, shift, travel) — the calling realm's time origin, which its `Date` reads as `ms`, was

@@ -855,30 +855,6 @@ module Capybara
         false
       end
 
-      # `BroadcastChannel.postMessage` — deliver to every OTHER window's channels
-      # with the same name (same-window delivery is handled in-VM by the sender).
-      # (…`key` the poster's storage key, realm_location.rs `bcKey`: its top-level site, then its origin's key)
-      def broadcast_channel(source_browser, name, data, key = nil)
-        # (…none of an opaque origin's or top-level site's, whose key is a token unique only within its isolate:
-        # broadcast_channels.rs `reaches_other_windows`)
-        return unless Native.broadcast_reaches_other_windows(key.to_s)
-
-        window_browsers.each do |b|
-          b.enqueue_broadcast(name, b.restamped(data, source_browser), nil, key) unless b.equal?(source_browser)
-        end
-      end
-
-      # A localStorage change fans out to every OTHER window (localStorage spans browsing
-      # contexts — the Driver's one shed, an area per storage key); a nil source realm reaches
-      # each target's every realm, whose documents of another key let it go (storage.js).
-      # sessionStorage is per-context and never reaches this path.
-      def storage_broadcast(source_browser, kind, key, old, new, url, area)
-        window_browsers.each do |b|
-          b.enqueue_storage_event(kind, key, old, new, url, area, nil) unless b.equal?(source_browser)
-        end
-      end
-
-
       # The navigation a window of a browsing context group of its own was opened for (`open_aux_window`), by the document
       # of `source`'s realm `initiator_realm`: HTML "navigate", whose source snapshot — the Referer, the initiator (that
       # document — a frame's, not its page's — whose site Sec-Fetch-Site and the SameSite cookie gate measure from, of none

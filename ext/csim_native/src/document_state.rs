@@ -98,7 +98,7 @@ pub(crate) struct DocumentStates(HashMap<NodeId, DocumentState>, HashMap<NodeId,
 
 // The number the last document a Document object began to hold was given (`next_generation`) — one count across the
 // process, so a document's number also tells whether it was there as something another window did was done (storage
-// events: storage_areas.rs `StorageEventInbox`).
+// events: window_mail.rs `Change`).
 static LAST_GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 // …and the number the last one was given: a document numbered no higher began before now.

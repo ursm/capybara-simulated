@@ -243,7 +243,7 @@ RSpec.describe 'Worker clock', engine_global: true do
   end
 
   # A post on a BroadcastChannel a worker listens on is taken at the time it was posted at, the window's step waiting for
-  # it — where the host knows the worker listens on the name (`Browser#broadcast_external`). A second close() of a
+  # it — where the host knows the worker listens on the name (`Browser#broadcast_to_workers`). A second close() of a
   # channel is no close (HTML: it sets the closed flag again), and its host counted the name's listeners gone twice: the
   # worker's other channel of the name counted nowhere, its posts taken a step of the window's later, as the thread got
   # to them. (What the host counts is read here directly: which step a worker's thread wins is a race this spec cannot

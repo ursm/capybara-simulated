@@ -949,6 +949,9 @@ pub(crate) struct RealmArena {
     pub(crate) media_arrived: std::collections::HashMap<NodeId, crate::media::MediaResource>,
     // …and whether they play with no user activation, the session's say (the driver's `autoplay:`).
     pub(crate) autoplay: bool,
+    // The mailbox of the isolate's window: what the session's other windows post and change for it, and whom its own
+    // posts and changes go on to (window_mail.rs).
+    pub(crate) mail: Option<std::sync::Arc<crate::window_mail::Mail>>,
     // Each document's map of preloaded resources, by preload key (preload_map.rs).
     pub(crate) preloads: std::collections::HashMap<crate::preload_map::Key, crate::preload_map::Preloaded>,
     // The requests the engine made whose service worker's `fetch` event is yet to answer, by the token it handed the
@@ -3529,6 +3532,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::abort_signal::install(scope, ns, context_id);
     crate::message_ports::install(scope, ns, context_id);
     crate::broadcast_channels::install(scope, ns, context_id);
+    crate::window_mail::install(scope, ns, context_id);
     crate::media_query_lists::install(scope, ns, context_id);
     crate::image_bitmaps::install(scope, ns, context_id);
     crate::offscreen_canvas::install(scope, ns, context_id);

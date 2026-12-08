@@ -142,7 +142,7 @@ RSpec.describe 'BroadcastChannel delivery' do
   end
 
   # …a post queued while another realm of the isolate was live delivered once that realm is gone too (broadcast_channels.rs
-  # `bcQueue`: the host drains it as a post may have filled it, not as a realm lives now).
+  # `queue`: each delivery a task of its channel's top-level realm's, whatever other realm lives as it runs).
   it 'delivers a post made just before the only frame is removed' do
     session.execute_script(<<~JS)
       window.got = [];
@@ -157,8 +157,7 @@ RSpec.describe 'BroadcastChannel delivery' do
     expect(poll_until { session.evaluate_script('window.got.length') == 1 && session.evaluate_script('window.got') }).to eq(%w[x])
   end
 
-  # (…a channel heard as its delivery's task runs — one given its listener after the post among them — and none that no
-  # listener hears then, whose task is let go: broadcast-channel.js `bcTakeQueued`)
+  # (…a channel heard as its delivery's task runs — one given its listener after the post among them)
   it 'delivers to a listener added after the post, where another realm makes the deliveries queued' do
     session.execute_script(<<~JS)
       window.got = [];

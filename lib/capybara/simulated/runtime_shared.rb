@@ -61,7 +61,6 @@ module Capybara
         'storagePartitions'            => ->(b, *_a) { b.storage_partitions },
         # A window `window.open` made in this isolate closing, or closed (window.js): its RealmWindow asks again.
         'windowRealmsChanged'          => ->(b, *_a) { b.window_realms_changed; nil },
-        'storageChanged'               => ->(b, *a) { b.storage_changed(*a[0, 7]); nil },
         'modalDialog'                  => ->(b, *a) { b.handle_modal(a[0], a[1], a[2], a[3]) },
         'logConsole'                   => ->(b, *a) { b.log_console(a[0], a[1]); nil },
         'eventSourceOpen'              => ->(b, *a) { b.event_source_open(a[0]) },
@@ -80,12 +79,9 @@ module Capybara
         # is). `opener` = rel=opener (target=_blank defaults to noopener); the Driver
         # forces noopener for a cross-partition blob: target.
         'openAuxFromRealm'             => ->(b, *a) { b.open_aux_from_realm(*a[0, 6]); nil },
-        'broadcast'                    => ->(b, *a) { b.broadcast_to_windows(a[0], a[1], a[2].to_i, a[3]) == true },
-        # BroadcastChannel's multi-realm path: the isolate queues one ordered delivery per channel (broadcast_channels.rs
-        # `bcQueue`), the host the other windows' and the workers' (`broadcast_queued`). Only taken where a sibling
-        # same-isolate realm exists (`bc_siblings_exist?`); single-window pages never touch it.
-        'broadcastQueued'              => ->(b, *a) { b.broadcast_queued(a[0], a[1], a[2]) == true },
-        'bcSiblingsExist'              => ->(b, *_a) { b.bc_siblings_exist? },
+        # A BroadcastChannel post of this window's, relayed to its workers — isolates on threads of their own; its other
+        # destinations are the engine's (broadcast_channels.rs `bcPost`).
+        'broadcast'                    => ->(b, *a) { b.broadcast_to_workers(a[0], a[1], a[2]) == true },
         # The session's partition of the storage registries — IndexedDB's, which every realm and worker of it is an agent
         # of, and Cache Storage's (idb_databases.rs, cache_storage.rs).
         'sessionPartition'             => ->(b, *_a) { b.session_partition },

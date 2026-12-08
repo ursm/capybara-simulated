@@ -536,18 +536,11 @@ module Capybara
         @font_files           = {}
         @fc_strong_lock       = Mutex.new
         @fc_strong_families   = {}
-        # Cross-window BroadcastChannel posts from OTHER windows and workers, delivered to this window's matching
-        # channels on settle, and whether the isolate's BroadcastChannel queue may hold a delivery (`broadcast_queued`) —
-        # the engine's (broadcast_channels.rs `BroadcastInbox`).
-        @broadcast_inbox      = Native::BroadcastInbox.new
-        # Storage `storage` events queued for the OTHER documents of the area's storage key (a change fires at every one
-        # EXCEPT the one that made it), delivered on settle — the engine's (storage_areas.rs `StorageEventInbox`).
-        @storage_inbox        = Native::StorageEventInbox.new
+        # What the session's other windows post to a BroadcastChannel or change in localStorage, and this window's
+        # workers post, for this window's documents — the engine's (window_mail.rs), which its isolate takes as tasks
+        # of its event loop (`deliver_window_messages`).
+        @mailbox              = Native::WindowMailbox.new(@session_partition, @local_storage)
       end
-
-      # Max BroadcastChannel deliveries drained per `deliver_broadcast_queue` call — a safety bound on a
-      # pathological mutual re-post loop (see there). Far above any real fan-out (the ordering test is ~14).
-      BROADCAST_DRAIN_CAP      = 100_000
 
       # What the workers owe a window, the engine's (`@worker_host`) — asked of it by kind, a bit each — and the clock holds
       # (`@clock_holds`), each kind's budget CLOCK_HOLD_BUDGET of real time.
@@ -3834,10 +3827,9 @@ module Capybara
         Native.storage_clear(@local_storage)
         Native.session_partition_clear(@session_partition)
         Native.storage_clear(@session_storage)
-        # (…and the isolate's BroadcastChannel queue, with the realms the rebuild drops: `forgetRealmObjects` — and the
-        # `storage` events its documents were still to fire, none of which the next test's documents were there for)
-        @broadcast_inbox.clear
-        @storage_inbox.clear
+        # (…and the posts and the `storage` events its documents were still to take, none of which the next test's
+        # documents were there for)
+        @mailbox.clear
         # (…and the navigations parked on a worker activating, which the next test's workers are none of — each of a
         # navigable whose session history is cleared, of the page it left: `run_navigation`)
         (@sw_deferred_navigations + @sw_navigations_due).each {|navigation, _| navigation.close }
@@ -3890,7 +3882,7 @@ module Capybara
         reset_event_sources
         reset_hijacked_fetches
         reset_websockets
-        @broadcast_inbox.clear
+        @mailbox.close
         # Dispose the JS runtime/isolate itself — for an auxiliary window this
         # Browser is the isolate's last owner, but dropping the last reference
         # reclaims nothing: the engine roots every attached host fn, and they
@@ -8003,7 +7995,7 @@ module Capybara
         of = ->(name) { group[name].map(&:first) }
         broadcasts, port_ends, sw_navs, claims, sw_phases, sw_reaps, skip_waits, try_acts, fetch_resps, stream_frames, swacks, acks, msgs =
           %w[broadcast port_end client_navigate claim phase reaped skip_waiting try_activate fetch_response stream_frame swack bcack message].map(&of)
-        broadcasts.each {|e| broadcast_to_windows(e[:name], e[:data], nil, e[:origin], from_worker: e[:handle]) }
+        broadcasts.each {|e| broadcast_from_worker(e[:handle], e[:name], e[:data], e[:origin]) }
         # A worker taking a MessagePort channel's end, or giving one up — in the order it did — BEFORE
         # the message events below, so a port message carried in the same drain can already route.
         port_ends.each do |e|
@@ -8500,11 +8492,9 @@ module Capybara
       # window's VM is parked/disposed (redirect-keepalive "[new window][unload]").
       def fire_document_teardown        = (@runtime.call('fireWindowUnloadDeep') rescue nil)
 
-      # Covers BroadcastChannel and `storage` — the cross-window event channels share these drain/pending hooks.
-      # (…the isolate's BroadcastChannel queue where a post may have filled it since it was last drained: `BroadcastInbox#queued?`)
-      def window_message_pending?
-        @broadcast_inbox.pending? || @storage_inbox.pending?
-      end
+      # Whether another window of the session, or a worker of this one, posted to a BroadcastChannel or changed a storage
+      # area since this window last took its mail (`deliver_window_messages`).
+      def window_message_pending? = @mailbox.pending?
       # Whether something was asked of another window of the session (`window_asked?`) that can be taken now, which this
       # window's step takes for it — any while that one is not busy (`take_window_tasks_in_background`).
       private def window_tasks_takeable?
@@ -8635,35 +8625,6 @@ module Capybara
         true
       end
 
-      # A BroadcastChannel message queued for delivery to this Browser's channels.
-      # `source_realm_id` is the posting realm's context id within THIS isolate (0 =
-      # main), or nil when the post came from ANOTHER isolate (the Driver's cross-
-      # window fanout) — a nil source matches no local realm, so it reaches every one.
-      def enqueue_broadcast(name, data, source_realm_id = nil, origin = nil)
-        @broadcast_inbox.push(name.to_s, data.to_s, source_realm_id, origin&.to_s)
-      end
-
-      # A Storage change (setItem/removeItem/clear) in realm `source_realm_id`: fire a `storage`
-      # event at every OTHER document of its storage key. Within this isolate that's the other realms
-      # (main + frames — each lets another key's area go); localStorage ALSO spans separate
-      # windows (the Driver's one shed), so fan the change out to them — sessionStorage is
-      # per-browsing-context and never crosses windows.
-      # (…`area` the area's storage key, as storage_areas.rs `storageAreaKey` writes it: a document of another lets the
-      # event go)
-      def storage_changed(kind, key, old, new, url, source_realm_id, area)
-        enqueue_storage_event(kind, key, old, new, url, area, source_realm_id)
-        @driver.storage_broadcast(self, kind, key, old, new, url, area) if kind == 'local' && @driver.respond_to?(:storage_broadcast)
-        nil
-      end
-
-      # Queue a storage event for THIS window's documents. `source_realm_id` is the changing realm
-      # within this isolate (skipped at delivery); nil (a cross-window fan-out) matches no realm, so
-      # it reaches every one. (…the documents there are as it is made, the inbox stamps it with: storage_areas.rs
-      # `StorageEventInbox`)
-      def enqueue_storage_event(kind, key, old, new, url, area, source_realm_id = nil)
-        @storage_inbox.push(kind.to_s, key, old, new, url.to_s, area.to_s, source_realm_id)
-      end
-
       # What was asked of the session's other windows, which no step of their own takes while this one is the active
       # window (`take_window_tasks_in_background`): none while a navigation of this one is in flight, nor from within a
       # task being taken, which a navigation it runs may reach. (…nor, once, ahead of a task of this window's already due:
@@ -8683,75 +8644,21 @@ module Capybara
         @asks_deferred = !@asks_deferred && @runtime.next_timer_delay_ms.zero?
       end
 
-      # Fire queued cross-window messages (postMessage, BroadcastChannel, `storage`) — each a task of its own: one per
-      # host call, whose end runs the microtask checkpoint (kAuto), so a promise reaction that re-arms a listener between
-      # two messages sees the second.
+      # What crossed to this window — what was asked of the session's other windows taken, and this window's mail: the
+      # BroadcastChannel posts and the `storage` events of the other windows and its workers, each queued as a task of
+      # the realm it is for (window_mail.rs `mailTake`), which the event loop's next step runs.
       def deliver_window_messages
         n = deliver_asked_tasks
-        posts = @broadcast_inbox.take
-        unless posts.empty?
-          # A BroadcastChannel post from another window or a worker reaches this isolate's channels of its name and
-          # origin — the posting realm's excepted — as one of this isolate's own does: one queue, in creation order
-          # (HTML "postMessage" sorts its destinations by creation), which `deliver_broadcast_queue` drains below.
-          posts.each do |name, data, source, origin|
-            @runtime.call('bcQueueInbound', name, data, origin, source)
-          end
-          n += posts.size
-          @broadcast_inbox.queued = true
-        end
-        events = @storage_inbox.take
-        unless events.empty?
-          # The `storage` event fires at every document of the area's EXCEPT the one that changed it: those there were
-          # as the change was made and are still, the source's skipped (storage_areas.rs `storage_event_targets`).
-          events.each do |kind, key, old, new, url, area, source, made|
-            event = {'kind' => kind, 'key' => key, 'old' => old, 'new' => new, 'url' => url, 'area' => area}
-            @runtime.call('storageEventTargets', source || -1, made).each do |target_id|
-              next unless target_id.zero? || @runtime.frame_realm_alive?(target_id)
-              @runtime.realm_call(target_id, 'deliverStorageEvents', event)
-            end
-          end
-          n += events.size
-        end
-        # Drain the ordered BroadcastChannel queue LAST, so a `message`/`storage` handler above that
-        # re-posts (multi-realm mode: the isolate's queue) is picked up in this same pass.
-        n += deliver_broadcast_queue if @broadcast_inbox.queued?
+        n += @runtime.call('takeWindowMail').to_i if @mailbox.pending?
         n
       end
 
-      # `BroadcastChannel.postMessage` in THIS window — fan out to every OTHER same-
-      # origin browsing context's matching channels (same-realm delivery happens
-      # in-VM). `source_realm_id` is the posting realm's context id. The cross-ISOLATE
-      # fanout goes through the Driver; the same-ISOLATE fanout (main ↔ sibling realms,
-      # sibling ↔ sibling) is queued here and delivered per-realm by
-      # `deliver_window_messages`, which skips the posting realm.
-      # Fan a BroadcastChannel post out to every OTHER same-origin browsing context. Called on the
-      # MAIN thread — either directly from a main/frame-realm post (`source_realm_id` = the poster's
-      # realm, `from_worker` nil), or from `deliver_worker_messages` for a WORKER-originated post
-      # (`from_worker` = the posting worker's handle, `source_realm_id` nil).
-      # (…whether a worker listening on its name took it: `broadcast_external`)
-      def broadcast_to_windows(name, data, source_realm_id = 0, origin = nil, from_worker: nil)
-        asked = broadcast_external(name, data, origin, from_worker: from_worker)
-        # Same-isolate main + frame realms (LEGACY single-realm / worker-inbound path — the multi-realm
-        # main-thread post goes through the isolate's ordered queue instead: `broadcast_queued`). The poster already
-        # delivered to itself in-VM, so this only reaches the OTHER realms — queue whenever one exists. A WORKER post
-        # reaches realm 0 and every frame (a separate isolate delivered to none in-VM). A FRAME post always reaches main
-        # realm 0 — even when the posting frame's own realm isn't yet recorded in `frame_realms` (a BroadcastChannel
-        # posted SYNCHRONOUSLY during the frame's initial script runs before the realm is registered, so `has_frames` can
-        # be false though a valid target — main — exists). A MAIN post reaches the frames only when some are registered.
-        has_frames = @runtime.frame_realm_ids.any?
-        from_frame = !from_worker && !source_realm_id.nil? && source_realm_id != 0
-        enqueue_broadcast(name, data, source_realm_id, origin) if has_frames || from_worker || from_frame
-        asked
-      end
-
-      # Fan a BroadcastChannel post out beyond this isolate's main-thread realms: OTHER top-level windows
-      # (separate isolates, via the Driver) and every live WORKER (separate isolate, via its thread-safe
-      # inbox, except the posting worker). Shared by the legacy `broadcast_to_windows` and the multi-realm
-      # post (`broadcast_queued`) — a same-isolate ordered post still reaches workers and other windows.
-      # `origin` here is the SCOPING storage key (realm_location.rs `bcKey`: top-level site and origin key, an opaque
-      # one's a token), which the worker + cross-window sides match on.
-      def broadcast_external(name, data, origin, from_worker: nil)
-        @driver.broadcast_channel(self, name.to_s, data, origin) if @driver.respond_to?(:broadcast_channel)
+      # A BroadcastChannel post of this window's documents relayed to its workers — each an isolate on a thread of its
+      # own, reached by its thread-safe inbox — of the storage key `key` (realm_location.rs `bcKey`: top-level site and
+      # origin key, an opaque one's a token), which each matches on: whether one listening on its name took it.
+      # (…its other destinations, this isolate's channels and the other windows', are the engine's: broadcast_channels.rs
+      # `bcPost`)
+      def broadcast_to_workers(name, data, key, except: nil)
         # Skip a worker whose thread has already exited (self-close / termination in flight): it will
         # never drain its inbox, so pushing would leak. Counted in a dedicated pending tally so `settle`
         # waits until the worker acks the delivery (a `bcack`).
@@ -8760,9 +8667,9 @@ module Capybara
           # A nil thread is a worker still SPAWNING (worker_spawn registers the record just
           # before Thread.new): its inbox exists and the thread will drain it — deliver.
           thread = w[:thread]
-          next if h == from_worker || (thread && !thread.alive?)
+          next if h == except || (thread && !thread.alive?)
           @worker_host.owe(WorkerHost::BROADCAST, 1)
-          w[:inbox] << {kind: 'broadcast', name: name.to_s, data: data, origin: origin}
+          w[:inbox] << {kind: 'broadcast', name: name.to_s, data: data, origin: key}
           # (…taken at the time it was posted at, as a message to the worker itself is, where it has a channel of that name
           # — `workerBcListen` — not by every worker of the window: one idle worker beside a page whose frames
           # chatter on a channel made each post a round trip to it)
@@ -8773,38 +8680,13 @@ module Capybara
         end
         asked
       end
-
-      # ── BroadcastChannel isolate-wide ordered delivery (multi-realm path) ──
-      # Is another same-isolate realm (a frame / same-isolate window) live? Only then does a post use the
-      # ordered queue; a single-realm page keeps the in-VM task path (zero behaviour change).
-      def bc_siblings_exist? = @runtime.frame_realm_ids.any?
-
-      # Drain the isolate's ordered BroadcastChannel queue (broadcast_channels.rs `bcTakeQueued`), delivering one message
-      # to one channel at a time in the order they were queued — a handler's synchronous re-post queued after them, the
-      # single global task queue the spec describes. Bounded per call (like every drain loop here): a pathological mutual
-      # re-post between two realms would otherwise spin forever holding the GVL. The cap leaves any remainder queued
-      # (`window_message_pending?` keeps the loop live), so a runaway is bounded by the runner's force-timeout across
-      # frames rather than hanging uninterruptibly in one.
-      def deliver_broadcast_queue
-        n = 0
-        while n < BROADCAST_DRAIN_CAP
-          realm_id, id, data, origin, inbound = @runtime.call('bcTakeQueued')
-          break @broadcast_inbox.queued = false unless realm_id
-          # (…a channel closed since the post receives nothing: the realm's delivery asks the registry)
-          next unless realm_id.zero? || @runtime.frame_realm_alive?(realm_id)
-
-          # (…another window's or a worker's post its origin's KEY, which the receiving realm serializes)
-          @runtime.realm_call(realm_id, inbound ? 'bcDeliverInbound' : 'bcDeliverOne', id, data, origin)
-          n += 1
-        end
-        n
-      end
-      # A post of this isolate's queued in its own queue (broadcast-channel.js, where another realm of it is live): drained
-      # as the queue is next (`BroadcastInbox#queued?`, which a realm gone since leaves set), and fanned out to the other windows and
-      # the workers.
-      def broadcast_queued(name, data, key)
-        @broadcast_inbox.queued = true
-        broadcast_external(name, data, key) == true
+      # …and one a worker of this window posted (`handle`, whose outbox this thread drains): relayed to the window's
+      # other workers, and put in the mail — this window's, for its isolate's channels, and the session's other
+      # windows' (window_mail.rs `WindowMailbox#broadcast`), at the time this window's clock reads, which its workers
+      # follow.
+      def broadcast_from_worker(handle, name, data, key)
+        broadcast_to_workers(name, data, key, except: handle)
+        @mailbox.broadcast(name.to_s, data.to_s, key.to_s, clock_date)
       end
 
       # ── Image loads ─────────────────────────────────────────────────
@@ -10079,7 +9961,7 @@ module Capybara
           port_closed:    ->(end_id)       { outbox << {handle: handle, kind: 'port_closed', end: end_id.to_s} },
           port_redeliver: ->(end_id, data) { outbox << {handle: handle, kind: 'port_redeliver', end: end_id.to_s, data: data.to_s} },
           port_post:      ->(end_id, data) { outbox << {handle: handle, kind: 'port_msg', end: end_id.to_s, data: data.to_s} },
-          # The BroadcastChannel names it listens on, by count (`broadcast_external`).
+          # The BroadcastChannel names it listens on, by count (`broadcast_to_workers`).
           bc_listen:      ->(name, delta) { @worker_host.bc_listen(handle, name.to_s, delta.to_i) }
         }
         worker_kind = if service then 'service' elsif shared then 'shared' else 'dedicated' end
@@ -10381,7 +10263,7 @@ module Capybara
               # (…each channel's delivery a task of the worker's: run, a handler's synchronous postback with it, BEFORE the
               # ack — the outbox is FIFO, so the reply precedes the ack settle waits on)
               begin
-                rt.call('deliverBroadcasts', [{'name' => msg[:name], 'data' => msg[:data], 'origin' => msg[:origin]}])
+                rt.call('bcReceive', msg[:name], msg[:data], msg[:origin])
                 # (…the window's now, by design: the broadcast's handler ran at the time the window reached as it was taken)
                 run_worker_timers.call(@runtime.clock)
               ensure
@@ -13222,6 +13104,7 @@ module Capybara
         end
         opts['touch'] = true if @touch_input
         opts['autoplay'] = true if @autoplay
+        opts['mail'] = @mailbox.id
         @document_handle = @runtime.call('bootContext', opts).to_i
         # Drain the app's deferred external-script (chunk) boot chain to quiescence.
         # A dynamically-inserted external <script> runs async (setTimeout 0; HTML

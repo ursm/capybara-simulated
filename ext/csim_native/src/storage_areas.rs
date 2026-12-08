@@ -4,7 +4,11 @@
 // frame's area is not the one the same origin has as a first party, privacycg/storage-partitioning) — each an ordered
 // list of key-value pairs of DOMStrings (UTF-16, a lone surrogate kept). The host makes the partitions and clears them;
 // the bindings read and write an area through the realm whose global's area it is, by that realm's document's origin.
-// The `storage` events are the bindings' and the host's (storage.js, `storage_changed`).
+//
+// And a change's `storage` events (HTML §12.2.1 "broadcast"): at every document whose Storage object is of the area but
+// the one of the object changed — the isolate's, each a task of its realm's queued as the change is made, and, a
+// localStorage change's, those of the session's other windows, which take it as their event loops next run
+// (window_mail.rs). The bindings fire each (storage.js `fireStorageEvent`).
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -81,8 +85,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "storageClear", clear_op, context_id);
     register(scope, ns, "storageKey", key_op, context_id);
     register(scope, ns, "storageLength", length_op, context_id);
-    register(scope, ns, "storageAreaKey", area_key_op, context_id);
-    register(scope, ns, "storageEventTargets", event_targets_op, context_id);
 }
 
 // The storage key of realm `realm`'s document (realm_location.rs `storage_key`), the realm whose global's area it is,
@@ -103,15 +105,6 @@ fn area_key(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
     Some((partition, site, origin))
 }
 
-// __dom.storageAreaKey(realm) -> realm `realm`'s storage key (this realm's for none) as one string — what a `storage`
-// event names its area by, so a document of another key lets it go — or null for none.
-fn area_key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    match storage_key(scope, &args, args.get(0)).and_then(|(site, origin)| v8::String::new(scope, &format!("{site} {origin}"))) {
-        Some(key) => rv.set(key.into()),
-        None => rv.set_null(),
-    }
-}
-
 // __dom.storageGet(partition, realm, key) -> the item's value, or null.
 fn get_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let key = utf16_arg(scope, args.get(2));
@@ -125,48 +118,105 @@ fn get_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         None => rv.set_null(),
     }
 }
-// __dom.storageSet(partition, realm, key, value) -> [stored, old]: false where the area's quota leaves no room (nothing
-// stored); the item's value before (null for none). With no area — no shed — nothing is stored, and nothing refused.
+// __dom.storageSet(partition, realm, key, value) -> whether it was stored: false where the area's quota leaves no room
+// (nothing stored, no event). With no area — no shed — nothing is stored, and nothing refused. A value that changed is
+// told the area's other documents (`changed`).
 fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (key, value) = (utf16_arg(scope, args.get(2)), utf16_arg(scope, args.get(3)));
-    let (stored, old) = area_key(scope, &args).map_or((true, None), |k| {
+    let Some(k) = area_key(scope, &args) else { return rv.set_bool(true) };
+    let old = {
         let mut reg = lock();
-        let area = reg.areas.entry(k).or_default();
+        let area = reg.areas.entry(k.clone()).or_default();
         let had = area.position(&key);
         let freed = had.map_or(0, |i| area.items[i].0.len() + area.items[i].1.len());
         if area.units - freed + key.len() + value.len() > QUOTA_UNITS {
-            return (false, had.map(|i| area.items[i].1.clone()));
+            return rv.set_bool(false);
         }
         area.units = area.units - freed + key.len() + value.len();
         match had {
-            Some(i) => (true, Some(std::mem::replace(&mut area.items[i].1, value))),
+            Some(i) => Some(std::mem::replace(&mut area.items[i].1, value.clone())),
             None => {
                 area.places.insert(key.clone(), area.items.len());
-                area.items.push((key, value));
-                (true, None)
+                area.items.push((key.clone(), value.clone()));
+                None
             }
         }
-    });
-    let old = match old {
-        Some(v) => utf16_value(scope, &v),
-        None => v8::null(scope).into(),
     };
-    let stored = v8::Boolean::new(scope, stored).into();
-    rv.set(v8::Array::new_with_elements(scope, &[stored, old]).into());
-}
-// __dom.storageRemove(partition, realm, key) -> the item's value, gone now, or null for none.
-fn remove_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = utf16_arg(scope, args.get(2));
-    let old = area_key(scope, &args).and_then(|k| lock().areas.get_mut(&k)?.remove(&key));
-    match old {
-        Some(v) => rv.set(utf16_value(scope, &v)),
-        None => rv.set_null(),
+    rv.set_bool(true);
+    if old.as_ref() != Some(&value) {
+        changed(scope, &args, k, Some(key), old, Some(value));
     }
 }
-// __dom.storageClear(partition, realm) — every item gone.
+// __dom.storageRemove(partition, realm, key) — the item gone, the area's other documents told where there was one.
+fn remove_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let key = utf16_arg(scope, args.get(2));
+    let Some(k) = area_key(scope, &args) else { return };
+    let old = lock().areas.get_mut(&k).and_then(|area| area.remove(&key));
+    if old.is_some() {
+        changed(scope, &args, k, Some(key), old, None);
+    }
+}
+// __dom.storageClear(partition, realm) — every item gone, the area's other documents told where it had any (no key, nor
+// values: a bulk clear's).
 fn clear_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(k) = area_key(scope, &args) else { return };
-    lock().areas.remove(&k);
+    let had = lock().areas.remove(&k).is_some_and(|area| !area.items.is_empty());
+    if had {
+        changed(scope, &args, k, None, None, None);
+    }
+}
+
+// HTML "broadcast" a change to the area `area` made through the Storage object of realm arg 1's global (the calling
+// realm's for none): a `storage` event at each document of the area but that one — the isolate's now (`fire`), and, the
+// session's localStorage, in the session's other windows as each next takes its mail. The event's `url` that document's.
+fn changed(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: &v8::FunctionCallbackArguments<'_>,
+    area: (u64, String, String),
+    key: Option<Vec<u16>>,
+    old: Option<Vec<u16>>,
+    new: Option<Vec<u16>>,
+) {
+    let realm = if args.get(1).is_int32() { args.get(1).int32_value(scope).unwrap_or(0) } else { realm_id(scope, args) };
+    let arena = &crate::dom::dom(scope).arena;
+    let url = arena.realm_state(realm).map(|s| s.location.href().to_owned()).unwrap_or_default();
+    let mail = arena.mail.clone().filter(|mail| mail.local_storage == area.0);
+    let change = crate::window_mail::Change { area, key, old, new, url, made: crate::document_state::last_generation() };
+    for other in mail.map(|mail| mail.others()).unwrap_or_default() {
+        other.change(change.clone());
+    }
+    fire(scope, &change, Some(realm));
+}
+
+// The `storage` events of `change` queued in this isolate: one at each of its documents that has the area — its storage
+// key the area's and, a sessionStorage area's, its top-level traversable's shed the area's — a task of its realm's event
+// loop (HTML "queue a global task on the DOM manipulation task source"), which the bindings fire it in (storage.js
+// `storageTask`): the documents there were as the change was made (`storage_event_targets`), but `source`'s — the one
+// whose Storage object changed, none for another window's.
+pub(crate) fn fire(scope: &mut v8::PinScope<'_, '_>, change: &crate::window_mail::Change, source: Option<i32>) {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let (shed, site, origin) = (change.area.0, &change.area.1, &change.area.2);
+    let local = arena.mail.as_ref().is_some_and(|mail| mail.local_storage == shed);
+    let mut targets = arena.storage_event_targets(source, change.made);
+    targets.retain(|&realm| {
+        (local || crate::session_history::session_storage_of(arena, realm) == shed)
+            && crate::realm_location::storage_key(arena, realm).is_some_and(|(s, o)| s == *site && o == *origin)
+    });
+    if targets.is_empty() {
+        return;
+    }
+    let [key, old, new] = [&change.key, &change.old, &change.new].map(|units| -> v8::Local<'_, v8::Value> {
+        match units {
+            Some(u) => utf16_value(scope, u),
+            None => v8::null(scope).into(),
+        }
+    });
+    let Some(url) = v8::String::new(scope, &change.url) else { return };
+    let shed = v8::Number::new(scope, shed as f64).into();
+    for realm in targets {
+        let realm = v8::Integer::new(scope, realm).into();
+        crate::dom::call_host_step(scope, "storageTask", &[realm, shed, key, old, new, url.into()]);
+    }
 }
 // __dom.storageKey(partition, realm, index) -> the index-th item's key, in the order the items were set first, or null.
 fn key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -210,62 +260,13 @@ mod copy_tests {
     }
 }
 
-// ── A window's `storage` events to fire ──
-// The changes to an area its documents share made by another document — of another window (localStorage spans the
-// session), or of this one's isolate — each to fire as a `storage` event at the documents of that area there were as it
-// was made, the one that made it excepted (HTML "broadcast"), as this window's event loop next runs
-// (browser.rb `deliver_window_messages`, `storage_event_targets`). Written from whichever window changed it, the host's;
-// read with no lock where nothing waits (`pending?`).
-#[magnus::wrap(class = "Capybara::Simulated::Native::StorageEventInbox", free_immediately)]
-pub(crate) struct StorageEventInbox {
-    events: Mutex<Vec<StorageEvent>>,
-    count: std::sync::atomic::AtomicUsize,
-}
-// …one: its area's kind ('local', 'session'), the key changed (none for a `clear()`), its old and new values, the URL of
-// the document that changed it, its area's storage key (storage_areas.rs `storageAreaKey`), the realm of the document
-// that made it (none for another window's), and the number of the last document begun as it was made
-// (document_state.rs `last_generation`): those of the window's documents that are no later are the ones there were.
-type StorageEvent = (String, Option<String>, Option<String>, Option<String>, String, String, Option<i32>, u32);
-impl StorageEventInbox {
-    fn new() -> Self {
-        StorageEventInbox { events: Default::default(), count: Default::default() }
-    }
-    fn lock(&self) -> MutexGuard<'_, Vec<StorageEvent>> {
-        self.events.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-    // #push(kind, key, old, new, url, area, source)
-    #[allow(clippy::too_many_arguments)]
-    fn push(&self, kind: String, key: Option<String>, old: Option<String>, new: Option<String>, url: String, area: String, source: Option<i32>) {
-        let made = crate::document_state::last_generation();
-        let mut events = self.lock();
-        events.push((kind, key, old, new, url, area, source, made));
-        self.count.store(events.len(), std::sync::atomic::Ordering::Release);
-    }
-    // #take -> every event, `[kind, key, old, new, url, area, source, made]` each, in the order the changes were made.
-    fn take(&self) -> Vec<StorageEvent> {
-        if self.count.load(std::sync::atomic::Ordering::Acquire) == 0 {
-            return Vec::new();
-        }
-        let mut events = self.lock();
-        self.count.store(0, std::sync::atomic::Ordering::Release);
-        std::mem::take(&mut *events)
-    }
-    fn is_pending(&self) -> bool {
-        self.count.load(std::sync::atomic::Ordering::Acquire) > 0
-    }
-    // #clear — none: the window's documents, which they were to fire at, gone (a reset's).
-    fn clear(&self) {
-        drop(self.take());
-    }
-}
-
 impl crate::dom::RealmArena {
-    // The realms of the documents a `storage` event of a change made as document number `made` was the last begun goes
+    // The realms of the documents a `storage` event of a change made as document number `made` was the last begun may go
     // to (HTML "broadcast": each Document whose Storage of the area is not the one changed): the documents of the
     // isolate's trees — the page's, and those of the windows `window.open` made in it — that were there then, a document
     // begun since (a navigation's, the realm reused or not) none of them, nor one no longer fully active (a closed
     // window's, a destroyed page's: HTML's task would not run), but `source`'s, the one that made it. Which of them have
-    // the area is theirs to tell (storage.js `deliverStorageEvents`).
+    // the area is `fire`'s to tell.
     // (…by DOCUMENT, not by Window: "queue a global task" gives the task its global's associated Document as it is
     // queued, and a task whose document is not fully active is not runnable (HTML §8.1.7.1, "event loops") — so a change
     // queued at an initial about:blank whose Window the next document keeps fires at neither, the about:blank no longer
@@ -287,41 +288,9 @@ impl crate::dom::RealmArena {
     }
 }
 
-// __dom.storageEventTargets(source, made) -> the realms a `storage` event goes to (`storage_event_targets`), `source`
-// -1 for another window's change.
-fn event_targets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let source = args.get(0).int32_value(scope).filter(|&s| s >= 0);
-    let made = args.get(1).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
-    let targets = crate::dom::realm(scope, cid).storage_event_targets(source, made);
-    let items: Vec<v8::Local<'_, v8::Value>> = targets.iter().map(|&r| v8::Integer::new(scope, r).into()).collect();
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
-
-pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(), magnus::Error> {
-    use magnus::{function, method, Module, Object};
-    let class = native.define_class("StorageEventInbox", ruby.class_object())?;
-    class.define_singleton_method("new", function!(StorageEventInbox::new, 0))?;
-    class.define_method("clear", method!(StorageEventInbox::clear, 0))?;
-    class.define_method("push", method!(StorageEventInbox::push, 7))?;
-    class.define_method("take", method!(StorageEventInbox::take, 0))?;
-    class.define_method("pending?", method!(StorageEventInbox::is_pending, 0))?;
-    Ok(())
-}
-
 #[cfg(test)]
-mod inbox_tests {
+mod event_tests {
     use super::*;
-
-    #[test]
-    fn an_inbox_hands_its_events_over_once() {
-        let inbox = StorageEventInbox::new();
-        assert!(!inbox.is_pending());
-        inbox.push("local".into(), Some("k".into()), None, Some("v".into()), "http://a.test/".into(), "a".into(), Some(3));
-        assert!(inbox.is_pending());
-        assert_eq!(inbox.take().len(), 1);
-        assert!(!inbox.is_pending() && inbox.take().is_empty());
-    }
 
     #[test]
     fn an_event_goes_to_the_documents_there_were_as_the_change_was_made_but_its_own() {

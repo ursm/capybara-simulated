@@ -382,7 +382,7 @@ RSpec.describe 'unloading the page as a navigation replaces it', engine_global: 
     pages = {
       '/top' => '<iframe src="/a"></iframe>',
       '/a'   => %(<iframe src="/c1"></iframe><iframe src="/c2"></iframe>#{log.('a')}),
-      '/c1'  => "#{log.('c1')}<script>addEventListener('unload', () => localStorage.setItem('fail-inside', '1'))</script>",
+      '/c1'  => "#{log.('c1')}<script>addEventListener('unload', () => new BroadcastChannel('fail-inside').postMessage(1))</script>",
       '/c2'  => log.('c2')
     }
     app = lambda do |env|
@@ -394,11 +394,11 @@ RSpec.describe 'unloading the page as a navigation replaces it', engine_global: 
     poll_until { s.evaluate_script("!!(frames[0] && frames[0].frames.length === 2 && frames[0].frames[1].document.readyState === 'complete')") }
     browser = s.driver.instance_variable_get(:@browser)
     runtime = browser.instance_variable_get(:@runtime)
-    # (…a host call the storage write reaches making a call of its own that fails)
+    # (…a host call the post reaches making a call of its own that fails)
     browser.singleton_class.prepend(Module.new {
-      define_method(:storage_changed) do |*args|
-        runtime.call('__csimNoSuchFunction') rescue nil if args.inspect.include?('fail-inside')
-        super(*args)
+      define_method(:broadcast_to_workers) do |name, *args|
+        runtime.call('__csimNoSuchFunction') rescue nil if name == 'fail-inside'
+        super(name, *args)
       end
     })
     s.execute_script("setTimeout(() => { document.querySelector('iframe').srcdoc = '<p>next</p>' }, 50)")

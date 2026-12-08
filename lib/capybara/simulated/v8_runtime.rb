@@ -2059,13 +2059,12 @@ module Capybara
         c.attach('@workerPortEndGone', ->(end_id, held) { sw_hooks[:port_gone]&.call(end_id, held); nil }) if sw_hooks[:port_gone]
         c.attach('@workerPortEndClosed', ->(end_id)     { sw_hooks[:port_closed]&.call(end_id); nil }) if sw_hooks[:port_closed]
         c.attach('@workerPortRedeliver', ->(end_id, data) { sw_hooks[:port_redeliver]&.call(end_id, data); nil }) if sw_hooks[:port_redeliver]
-        # A worker is a SEPARATE isolate: its BroadcastChannel fan-out to the main + frame realms +
-        # other workers can't run `browser.broadcast_to_windows` inline (that would mutate the main
-        # browser's inbox from the worker thread). Route it through the thread-safe outbox instead
-        # (the shared BROWSER_HOST_FNS `broadcast` above, bound to `browser`, is overridden
-        # here). Same-worker-context delivery already happened in-VM via `_bcChannels`.
-        c.attach('@broadcast', ->(name, data, _rid, origin) { broadcast_out&.call(name, data, origin); nil }) if broadcast_out
-        # (…and the channel names it listens on, which a post of the window's asks it to take at its time: Browser#broadcast_external)
+        # A worker is a SEPARATE isolate: what it posts to a BroadcastChannel reaches its window's channels, the other
+        # windows' and the other workers' through the thread-safe outbox, which the window's thread drains
+        # (Browser#broadcast_from_worker) — the shared BROWSER_HOST_FNS `broadcast` above, bound to `browser`, is
+        # overridden here. Its own channels the engine reached in its isolate (broadcast_channels.rs `bcPost`).
+        c.attach('@broadcast', ->(name, data, key) { broadcast_out&.call(name, data, key); nil }) if broadcast_out
+        # (…and the channel names it listens on, which a post of the window's asks it to take at its time: Browser#broadcast_to_workers)
         c.attach('@workerBcListen', ->(name, delta) { sw_hooks[:bc_listen]&.call(name, delta); nil }) if sw_hooks[:bc_listen]
         # Worker's timer table is independent from main's; routing the
         # worker's `setTimersActive` through `browser.timers_active=`

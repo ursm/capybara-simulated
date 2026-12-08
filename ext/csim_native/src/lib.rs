@@ -243,6 +243,7 @@ mod viewport;
 mod walk;
 mod walk_ops;
 mod walk_reuse;
+mod window_mail;
 mod wasm;
 mod web_locks;
 mod webauthn;
@@ -322,10 +323,9 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     session_history::define(native, ruby)?;
     worker_host::define(native, ruby)?;
     clock_holds::define(native, ruby)?;
-    broadcast_channels::define(native, ruby)?;
     unload_walks::define(native)?;
     realm_location::define(native)?;
-    storage_areas::define(native, ruby)?;
+    window_mail::define(native, ruby)?;
     http_cache::define(native, ruby)?;
     // A fetch the host makes, step by step: its hops, their headers and cookie site (fetch_plan.rs, fetch_hop.rs), its
     // CORS (cors.rs), HTTP authentication (http_auth.rs) and HTTP cache policy (http_cache.rs).

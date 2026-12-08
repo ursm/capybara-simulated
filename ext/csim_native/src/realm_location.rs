@@ -233,7 +233,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "originKey", origin_key, context_id);
     register(scope, ns, "originStorageKey", origin_storage_key, context_id);
     register(scope, ns, "bcKey", bc_key, context_id);
-    register(scope, ns, "keyOrigin", key_origin, context_id);
+    register(scope, ns, "keyOrigin", key_origin_op, context_id);
     register(scope, ns, "realmOrigin", realm_origin, context_id);
     register(scope, ns, "realmOriginKey", realm_origin_key, context_id);
     register(scope, ns, "sameOriginRealm", same_origin_realm, context_id);
@@ -594,13 +594,16 @@ fn bc_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     rv.set(v8::String::new(scope, &key).unwrap().into());
 }
 
-// __dom.keyOrigin(key) -> the origin a key serializes (what MessageEvent.origin exposes) — an origin key's, or a storage
-// key's origin key (`bcKey`): "null" for an opaque one's, a tuple origin's itself, '' for none.
-fn key_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = if args.get(0).is_string() { args.get(0).to_rust_string_lossy(scope) } else { String::new() };
+// The origin a key serializes (what MessageEvent.origin exposes) — an origin key's, or a storage key's origin key
+// (`bcKey`): "null" for an opaque one's, a tuple origin's itself, '' for none.
+pub(crate) fn key_origin(key: &str) -> &str {
     let key = key.rsplit(' ').next().unwrap_or_default();
-    let origin = if is_opaque_origin_key(key) { "null" } else { key };
-    rv.set(v8::String::new(scope, origin).unwrap().into());
+    if is_opaque_origin_key(key) { "null" } else { key }
+}
+// __dom.keyOrigin(key) -> `key_origin`.
+fn key_origin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let key = if args.get(0).is_string() { args.get(0).to_rust_string_lossy(scope) } else { String::new() };
+    rv.set(v8::String::new(scope, key_origin(&key)).unwrap().into());
 }
 
 // …and realm `realm`'s, whichever realm asks — what a WindowProxy of another realm's window and a postMessage across
