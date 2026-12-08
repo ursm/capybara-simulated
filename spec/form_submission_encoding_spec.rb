@@ -165,4 +165,38 @@ RSpec.describe 'Form submission encoding' do
     s.execute_script('bad.requestSubmit()')
     expect(received.size).to eq(1)
   end
+
+  # …and into a new window, which is made as the form is submitted: the request is made first, so the failure reaches the
+  # command that submitted the form — a click, as for a form of the page's own — and no window is left behind, with its
+  # opener or without.
+  it 'fails a submission into a new window on a deleted file, making no window' do
+    forms = {
+      'blank'  => 'target="_blank"',
+      'opener' => 'target="_blank" rel="opener"',
+      'self'   => ''
+    }
+    markup = forms.map {|id, attributes|
+      %(<form id="#{id}" action="/top" method="post" enctype="multipart/form-data" #{attributes}><input type="file" name="up"><button>#{id}</button></form>)
+    }
+    received = []
+    s = simulated_session(app(received, markup.join))
+    s.visit '/'
+    Dir.mktmpdir do |dir|
+      forms.each_key do |id|
+        path = File.join(dir, "#{id}.txt")
+        File.write(path, 'bytes!')
+        s.find("##{id} input").set(path)
+        File.delete(path)
+        expect { s.click_button(id) }.to raise_error(IOError, /#{id}\.txt/)
+        expect(s.windows.size).to eq(1)
+      end
+      # (…and the session goes on: the next one, its file there, opens its window)
+      path = File.join(dir, 'kept.txt')
+      File.write(path, 'bytes!')
+      s.find('#opener input').set(path)
+      window = s.window_opened_by { s.click_button('opener') }
+      s.within_window(window) { expect(s).to have_text('ok') }
+    end
+    expect(received.size).to eq(1)
+  end
 end

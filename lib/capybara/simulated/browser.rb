@@ -12145,15 +12145,20 @@ module Capybara
       # (navigation_plan.rs `planWindowSubmission`, `consume_pending_window_nav`). One without its opener is a Browser
       # of its own, its navigation its own plan's — its request a POST's where it is one — and nil answered; none made
       # for a `javascript:` action, whose script that window's about:blank would run: not modeled.
+      # (…its request made first, either way — the files it uploads read — so that one that cannot be made, a file picked
+      # gone since, makes no window: what it raises is the driver command's, as a submission into the page raises it
+      # (`for_command`). A window of this isolate's is made again as its plan is taken, of the files as they are then.)
       def open_form_window(spec, realm_id)
         realm_id = realm_id.to_i
         unless @driver.respond_to?(:open_aux_window)
           log_console('warn', "form submit (target=#{spec['target'].to_s.inspect}) into a new window is not modeled")
           return
         end
-        action = spec['action'].to_s
-        route  = form_route(realm_id, spec)
-        made   = new_window(realm_id, action, route[:name], !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
+        action     = spec['action'].to_s
+        javascript = action.match?(/\Ajavascript:/i)
+        request    = form_request(spec, action) unless javascript
+        route      = form_route(realm_id, spec)
+        made       = new_window(realm_id, action, route[:name], !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
         source, policy = route[:referrer]
         window = {
           made:            made,
@@ -12164,10 +12169,19 @@ module Capybara
           referrer_policy: policy.to_s.empty? ? DEFAULT_REFERRER_POLICY : policy
         }
         return @driver.window_browser(@driver.open_aux_window(**window))&.realm if made['opener']
-        return if action.match?(/\Ajavascript:/i)
 
-        method, url, body, content_type = form_request(spec, action)
+        method, url, body, content_type = request
         @driver.open_aux_window(url, **window, post: ({body: body, content_type: content_type} unless method == 'GET')) if url
+        nil
+      end
+      # A step of the host's that a page's script called for (a host function's), whose failure is no exception of the
+      # script's — a browser's script never sees its user agent fail — but the driver command's whose task ran it: kept,
+      # the first of them, and raised as that command takes what its task planned (`take_planned`), where the same step
+      # made of a plan raises it.
+      def for_command
+        yield
+      rescue StandardError => e
+        @command_error ||= e
         nil
       end
 
@@ -12420,6 +12434,10 @@ module Capybara
       # navigation_plan.rs `plannedThrough`)
       # (…what it leaves is owed to the next poll — `@plans_left`, `take_plans_left`)
       private def take_planned(within = ALL_PLANS)
+        if (error = @command_error)
+          @command_error = nil
+          raise error
+        end
         kind = @runtime.call('plannedNext', ALL_PLANS, 0)
         @plans_left = !kind.negative?
         return unless @plans_left
