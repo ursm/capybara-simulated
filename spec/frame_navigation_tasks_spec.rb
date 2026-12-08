@@ -1129,6 +1129,54 @@ RSpec.describe 'a frame navigation as tasks' do
     s.within_frame('f') { expect(s.find('#at').text).to eq('b') }
   end
 
+  # The load a frame's load lets go: HTML queues it as a task once nothing delays it, and leaves the event loop the choice
+  # among its task sources; Chrome 158 and Firefox 159 fire it in the task of the frame's load, so what a handler of that
+  # load, or of its container's, queued comes after it (rvw `N01`, `N03`, `N05`, 2026-12-09). A task here, in the place
+  # kept as the frame's load began to fire (timers.rs `EventLoop::load_place`).
+  describe "the load a frame's load lets go" do
+    def loaded_log(page, frame)
+      s = session('/' => "<script>const L = window.L = [];</script>#{page}", '/f' => frame)
+      s.visit '/'
+      s.evaluate_async_script('setTimeout(arguments[0], 50)')
+      s.evaluate_script('L.join(" ")')
+    end
+
+    it "fires before a zero timer the frame's own load handler set" do
+      log = loaded_log(<<~HTML, %q(<script>onload = () => { setTimeout(() => top.L.push('f-t0'), 0); };</script>))
+        <iframe id="f" src="/f"></iframe><script>onload = () => L.push('top-load');</script>
+      HTML
+      expect(log).to eq('top-load f-t0')
+    end
+
+    it "fires before the zero timers a handler of the container's load set, the page's and the frame's" do
+      log = loaded_log(<<~HTML, 'f')
+        <iframe id="f" src="/f"></iframe><script>
+          const f = document.getElementById('f');
+          f.onload = () => { setTimeout(() => L.push('top-t0'), 0); f.contentWindow.setTimeout(() => L.push('f-t0'), 0); };
+          onload = () => L.push('top-load');
+        </script>
+      HTML
+      expect(log).to eq('top-load top-t0 f-t0')
+    end
+
+    it "fires before a message the frame's load handler posted the page" do
+      log = loaded_log(<<~HTML, %q(<script>onload = () => { top.postMessage('x', '*'); };</script>))
+        <script>onmessage = () => L.push('pm'); onload = () => L.push('top-load');</script><iframe id="f" src="/f"></iframe>
+      HTML
+      expect(log).to eq('top-load pm')
+    end
+
+    it 'comes after a zero timer the page set before the frame loaded' do
+      log = loaded_log(<<~HTML, 'f')
+        <script>
+          document.addEventListener('DOMContentLoaded', () => setTimeout(() => L.push('dcl-t0'), 0));
+          onload = () => L.push('top-load');
+        </script><iframe id="f" src="/f"></iframe>
+      HTML
+      expect(log).to eq('dcl-t0 top-load')
+    end
+  end
+
   # `stop()` against a server that takes its time: a `/slow/<ms>/<name>` answers after that long, the event loop going on
   # meanwhile as the virtual clock moves (the app's `sleep`). Each page as Chrome 157 and Firefox 159 ran it (rvfn `k*_`,
   # `h_*`, `m_*`, `z3_*`, 2026-11-06). They fire a parent's `load` inside the `stop()` that ended what delayed it, where HTML
