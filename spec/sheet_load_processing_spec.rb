@@ -111,4 +111,13 @@ RSpec.describe 'a style sheet made as its load task processes it' do
            '<script src="/b.js"></script><script>R.push(`inl:${C()}`)</script>'
     expect(log_of(head)).to eq('t100 css b inl:R dcl load')
   end
+
+  # (…and "the end" its deferred scripts: HTML "execute the deferred scripts" spins "until the first script … has its ready
+  # to be parser-executed set to true and document has no style sheet that is blocking scripts" — Chrome `t100 css d dcl`,
+  # csim-bench pp15 `p37_page_defer_sheet_after`; Firefox runs it before the sheet is in)
+  it 'runs a deferred script once a sheet blocking scripts is in' do
+    head = '<script>setTimeout(() => R.push("t100"), 100)</script><script defer src="/a.js"></script>' \
+           '<link rel=stylesheet href="/s.css" onload="R.push(\'css\')">'
+    expect(log_of(head)).to eq('t100 css a dcl load')
+  end
 end

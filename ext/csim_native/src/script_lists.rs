@@ -681,9 +681,12 @@ struct Prepared {
     // where a preload scanner saw it; a deferred one's what "the end" waits on (`awaited`).
     fetch: u32,
     blocking: bool,
-    // …prepared by the parser at its end tag, which waits on the style sheets blocking scripts (`WAIT_SHEETS`) — none of
-    // one out of "the end"'s lists, an `async` one landed: HTML's branch for it states no wait (`sheetWaitersParserDone`)
-    at_end_tag: bool,
+    // …prepared by the parser at its end tag (HTML "execute the pending parsing-blocking scripts") or a deferred one "the
+    // end" waits on (`awaited`: "execute the deferred scripts", "…and document has no style sheet that is blocking scripts"),
+    // which waits on the style sheets blocking scripts (`WAIT_SHEETS`; Chrome `t100 css d dcl` for a deferred script before
+    // a slow sheet, csim-bench pp15 `p37_page_defer_sheet_after` — Firefox runs it before the sheet is in) — none of an
+    // `async` one landed out of "the end"'s lists: HTML's branch for it states no wait (`sheetWaitersParserDone`)
+    waits_sheets: bool,
     awaited: bool,
     // …a parser-blocking one's response, landed as the parser's wait ends — at script nesting level zero, where a
     // controlling service worker is asked for it — run once the wait is over.
@@ -750,7 +753,7 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
     let module = listed.as_ref().map_or_else(|| n.is_some_and(|n| crate::script::script_type(n) == crate::script::MODULE), |l| l.module);
     let src = n.and_then(|n| n.plain_attr("src")).filter(|s| !s.is_empty()).map(str::to_owned);
     let lc = arena.document_states.lifecycle(doc);
-    let mut p = Prepared { id: 0, el, doc, aborts: lc.aborts(), generation: lc.generation(), module, text: None, fetch: 0, blocking: false, at_end_tag: by == crate::script::BY_PARSER, awaited, landed: None, mark: 0.0, wait: Wait::Begin };
+    let mut p = Prepared { id: 0, el, doc, aborts: lc.aborts(), generation: lc.generation(), module, text: None, fetch: 0, blocking: false, waits_sheets: by == crate::script::BY_PARSER || awaited, awaited, landed: None, mark: 0.0, wait: Wait::Begin };
     if module {
         // (…its graph's fetch, begun at its end tag — an inline one's descendants' too; none for a `src` that does not parse,
         // its `error` as it runs. One the parser did not list, an XML parser's, begun now and landed: its graph fetched
@@ -804,7 +807,7 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
 // parsing-blocking script" of its parser, html_parse.rs `pending_script`). One it has no more is none to wait for.
 pub(crate) fn prepared_ready(arena: &mut RealmArena, cid: i32, id: u32) -> bool {
     let Some(lists) = lists_of(arena, cid) else { return true };
-    lists.prepared.iter().find(|p| p.id == id).is_none_or(|p| p.fetch == 0 && !(p.at_end_tag && lists.blocks_scripts()))
+    lists.prepared.iter().find(|p| p.id == id).is_none_or(|p| p.fetch == 0 && !(p.waits_sheets && lists.blocks_scripts()))
 }
 // __dom.scriptPreparedDue(id) -> how many ms after now the script prepared `id` is ready, as far as can be told: its
 // fetch landed, the style sheets that block it in — when the task a paused parser goes on from is due (html_parse.rs
@@ -816,8 +819,8 @@ fn prepared_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let clock = arena.event_loop.clock;
     let Some(lists) = lists_of(arena, cid) else { return rv.set_double(0.0) };
     let Some(p) = lists.prepared.iter().find(|p| p.id == id) else { return rv.set_double(0.0) };
-    let (fetch, at_end_tag) = (p.fetch, p.at_end_tag);
-    let sheets = if at_end_tag { lists.sheets.iter().filter(|s| s.queued).map(|s| s.due - clock).fold(0.0, f64::max) } else { 0.0 };
+    let (fetch, waits_sheets) = (p.fetch, p.waits_sheets);
+    let sheets = if waits_sheets { lists.sheets.iter().filter(|s| s.queued).map(|s| s.due - clock).fold(0.0, f64::max) } else { 0.0 };
     let fetched = crate::script_fetch::due_in(scope, cid, fetch).unwrap_or(0.0);
     rv.set_double(fetched.max(sheets));
 }
@@ -855,7 +858,7 @@ fn wait_next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 fn wait_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Local<'_, v8::Function>) -> Result<(u32, f64), Terminated> {
     let arena = realm(scope, cid);
     let Some(p) = lists_of(arena, cid).and_then(|lists| lists.prepared.iter().find(|p| p.id == id)) else { return Ok((WAIT_STOP, 0.0)) };
-    let (doc, fetch, wait, mark, blocking, awaited, at_end_tag) = (p.doc, p.fetch, p.wait, p.mark, p.blocking, p.awaited, p.at_end_tag);
+    let (doc, fetch, wait, mark, blocking, awaited, waits_sheets) = (p.doc, p.fetch, p.wait, p.mark, p.blocking, p.awaited, p.waits_sheets);
     let (aborts, generation) = (p.aborts, p.generation);
     let lc = arena.document_states.lifecycle(doc);
     if lc.aborts() != aborts || lc.generation() != generation {
@@ -878,7 +881,7 @@ fn wait_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Loca
             wait_next(scope, cid, id, host)
         }
         Wait::Spun { awaits: true } => {
-            set(arena, Wait::Over);
+            set(arena, Wait::Sheets);
             Ok((WAIT_AWAIT, f64::from(fetch)))
         }
         Wait::Spun { awaits: false } => {
@@ -891,10 +894,10 @@ fn wait_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Loca
         // (…and the style sheets that block it whose load task its server's time puts later still: HTML "spin the event
         // loop until the parser's Document has no style sheet that is blocking scripts" — what a nested step of the event
         // loop, whose server's sleeps run no event loop of their own, left to come, a sheet's `@import` tree as its load
-        // tasks learn of it; none for a script out of "the end"'s lists, whose branch states no such wait)
+        // tasks learn of it; a deferred script "the end" waits on likewise, none for an `async` one out of its lists)
         Wait::Sheets => {
             set(arena, Wait::Over);
-            if at_end_tag && lists_of(arena, cid).is_some_and(|lists| lists.sheets.iter().any(|s| s.queued)) {
+            if waits_sheets && lists_of(arena, cid).is_some_and(|lists| lists.sheets.iter().any(|s| s.queued)) {
                 return Ok((WAIT_SHEETS, 0.0));
             }
             wait_next(scope, cid, id, host)
@@ -1198,14 +1201,18 @@ fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, on_stack: b
                 // "stopping when the tokenizer reaches the explicit EOF character or spins the event loop". Chrome and
                 // Firefox: `inl w c t0 d a` for a deferred script written and closed, csim-bench pp15 `p07_async_defer`,
                 // `p18_module`)
-                let waits = if on_stack { arena.peek_parser_next(cid) } else { None };
-                let waits = waits.map(|s| crate::script_fetch::fetch_of(scope, cid, s)).filter(|&f| f != 0 && !crate::script_fetch::landed(scope, cid, f, false));
+                // (…or a style sheet blocks scripts still: `p35_sheet_defer`)
+                let next = if on_stack { arena.peek_parser_next(cid) } else { None };
+                let clock = arena.event_loop.clock;
+                let sheets = lists_of(arena, cid).filter(|_| next.is_some()).and_then(|lists| lists.sheets.iter().filter(|s| s.queued).map(|s| (s.due - clock).max(0.0)).reduce(f64::max));
+                let fetch = next.map(|s| crate::script_fetch::fetch_of(scope, cid, s)).filter(|&f| f != 0 && !crate::script_fetch::landed(scope, cid, f, false));
                 let arena = realm(scope, cid);
                 if let Some(end) = lists_of(arena, cid).and_then(|lists| lists.ends.iter_mut().find(|e| e.id == id)) {
-                    end.suspended_on = waits.unwrap_or(0);
+                    end.suspended_on = fetch.unwrap_or(0);
                 }
-                if let Some(fetch) = waits {
-                    let due = crate::script_fetch::due_in(scope, cid, fetch).unwrap_or(0.0);
+                if fetch.is_some() || sheets.is_some() {
+                    let fetched = fetch.and_then(|f| crate::script_fetch::due_in(scope, cid, f)).unwrap_or(0.0);
+                    let due = fetched.max(sheets.unwrap_or(0.0));
                     return (END_SUSPEND, None, due.ceil().clamp(0.0, f64::from(u32::MAX)) as u32);
                 }
                 let arena = realm(scope, cid);
