@@ -386,9 +386,19 @@ fn cover_box(b: [f64; 4], cw: usize, ch: usize, shift: (f64, f64), emit: &mut dy
     }
 }
 
+// An edge of a ring that crosses scanlines — from `from` to `to`, a horizontal one is none — and the half-open range of
+// `y` it crosses them in.
+struct Edge {
+    from: (f64, f64),
+    to: (f64, f64),
+    top: f64,
+    bottom: f64,
+}
 // Rings filled by scanline: each pixel row sampled at four sub-scanlines, each covered span adding its exact
 // horizontal overlap into the row's coverage. Nonzero merges each region of nonzero winding (overlapping pieces of a
 // stroke cover a pixel once); even-odd alternates.
+// (…the edges made once, and those that reach a pixel row gathered once for its four sub-scanlines, in the order the
+// rings have them: every sub-scanline walking every edge of every ring was a fifth of what a chart-drawing app ran)
 pub(crate) fn cover_rings(rings: &[Ring], even_odd: bool, cw: usize, ch: usize, shift: (f64, f64), emit: &mut dyn FnMut(usize, usize, f64)) -> Result<(), Oom> {
     let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
     for &(_, y) in rings.iter().flatten() {
@@ -407,7 +417,25 @@ pub(crate) fn cover_rings(rings: &[Ring], even_odd: bool, cw: usize, ch: usize, 
     let inv_s = 1.0 / S as f64;
     let mut cov = zeroed(cw, 0f32)?;
     let mut xs: Vec<(f64, i32)> = Vec::new();
+    let mut edges: Vec<Edge> = Vec::new();
+    for ring in rings {
+        for (i, &from) in ring.iter().enumerate() {
+            let to = ring[if i + 1 == ring.len() { 0 } else { i + 1 }];
+            // (…one with a NaN `y` crosses none either)
+            if from.1 < to.1 || to.1 < from.1 {
+                edges.push(Edge { from, to, top: from.1.min(to.1), bottom: from.1.max(to.1) });
+            }
+        }
+    }
+    let sub_y = |py: usize, s: usize| py as f64 + (s as f64 + 0.5) * inv_s - shift.1;
+    let mut row: Vec<&Edge> = Vec::new();
     for py in y_start as usize..=y_end as usize {
+        let (first, last) = (sub_y(py, 0), sub_y(py, S - 1));
+        row.clear();
+        row.extend(edges.iter().filter(|e| e.top <= last && e.bottom > first));
+        if row.is_empty() {
+            continue;
+        }
         let (mut lo, mut hi) = (cw, None::<usize>);
         let mut span = |cov: &mut [f32], xa: f64, xb: f64| {
             if let Some((first, last)) = add_span(cov, xa, xb, inv_s, cw) {
@@ -416,15 +444,11 @@ pub(crate) fn cover_rings(rings: &[Ring], even_odd: bool, cw: usize, ch: usize, 
             }
         };
         for s in 0..S {
-            let sy = py as f64 + (s as f64 + 0.5) * inv_s - shift.1;
+            let sy = sub_y(py, s);
             xs.clear();
-            for ring in rings {
-                let n = ring.len();
-                for i in 0..n {
-                    let (p1, p2) = (ring[i], ring[(i + 1) % n]);
-                    if (p1.1 <= sy && p2.1 > sy) || (p2.1 <= sy && p1.1 > sy) {
-                        xs.push((shift.0 + p1.0 + (sy - p1.1) / (p2.1 - p1.1) * (p2.0 - p1.0), if p2.1 > p1.1 { 1 } else { -1 }));
-                    }
+            for &&Edge { from: p1, to: p2, top, bottom } in &row {
+                if top <= sy && bottom > sy {
+                    xs.push((shift.0 + p1.0 + (sy - p1.1) / (p2.1 - p1.1) * (p2.0 - p1.0), if p2.1 > p1.1 { 1 } else { -1 }));
                 }
             }
             if xs.len() < 2 {
@@ -1533,6 +1557,65 @@ pub(crate) fn bitmap_pixels(src: &[u8], g: [f64; 10]) -> Option<(Vec<u8>, f64, f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Rings covered as a walk of every edge of every ring at every sub-scanline covers them — the rule `cover_rings`
+    // implements — to the bit: overlapping rings, both fill rules, a shift, shapes off the buffer on every side, a
+    // horizontal edge, a point and a NaN.
+    #[test]
+    fn covers_rings_as_a_walk_of_every_edge_at_every_sub_scanline_does() {
+        fn walked(rings: &[Ring], even_odd: bool, cw: usize, ch: usize, shift: (f64, f64)) -> Vec<f32> {
+            let mut out = vec![0f32; cw * ch];
+            for py in 0..ch {
+                let mut cov = vec![0f32; cw];
+                for s in 0..4 {
+                    let sy = py as f64 + (s as f64 + 0.5) * 0.25 - shift.1;
+                    let mut xs: Vec<(f64, i32)> = Vec::new();
+                    for ring in rings {
+                        for i in 0..ring.len() {
+                            let (p1, p2) = (ring[i], ring[(i + 1) % ring.len()]);
+                            if (p1.1 <= sy && p2.1 > sy) || (p2.1 <= sy && p1.1 > sy) {
+                                xs.push((shift.0 + p1.0 + (sy - p1.1) / (p2.1 - p1.1) * (p2.0 - p1.0), if p2.1 > p1.1 { 1 } else { -1 }));
+                            }
+                        }
+                    }
+                    xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let mut w = 0;
+                    let mut start = 0.0;
+                    for (i, &(x, dir)) in xs.iter().enumerate() {
+                        let prev = if even_odd { (i % 2) as i32 } else { w };
+                        w = if even_odd { ((i + 1) % 2) as i32 } else { w + dir };
+                        if prev == 0 && w != 0 {
+                            start = x;
+                        } else if prev != 0 && w == 0 {
+                            add_span(&mut cov, start, x, 0.25, cw);
+                        }
+                    }
+                }
+                for (px, &c) in cov.iter().enumerate() {
+                    out[py * cw + px] = f64::from(c).min(1.0) as f32;
+                }
+            }
+            out
+        }
+        let star: Ring = (0..10).map(|i| (f64::from(i) * 0.6283).sin_cos()).enumerate().map(|(i, (s, c))| (20.0 + s * [17.3, 6.1][i % 2], 15.0 - c * [13.7, 5.2][i % 2])).collect();
+        let cases: [Vec<Ring>; 5] = [
+            vec![star.clone()],
+            vec![star.clone(), vec![(5.5, 2.25), (30.0, 2.25), (30.0, 21.5), (5.5, 21.5)], vec![(12.0, 8.0), (12.0, 18.0), (26.0, 18.0), (26.0, 8.0)]],
+            vec![vec![(-9.0, -7.5), (55.0, 3.0), (48.0, 44.0), (-3.0, 39.0)], star.iter().rev().copied().collect()],
+            vec![vec![(3.0, 3.0)], vec![(4.0, 4.0), (9.0, 4.0)], vec![(2.0, 2.0), (f64::NAN, 9.0), (14.0, f64::NAN), (11.0, 13.0), (1.0, 12.0)]],
+            vec![]
+        ];
+        for rings in &cases {
+            for even_odd in [false, true] {
+                for shift in [(0.0, 0.0), (-3.25, 2.6)] {
+                    let (cw, ch) = (40, 30);
+                    let mut covered = vec![0f32; cw * ch];
+                    assert!(cover_rings(rings, even_odd, cw, ch, shift, &mut |x, y, c| covered[y * cw + x] = c as f32).is_ok());
+                    assert!(covered.iter().zip(&walked(rings, even_odd, cw, ch, shift)).all(|(a, b)| a.to_bits() == b.to_bits()), "{rings:?} {even_odd} {shift:?}");
+                }
+            }
+        }
+    }
 
     // A rectangle of pixels copied, each byte its pixel's column, as `blit` at no scale copies it — wherever the two
     // rectangles lie, off either buffer on any side.
