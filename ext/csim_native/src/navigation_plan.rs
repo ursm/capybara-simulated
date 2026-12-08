@@ -322,6 +322,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "takeWindowNavigations", take_window_navigations, context_id);
     register(scope, ns, "windowsPlanned", windows_planned, context_id);
     register(scope, ns, "planFormSubmission", plan_form_submission, context_id);
+    register(scope, ns, "planWindowSubmission", plan_window_submission, context_id);
     register(scope, ns, "takeRoutedSubmission", take_routed_submission, context_id);
     register(scope, ns, "holdRoutedSubmission", hold_routed_submission, context_id);
     register(scope, ns, "submissionRoute", submission_route, context_id);
@@ -831,19 +832,23 @@ fn take_reload(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         rv.set_bool(reload.activated);
     }
 }
-// What `planFormSubmission` made of a submission: nothing the event loop's navigation turn takes, one it does, or none at all,
-// a new window its document's sandbox refuses or the pop-up blocker does (what the bindings say so of).
+// What `planFormSubmission` made of a submission: nothing the event loop's navigation turn takes, one it does, none at all —
+// a new window its document's sandbox refuses or the pop-up blocker does (what the bindings say so of) — or a new window
+// chosen, which the bindings have the host make before its navigation is planned (`planWindowSubmission`).
 const FORM_PLANNED: u32 = 0;
 const FORM_PLANNED_TURN: u32 = 1;
 const FORM_POPUP_REFUSED: u32 = 2;
 const FORM_POPUP_BLOCKED: u32 = 3;
+const FORM_NEW_WINDOW: u32 = 4;
 // __dom.planFormSubmission(formNid, request, interactive) -> FORM_*: HTML "submit" from its action on, the calling realm's
 // document's form's, its request as the bindings made it (form-fields.js `formSerialize`) — ended where the action is no
 // URL (step 14) or the navigable it chooses is being unloaded ("navigate"; a teardown handler's submit: `unloading`) — planned
 // by what it navigates (HTML "plan to navigate"): a frame's navigable its own (frame_navigation.rs `planFrameSubmission`), its
 // target's frame or its own — whichever the realm's — and of a frame's document, the page's plan where it chooses the page
 // (`FrameSubmission`), else the host's route (`RoutedSubmissions`); a top-level document's own plan where it chooses no frame,
-// routed by the host as it is taken (a click's returns it to the driver: `takeSubmission`).
+// routed by the host as it is taken (a click's returns it to the driver: `takeSubmission`). A new window is made as the form
+// is submitted, as a hyperlink's is as it is followed (navigables.rs `link_route`): HTML "submit" chooses the navigable
+// before it plans to navigate it, so three submissions in one task open three windows (Chrome and Firefox, rvw `V11`).
 fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(FORM_PLANNED);
     let (Some(form), Ok(object)) = (crate::dom::nid_arg(scope, &args, 0), v8::Local::<v8::Object>::try_from(args.get(1))) else { return };
@@ -870,10 +875,14 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     // (…a new window chosen now, as it is submitted — HTML "submit" applies the rules for choosing a navigable — none
     // where the pop-up blocker refuses it, and the activation it was chosen with consumed: navigables.rs
     // `popup_allowed`)
-    if matches!(route, Route::NewWindow(_)) && !realm(scope, cid).popup_allowed(cid, activated) {
+    let opens_window = matches!(route, Route::NewWindow(_));
+    if opens_window && !realm(scope, cid).popup_allowed(cid, activated) {
         return rv.set_uint32(FORM_POPUP_BLOCKED);
     }
     note_activation(scope, object, activated);
+    if opens_window {
+        return rv.set_uint32(FORM_NEW_WINDOW);
+    }
     if let Some(key) = v8::String::new(scope, "replace") {
         let value = v8::Boolean::new(scope, replace);
         object.set(scope, key.into(), value.into());
@@ -936,6 +945,18 @@ fn plan_top_level_submission(scope: &mut v8::PinScope<'_, '_>, top: i32, source:
     begin_navigation_of(arena, top, None);
     arena.navigation_plan.own.submission = Some(FrameSubmission { realm: source, request, referrer });
     arena.navigation_plan.own.planned = next_planned();
+}
+// __dom.planWindowSubmission(window, request): the calling realm's document's form's submission — its request as
+// `planFormSubmission` was given it — into the new window the host made for it, a realm `window` of this isolate: planned
+// in that window's plan, which the event loop's navigation turn takes, as one into a window a name found is.
+fn plan_window_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let (true, Ok(object)) = (args.get(0).is_int32(), v8::Local::<v8::Object>::try_from(args.get(1))) else { return };
+    let Some(window) = args.get(0).int32_value(scope) else { return };
+    let rel = crate::dom::member(scope, object, "rel").map_or_else(String::new, |v| v.to_rust_string_lossy(scope));
+    let cid = realm_id(scope, &args);
+    let referrer = form_referrer(&mut crate::dom::dom(scope).arena, cid, &rel);
+    let request = v8::Global::new(scope, args.get(1));
+    plan_top_level_submission(scope, window, cid, request, referrer);
 }
 // __dom.holdRoutedSubmission(): the calling frame realm's document about to make way for another in place (a javascript:
 // URL's string result): what it planned into another navigable goes on past it, where it goes as the document goes

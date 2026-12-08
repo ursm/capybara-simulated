@@ -12056,9 +12056,9 @@ module Capybara
       # The route a submission takes, as the engine answers it (navigation_plan.rs `route_items`): `to` the navigable it
       # chose — `:self` its own document's, `:top` the page (`_top`, a `_parent` that is the page, or a name the page has),
       # a frame's realm (a name's, `_parent`'s: made now, where its navigable has no document yet), `:window` a
-      # same-isolate window's (its navigation not modeled), `:new_window` a new one, named `name` ('' for `_blank`),
-      # `:blocked` / `:none` none (its sandbox refuses it; the frame is gone) — and its Referer: the form document's, under
-      # its policy or `noreferrer`'s.
+      # same-isolate window's, `:new_window` a new one, named `name` ('' for `_blank`: made as the form is submitted,
+      # `open_form_window`), `:blocked` / `:none` none (its sandbox refuses it; the frame is gone) — and its Referer: the
+      # form document's, under its policy or `noreferrer`'s.
       def submission_route(kind, at, source, policy)
         {
           to:       kind == 'frame' ? at : kind.to_sym,
@@ -12073,11 +12073,10 @@ module Capybara
         to = :top if to == :self && realm_id.zero?
         # (…a `javascript:` action its target navigated to it — the URL's script run there, where the form's document may
         # run it (location.js `navigateFrom`): no request is made of it — HTML "submit", "navigate to a javascript:
-        # URL"; one into a new window none, the window's about:blank and its script run not modeled)
+        # URL")
         if spec['action'].to_s.match?(/\Ajavascript:/i)
           target = {self: realm_id, top: 0, window: route[:window]}.fetch(to) { to if to.is_a?(Integer) }
           return javascript_form_action(target, spec['action'].to_s, realm_id) if target
-          return if to == :new_window
         end
         frame = to == :self ? (realm_id unless @runtime.window_realm_meta.key?(realm_id)) : (to if to.is_a?(Integer))
         begin
@@ -12111,8 +12110,6 @@ module Capybara
           navigate_frame_realm(to == :self ? realm_id : to, url, post, referrer: initiator, initiator: realm_id, user_activated: activated)
         when :top
           submit_into_page(realm_id, spec, url, post, initiator, activated)
-        when :new_window
-          submit_into_new_window(realm_id, spec, route[:name], url, post, initiator, activated)
         end
       end
       # …a frame's navigation by a form whose request could not be made: its document asked whether it may be unloaded, its
@@ -12148,26 +12145,41 @@ module Capybara
 
         @runtime.realm_call(target, 'navigateFrom', url, realm_id)
       end
-      # …into a new window the driver opens (or reuses, by its name `name`) — with the opener HTML "get an element's
-      # noopener" leaves it (token_list.rs `noopener`: `noopener` / `noreferrer` drop it, `_blank` without `opener` too, a
-      # named target keeps it), told its initiator under that document's policy (the default where it sets none), its
-      # request a POST's where it is one.
-      private def submit_into_new_window(realm_id, spec, name, url, post, initiator, activated)
+      # A form's submission into the new window its target chose — a name no navigable has, `_blank` — by the document of
+      # realm `realm_id`, its request `spec` as it was submitted: the window made now, as the form is submitted, as a
+      # hyperlink's is as it is followed (dom-nodes.js `submitIntoNewWindow`; three submissions in one task open three
+      # windows) — named by its target but for `_blank`, with the opener HTML "get an element's noopener" leaves it
+      # (token_list.rs `noopener`: `noopener` / `noreferrer` drop it, `_blank` without `opener` too, a named target keeps
+      # it), told its initiator under that document's policy (the default where it sets none). One of this isolate is
+      # made at its initial about:blank and its realm answered, which the engine plans the submission in — a task of the
+      # window's, taken at the event loop's navigation turn and routed as one into a window a name found is
+      # (navigation_plan.rs `planWindowSubmission`, `consume_pending_window_nav`). One without its opener is a Browser
+      # of its own, its navigation its own plan's — its request a POST's where it is one — and nil answered; none made
+      # for a `javascript:` action, whose script that window's about:blank would run: not modeled.
+      def open_form_window(spec, realm_id)
+        realm_id = realm_id.to_i
         unless @driver.respond_to?(:open_aux_window)
-          return log_console('warn', "form submit (target=#{spec['target'].to_s.inspect}) into a new window is not modeled")
+          log_console('warn', "form submit (target=#{spec['target'].to_s.inspect}) into a new window is not modeled")
+          return
         end
-        made = new_window(realm_id, url, name, !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
-
-        @driver.open_aux_window(
-          url,
+        action = spec['action'].to_s
+        route  = form_route(realm_id, spec)
+        made   = new_window(realm_id, action, route[:name], !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
+        source, policy = route[:referrer]
+        window = {
           made:            made,
           source:          self,
           realm:           realm_id,
-          activated:       activated,
-          referrer:        initiator[0].to_s,
-          referrer_policy: initiator[1].to_s.empty? ? DEFAULT_REFERRER_POLICY : initiator[1],
-          post:            post && {body: post[0], content_type: post[1]}
-        )
+          activated:       spec['userActivated'] == true,
+          referrer:        source.to_s,
+          referrer_policy: policy.to_s.empty? ? DEFAULT_REFERRER_POLICY : policy
+        }
+        return @driver.window_browser(@driver.open_aux_window(**window))&.realm if made['opener']
+        return if action.match?(/\Ajavascript:/i)
+
+        method, url, body, content_type = form_request(spec, action)
+        @driver.open_aux_window(url, **window, post: ({body: body, content_type: content_type} unless method == 'GET')) if url
+        nil
       end
 
       # A navigation of frame realm `realm_id` to `url` — its document's own, a link's or a form's targeting it, another

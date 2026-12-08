@@ -57,6 +57,14 @@ RSpec.describe "a new window's navigation beside its opener's timers" do
     HTML
     expect(log).to eq('t0 popup-script t30')
   end
+
+  it 'runs them before the script of a document a submitted form opened' do
+    log = log_after_click(<<~HTML)
+      <button id="go">go</button><form id="f" action="/p" target="_blank" rel="opener"></form>
+      <script>document.getElementById('go').onclick = () => { document.getElementById('f').submit(); setTimeout(() => L.push('t0'), 0); setTimeout(() => L.push('t30'), 30); };</script>
+    HTML
+    expect(log).to eq('t0 popup-script t30')
+  end
 end
 
 # Each hyperlink followed makes its window as it is followed (HTML "follow the hyperlink": the navigable chosen, a new one
@@ -82,5 +90,50 @@ RSpec.describe 'the windows hyperlinks followed in one task open' do
     s.document.synchronize(3) { s.evaluate_script('L.length') == 3 or raise Capybara::ElementNotFound }
     expect(s.evaluate_script('L.join(" ")')).to eq('?1 ?2 ?3')
     expect(s.windows.size - opened).to eq(3)
+  end
+end
+
+# …and each form submitted, as it is submitted (HTML "submit": the navigable chosen before the navigation is planned) —
+# one form submitted twice and another once in one task three windows, a GET's and a POST's alike, with or without their
+# opener. Chrome 158 and Firefox 159, rvw `V11`.
+RSpec.describe 'the windows forms submitted in one task open' do
+  def app(forms)
+    lambda {|env|
+      request = Rack::Request.new(env)
+      doc = if request.path == '/p'
+        %(<script>localStorage.sent = (localStorage.sent || '') + ' #{request.request_method.downcase}:#{request.params['q']}';</script>)
+      else
+        <<~HTML
+          #{forms}<button id="go">go</button>
+          <script>document.getElementById('go').onclick = () => { for (const id of ['f', 'g', 'f']) document.getElementById(id).submit(); };</script>
+        HTML
+      end
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\"><body>#{doc}"]]
+    }
+  end
+
+  def sent_after_click(session)
+    session.visit '/'
+    opened = session.windows.size
+    session.find('#go').click
+    expect(session.windows.size - opened).to eq(3)
+    session.document.synchronize(3) { session.evaluate_script('(localStorage.sent || "").trim().split(" ").length') == 3 or raise Capybara::ElementNotFound }
+    session.evaluate_script('localStorage.sent.trim().split(" ")')
+  end
+
+  it 'opens one each for the opener to reach, navigated in the order they were submitted' do
+    session = simulated_session(app(<<~HTML))
+      <form id="f" action="/p" target="_blank" rel="opener"><input name="q" value="1"></form>
+      <form id="g" action="/p" target="_blank" rel="opener" method="post"><input name="q" value="2"></form>
+    HTML
+    expect(sent_after_click(session)).to eq(%w[get:1 post:2 get:1])
+  end
+
+  it 'opens one each without their opener' do
+    session = simulated_session(app(<<~HTML))
+      <form id="f" action="/p" target="_blank"><input name="q" value="1"></form>
+      <form id="g" action="/p" target="_blank" method="post"><input name="q" value="2"></form>
+    HTML
+    expect(sent_after_click(session)).to match_array(%w[get:1 get:1 post:2])
   end
 end

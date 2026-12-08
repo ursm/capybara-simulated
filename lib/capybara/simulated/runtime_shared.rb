@@ -79,6 +79,10 @@ module Capybara
         # open a new auxiliary window (the realm's VM isn't rebuilt — a fresh window
         # is). `opener` = rel=opener (target=_blank defaults to noopener).
         'openAuxFromRealm'             => ->(b, *a) { b.open_aux_from_realm(*a[0, 7]); nil },
+        # A form's submission into the new window its target chose (dom-nodes.js `submitIntoNewWindow`): a[0] its
+        # request, a[1] the realm of its document — the window's realm where it is one of this isolate, which the
+        # engine plans the submission in; nil for a Browser of its own, which navigates itself.
+        'openFormWindow'               => ->(b, *a) { b.open_form_window(a[0], a[1]) },
         # A BroadcastChannel post of this window's, relayed to its workers — isolates on threads of their own; its other
         # destinations are the engine's (broadcast_channels.rs `bcPost`).
         'broadcast'                    => ->(b, *a) { b.broadcast_to_workers(a[0], a[1], a[2]) == true },
