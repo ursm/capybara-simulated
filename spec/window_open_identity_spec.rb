@@ -52,11 +52,22 @@ RSpec.describe 'window.open choosing an existing navigable' do
         return [fw.open('', '_self') === fw, fw.open('', '_parent') === window, fw.open('', 'fr') === fw, fw.open('', '_top') === window];
       })()
     JS
+    # (…and its own `open` called on another's Window, whose steps they are: rvw `K07`, Chrome 158 and Firefox 159)
+    expect(session.evaluate_script(<<~JS)).to eq([true, true, true])
+      (() => {
+        const fw = frames[0];
+        return [open.call(fw, '', '_self') === fw, open.call(fw, '', '_parent') === window, fw.open.call(window, '', '_self') === window];
+      })()
+    JS
   end
 
   # HTML's window open steps: "If noopener is false, then set targetNavigable's active browsing context's opener
-  # browsing context to sourceDocument's browsing context" — its own where it chose itself, as Firefox 159 has it
-  # (Chrome 157 sets a named frame's and another window's, not its own nor its top's: `scen_op` O1-O6).
+  # browsing context to sourceDocument's browsing context" — its own where it chose itself. Neither browser does all of
+  # that: Chrome 157 / 158 sets a named frame's and another window's, never its own nor its top's (`scen_op` O1-O6, rvw
+  # `L10`, `L13`, `K10`); Firefox 159 sets its own at once (`L10`, `L13`), and a frame's stays its own through the
+  # navigation the call began (`L16`), but a top-level window's is gone in the document `open(url, '_self')` navigated
+  # it to (`L11`, `L12`, `K04`). The step is explicit and the opener browsing context is the browsing context's, which
+  # a navigation within its group keeps: the next example.
   it "makes the calling document's browsing context the opener of the navigable it chose, but with noopener" do
     app = ->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{'<iframe name=fr src=/f></iframe><iframe name=other src=/f></iframe>' if env['PATH_INFO'] == '/'}"]] }
     session = simulated_session(app)
@@ -81,6 +92,17 @@ RSpec.describe 'window.open choosing an existing navigable' do
     session.execute_script("window.name = 'main'; window.popup = window.open('/popup')")
     poll_until { session.evaluate_script("popup.location.pathname === '/popup'") }
     expect(session.evaluate_script("popup.open('', 'main') === window && window.opener === popup")).to be(true)
+  end
+
+  # (…the spec's rule over both browsers: Chrome 158 and Firefox 159 both read `opener === null` in the second
+  # document, rvw `L12`, 2026-12-09 — Chrome setting none, Firefox losing a top-level window's across the navigation)
+  it "keeps a window its own opener in the document open(url, '_self') navigated it to" do
+    app = ->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{env['PATH_INFO']}"]] }
+    session = simulated_session(app)
+    session.visit '/first'
+    session.execute_script("window.open('/second', '_self')")
+    poll_until { session.current_path == '/second' }
+    expect(session.evaluate_script('[window.opener === window, window.opener === null]')).to eq([true, false])
   end
 
   # HTML's window open steps, step 1: "If the event loop's termination nesting level is nonzero, return null" — while a

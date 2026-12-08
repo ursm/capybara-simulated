@@ -628,9 +628,9 @@ module Capybara
         about_blank = url.to_s.empty? || Native.about_blank_url(url.to_s)
         # A window of its opener's browsing context group: a realm of the opener's isolate, its documents that isolate's —
         # its initial about:blank made with it (HTML "create a new auxiliary browsing context"), and the navigation it was
-        # opened for, if any, its own: planned as a task of its event loop where a script asked for it (`planned`, the
-        # script that called `open()` still on the stack), else begun now (a hyperlink followed, a form submitted). None
-        # where the isolate made no realm for it.
+        # opened for, if any, its own: planned as a task of its event loop — a script's `open()` (`planned`, the script
+        # that called it still on the stack) and a hyperlink followed alike — or begun now, one that carries what no plan
+        # does (`open_realm_window`). None where the isolate made no realm for it.
         if opener && source
           return open_realm_window(
             source,
@@ -696,9 +696,13 @@ module Capybara
       # isolate: its initial about:blank of its creator's origin and base URL, named `name` — at `url` where that is
       # about:blank or none (Browser#initial_document_at), its initial about:blank still — or, opened for another, that
       # navigation, by the same document, referred as `referrer` and `referrer_policy` say, its source snapshot's
-      # activation `activated`, a blob: URL's `blob` as it began and a form's `post`: begun now, or — `planned` — planned
-      # for the window, which its event loop takes once the script that opened it is done
-      # (Browser#consume_pending_window_nav). Its handle returned, nil where the isolate made no realm for it.
+      # activation `activated`: planned for the window, which its event loop takes as a task of its own
+      # (Browser#consume_pending_window_nav) — HTML's window open steps and "follow the hyperlink" both "navigate" the
+      # navigable they chose, the rest of which runs in parallel: what the opener queued before it comes first, a zero
+      # timer its click handler set before the new document's script (Chrome 158 and Firefox 159: rvw `L01`, `L05`,
+      # `K02`). Begun now where it carries what the window's plan does not — a form's `post`, a blob: URL's `blob` as the
+      # click took it — the new document's scripts ahead of the opener's tasks there, where the browsers have them
+      # after. Its handle returned, nil where the isolate made no realm for it.
       private def open_realm_window(host, url, name:, opener_realm:, creator:, planned:, referrer:, referrer_policy:, activated:, blob:, post:)
         realm = host.open_window_realm(
           name:            name,
@@ -711,9 +715,10 @@ module Capybara
         window = add_realm_window(host, realm)
         if url.empty? || Native.about_blank_url(url)
           host.initial_document_at(realm, url)
-        # (…a `javascript:` URL's run as the window's own task, a hyperlink's or a form's too: location.js `navigateFrom`)
-        elsif planned || url.match?(/\Ajavascript:/i)
-          host.plan_window_realm_navigation(realm, url, opener_realm, activated == true)
+        # (…a `javascript:` URL's run as the window's own task, a form's too: location.js `navigateFrom` — under the
+        # referrer policy a hyperlink set, a script's `open()` its document's)
+        elsif planned || (blob.nil? && post.nil?) || url.match?(/\Ajavascript:/i)
+          host.plan_window_realm_navigation(realm, url, opener_realm, activated == true, planned ? '' : referrer_policy.to_s)
         else
           # (…the window's location plan, as its realm's plan gives one: Browser#navigate_window_realm)
           host.navigate_window_realm(realm, 'location', [url, false, opener_realm, referrer, referrer_policy, activated, blob], post: post)

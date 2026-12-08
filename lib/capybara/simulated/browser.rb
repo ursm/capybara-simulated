@@ -8323,10 +8323,11 @@ module Capybara
       end
 
       # …and the navigation it was opened for, to `url`, by the document of realm `initiator` — planned for the window as
-      # `open()`'s script runs (location.js `navigateFrom`), its source snapshot's activation `activated`: whether
-      # that document's window had it before the new window consumed it.
-      def plan_window_realm_navigation(realm, url, initiator, activated)
-        @runtime.realm_call(realm, 'navigateFrom', url.to_s, initiator.to_i, '', activated)
+      # `open()`'s script runs, or as a hyperlink is followed (location.js `navigateFrom`), its source snapshot's
+      # activation `activated`: whether that document's window had it before the new window consumed it — under the
+      # referrer policy `policy`, a hyperlink's ('' for the document's).
+      def plan_window_realm_navigation(realm, url, initiator, activated, policy = '')
+        @runtime.realm_call(realm, 'navigateFrom', url.to_s, initiator.to_i, policy, activated)
       end
 
       # …or, opened at about:blank — `url`, a fragment of it its own; none for '' — its initial about:blank at that URL (HTML's

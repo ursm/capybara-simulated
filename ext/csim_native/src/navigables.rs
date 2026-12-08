@@ -801,8 +801,11 @@ impl RealmArena {
     // browsing context's opener browsing context to sourceDocument's browsing context" — realm `target`'s navigable's,
     // to realm `source`'s: a top-level one's as the window that opened one has it (its page having disowned an earlier
     // one no matter), a child navigable's by that navigable (`child_openers`). Its own where it chose itself, as the
-    // steps say and Firefox 159 has it; Chrome 157 sets a named frame's and another window's, not its own or its
-    // top's (measured 2026-12-08).
+    // steps say, and kept by the documents it navigates to from then on: the opener browsing context is the browsing
+    // context's. The spec's explicit rule over both browsers — Chrome 157 / 158 sets a named frame's and another
+    // window's, never its own or its top's; Firefox 159 sets its own at once and a frame's stays, but a top-level
+    // window's is null again in the document `open(url, '_self')` navigated it to (measured 2026-12-08 and 12-09:
+    // win15/p `scen_op` O1-O6, rvw `K04`, `K10`, `L10`-`L16`; spec/window_open_identity_spec.rb).
     pub(crate) fn set_opener(&mut self, target: i32, source: i32) {
         let nav = &mut self.navigables;
         let frame = nav.navigable_ids.get(&source).copied();
