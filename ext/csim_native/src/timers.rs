@@ -83,6 +83,20 @@ pub(crate) struct Timers {
     in_task: bool,
     // …and the platform tasks of a source of their own (`Source`), by key: none, most of them.
     sources: HashMap<i64, Source>,
+    // The place in the event loop's sequence kept for this document's load as a frame's load, which delays it, began to
+    // fire (`loadPlaceKept`) — with the event loop's clock then, its for as long as that stands: where that load lets
+    // this one go, its task is queued there (`LOAD`) — after the tasks queued before the frame's load, before what its
+    // handlers and its container's queue. HTML queues a load as a task and leaves the event loop the choice among its
+    // task sources; Chrome and Firefox fire a parent's load in the task of the frame's, so a zero timer a handler of the
+    // frame's load or of its container's set, and a message one posted, come after it (rvw `N01`, `N03`, `N05`:
+    // `top-load, top-t0, f-t0`; `top-load, pm`) — and after the whole chain of them, a frame's in a frame's: this
+    // document's own load, firing at that instant in whichever task, keeps the same place for its parent's in turn
+    // (`loadPlaceKeep`; `Q02`, `T05`: `n2-load, n1-load, top-load, t0…`). Kept for the one document the frame's delays,
+    // so no other's load let go meanwhile takes it; the earliest its frames' loads of the instant kept (`Q01`, two frames
+    // built in one task: `f-load, g-load, top-load`, then their timers — Chrome's order, where Firefox runs the first
+    // frame's timers before the second's load; `T05`, a chain's beside a leaf's); and no longer once the clock moves
+    // on — a load an image let go later is queued as any task is.
+    load_place: Option<(f64, u64)>,
 }
 
 // The source of a platform task the event loop treats apart (`timerAdd`'s `source`): a crossing queue's turn (timers.js
@@ -91,8 +105,9 @@ pub(crate) struct Timers {
 // active (Chrome and Firefox: a frame posting to itself and removing itself hears nothing); or what goes on once a
 // response is in (`BEHIND`): a navigation's, an inserted script's fetch's.
 // (…code 4, `SPECULATIVE`, a response alike — a fetch the parser began as it scanned ahead of what it parsed: script_fetch.rs
-// — whose turn is the parse's, queued as it began: `timer_add`; code 5, `LOAD`, no source apart but a place: the task of
-// a document's load that a frame's load let go, in the place kept as that load began to fire — `EventLoop::load_place`)
+// — whose turn is the parse's, queued as it began: `timer_add`)
+// (…code 5, `LOAD`, no source apart but a place: the task of a document's load that a frame's load let go, in the place
+// kept for it as that load began to fire — `Timers::load_place`)
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Turn,
@@ -138,14 +153,6 @@ pub(crate) struct EventLoop {
     // (HTML timer initialization steps 5: "the surrounding agent's event loop's currently running task"; Firefox — a
     // chain alternating the page's and a frame's `setTimeout` clamps to 4 ms; Chrome's per realm does not).
     task_nesting: Option<u32>,
-    // The place in its sequence kept as a frame's document's load began to fire (`loadPlaceKeep`), for the task of the
-    // load it delayed — its parent's, queued once that load and its container's have fired (bridge.entry.js
-    // `realmHooks.loadBlockerSettled`) — with the count of the tasks taken then, its while the task running is the same: after the tasks queued before the frame's load,
-    // before what its handlers queue. HTML queues the parent's load as a task and leaves the event loop the choice among
-    // its task sources; Chrome and Firefox fire it in the task of the frame's load, so a zero timer a handler of the
-    // frame's load or of its container's set, and a message one posted, come after it (rvw `N01`, `N03`, `N05`,
-    // measured 2026-12-09: `top-load, top-t0, f-t0`; `top-load, pm`).
-    load_place: Option<(u64, u64)>,
     // The task due first of all its realms' (`agent_first`), as last found — none until asked again after its lists or its
     // realms change (`changed`): a pick reads it twice, and with forty frames the walk over them was a fifth of a step.
     first: std::cell::Cell<Option<Option<((Due, u8, u64, i64), i32)>>>,
@@ -330,11 +337,14 @@ impl RealmArena {
         let kept = if speculative { self.realm_state_mut(cid).and_then(|s| s.speculative.as_mut()).and_then(Iterator::next) } else { None };
         kept.unwrap_or_else(|| self.event_loop.next_seq())
     }
-    // …or, the task of a load a frame's load let go (`LOAD`), the one kept as that load began to fire, where one is.
+    // …or, the task of a load a frame's load let go (`LOAD`), the one kept for its document as that load began to fire,
+    // where one stands (`Timers::load_place`).
     fn load_place(&mut self, cid: i32) -> u64 {
-        let run = self.event_loop.tasks_run;
-        let kept = self.event_loop.load_place.take().filter(|&(at, _)| at == run);
-        kept.map_or_else(|| self.task_place(cid, false), |(_, place)| place)
+        self.load_place_kept(cid).unwrap_or_else(|| self.task_place(cid, false))
+    }
+    fn load_place_kept(&mut self, cid: i32) -> Option<u64> {
+        let clock = self.event_loop.clock;
+        self.timers_of(cid)?.load_place.filter(|&(at, _)| at == clock).map(|(_, place)| place)
     }
     // The mark of the tasks queued on the event loop now: the timers and platform tasks scheduled so far, of every realm
     // of the agent, and its clock (`queued_by`).
@@ -437,7 +447,12 @@ impl RealmArena {
     // (…a realm's place among the realms that of the task of its list queued first of those due with its head: a task
     // `AHEAD` is ahead of its own document's tasks, and takes their place in the agent's sequence with it — ranked by
     // its own, queued later, it held every task of its realm queued before it behind the other realms' later ones: a
-    // message posted to a frame from its container's `load` handler ran after a timer the page set after the post)
+    // message posted to a frame from its container's `load` handler ran after a timer the page set after the post.
+    // And the tasks `AHEAD` among themselves in the order they were queued, whichever realm's: where the realm first by
+    // its place has one at its head, the one queued first of the realms' runs — the first of them takes the earliest
+    // place any of them has. A frame's document opened, written and closed as its page parsed has "the end"'s task
+    // queued before the page's own, and its load comes before the page's whatever timer the page set meanwhile, which
+    // its place alone put the page's ahead by (Chrome and Firefox: `f-load, top-load`, rvw `T04`, `Q10`).)
     fn agent_first_by(&self, first_of: impl Fn(&Timers) -> Option<(Due, u8, u64, i64)>) -> Option<((Due, u8, u64, i64), i32)> {
         let head = |realm: i32| {
             let timers = &self.realm_state(realm)?.timers;
@@ -449,13 +464,18 @@ impl RealmArena {
             return head(0).map(|(h, _)| (h, 0));
         }
         let mut first: Option<((Due, u8, u64, i64), u64, i32)> = None;
+        let mut ahead: Option<((Due, u8, u64, i64), i32)> = None;
         self.each_event_loop_realm(|realm| {
             let Some((h, place)) = head(realm) else { return };
             if first.is_none_or(|(f, at, _)| (h.0, h.1 == BEHIND, place) < (f.0, f.1 == BEHIND, at)) {
                 first = Some((h, place, realm));
             }
+            if h.1 == AHEAD && ahead.is_none_or(|(f, _)| (h.0, h.2) < (f.0, f.2)) {
+                ahead = Some((h, realm));
+            }
         });
-        first.map(|(h, _, realm)| (h, realm))
+        let (h, _, realm) = first?;
+        Some(ahead.filter(|(a, _)| h.1 == AHEAD && a.0 == h.0).unwrap_or((h, realm)))
     }
     // A task of key `key` taken: its own wait over, where it was `BEHIND`; the wait of those it ran past counted, and those
     // waiting `BEHIND_WAITS` made tasks in turn, ahead by when they were queued.
@@ -566,6 +586,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clockFollowed", clock_followed, context_id);
     register(scope, ns, "timerAdd", timer_add, context_id);
     register(scope, ns, "loadPlaceKeep", load_place_keep, context_id);
+    register(scope, ns, "loadPlaceKept", load_place_kept, context_id);
     register(scope, ns, "timerClear", timer_clear, context_id);
     register(scope, ns, "timerNext", timer_next, context_id);
     register(scope, ns, "realmPending", realm_pending, context_id);
@@ -914,11 +935,26 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     rv.set_double(key as f64);
 }
 
-// __dom.loadPlaceKeep() — the load of the calling realm's document, a frame's, begins to fire: the next place in the event
-// loop's sequence kept for the task of the load it delayed (`EventLoop::load_place`).
-fn load_place_keep(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let event_loop = &mut dom(scope).arena.event_loop;
-    event_loop.load_place = Some((event_loop.tasks_run, event_loop.next_seq()));
+// __dom.loadPlaceKeep() -> the place in the event loop's sequence the load of the calling realm's document, a frame's,
+// keeps for the load it delays as it begins to fire: the one kept for its own where a frame of its kept one at this
+// instant — a chain of loads keeps its first's — else the next.
+fn load_place_keep(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let arena = &mut dom(scope).arena;
+    let place = arena.load_place_kept(cid).unwrap_or_else(|| arena.event_loop.next_seq());
+    rv.set_double(place as f64);
+}
+// __dom.loadPlaceKept(place) — …kept for the calling realm's document, the one that frame's delays, unless a frame of
+// its kept an earlier one at this instant already (`Timers::load_place`).
+fn load_place_kept(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(place) = args.get(0).integer_value(scope) else { return };
+    let cid = realm_id(scope, &args);
+    let arena = &mut dom(scope).arena;
+    let place = arena.load_place_kept(cid).map_or(place as u64, |kept| kept.min(place as u64));
+    let clock = arena.event_loop.clock;
+    if let Some(timers) = arena.timers_of(cid) {
+        timers.load_place = Some((clock, place));
+    }
 }
 
 // __dom.timerClear(key) -> whether a timer was cleared: a page's of the calling realm's, or a task of whichever realm

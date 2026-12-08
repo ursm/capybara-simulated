@@ -1132,7 +1132,7 @@ RSpec.describe 'a frame navigation as tasks' do
   # The load a frame's load lets go: HTML queues it as a task once nothing delays it, and leaves the event loop the choice
   # among its task sources; Chrome 158 and Firefox 159 fire it in the task of the frame's load, so what a handler of that
   # load, or of its container's, queued comes after it (rvw `N01`, `N03`, `N05`, 2026-12-09). A task here, in the place
-  # kept as the frame's load began to fire (timers.rs `EventLoop::load_place`).
+  # kept as the frame's load began to fire (timers.rs `Timers::load_place`).
   describe "the load a frame's load lets go" do
     def loaded_log(page, frame)
       s = session('/' => "<script>const L = window.L = [];</script>#{page}", '/f' => frame)
@@ -1164,6 +1164,44 @@ RSpec.describe 'a frame navigation as tasks' do
         <script>onmessage = () => L.push('pm'); onload = () => L.push('top-load');</script><iframe id="f" src="/f"></iframe>
       HTML
       expect(log).to eq('top-load pm')
+    end
+
+    # (…the whole chain's: each load in it keeps the first's place for the next — rvw `Q02`, both browsers)
+    it "fires after a frame's frame's, each before the zero timers their handlers set" do
+      s = session(
+        '/'   => <<~HTML,
+          <script>const L = window.L = [];</script><iframe id="f" src="/n1"></iframe><script>
+            document.getElementById('f').onload = () => { L.push('top:f-load'); setTimeout(() => L.push('t0-top:f'), 0); };
+            onload = () => L.push('top-load');
+          </script>
+        HTML
+        '/n1' => <<~HTML,
+          <iframe id="g" src="/n2"></iframe><script>
+            document.getElementById('g').onload = () => { top.L.push('n1:g-load'); setTimeout(() => top.L.push('t0-n1:g'), 0); };
+            onload = () => { top.L.push('n1-load'); setTimeout(() => top.L.push('t0-n1'), 0); };
+          </script>
+        HTML
+        '/n2' => %q(<script>onload = () => { top.L.push('n2-load'); setTimeout(() => top.L.push('t0-n2'), 0); };</script>)
+      )
+      s.visit '/'
+      s.evaluate_async_script('setTimeout(arguments[0], 50)')
+      expect(s.evaluate_script('L.join(" ")')).to eq('n2-load n1:g-load n1-load top:f-load top-load t0-n2 t0-n1:g t0-n1 t0-top:f')
+    end
+
+    # A frame's document opened, written and closed as its page parsed: "the end"'s tasks queued for it before the
+    # page's own, its load before the page's whatever timer the page set meanwhile — the tasks ahead of their documents'
+    # others run in the order they were queued (timers.rs `agent_first_by`). Chrome 158 `f-load top-load t0`, Firefox 159
+    # `t0 f-load top-load` (rvw `T04`, `Q10`): never the page's load first.
+    it "fires after the load of a frame's document opened and closed as the page parsed, a timer pending" do
+      log = loaded_log(<<~HTML, 'f')
+        <iframe id="f"></iframe><script>
+          const f = document.getElementById('f'), d = f.contentDocument;
+          f.onload = () => L.push('f-load');
+          d.open(); d.write('x'); setTimeout(() => L.push('t0'), 0); d.close();
+          onload = () => L.push('top-load');
+        </script>
+      HTML
+      expect(log).to eq('f-load top-load t0')
     end
 
     it 'comes after a zero timer the page set before the frame loaded' do
