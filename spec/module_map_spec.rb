@@ -545,6 +545,29 @@ RSpec.describe 'the module map' do
       expect(requests).to eq(['/b/x/t.js'])
     end
 
+    # …each script's own, where two make code of the same text: V8 caches a `Function`'s and an indirect `eval`'s code by
+    # its source alone, and handed the second script the first one's, its referring script with it (WPT
+    # dynamic-import/code-cache-base-url; Chrome and Firefox resolve each against its maker). The source is keyed by its
+    # maker (v8_shim.cc `csim_key_generated_code`) — which `toString` shows nothing of.
+    it 'resolves the import() of code two scripts made of the same text against each one' do
+      requests = []
+      maker = <<~JS
+        window.made = (window.made || []).concat(String(new Function("return import('./fn.js')")));
+        new Function("return import('./fn.js')")();
+        (0, eval)("import('./ev.js')");
+      JS
+      session = pages_session({
+        '/page' => <<~HTML
+          <!DOCTYPE html><meta charset="utf-8"><script src="/a/mk.js"></script><script src="/b/mk.js"></script>
+          <script>setTimeout(() => { document.title = 'done'; }, 300);</script>
+        HTML
+      }, requests, {'/a/mk.js' => maker, '/b/mk.js' => maker})
+      session.visit '/page'
+      expect(session).to have_title('done', wait: 10)
+      expect(requests.sort).to eq(['/a/ev.js', '/a/fn.js', '/b/ev.js', '/b/fn.js'])
+      expect(session.evaluate_script('window.made')).to eq(["function anonymous(\n) {\nreturn import('./fn.js')\n}"] * 2)
+    end
+
     # ECMA-262: code an indirect `eval` or a `Function` makes has the script that made it as its ScriptOrModule — not the
     # record V8's eval cache hands one source's code compiled again, whose host-defined options are those of the first
     # document that compiled it.

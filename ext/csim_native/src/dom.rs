@@ -3214,6 +3214,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     let scope = &mut v8::ContextScope::new(scope, context);
 
     ensure_templates(scope);
+    crate::module_map::key_generated_code(scope, context);
     // (…its global stamped with its realm id: `realm_of_global`)
     let global = context.global(scope);
     let key = realm_key(scope);

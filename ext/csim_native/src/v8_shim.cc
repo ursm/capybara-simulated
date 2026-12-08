@@ -1,5 +1,5 @@
-// V8 APIs rusty_v8 does not bind, for node_handle.rs, script.rs and legacy.rs (build.rs compiles this against the v8
-// crate's headers).
+// V8 APIs rusty_v8 does not bind, for node_handle.rs, script.rs, legacy.rs and module_map.rs (build.rs compiles this
+// against the v8 crate's headers).
 
 #include "v8-context.h"
 #include "v8-embedder-heap.h"
@@ -142,4 +142,58 @@ extern "C" void csim_watch_checkpoints(v8::Isolate* isolate, const v8::Context* 
     isolate->RemoveMicrotasksCompletedCallback(checkpoint_done, nullptr);
     isolate->AddMicrotasksCompletedCallback(checkpoint_done, nullptr);
   }
+}
+
+// Code a script generates from a string — `eval`, `Function` — is the script's that made it (ECMA-262: its
+// ScriptOrModule, whose base URL and fetch options an `import()` in it takes), and V8 gives it that script's host-defined
+// options as it compiles it; but the cache it keeps `Function`'s and an indirect `eval`'s code in keys on the source
+// alone, so a second script making code of the same text is handed the first one's, referrer and all (WPT
+// dynamic-import/code-cache-base-url). So the source is keyed by its maker before V8 looks it up: a trailing comment
+// naming the id of the script that calls for it — not part of the function `toString` shows, nor of any position in it
+// — and only where the text names `import` at all, a keyword no escape can spell: the rest shares its code as before.
+// (…as does code that spells `import` only as it runs — `eval("eval('imp' + 'ort(…)')")` of one text in two scripts: the
+// outer code is shared, and the inner one made by it is the first maker's.)
+// (…Blink's hook for the same: V8 calls it for a context that does not allow code generation from strings, which
+// `csim_key_generated_code` makes every realm's — and allows it all, WebAssembly's too.)
+#include "v8-callbacks.h"
+#include "v8-debug.h"
+#include "v8-primitive.h"
+
+#include <cstdio>
+#include <string_view>
+
+namespace {
+// Whether `source` names `import`: its characters read where they are (a flat string's in place; one built of pieces
+// flattened once, as compiling it would).
+bool names_import(v8::Isolate* isolate, v8::Local<v8::String> source) {
+  if (source->Length() < 6) return false;
+  v8::String::ValueView view(isolate, source);
+  if (view.is_one_byte()) {
+    return std::string_view(reinterpret_cast<const char*>(view.data8()), view.length()).find("import") != std::string_view::npos;
+  }
+  return std::u16string_view(reinterpret_cast<const char16_t*>(view.data16()), view.length()).find(u"import") != std::u16string_view::npos;
+}
+
+v8::ModifyCodeGenerationFromStringsResult generated_code(v8::Local<v8::Context> context, v8::Local<v8::Value> source, bool) {
+  if (!source->IsString()) return {true, {}};
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  v8::Local<v8::String> text = source.As<v8::String>();
+  if (!names_import(isolate, text)) return {true, {}};
+  char maker[48];
+  int length = std::snprintf(maker, sizeof maker, "\n//# csim-maker=%d", v8::StackTrace::CurrentScriptId(isolate));
+  v8::Local<v8::String> tail;
+  if (!v8::String::NewFromOneByte(isolate, reinterpret_cast<const uint8_t*>(maker), v8::NewStringType::kNormal, length).ToLocal(&tail)) return {true, {}};
+  return {true, v8::String::Concat(isolate, text, tail)};
+}
+
+bool wasm_code(v8::Local<v8::Context>, v8::Local<v8::String>) { return true; }
+}  // namespace
+
+// Key the code `context`'s scripts generate from strings by the script that makes it (`generated_code`): the isolate's
+// hook — set again per realm, the same one — and the context's flag that has V8 call it.
+extern "C" void csim_key_generated_code(v8::Isolate* isolate, const v8::Context* context) {
+  auto ctx = *reinterpret_cast<const v8::Local<v8::Context>*>(&context);
+  isolate->SetModifyCodeGenerationFromStringsCallback(generated_code);
+  isolate->SetAllowWasmCodeGenerationCallback(wasm_code);
+  ctx->AllowCodeGenerationFromStrings(false);
 }

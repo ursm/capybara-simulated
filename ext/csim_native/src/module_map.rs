@@ -107,9 +107,8 @@ pub(crate) struct ModuleMap {
     // The referring script number (`referring_number`) each script was compiled with, by the id V8's stack frames name its
     // code by — a classic one's the engine compiled (script.rs `runClassicScript`) or the host did (`runScriptCached`, its
     // `Script#script_id`), a module's (its record's `Module#script_id`): what a string a timer of it compiles is compiled
-    // with (`activeScript`) — and the numbers among them, the document's own (`moduleImportBegin`).
+    // with (`activeScript`).
     referring_scripts: HashMap<i32, i64>,
-    referring_numbers: HashSet<i64>,
     // The realm's host steps (subresource-host.js), which a graph's fetches go on through as they are asked about.
     host: Option<v8::Global<v8::Function>>,
 }
@@ -248,7 +247,6 @@ impl ModuleMap {
     // The script whose code has the id `id`, its record the referring script `number`.
     fn note_referring_script(&mut self, id: i32, number: i64) {
         self.referring_scripts.insert(id, number);
-        self.referring_numbers.insert(number);
     }
     // HTML "resolve a module specifier" against `base` through the import map: the URL, the resolution added to the
     // resolved module set — None for a TypeError.
@@ -368,6 +366,17 @@ struct Referring {
     numbers: HashMap<(u32, String), i64>,
 }
 static REFERRING: std::sync::LazyLock<std::sync::Mutex<Referring>> = std::sync::LazyLock::new(Default::default);
+unsafe extern "C" {
+    fn csim_key_generated_code(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context);
+}
+// …and the code a script makes of a string — an `eval`'s, a `Function`'s — which V8 gives the host-defined options of
+// the script that made it but caches by its source alone: keyed by its maker for every realm (v8_shim.cc
+// `csim_key_generated_code`), so a script is not handed code another one made of the same text, its referring script
+// with it.
+pub(crate) fn key_generated_code(scope: &mut v8::PinScope<'_, '_>, context: v8::Local<'_, v8::Context>) {
+    // SAFETY: the isolate and the context are live; the shim keeps neither.
+    unsafe { csim_key_generated_code(scope.as_raw_isolate_ptr(), &*context) };
+}
 // The number of the referring script of the fetch options `plan` and the base URL `base` — never 0, which names none.
 pub(crate) fn referring_number(plan: u32, base: &str) -> i64 {
     let mut referring = REFERRING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -964,7 +973,8 @@ fn module_graph_result_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // begins (HTML HostLoadImportedModule) — its module type the one its `type` import attribute names (null: none), made by
 // code whose record carries the referring script `referring` (`referring_number`; 0: none, an event handler's, the
 // client's) — a script's, or code an `eval` or a `Function` of it made, which has it of that script (ECMA-262's
-// ScriptOrModule of such code) — fetched with that script's fetch options and resolved against its base URL (with none,
+// ScriptOrModule of such code: V8's, as long as no other script's code of the same text is handed it — `key_generated_code`)
+// — fetched with that script's fetch options and resolved against its base URL (with none,
 // the realm's document's base URL, a worker's its own URL) — in
 // parallel, each module landing as late as its server took, whatever the host awaits it with (`moduleGraphDue`,
 // `moduleGraphFetched`, `moduleGraphResult`); or `[[name, message, …]]`, its error to reject it with at once: a specifier
@@ -973,17 +983,9 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     rv.set_null();
     let specifier = args.get(0).to_rust_string_lossy(scope);
     let type_attribute = string_arg(scope, args.get(1));
-    let mut referring = args.get(2).integer_value(scope).unwrap_or(0);
+    let referring = args.get(2).integer_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return };
     let cid = realm_id(scope, &args);
-    // (…but for code V8's eval cache handed this document of another's: the cache keys an `eval`'s, a `Function`'s code
-    // on no host-defined options, so its record names the script that made it in the document that compiled it first — a
-    // number no live realm's script carries. For that, the script that called it, the stack's — the one that made it,
-    // where it calls it at once. The cache's sharing within one document stays: code-cache-base-url's `Function`s.)
-    let foreign = referring != 0 && !realm(scope, cid).realm_states_mut().any(|state| state.modules.referring_numbers.contains(&referring));
-    if foreign {
-        referring = crate::script::page_frame(scope).map_or(0, |frame| referring_of(scope, cid, frame.id));
-    }
     keep_host(scope, cid, host);
     let arena = realm(scope, cid);
     let doc = arena.realm_document(cid);
