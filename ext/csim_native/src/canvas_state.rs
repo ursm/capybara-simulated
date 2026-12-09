@@ -632,19 +632,22 @@ fn read_style<R>(
     root: bool,
     read: impl FnOnce(&StyleEngine, &RealmArena, &ComputedValues) -> R,
 ) -> Option<R> {
-    let el = crate::node_handle::nid_of(scope, canvas)?;
-    let el = if root {
-        let doc = crate::dom::node_document(scope, el)?;
-        crate::scroll_boxes::document_element(&crate::dom::dom(scope).arena, doc)?
-    } else {
-        el
-    };
+    let el = styled_element(scope, canvas, root)?;
     crate::rendered::ask_engine(scope, el, |engine, arena, now| {
         let style = engine.computed_style(arena, el, None, now)?;
         Some(read(engine, arena, &style))
     })
     .flatten()
     .flatten()
+}
+// …the element whose style that is.
+fn styled_element(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> Option<NodeId> {
+    let el = crate::node_handle::nid_of(scope, canvas)?;
+    if !root {
+        return Some(el);
+    }
+    let doc = crate::dom::node_document(scope, el)?;
+    crate::scroll_boxes::document_element(&crate::dom::dom(scope).arena, doc)
 }
 // …its `color`, which `currentColor` resolves to: black where it has none ("as when the canvas element is not in a
 // document").
@@ -684,10 +687,11 @@ fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>,
             })
         })
     };
-    // (…a face the engine has not been told of resolved by the bindings, as a style flush has them do, and asked again)
+    // (…a face the engine has not been told of resolved, as a style flush has them be, and asked again — by the realm the
+    // element is of, whose bindings fetch and settle its faces: font_resolve.rs `teach_style_faces`)
     let mut base = read(scope);
-    if matches!(base, Some(None)) {
-        crate::dom::call_host_step(scope, "teachStyleFacesOf", &[canvas]);
+    if let (Some(None), Some(el)) = (&base, styled_element(scope, canvas, root)) {
+        crate::font_resolve::teach_style_faces_of(scope, el);
         base = read(scope);
     }
     base.flatten().unwrap_or_else(|| default_font_base(scope))
@@ -697,17 +701,11 @@ fn normal_line(size: f64, asc: f64, desc: f64, gap: f64) -> f64 {
     use crate::walk::js_round;
     js_round(asc * size) + js_round(desc * size) + js_round(gap * size)
 }
-// …and the default font's, 10px sans-serif in the face its family resolves to (font-metrics.js `fontHandleFor`): CSS
+// …and the default font's, 10px sans-serif in the face its family resolves to (font_resolve.rs `handle`): CSS
 // Values' assumptions where no face can be had (`ex` and `ch` 0.5em, `ic` 1em, a line 1.2em, no cap height).
 fn default_font_base(scope: &mut v8::PinScope<'_, '_>) -> FontBase {
     const SIZE: f64 = 10.0;
-    let family = v8::String::new(scope, "sans-serif").map(Into::into);
-    let bucket = v8::String::new(scope, crate::font_faces::bucket(400.0, false)).map(Into::into);
-    let handle = match (family, bucket) {
-        (Some(family), Some(bucket)) => crate::dom::call_host_step(scope, "fontHandleFor", &[family, bucket]),
-        _ => None,
-    };
-    let handle = handle.and_then(|h| h.int32_value(scope)).unwrap_or(-1);
+    let handle = crate::dom::current_realm(scope).map_or(-1, |cid| crate::font_resolve::handle(scope, cid, "sans-serif", crate::font_faces::bucket(400.0, false)));
     let measured = crate::font::with_font(handle, |m| {
         let (vertical, _, xh) = m.face([None; 3])?;
         Some(FontBase {

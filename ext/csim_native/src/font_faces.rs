@@ -460,7 +460,6 @@ fn weight_distance(want: f64, (lo, hi): (f64, f64)) -> f64 {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "fontFacesHand", font_faces_hand, context_id);
     crate::dom::register(scope, ns, "fontRuleGeneration", font_rule_generation, context_id);
     crate::dom::register(scope, ns, "fontFacesMatching", font_faces_matching, context_id);
 }
@@ -509,29 +508,29 @@ pub(crate) fn descriptor_default(name: &str) -> Option<&'static str> {
     })
 }
 
-// __dom.fontFacesHand(styled, set): the realm's document's faces, in order, made the realm's face list (font_resolve.rs
-// reads it) — what it read of them before forgotten — where they are other than it was last made of: first the faces of
-// the `@font-face` rules its sheets hold, as the style engine last listed them (`RealmArena::rule_faces`) — none for a
-// document no engine styles (`styled` false); then the faces script added to its FontFaceSet `set`, the state of its set
-// (font_face_set.rs `added_records`) — none for a document none was made for. A face with nothing to read holds a place
-// all the same. Kept while the rules' generation, the set and its generation hold (`RealmArena::faces_handed`).
-fn font_faces_hand(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let styled = args.get(0).is_true();
-    let set = crate::font_face_set::set(scope, args.get(1));
-    let cid = crate::dom::realm_id(scope, &args);
-    let key = (styled.then(|| crate::dom::realm(scope, cid).rule_rows_gen), set.map_or(0, |s| s as *const _ as usize), set.map_or(0, crate::font_face_set::SetHandle::generation));
+// The realm's face list (font_resolve.rs reads it) made of its document's faces as they are now — what it read of them
+// before forgotten — where they are other than it was last made of: first the faces of the `@font-face` rules its sheets
+// hold (dom.rs `current_rule_faces`) — none for a document no engine styles; then the faces script added to its
+// FontFaceSet (font_face_set.rs `added_records`) — none for a realm none was made for. A face with nothing to read holds a
+// place all the same. Kept while the rules' generation, the set and its generation hold (`RealmArena::faces_handed`).
+pub(crate) fn hand(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let styled = crate::dom::current_rule_faces(scope, cid);
+    let set = crate::font_resolve::realm_set(scope, cid);
+    let handle = set.and_then(|s| crate::font_face_set::set(scope, s.into()));
+    let key = (styled.then(|| crate::dom::realm(scope, cid).rule_rows_gen), handle.map_or(0, |s| s as *const _ as usize), handle.map_or(0, crate::font_face_set::SetHandle::generation));
     if crate::dom::realm(scope, cid).faces_handed == Some(key) {
         return;
     }
-    let added = crate::font_face_set::added_records(scope, args.get(1));
+    let added = set.map_or_else(Vec::new, |s| crate::font_face_set::added_records(scope, s.into()));
     let arena: &mut RealmArena = crate::dom::realm(scope, cid);
-    let ruled = if styled { arena.rule_faces.clone() } else { Vec::new() };
+    let (ruled, rules) = if styled { (arena.rule_faces.clone(), arena.rule_rows.iter().map(|r| r.0).collect()) } else { (Vec::new(), Vec::new()) };
     let faces: Vec<FaceRecord> = ruled.into_iter().chain(added).collect();
     // (…what a face of the list as it was came to, kept for the same face in it now: a download under way lands for it
     // still, `fontFetchLand`)
     let (was, came) = (std::mem::take(&mut arena.font_faces), std::mem::take(&mut arena.face_files));
     arena.face_files = faces.iter().map(|f| was.iter().position(|w| w == f).and_then(|j| came.get(j).cloned().flatten())).collect();
     arena.font_faces = faces;
+    arena.face_rules = rules;
     arena.family_faces.clear();
     arena.face_list_gen = arena.face_list_gen.wrapping_add(1);
     arena.own_tentative.clear();

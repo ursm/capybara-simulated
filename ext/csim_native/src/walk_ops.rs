@@ -1,5 +1,5 @@
-// The Rust walk's ops: `layoutBuild`, the layout pass the Rust walk builds from the style engine's values, and the faces
-// it asks for (`styleFaces`, `walkFaces`), each family's file the JS side's to fetch.
+// The Rust walk's ops: `layoutBuild`, the layout pass the Rust walk builds from the style engine's values, the faces it
+// asks for resolved on the way (font_resolve.rs).
 
 use crate::dom::{dom, realm, realm_id, register, NodeId, GEN_CASCADE, GEN_DIRTY, GEN_SCROLL, GEN_SETTLE};
 use crate::walk::{self, Basis, Face, Outcome};
@@ -7,8 +7,6 @@ use crate::walk_reuse;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "layoutBuild", layout_build, context_id);
-    register(scope, ns, "walkFaces", walk_faces, context_id);
-    register(scope, ns, "styleFaces", style_faces, context_id);
     register(scope, ns, "layoutDue", layout_due, context_id);
     register(scope, ns, "forgetLayout", forget_layout, context_id);
     register(scope, ns, "layoutGeneration", layout_generation, context_id);
@@ -47,25 +45,57 @@ fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     realm(scope, cid).generations.bump(GEN_SCROLL);
 }
 
-// __dom.layoutBuild(rootNid, fontGeneration, records, check): a whole layout pass the Rust walk builds from the arena
-// and the style engine — its records, runs and tables — and lays out against the realm's viewport (viewport.rs, the
-// root placed natively), its boxes kept in the arena for the geometry (geometry.rs `store_layout`) — `records` 1 or 2
-// recording its text pieces for the text geometry too (text_geometry.rs) — and where `records` is 2, for a pass a
-// painter records, each text piece as it draws it, kept for the painter (paint.rs `Painted`): answered `true`. Or
-// `[family, bucket, …]` — the faces the walk needs first, for the JS side to resolve (`walkFaces`) and ask again — or
-// the walk's decline, a string.
+// __dom.layoutBuild(rootNid, records, check, wanted): a whole layout pass the Rust walk builds from the arena and the style
+// engine — its records, runs and tables — and lays out against the realm's viewport (viewport.rs, the root placed
+// natively), its boxes kept in the arena for the geometry (geometry.rs `store_layout`) — `records` 1 or 2 recording its
+// text pieces for the text geometry too (text_geometry.rs) — and where `records` is 2, for a pass a painter records,
+// each text piece as it draws it, kept for the painter (paint.rs `Painted`): answered `true`. Or `false`: the faces the
+// walk needed first were told (font_resolve.rs `teach`), and the pass is to be asked again once the style engine has
+// restyled with them — or the walk's decline, a string. A pass built is laid out again, once, where the `unicode-range`
+// faces its text asked for are loaded and one's file was there at once (font_resolve.rs `faces_wanted`) — unless
+// `wanted` says it was already — and a pass laid out again so that needed faces first answers `null`: its faces told,
+// and the rounds counted again from there (layout.js `nlRustPass`).
 fn layout_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let Some(root) = NodeId::from_i64(args.get(0).number_value(scope).unwrap_or(-1.0) as i64) else { return };
-    let generation = args.get(1).to_rust_string_lossy(scope);
     let [w, h] = crate::viewport::here(scope, &args);
     let basis = Basis { w, h };
-    let records = args.get(2).integer_value(scope).unwrap_or(0);
-    let (texts, paints) = (records >= 1, records == 2);
+    let records = args.get(1).integer_value(scope).unwrap_or(0);
     // …and whether to CHECK every measure put back against laying it out again (`CSIM_NL_REUSE_VERIFY`).
-    let check = args.get(3).is_true();
+    let check = args.get(2).is_true();
+    let mut wanted = args.get(3).is_true();
+    let mut again = false;
+    let answer = loop {
+        match build_pass(scope, cid, root, basis, records, check) {
+            Pass::Built if !wanted && crate::font_resolve::faces_wanted(scope, cid) => (wanted, again) = (true, true),
+            Pass::Built => break Ok(Some(true)),
+            Pass::NeedsFaces(faces) => {
+                let told = crate::font_resolve::teach(scope, cid, &faces, true).map_err(|_| "terminated".to_owned());
+                break told.map(|()| (!again).then_some(false));
+            }
+            Pass::Declined(why) => break Err(why),
+            Pass::Gone => return,
+        }
+    };
+    match answer {
+        Ok(Some(built)) => rv.set_bool(built),
+        Ok(None) => rv.set_null(),
+        Err(why) => rv.set(v8::String::new(scope, &why).unwrap().into()),
+    }
+}
+// What a pass came to: built and kept, the faces it needs first, its decline (or a reuse mismatch, by name) — or nothing,
+// the realm gone.
+enum Pass {
+    Built,
+    NeedsFaces(Vec<walk::FaceKey>),
+    Declined(String),
+    Gone,
+}
+fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: Basis, records: i64, check: bool) -> Pass {
+    let (texts, paints) = (records >= 1, records == 2);
+    let generation = crate::font_resolve::generation(scope, cid);
     let d = dom(scope);
-    let Some(arena) = d.arena.enter_known(cid) else { return };
+    let Some(arena) = d.arena.enter_known(cid) else { return Pass::Gone };
     // (…a pass that paints keeps the pieces it placed, or none where it lays nothing out)
     if paints {
         arena.painted.replace(None);
@@ -77,10 +107,10 @@ fn layout_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     // (…splicing back from the last kept pass what did not change since it: `Walk::splice`; under the check, the pass is
     // walked whole as well, and the two held against each other)
     // (…a pass that paints splicing only what the last kept whole, the marks of its text runs included)
-    let (maths, prior) = d.walk_reuse.entry(cid).or_default().for_walk(&generation);
+    let (maths, prior) = d.walk_reuse.entry(cid).or_default().for_walk(generation);
     let (built, whole) = loop {
         let (built, whole) = arena.faces.with(|faces| {
-            faces.at_generation(&generation);
+            faces.at_generation(generation);
             let built = walk::build(arena, engine, root, basis, faces, maths, prior, texts);
             let whole = (check && prior.is_some()).then(|| walk::build(arena, engine, root, basis, faces, maths, None, texts));
             (built, whole)
@@ -99,23 +129,13 @@ fn layout_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         _ => None,
     };
     if let Some(why) = mismatch {
-        let s = v8::String::new(scope, &format!("reuse mismatch: {why}")).unwrap();
-        rv.set(s.into());
-        return;
+        return Pass::Declined(format!("reuse mismatch: {why}"));
     }
     let built = match built {
         Outcome::Built(built) => built,
-        Outcome::Declined(why) => {
-            let s = v8::String::new(scope, why).unwrap();
-            rv.set(s.into());
-            return;
-        }
+        Outcome::Declined(why) => return Pass::Declined(why.to_owned()),
         Outcome::NeedsBoxes(_) => unreachable!("the loop above made every generated box the walk asked for"),
-        Outcome::NeedsFaces => {
-            let wanted = arena.faces.with(|faces| faces.missing.clone());
-            rv.set(faces_answer(scope, &wanted).into());
-            return;
-        }
+        Outcome::NeedsFaces => return Pass::NeedsFaces(arena.faces.with(|faces| faces.missing.clone())),
     };
     let walk::Built { mut inputs, runs, run_texts, inlines, grids, anon, inline_nids, extents, spliced, walked, paint } = built;
     // The layout of every subtree built as the last pass built it is the measure cache's to put back (`walk_reuse`) — for
@@ -153,15 +173,9 @@ fn layout_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     };
     reuse.keep(kept, ends, ids);
     if let Some(why) = mismatch {
-        let s = v8::String::new(scope, &format!("reuse mismatch: {why}")).unwrap();
-        rv.set(s.into());
-        return;
+        return Pass::Declined(format!("reuse mismatch: {why}"));
     }
-    let crate::layout::Outcome::LaidOut(mut laid) = out else {
-        let s = v8::String::new(scope, "native declined").unwrap();
-        rv.set(s.into());
-        return;
-    };
+    let crate::layout::Outcome::LaidOut(mut laid) = out else { return Pass::Declined("native declined".to_owned()) };
     // (…and each box's `position`, which the walk read off the same style: the writer's own question of it, answered
     // by the style engine here — and the root and the viewport the geometry reads the boxes against)
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
@@ -181,93 +195,12 @@ fn layout_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     if let (Some((rows, texts, steps)), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {
         arena.painted.replace(Some(crate::paint::Painted { rows, texts, steps }));
     }
-    rv.set(v8::Boolean::new(scope, true).into());
+    Pass::Built
 }
 
-// The faces a walk needs, `[family, bucket, …]`, for the JS side to resolve.
-fn faces_answer<'s>(scope: &mut v8::PinScope<'s, '_>, wanted: &[(String, &'static str)]) -> v8::Local<'s, v8::Array> {
-    let mut out: Vec<v8::Local<'s, v8::Value>> = Vec::with_capacity(wanted.len() * 2);
-    for (family, bucket) in wanted {
-        out.push(v8::String::new(scope, family).unwrap().into());
-        out.push(v8::String::new(scope, bucket).unwrap().into());
-    }
-    v8::Array::new_with_elements(scope, &out)
-}
-
-// __dom.styleFaces(generation) -> null, or [family, bucket, …]: the faces the style engine computed a font metric (`ex`,
-// `ch`) without since it was last told — asked after a style flush, so a value read before any layout is not the
-// stand-in's (`flushStyleEngine`). The faces are the realm's as of `generation`, as the walk's are; an undefined one is
-// the generation last given (asked on every style-engine read, it crosses only when it moves).
-fn style_faces(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let generation = (!args.get(0).is_undefined()).then(|| args.get(0).to_rust_string_lossy(scope));
-    let Some(arena) = dom(scope).arena.enter_known(cid) else { return };
-    let wanted = arena.faces.with(|faces| {
-        if let Some(generation) = &generation {
-            faces.at_generation(generation);
-        }
-        faces.metrics_missing().to_vec()
-    });
-    if wanted.is_empty() {
-        rv.set_null();
-    } else {
-        rv.set(faces_answer(scope, &wanted).into());
-    }
-}
-
-// __dom.walkFaces(wanted, resolve): the faces native asked for — the Rust walk's, or the style engine's font metrics'
-// — `[family, bucket, …]`, each resolved by the page side's `resolve(family, bucket)` (`[handle, ascOverride,
-// descOverride, gapOverride]`: the face's file, -1 for none, and the `@font-face` overrides of its metrics, NaN for
-// none) and learnt (`learn_face`). A face that yields no measure — no file native can read, or one with no vertical
-// metrics, as a colour emoji font has (`font-family: emoji`) — is learnt as the face its text FALLS BACK to: the next
-// family of the stack that does measure, else the default sans-serif, which a browser draws the letters with (Chrome:
-// `emoji, monospace` sets `abc def` in monospace). The walk lays it out with that rather than declining the page.
-// (Chrome keeps the emoji face's own space and line box — 62.6 and 19 for `abc def` alone, where this gives
-// sans-serif's 52.5 and 17 — which wants a per-character fallback this model does not have.)
-fn walk_faces(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Ok(wanted), Ok(resolve)) = (v8::Local::<v8::Array>::try_from(args.get(0)), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
-    let cid = realm_id(scope, &args);
-    let text = |scope: &mut v8::PinScope<'_, '_>, k: u32| wanted.get_index(scope, k).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
-    for k in (0..wanted.length().saturating_sub(1)).step_by(2) {
-        let (family, bucket) = (text(scope, k), text(scope, k + 1));
-        let fallbacks = crate::font_faces::serialized_family_list(&family).into_iter().skip(1).chain(std::iter::once("sans-serif".to_owned()));
-        // (…nothing learnt once the script is terminated while the page side resolves a face)
-        let Some(mut face) = resolve_face(scope, resolve, &family, &bucket) else { return };
-        if !measures(face) {
-            for next in fallbacks {
-                let Some(next) = resolve_face(scope, resolve, &next, &bucket) else { return };
-                face = next;
-                if measures(face) {
-                    break;
-                }
-            }
-        }
-        learn_face(scope, cid, family, &bucket, face);
-    }
-}
-// …one family's face as the page side resolves it: its handle and its metric overrides (-1 and none where it answers
-// nothing, or throws) — None once the script is terminated.
-type Resolved = (i32, [Option<f64>; 3]);
-fn resolve_face(scope: &mut v8::PinScope<'_, '_>, resolve: v8::Local<'_, v8::Function>, family: &str, bucket: &str) -> Option<Resolved> {
-    let (Some(f), Some(b)) = (v8::String::new(scope, family), v8::String::new(scope, bucket)) else { return Some((-1, [None; 3])) };
-    let undefined = v8::undefined(scope).into();
-    v8::tc_scope!(let tc, scope);
-    let answer = resolve.call(tc, undefined, &[f.into(), b.into()]);
-    if tc.has_terminated() {
-        return None;
-    }
-    let Some(answer) = answer.and_then(|v| v8::Local::<v8::Array>::try_from(v).ok()) else { return Some((-1, [None; 3])) };
-    let number = |tc: &mut v8::PinScope<'_, '_>, k: u32| answer.get_index(tc, k).and_then(|v| v.number_value(tc)).filter(|v| v.is_finite());
-    let handle = number(tc, 0).map_or(-1, |h| h as i32);
-    Some((handle, [number(tc, 1), number(tc, 2), number(tc, 3)]))
-}
-// …whether native can lay a run out with it (`FontMetrics::face`).
-fn measures((handle, overrides): Resolved) -> bool {
-    crate::font::with_font(handle, |fm| fm.face(overrides).is_some()).unwrap_or(false)
-}
 // A face learnt for a family and a bucket, laid out by the metrics its file has (`FontMetrics::face`) or the
 // `@font-face` overrides of them — none the layout can measure with where it has no handle.
-fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: String, bucket: &str, (handle, overrides): Resolved) {
+pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: String, bucket: &str, (handle, overrides): crate::font_resolve::Resolved) {
     let bucket = match bucket {
         "bold" => "bold",
         "italic" => "italic",

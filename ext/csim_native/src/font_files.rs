@@ -25,7 +25,7 @@ pub(crate) struct FontFiles {
     // sources tried — a later ask of its URL a download of its own (Chrome and Firefox, csim-bench rv `r18`).
     cancelled: Option<String>,
     // The generation of what the realm's faces are read from, which moves as a download lands: what the faces a family
-    // resolves to are keyed on beside the rules and the FontFaceSet (font-metrics.js `natFontGen`).
+    // resolves to are keyed on beside the rules and the FontFaceSet (font_resolve.rs `generation`).
     pub(crate) generation: u32,
 }
 struct Flight {

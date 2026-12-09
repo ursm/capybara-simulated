@@ -1334,17 +1334,24 @@ pub(crate) struct RealmState {
     // (`geometry::reclamp_scrolls`) and a removal from the tree drops (`detach`).
     pub(crate) scrolled_nodes: Vec<NodeId>,
     // The document's `@font-face`s, as the page side last listed them (font_faces.rs) — and the faces of the rules its
-    // sheets hold, as the style engine last listed them (`styleFontFaces`), which that list begins with.
+    // sheets hold, as the style engine last listed them (`current_rule_faces`), which that list begins with.
     pub(crate) font_faces: Vec<crate::font_faces::FaceRecord>,
     pub(crate) rule_faces: Vec<crate::font_faces::FaceRecord>,
     // …and what a FontFaceSet makes of each of those rules (`font_faces::rule_face`), by its identity, with the referrer
     // of its downloads — and the generation of that list, which moves as it changes: what a set's CSS-connected faces are
-    // connected for (font_face_set.rs `fsConnect`), and the document's face list handed for (`fontFacesHand`).
+    // connected for (font_face_set.rs `fsConnect`), and the document's face list handed for (font_faces.rs `hand`).
     pub(crate) rule_rows: Vec<(u32, crate::font_faces::RuleFace, String)>,
     pub(crate) rule_rows_gen: u32,
-    // …and what the document's face list was last made of (font_faces.rs `fontFacesHand`): the rules' generation (none for
-    // a document no engine styles), its FontFaceSet (by its handle) and that set's generation.
+    // …and the rule set's generation (`GEN_CASCADE`) they were made current at (`current_rule_faces`).
+    pub(crate) rule_faces_at: Option<u32>,
+    // …and what the document's face list was last made of (font_faces.rs `hand`): the rules' generation (none for a
+    // document no engine styles), its FontFaceSet (by its handle) and that set's generation — and the rule each of its
+    // first faces is of, by its identity: the faces of the rules, before those script added.
     pub(crate) faces_handed: Option<(Option<u32>, usize, u32)>,
+    pub(crate) face_rules: Vec<u32>,
+    // The realm's FontFaceSet, the faces script added are its — its document's (`document.fonts`), a worker's own
+    // (`self.fonts`) — by its state's object (font_face_set.rs), once its bindings made it (`fontSetOfRealm`).
+    pub(crate) font_set: Option<v8::Global<v8::Object>>,
     // …and the generation of that list, which moves as it is made again: what a face's place in it is good for
     // (font.rs `StackMember::wanted`).
     pub(crate) face_list_gen: u32,
@@ -3202,6 +3209,11 @@ pub(crate) fn set_engine_global(on: bool) {
 pub(crate) fn realm_of_global(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<'_, v8::Object>) -> Option<i32> {
     let key = realm_key(scope);
     global.get_private(scope, key).filter(|v| v.is_int32()).and_then(|v| v.int32_value(scope))
+}
+// …and the realm of the context the engine runs in now: the realm whose bindings' steps `host_step` finds.
+pub(crate) fn current_realm(scope: &mut v8::PinScope<'_, '_>) -> Option<i32> {
+    let global = scope.get_current_context().global(scope);
+    realm_of_global(scope, global)
 }
 // A node's node document: the document its object holds, else — a node of its realm's own document, whose objects
 // default to it — the root of its tree, where that is a document.
@@ -5600,33 +5612,16 @@ pub(crate) fn set_shadow_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, root
     engine.set_shadow_sheets(arena, root, &sheets);
 }
 
-// __dom.styleFontFaces() -> [faceId, isFace, family, src, identity, attribute × 11, …]: the `@font-face` rules the
-// document's sheets hold that apply (`StyleEngine::font_faces`), each by its identity and what the FontFaceSet makes of
-// it (`font_faces::rule_face`) — their faces kept for the document's face list (`RealmArena::rule_faces`,
-// `fontFacesHand`). Undefined with no engine yet.
-fn style_font_faces(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
-    rv: v8::ReturnValue<'_, v8::Value>,
-) {
+// __dom.styleFontFaces() -> [faceId, isFace, family, src, identity, referrer, attribute × 11, …]: the `@font-face` rules
+// the document's sheets hold that apply (`current_rule_faces`), each by its identity and what the FontFaceSet makes of it
+// (`font_faces::rule_face`) — none for a document its engine does not style.
+fn style_font_faces(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    style_op(scope, cid, |scope| style_font_faces_unguarded(scope, args, rv));
-}
-fn style_font_faces_unguarded(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
-    mut rv: v8::ReturnValue<'_, v8::Value>,
-) {
-    let cid = realm_id(scope, &args);
-    let d = dom(scope);
-    let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
+    if !current_rule_faces(scope, cid) {
+        return;
+    }
+    let rows = realm(scope, cid).rule_rows.clone();
     let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
-    let faces = engine.font_faces(&arena.sheets);
-    let records: Vec<crate::font_faces::FaceRecord> = faces.iter().map(|face| face.record.clone().unwrap_or_default()).collect();
-    let rows: Vec<(u32, crate::font_faces::RuleFace, String)> = faces.iter().map(|face| {
-        let referrer = face.record.as_ref().and_then(|r| r.referrer.clone()).unwrap_or_default();
-        (face.id, crate::font_faces::rule_face(&face.declared), referrer)
-    }).collect();
     for (id, rule, referrer) in &rows {
         items.push(v8::Integer::new_from_unsigned(scope, *id).into());
         items.push(v8::Boolean::new(scope, rule.is_face).into());
@@ -5634,14 +5629,43 @@ fn style_font_faces_unguarded(
             items.push(v8::String::new(scope, value).map_or_else(|| v8::undefined(scope).into(), Into::into));
         }
     }
-    // (…its generation moving only as they change: the face list handed again, a set's faces connected again)
-    let arena = dom(scope).arena.enter(cid);
-    if arena.rule_rows != rows || arena.rule_faces != records {
-        arena.rule_rows = rows;
-        arena.rule_faces = records;
-        arena.rule_rows_gen = arena.rule_rows_gen.wrapping_add(1);
-    }
     rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// Whether realm `cid`'s document is one its style engine styles — a document element in it — its `@font-face` rules that
+// apply made current where it is (`StyleEngine::font_faces`: inside an `@media` / `@supports` that holds and through an
+// `@import`, in the order of their sheets): their faces kept for the document's face list (`RealmArena::rule_faces`,
+// font_faces.rs `hand`) and what a FontFaceSet makes of each (`rule_rows`) — the generation of them moving only as they
+// change: the face list handed again, a set's faces connected again. Made again once the rule set's generation moves
+// (the engine's sheets handed first: font_faces.rs `hand`).
+pub(crate) fn current_rule_faces(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
+    let arena = realm(scope, cid);
+    let styled = arena.realm_document(cid).is_some_and(|doc| arena.first_element_child(doc).is_some());
+    let at = arena.generations.get(GEN_CASCADE);
+    if !styled || !dom(scope).styles.contains_key(&cid) {
+        return false;
+    }
+    if realm(scope, cid).rule_faces_at == Some(at) {
+        return true;
+    }
+    let mut made = false;
+    style_op(scope, cid, |scope| {
+        let d = dom(scope);
+        let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
+        let faces = engine.font_faces(&arena.sheets);
+        let records: Vec<crate::font_faces::FaceRecord> = faces.iter().map(|face| face.record.clone().unwrap_or_default()).collect();
+        let rows: Vec<(u32, crate::font_faces::RuleFace, String)> = faces.iter().map(|face| {
+            let referrer = face.record.as_ref().and_then(|r| r.referrer.clone()).unwrap_or_default();
+            (face.id, crate::font_faces::rule_face(&face.declared), referrer)
+        }).collect();
+        if arena.rule_rows != rows || arena.rule_faces != records {
+            arena.rule_rows = rows;
+            arena.rule_faces = records;
+            arena.rule_rows_gen = arena.rule_rows_gen.wrapping_add(1);
+        }
+        arena.rule_faces_at = Some(at);
+        made = true;
+    });
+    made
 }
 
 // The sheet of `url` an `@import` (referred by `referrer`) waits for handed to realm `cid`'s engine — `css`, none for a
@@ -5723,12 +5747,21 @@ fn style_value_unguarded(
     let pseudo = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
     let cid = realm_id(scope, &args);
     let now = realm_clock(scope, &args);
-    let d = dom(scope);
-    let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
-    let value = engine.value(arena, id, &name, pseudo.as_deref(), now);
-    let failures = engine.take_verify_failures();
-    if threw_verify_failures(scope, failures) {
-        return;
+    let read = |scope: &mut v8::PinScope<'_, '_>| {
+        let d = dom(scope);
+        let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return Err(()) };
+        let value = engine.value(arena, id, &name, pseudo.as_deref(), now);
+        let failures = engine.take_verify_failures();
+        if threw_verify_failures(scope, failures) {
+            return Err(());
+        }
+        Ok(value)
+    };
+    let Ok(mut value) = read(scope) else { return };
+    // (…read again once the faces a font metric was computed without are told: font_resolve.rs `teach_style_faces`)
+    if crate::font_resolve::teach_style_faces(scope, cid) {
+        let Ok(again) = read(scope) else { return };
+        value = again;
     }
     let Some(value) = value else { return };
     if let Some(s) = v8::String::new(scope, &value) {
@@ -6035,21 +6068,29 @@ fn style_flush(
     _rv: v8::ReturnValue<'_, v8::Value>,
 ) {
     let cid = realm_id(scope, &args);
-    style_op(scope, cid, |scope| {
-        let now = realm_clock(scope, &args);
-        let d = dom(scope);
-        let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
-        engine.flush(arena, now);
-        let failures = engine.take_verify_failures();
-        let retargeted = engine.web_animations.take_retargeted();
-        // (…what the retargeted elements' animations set looked at again, here: the engine keeps it)
-        let (rekeyed, laid_out) = engine.reconcile_animated(arena, &retargeted);
-        if rekeyed {
-            arena.generations.bump(GEN_CASCADE);
-        }
-        arena.mark_retargeted(&laid_out);
-        threw_verify_failures(scope, failures);
-    });
+    let now = realm_clock(scope, &args);
+    let flush = |scope: &mut v8::PinScope<'_, '_>| {
+        style_op(scope, cid, |scope| {
+            let d = dom(scope);
+            let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
+            engine.flush(arena, now);
+            let failures = engine.take_verify_failures();
+            let retargeted = engine.web_animations.take_retargeted();
+            // (…what the retargeted elements' animations set looked at again, here: the engine keeps it)
+            let (rekeyed, laid_out) = engine.reconcile_animated(arena, &retargeted);
+            if rekeyed {
+                arena.generations.bump(GEN_CASCADE);
+            }
+            arena.mark_retargeted(&laid_out);
+            threw_verify_failures(scope, failures);
+        });
+    };
+    flush(scope);
+    // …and once more where a font metric (`ex`, `ch`) was computed with a stand-in for a face not resolved yet: telling
+    // the faces restyles what used them (font_resolve.rs `teach_style_faces`).
+    if crate::font_resolve::teach_style_faces(scope, cid) {
+        flush(scope);
+    }
 }
 
 // __dom.styleTick(): a rendering update at the event loop's clock: the Web Animations' frame, then a style flush — the

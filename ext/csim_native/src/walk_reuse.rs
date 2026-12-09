@@ -30,7 +30,7 @@ const IDLE_PASSES: u64 = 16;
 pub(crate) struct WalkReuse {
     last: Option<Prior>,
     // What the faces were resolved as when the last pass was built: a pass under another generation keeps nothing.
-    generation: String,
+    generation: u64,
     pass: u64,
     next_id: u32,
     // The chunk ids in play, each by the pass that last placed it.
@@ -78,11 +78,11 @@ impl WalkReuse {
     // with it — and the last kept pass, for the walk to splice unchanged subtrees back from: asked ONCE, at the start of
     // the pass. (Asked again after the walk had pushed the table past the cap, it handed the layout an empty table under
     // records naming offsets into the full one, and every `min()`-sized box of that pass came out 0.) A pass under another
-    // face GENERATION (`natFontGen`: a web font arriving through `document.fonts` moves it and no node) keeps nothing
+    // face GENERATION (font_resolve.rs `generation`: a web font arriving through `document.fonts` moves it and no node) keeps nothing
     // of the last: a subtree spliced back from it would measure its text in the face it was measured in then.
-    pub(crate) fn for_walk(&mut self, generation: &str) -> (&mut MathTable, Option<&Prior>) {
+    pub(crate) fn for_walk(&mut self, generation: u64) -> (&mut MathTable, Option<&Prior>) {
         if generation != self.generation {
-            self.generation = generation.to_owned();
+            self.generation = generation;
             self.last = None;
         }
         if self.maths.values.len() > MATH_TABLE_CAP {
@@ -378,9 +378,9 @@ mod tests {
     #[test]
     fn a_table_grown_past_the_cap_holds_until_the_next_pass() {
         let mut reuse = WalkReuse::default();
-        reuse.for_walk("").0.values.resize(MATH_TABLE_CAP + 10, 1.0);
+        reuse.for_walk(0).0.values.resize(MATH_TABLE_CAP + 10, 1.0);
         assert_eq!(std::mem::take(&mut reuse.maths).values.len(), MATH_TABLE_CAP + 10);
         reuse.maths.values.resize(MATH_TABLE_CAP + 10, 1.0);
-        assert!(reuse.for_walk("").0.values.is_empty());
+        assert!(reuse.for_walk(0).0.values.is_empty());
     }
 }

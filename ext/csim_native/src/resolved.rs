@@ -407,7 +407,14 @@ fn resolved_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
     let name = args.get(2).to_rust_string_lossy(scope);
     let laid_out = args.get(3).is_true();
-    match with_engine(scope, &args, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now)) {
+    let read = |scope: &mut v8::PinScope<'_, '_>| with_engine(scope, &args, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now));
+    let mut answer = read(scope);
+    // (…read again once the faces a font metric was computed without are told: font_resolve.rs `teach_style_faces`)
+    let cid = crate::dom::realm_id(scope, &args);
+    if crate::font_resolve::teach_style_faces(scope, cid) {
+        answer = read(scope);
+    }
+    match answer {
         Some(Resolved::Value(v)) => {
             if let Some(s) = v8::String::new(scope, &v) {
                 rv.set(s.into());

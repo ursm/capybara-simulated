@@ -143,6 +143,14 @@ impl SetHandle {
     pub(crate) fn generation(&self) -> u32 {
         self.generation.get()
     }
+    // The FontFaceSet it is the state of.
+    pub(crate) fn owner<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Object>> {
+        self.owner.get(scope).first().copied()
+    }
+    // The faces script added, in the order they were.
+    pub(crate) fn added_faces<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> Vec<v8::Local<'s, v8::Object>> {
+        self.added.column(scope, false)
+    }
     fn touch(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
     }
@@ -483,7 +491,7 @@ fn face_sets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 }
 
 // __dom.fsTouch(set) — the generation of what it holds moved (a descriptor of a face it holds rewritten): what the realm's
-// faces resolve by, font_resolve.rs `fontGeneration`.
+// faces resolve by, font_resolve.rs `generation`.
 fn touch_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     if let Some(s) = set(scope, args.get(0)) {
         s.touch();

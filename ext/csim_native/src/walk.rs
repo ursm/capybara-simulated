@@ -112,8 +112,9 @@ pub(crate) struct Faces {
     // nothing is restyled — the generation moves on every style sheet change, and a restyle of everything costs the
     // transitions their before-change styles.
     prior: HashMap<FaceKey, Option<Face>>,
-    // The generation the faces were resolved at (`natFontGen`: the rules and the FontFaceSet a family resolves by).
-    generation: String,
+    // The generation the faces were resolved at (font_resolve.rs `generation`: the rules, the FontFaceSet and the downloads
+    // a family resolves by).
+    generation: u64,
 }
 
 // A realm's faces, held by its arena and shared with its style engine's font metrics, which ask from inside a style
@@ -135,7 +136,7 @@ pub(crate) fn face_key(f: &style::properties::style_structs::Font) -> FaceKey {
 }
 
 impl Faces {
-    // A face the JS side resolved — and whether the style engine had asked for it and computed with a stand-in, for
+    // A face resolved (font_resolve.rs `teach`) — and whether the style engine had asked for it and computed with a stand-in, for
     // its styles to be computed again.
     pub(crate) fn learn(&mut self, key: FaceKey, face: Option<Face>) -> bool {
         let asked = self.metrics_missing.iter().position(|k| *k == key).map(|at| self.metrics_missing.remove(at)).is_some();
@@ -161,14 +162,14 @@ impl Faces {
             }
         }
     }
-    // The faces the style engine asked for and has not been told of (`__dom.styleFaces`).
+    // The faces the style engine asked for and has not been told of (font_resolve.rs `teach_style_faces` tells them).
     pub(crate) fn metrics_missing(&self) -> &[FaceKey] {
         &self.metrics_missing
     }
     // Forget every face once what they resolve by has moved — and ask again for each one the style engine computed a
     // metric from: a face whose `size-adjust` or source changed would otherwise go on giving the `ch` / `ex` of the old
     // one, since nothing computed from it is computed again until it is told (`learn`, then a restyle).
-    pub(crate) fn at_generation(&mut self, generation: &str) {
+    pub(crate) fn at_generation(&mut self, generation: u64) {
         if self.generation != generation {
             for key in std::mem::take(&mut self.metrics_used) {
                 if let Some(&was) = self.known.get(&key) {
@@ -179,7 +180,7 @@ impl Faces {
                 }
             }
             self.known.clear();
-            self.generation = generation.to_owned();
+            self.generation = generation;
         }
     }
 }
