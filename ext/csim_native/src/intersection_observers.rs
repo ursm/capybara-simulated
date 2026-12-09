@@ -1,11 +1,14 @@
 // Intersection observers (Intersection Observer §3): a realm's IntersectionObservers that observe anything, in creation
-// order, each with its delay and its targets' registrations (§3.2.7 IntersectionObserverRegistration: the previous
-// threshold index, whether it was intersecting and visible, when it was last updated) — which targets an update finds
-// due, past the observer's delay, and which of them moved, their entries owed. The observers themselves — their
-// callbacks, roots, margins and thresholds, the entries queued for them — are the bindings' (observers.js), which name
-// each by the number `ioCreate` gave it and measure the targets (`observeIntersections`: intersection.rs).
+// order, each with its root, margin, thresholds, delay and whether it tracks visibility, and its targets' registrations
+// (§3.2.7 IntersectionObserverRegistration: the previous threshold index, whether it was intersecting and visible, when
+// it was last updated) — "run the update intersection observations steps" (§3.2.8): which targets are due, past the
+// observer's delay, measured in the layout of their documents (intersection.rs) and, for one that tracks visibility,
+// its painting (hit_test.rs), and the entries of those that moved queued (§3.2.5 "queue an IntersectionObserverEntry")
+// until its notify task or `takeRecords()` takes them. The observers' objects, their callbacks and the entry objects are
+// the bindings' (observers.js), which name each by the number `ioCreate` gave it.
 
-use crate::dom::{nid_arg, realm_id, NodeId, RealmArena};
+use crate::dom::{nid_arg, realm_id, NodeId, NodeKind, RealmArena};
+use crate::intersection::{Margin, Observation};
 use crate::observation_list::ObservationList;
 
 struct Registration {
@@ -20,10 +23,25 @@ struct Registration {
 
 struct Observer {
     id: u32,
+    // Its root (none: the implicit root, the document's viewport), the margin grown around it, its thresholds ascending,
+    // its delay, and whether it tracks visibility — as its constructor made them (intersection.rs `ioOptions`).
+    root: Option<NodeId>,
+    margin: [Margin; 4],
+    thresholds: Vec<f64>,
     delay: f64,
+    track_visibility: bool,
     // In the order observed: a target observed again keeps its place and its registration.
     targets: ObservationList<Registration>,
 }
+
+// An IntersectionObserverEntry queued (§3.2.5): its time, root bounds (none for a target in another document than its
+// root's), the target's bounding box and its intersection with them (zeros for none), whether it is intersecting and
+// visible, its ratio — and its target.
+struct Entry {
+    target: v8::Global<v8::Value>,
+    numbers: [f64; ENTRY_NUMBERS],
+}
+const ENTRY_NUMBERS: usize = 16;
 
 #[derive(Default)]
 pub(crate) struct IntersectionObservers {
@@ -32,11 +50,19 @@ pub(crate) struct IntersectionObservers {
     next: u32,
     // Whether the last update skipped a target for its observer's delay: one more update is owed once it is over.
     skipped: bool,
+    // Each observer's [[QueuedEntries]], by its number — the observers in the order they first queued one since the last
+    // notify task: its notify list. An unobserve() or a disconnect() between the update and the task clears no entries
+    // (the spec; Chrome drops them), so they are delivered then, never later with another update's.
+    queued: Vec<(u32, Vec<Entry>)>,
 }
 
 impl IntersectionObservers {
     fn observer(&mut self, id: u32) -> Option<&mut Observer> {
         self.observing.iter_mut().find(|o| o.id == id)
+    }
+    // Whether it holds observer `id` still: it observes something, or has entries queued.
+    fn holds(&self, id: u32) -> bool {
+        self.observing.iter().any(|o| o.id == id) || self.queued.iter().any(|(q, _)| *q == id)
     }
 }
 
@@ -52,6 +78,7 @@ impl RealmArena {
         let observers = if cid == self.cur() { Some(&mut self.intersection_observers) } else { self.parked_state(cid).map(|s| &mut s.intersection_observers) };
         if let Some(observers) = observers {
             observers.observing.clear();
+            observers.queued.clear();
         }
     }
 }
@@ -61,10 +88,10 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "ioObserve", io_observe, context_id);
     crate::dom::register(scope, ns, "ioUnobserve", io_unobserve, context_id);
     crate::dom::register(scope, ns, "ioDisconnect", io_disconnect, context_id);
-    crate::dom::register(scope, ns, "ioObserving", io_observing, context_id);
-    crate::dom::register(scope, ns, "ioDue", io_due, context_id);
-    crate::dom::register(scope, ns, "ioSkipped", io_skipped, context_id);
-    crate::dom::register(scope, ns, "ioRecord", io_record, context_id);
+    crate::dom::register(scope, ns, "ioUpdate", io_update, context_id);
+    crate::dom::register(scope, ns, "ioNotifyList", io_notify_list, context_id);
+    crate::dom::register(scope, ns, "ioTakeRecords", io_take_records, context_id);
+    crate::dom::register(scope, ns, "ioHolds", io_holds, context_id);
 }
 
 // __dom.ioCreate() -> a new IntersectionObserver's number, which orders it among the realm's.
@@ -76,24 +103,31 @@ fn io_create(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     rv.set_uint32(id);
 }
 
-// __dom.ioObserve(id, delay, targetNid, target) -> whether the observer observes the target anew — not where it does
-// already, nor where the realm's context is gone (its target would root it).
+// __dom.ioObserve(id, targetNid, target, rootNid, margin, thresholds, trackVisibility, delay) -> whether the observer
+// observes the target anew — not where it does already, nor where the realm's context is gone (its target would root
+// it). Its options are its constructor's (`ioOptions`: the margin `[top, topPercent, right, …]`, the thresholds
+// ascending), its root -1 for the implicit one.
 fn io_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_bool(false) };
-    let delay = args.get(1).number_value(scope).unwrap_or(0.0);
-    let Some(target) = nid_arg(scope, &args, 2) else { return rv.set_bool(false) };
-    let node = args.get(3);
+    let Some(target) = nid_arg(scope, &args, 1) else { return rv.set_bool(false) };
+    let node = args.get(2);
     let cid = realm_id(scope, &args);
     if !node.is_object() || crate::dom::realm(scope, cid).context_gone(cid) {
         return rv.set_bool(false);
     }
+    let root = nid_arg(scope, &args, 3);
+    let flat = numbers(scope, args.get(4));
+    let margin: [Margin; 4] = std::array::from_fn(|i| Margin { value: flat.get(i * 2).copied().unwrap_or(0.0), percent: flat.get(i * 2 + 1).is_some_and(|&p| p != 0.0) });
+    let thresholds = numbers(scope, args.get(5));
+    let track_visibility = args.get(6).is_true();
+    let delay = args.get(7).number_value(scope).unwrap_or(0.0);
     let held = v8::Global::new(scope, node);
     let arena = crate::dom::realm(scope, cid);
     arena.note_observed(cid, crate::foreign_observations::INTERSECTION, target);
     let observers = &mut arena.intersection_observers;
     if observers.observer(id).is_none() {
         let at = observers.observing.partition_point(|o| o.id < id);
-        observers.observing.insert(at, Observer { id, delay, targets: ObservationList::default() });
+        observers.observing.insert(at, Observer { id, root, margin, thresholds, delay, track_visibility, targets: ObservationList::default() });
     }
     let observer = observers.observer(id).expect("inserted above");
     if observer.targets.contains(target) {
@@ -109,58 +143,78 @@ fn io_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set_bool(true);
 }
 
-// __dom.ioUnobserve(id, target) -> whether the realm still holds the observer: one left observing nothing is no longer
-// the realm's to visit.
+// The numbers of an array or a typed array — its length its own, never read through a `length` getter a page replaced.
+fn numbers(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Vec<f64> {
+    let len = if let Ok(list) = v8::Local::<v8::TypedArray>::try_from(value) {
+        list.length() as u32
+    } else if let Ok(list) = v8::Local::<v8::Array>::try_from(value) {
+        list.length()
+    } else {
+        return Vec::new();
+    };
+    let list = v8::Local::<v8::Object>::try_from(value).expect("an array is an object");
+    (0..len).filter_map(|i| list.get_index(scope, i).and_then(|v| v.number_value(scope))).collect()
+}
+
+// __dom.ioUnobserve(id, target) -> whether the realm still holds the observer (`ioHolds`): one left observing nothing,
+// its entries taken, is no longer the realm's to visit.
 fn io_unobserve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_bool(false) };
     let target = nid_arg(scope, &args, 1);
     let cid = realm_id(scope, &args);
     let observers = &mut crate::dom::realm(scope, cid).intersection_observers;
-    let Some(observer) = observers.observer(id) else { return rv.set_bool(false) };
-    if let Some(target) = target {
-        observer.targets.remove(target);
+    if let Some(observer) = observers.observer(id) {
+        if let Some(target) = target {
+            observer.targets.remove(target);
+        }
+        if observer.targets.is_empty() {
+            observers.observing.retain(|o| o.id != id);
+        }
     }
-    let held = !observer.targets.is_empty();
-    if !held {
-        observers.observing.retain(|o| o.id != id);
-    }
+    let held = observers.holds(id);
     crate::dom::realm(scope, cid).note_intersection_foreign(cid);
     rv.set_bool(held);
 }
 
-// __dom.ioDisconnect(id) — the observer observes nothing.
-fn io_disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = args.get(0).uint32_value(scope) else { return };
+// __dom.ioDisconnect(id) -> whether the realm still holds the observer: it observes nothing, its entries queued kept.
+fn io_disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_bool(false) };
     let cid = realm_id(scope, &args);
     let arena = crate::dom::realm(scope, cid);
     arena.intersection_observers.observing.retain(|o| o.id != id);
+    let held = arena.intersection_observers.holds(id);
     arena.note_intersection_foreign(cid);
+    rv.set_bool(held);
 }
 
-// __dom.ioObserving() -> whether any of the realm's IntersectionObservers observes anything.
-fn io_observing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_bool(!crate::dom::realm(scope, cid).intersection_observers.observing.is_empty());
-}
+// What an update did (`ioUpdate`): queued an entry — the notify task to queue, where it is not queued already (§3.2.5
+// "queue an intersection observer task") — and skipped a target for its observer's delay: one more update owed once it is over.
+const UPDATE_QUEUED: u32 = 1;
+const UPDATE_SKIPPED: u32 = 2;
 
-// __dom.ioDue(time) -> for each observer in creation order with any target due — not updated within its delay — its
-// number and those targets, `[id, targets]`, each of them updated at `time` now; whether any was skipped for its
-// delay is `ioSkipped`'s.
-fn io_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.ioUpdate(time) -> `UPDATE_*`: "run the update intersection observations steps" (§3.2.8) for the realm's document
+// at `time`: each observer in creation order, each of its targets due — not updated within its delay — updated now,
+// measured in the layout of its document (each realm laid out first, `geometry::lay_out_realms_of`: a frame's target is
+// its document's) against the root's rectangle grown by the margin — a target in another document than its root's, or
+// none, not observed: zeros — visible where it tracks visibility, intersects and a painting of its document shows it at
+// its box (hit_test.rs `visible`); and an entry queued for each whose threshold index, intersecting or visible state
+// differs from its registration's, which takes them as its previous ones.
+fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let time = args.get(0).number_value(scope).unwrap_or(0.0);
     let cid = realm_id(scope, &args);
+    // (…which are due, by observer: their nids and their objects)
     let observers = &mut crate::dom::realm(scope, cid).intersection_observers;
     let mut skipped = false;
-    let mut due: Vec<(u32, Vec<v8::Global<v8::Value>>)> = Vec::new();
+    let mut due: Vec<(u32, Vec<(NodeId, v8::Global<v8::Value>)>)> = Vec::new();
     for observer in &mut observers.observing {
         let mut targets = Vec::new();
-        for (_, _, r) in observer.targets.iter_mut() {
+        for (_, t, r) in observer.targets.iter_mut() {
             if time - r.last_update < observer.delay {
                 skipped = true;
                 continue;
             }
             r.last_update = time;
-            targets.push(r.held.clone());
+            targets.push((t, r.held.clone()));
         }
         if !targets.is_empty() {
             due.push((observer.id, targets));
@@ -169,48 +223,149 @@ fn io_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     observers.skipped = skipped;
     // (…and whether any target is another realm's node, whose changes its realm's then ask this one's update for)
     crate::dom::realm(scope, cid).note_intersection_foreign(cid);
-    let rows: Vec<v8::Local<v8::Value>> = due
-        .iter()
-        .map(|(id, targets)| {
-            let targets: Vec<v8::Local<v8::Value>> = targets.iter().map(|g| v8::Local::new(scope, g)).collect();
-            let targets = v8::Array::new_with_elements(scope, &targets);
-            let id = v8::Integer::new_from_unsigned(scope, *id);
-            v8::Array::new_with_elements(scope, &[id.into(), targets.into()]).into()
-        })
-        .collect();
-    rv.set(v8::Array::new_with_elements(scope, &rows).into());
-}
-
-// __dom.ioSkipped() -> whether the last update skipped a target for its observer's delay.
-fn io_skipped(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).intersection_observers.skipped);
-}
-
-// __dom.ioRecord(id, measured) -> which of the targets an update measured moved — `measured` four numbers a target,
-// its nid, its threshold index, whether it is intersecting and whether it is visible (1 or 0) — each 1 where its
-// threshold index, its intersecting or its visible state differs from its registration's, its entry owed; the
-// registrations take them as their previous ones.
-fn io_record(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = args.get(0).uint32_value(scope) else { return };
-    let measured = crate::dom::f64_arg(args.get(1)).to_vec();
-    let cid = realm_id(scope, &args);
-    let observers = &mut crate::dom::realm(scope, cid).intersection_observers;
-    let mut moved = Vec::with_capacity(measured.len() / 4);
-    let mut registrations = observers.observer(id).map(|o| &mut o.targets);
-    for m in measured.chunks_exact(4) {
-        let target = NodeId::from_i64(m[0] as i64);
-        let (index, intersecting, visible) = (m[1], m[2] != 0.0, m[3] != 0.0);
-        // (…none for one unobserved since it was measured — no page script runs between the two)
-        let Some(r) = registrations.as_mut().zip(target).and_then(|(rs, t)| rs.get_mut(t)) else {
-            moved.push(0.0);
-            continue;
-        };
-        let changed = index != r.previous_index || intersecting != r.previous_intersecting || visible != r.previous_visible;
-        moved.push(if changed { 1.0 } else { 0.0 });
-        r.previous_index = index;
-        r.previous_intersecting = intersecting;
-        r.previous_visible = visible;
+    let mut what = if skipped { UPDATE_SKIPPED } else { 0 };
+    if due.is_empty() {
+        return rv.set_uint32(what);
     }
-    rv.set(crate::dom::f64_array(scope, &moved).into());
+    // (…every document they are in laid out first: its realm's)
+    let mut nodes: Vec<NodeId> = due.iter().flat_map(|(_, ts)| ts.iter().map(|(t, _)| *t)).collect();
+    nodes.extend(due.iter().filter_map(|(id, _)| crate::dom::realm(scope, cid).intersection_observers.observing.iter().find(|o| o.id == *id)?.root));
+    crate::geometry::lay_out_realms_of(scope, cid, &nodes);
+    let mut measured: Vec<(u32, Vec<Measured>)> = Vec::with_capacity(due.len());
+    for (id, targets) in due {
+        let observer = crate::dom::realm(scope, cid).intersection_observers.observing.iter().find(|o| o.id == id).map(|o| (o.root, o.margin, o.thresholds.clone(), o.track_visibility));
+        let Some((root, margin, thresholds, track)) = observer else { continue };
+        let list = targets.into_iter().map(|(t, held)| measure(scope, cid, root, &margin, &thresholds, track, t, held)).collect();
+        measured.push((id, list));
+    }
+    // (…the visibility of every tracked intersecting target, one painting of each realm)
+    let tracked: Vec<NodeId> = measured.iter().flat_map(|(_, ms)| ms.iter().filter(|m| m.tracked).map(|m| m.target)).collect();
+    let visible = visible_targets(scope, &tracked);
+    let observers = &mut crate::dom::realm(scope, cid).intersection_observers;
+    for (id, ms) in measured {
+        for mut m in ms {
+            m.visible = m.tracked && visible.contains(&m.target);
+            let Some(r) = observers.observer(id).and_then(|o| o.targets.get_mut(m.target)) else { continue };
+            let index = m.observation.threshold_index as f64;
+            let moved = index != r.previous_index || m.intersecting() != r.previous_intersecting || m.visible != r.previous_visible;
+            r.previous_index = index;
+            r.previous_intersecting = m.intersecting();
+            r.previous_visible = m.visible;
+            if !moved {
+                continue;
+            }
+            what |= UPDATE_QUEUED;
+            let entry = m.entry(time);
+            match observers.queued.iter_mut().find(|(q, _)| *q == id) {
+                Some((_, list)) => list.push(entry),
+                None => observers.queued.push((id, vec![entry])),
+            }
+        }
+    }
+    rv.set_uint32(what);
+}
+
+// One target as an update measured it: its observation (intersection.rs), the root's rectangle it was measured against,
+// whether its visibility is to be asked, and what that was.
+struct Measured {
+    target: NodeId,
+    held: v8::Global<v8::Value>,
+    root_rect: Option<[f64; 4]>,
+    observation: Observation,
+    tracked: bool,
+    visible: bool,
+}
+impl Measured {
+    fn intersecting(&self) -> bool {
+        self.observation.intersection.is_some()
+    }
+    fn entry(self, time: f64) -> Entry {
+        let rect = |r: Option<[f64; 4]>| r.unwrap_or([f64::NAN; 4]);
+        let zero = |r: Option<[f64; 4]>| r.unwrap_or([0.0; 4]);
+        let o = &self.observation;
+        let mut numbers = [0.0; ENTRY_NUMBERS];
+        numbers[0] = time;
+        numbers[1..5].copy_from_slice(&rect(self.root_rect));
+        numbers[5..9].copy_from_slice(&zero(o.target));
+        numbers[9..13].copy_from_slice(&zero(o.intersection));
+        numbers[13] = f64::from(u8::from(o.intersection.is_some()));
+        numbers[14] = f64::from(u8::from(self.visible));
+        numbers[15] = o.ratio;
+        Entry { target: self.held, numbers }
+    }
+}
+// …`target` against `root` (none: the viewport of the document `target` is in): in the layout of `target`'s realm, the
+// root's rectangle that of the realm the root is in — its document's viewport for a document root.
+#[allow(clippy::too_many_arguments)]
+fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Option<NodeId>, margin: &[Margin; 4], thresholds: &[f64], track: bool, target: NodeId, held: v8::Global<v8::Value>) -> Measured {
+    let none = |root_rect| Measured { target, held: held.clone(), root_rect, observation: Observation { target: None, intersection: None, ratio: 0.0, threshold_index: 0 }, tracked: false, visible: false };
+    let realm_of = |scope: &mut v8::PinScope<'_, '_>, n: NodeId| crate::dom::dom(scope).arena.get(n).map(|n| n.realm);
+    let root_el = root.filter(|&r| crate::dom::dom(scope).arena.get(r).is_some_and(|n| n.kind == NodeKind::Element));
+    let root_doc = match (root, root_el) {
+        (Some(_), Some(el)) => crate::dom::node_document(scope, el),
+        (r, _) => r,
+    };
+    // (…the root's rectangle: the root element's, or the viewport of the root document's realm — this realm's for none)
+    let root_realm = match root {
+        Some(r) => realm_of(scope, r),
+        None => Some(cid),
+    };
+    let root_rect = root_realm.and_then(|r| crate::dom::realm(scope, r).root_intersection_rect(root_el, margin));
+    let Some(target_realm) = realm_of(scope, target) else { return none(root_rect) };
+    if root.is_some() && crate::dom::node_document(scope, target) != root_doc {
+        return none(root_rect);
+    }
+    let arena = crate::dom::realm(scope, target_realm);
+    let rect = arena.root_intersection_rect(root_el, margin);
+    let observation = arena.observe_intersection(target, root_el, rect, thresholds);
+    let tracked = track && observation.intersection.is_some();
+    Measured { target, held, root_rect, observation, tracked, visible: false }
+}
+// …and which of `targets` a painting of its realm shows at its box (hit_test.rs `visible`).
+fn visible_targets(scope: &mut v8::PinScope<'_, '_>, targets: &[NodeId]) -> Vec<NodeId> {
+    let mut by_realm: Vec<(i32, Vec<NodeId>)> = Vec::new();
+    for &t in targets {
+        let Some(r) = crate::dom::dom(scope).arena.get(t).map(|n| n.realm) else { continue };
+        match by_realm.iter_mut().find(|(q, _)| *q == r) {
+            Some((_, list)) => list.push(t),
+            None => by_realm.push((r, vec![t])),
+        }
+    }
+    let mut shown = Vec::new();
+    for (r, list) in by_realm {
+        shown.extend(crate::hit_test::painting_in(scope, r, |p| list.into_iter().filter(|&t| p.visible(t)).collect::<Vec<_>>()).unwrap_or_default());
+    }
+    shown
+}
+
+// __dom.ioNotifyList() -> "notify intersection observers": the numbers of the observers with entries queued, in the order
+// they first queued one; each one's entries taken by `ioTakeRecords`, which takes it off the list.
+fn io_notify_list(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let ids: Vec<u32> = crate::dom::realm(scope, cid).intersection_observers.queued.iter().map(|(id, _)| *id).collect();
+    let ids: Vec<v8::Local<v8::Value>> = ids.into_iter().map(|id| v8::Integer::new_from_unsigned(scope, id).into()).collect();
+    rv.set(v8::Array::new_with_elements(scope, &ids).into());
+}
+
+// __dom.ioTakeRecords(id) -> the observer's queued entries, taken (`takeRecords()`, and its notify task): null for none,
+// else `[targets, numbers]` — sixteen numbers an entry: its time, the root bounds (NaN for none), the target's bounding
+// box, the intersection rectangle, whether it is intersecting and visible (1 or 0), and the ratio.
+fn io_take_records(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_null() };
+    let cid = realm_id(scope, &args);
+    let queued = &mut crate::dom::realm(scope, cid).intersection_observers.queued;
+    let Some(at) = queued.iter().position(|(q, _)| *q == id) else { return rv.set_null() };
+    let (_, entries) = queued.remove(at);
+    let numbers: Vec<f64> = entries.iter().flat_map(|e| e.numbers).collect();
+    let targets: Vec<v8::Local<v8::Value>> = entries.iter().map(|e| v8::Local::new(scope, &e.target)).collect();
+    let targets = v8::Array::new_with_elements(scope, &targets);
+    let numbers = crate::dom::f64_array(scope, &numbers);
+    rv.set(v8::Array::new_with_elements(scope, &[targets.into(), numbers.into()]).into());
+}
+
+// __dom.ioHolds(id) -> whether the realm holds the observer still: it observes something, or has entries queued.
+fn io_holds(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_bool(false) };
+    let cid = realm_id(scope, &args);
+    rv.set_bool(crate::dom::realm(scope, cid).intersection_observers.holds(id));
 }

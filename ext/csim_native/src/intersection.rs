@@ -4,10 +4,11 @@
 // the observer's margin — and each target's intersection with it, "computed" as the spec says:
 // the target's bounding box clipped by every box up its containing-block chain that clips its overflow, up to the root
 // (none where the root is an element the target is not under), then by the root's rectangle — edge-adjacent rectangles
-// intersecting, with no area. The ratio of that area to the target's, and the threshold index it reaches. What the
-// bindings keep — each target's previous index and state, the entries, the callbacks — they keep.
+// intersecting, with no area. The ratio of that area to the target's, and the threshold index it reaches. The update
+// that measures and what it keeps — each target's previous index and state, the entries — are
+// intersection_observers.rs'.
 
-use crate::dom::{nid_arg, NodeId, RealmArena};
+use crate::dom::{NodeId, RealmArena};
 
 // A margin side: a length (px) or a percentage of the root rectangle's width (left, right) or height (top, bottom).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -155,7 +156,6 @@ impl RealmArena {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "ioOptions", io_options_op, context_id);
-    crate::dom::register(scope, ns, "observeIntersections", observe_intersections_op, context_id);
 }
 
 // A margin as its attribute gives it back: each side's pixels or percentage, top / right / bottom / left.
@@ -172,7 +172,7 @@ const BAD_THRESHOLD: i32 = 3;
 // __dom.ioOptions(rootMargin, scrollMargin, threshold, trackVisibility, delay) -> an IntersectionObserver's options as
 // its constructor (§3.2.1 "initialize a new IntersectionObserver") makes them: [margin, rootMargin, scrollMargin,
 // thresholds, delay] — the root margin parsed, [top, topPercent, right, …] (a side's value, and 1 for a percentage), as
-// `observeIntersections` takes it, then both margins serialized; the thresholds (a number or a list) ascending, [0] for
+// an observer keeps it (intersection_observers.rs `ioObserve`), then both margins serialized; the thresholds (a number or a list) ascending, [0] for
 // none; the delay at least 100 where it tracks visibility. Or what refuses them (`BAD_*`).
 fn io_options_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let margins = [0, 1].map(|i| parse_margin(&args.get(i).to_rust_string_lossy(scope)));
@@ -206,44 +206,6 @@ fn io_options_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     rv.set(v8::Array::new_with_elements(scope, &values).into());
 }
 
-// __dom.observeIntersections(rootNid | -1, margin, thresholds, targetNid, …) -> Float64Array: the root rectangle (x, y,
-// w, h — NaN for none), then for each target its bounding box, its intersection (NaN for none), the ratio and the
-// threshold index — ten numbers each. `margin` as `parseMargin` gives it; `thresholds` ascending.
-fn observe_intersections_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let root = nid_arg(scope, &args, 0);
-    let numbers = |scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>| -> Vec<f64> {
-        // (…its length an array's or a typed array's own, never read through a `length` getter a page replaced)
-        let len = if let Ok(list) = v8::Local::<v8::TypedArray>::try_from(value) {
-            list.length() as u32
-        } else if let Ok(list) = v8::Local::<v8::Array>::try_from(value) {
-            list.length()
-        } else {
-            return Vec::new();
-        };
-        let list = v8::Local::<v8::Object>::try_from(value).expect("an array is an object");
-        (0..len).filter_map(|i| list.get_index(scope, i).and_then(|v| v.number_value(scope))).collect()
-    };
-    let flat = numbers(scope, args.get(1));
-    let thresholds = numbers(scope, args.get(2));
-    let targets: Vec<Option<NodeId>> = (3..args.length()).map(|i| nid_arg(scope, &args, i)).collect();
-    let margin: [Margin; 4] = std::array::from_fn(|i| Margin { value: flat.get(i * 2).copied().unwrap_or(0.0), percent: flat.get(i * 2 + 1).is_some_and(|&p| p != 0.0) });
-    let cid = crate::dom::realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
-    let root_rect = arena.root_intersection_rect(root, &margin);
-    let rect = |r: Option<[f64; 4]>| r.unwrap_or([f64::NAN; 4]);
-    let mut out: Vec<f64> = rect(root_rect).to_vec();
-    for target in targets {
-        let o = match target {
-            Some(t) => arena.observe_intersection(t, root, root_rect, &thresholds),
-            None => Observation { target: None, intersection: None, ratio: 0.0, threshold_index: 0 },
-        };
-        out.extend(rect(o.target));
-        out.extend(rect(o.intersection));
-        out.push(o.ratio);
-        out.push(o.threshold_index as f64);
-    }
-    rv.set(crate::dom::f64_array(scope, &out).into());
-}
 
 #[cfg(test)]
 mod tests {

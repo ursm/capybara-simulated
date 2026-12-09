@@ -1,11 +1,11 @@
 // Resize observers (Resize Observer §3): a realm's ResizeObservers that observe anything, each with its observations —
 // the target, the box observed, and the size of it last reported — in creation order, as "gather active observations
 // at depth" visits them; which observations each round found active, or skipped; and whether a round left one
-// skipped. The observers themselves, their callbacks and the entries they are handed are the bindings' (observers.js),
-// which name each by the number `roCreate` gave it, and which measure the targets (`resizeObservations`: the layout's
-// sizes, resize_observation.rs) for the gather to compare.
+// skipped — each gather measuring its targets in the layout of their documents (resize_observation.rs). The observers
+// themselves, their callbacks and the entries they are handed are the bindings' (observers.js), which name each by the
+// number `roCreate` gave it.
 
-use crate::dom::{nid_arg, realm_id, RealmArena};
+use crate::dom::{nid_arg, realm_id, NodeId, RealmArena};
 use crate::observation_list::ObservationList;
 
 // An observation, in its observer's list under the serial it was made with: a target observed again is observed by a
@@ -65,9 +65,9 @@ impl ResizeObservers {
     fn observer(&mut self, id: u32) -> Option<&mut Observer> {
         self.observing.iter_mut().find(|o| o.id == id)
     }
-    // Every observation, in the order the gather visits them — the targets the bindings measure.
-    fn targets(&self) -> impl Iterator<Item = &Observation> {
-        self.observing.iter().flat_map(|o| o.observations.iter().map(|(_, _, ob)| ob))
+    // Every observation's target, in the order the gather visits them.
+    fn targets(&self) -> Vec<NodeId> {
+        self.observing.iter().flat_map(|o| o.observations.iter().map(|(_, t, _)| t)).collect()
     }
 }
 
@@ -77,7 +77,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "roUnobserve", ro_unobserve, context_id);
     crate::dom::register(scope, ns, "roDisconnect", ro_disconnect, context_id);
     crate::dom::register(scope, ns, "roObserving", ro_observing, context_id);
-    crate::dom::register(scope, ns, "roTargets", ro_targets, context_id);
     crate::dom::register(scope, ns, "roGather", ro_gather, context_id);
     crate::dom::register(scope, ns, "roTakeActive", ro_take_active, context_id);
     crate::dom::register(scope, ns, "roSkipped", ro_skipped, context_id);
@@ -164,22 +163,13 @@ fn ro_observing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     rv.set_bool(!crate::dom::realm(scope, cid).resize_observers.observing.is_empty());
 }
 
-// __dom.roTargets() -> every observation's target, in the order the gather visits them: what the bindings measure.
-fn ro_targets(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let held: Vec<v8::Global<v8::Value>> = crate::dom::realm(scope, cid).resize_observers.targets().map(|o| o.held.clone()).collect();
-    let locals: Vec<v8::Local<v8::Value>> = held.iter().map(|g| v8::Local::new(scope, g)).collect();
-    rv.set(v8::Array::new_with_elements(scope, &locals).into());
-}
-
-// __dom.roGather(depth, measured) -> "gather active observations at depth": each observation whose box's size differs
-// from the one it last reported — `measured` the bindings' measure of every target in `roTargets` order, eleven numbers
-// each (its sizes, then its depth) — active where its target is deeper than `depth`, else skipped; the observers with
-// any active, in creation order, for the broadcast to visit.
+// __dom.roGather(depth) -> "gather active observations at depth": each observation whose box's size differs from the one
+// it last reported — every target measured (`measure`) — active where its target is deeper than `depth`, else skipped;
+// the observers with any active, in creation order, for the broadcast to visit.
 fn ro_gather(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let depth = args.get(0).number_value(scope).unwrap_or(0.0);
-    let measured = crate::dom::f64_arg(args.get(1)).to_vec();
     let cid = realm_id(scope, &args);
+    let measured = measure(scope, cid);
     let observers = &mut crate::dom::realm(scope, cid).resize_observers;
     let mut at = 0;
     let mut with_active = Vec::new();
@@ -187,14 +177,13 @@ fn ro_gather(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         observer.active.clear();
         observer.skipped = false;
         for (serial, _, ob) in observer.observations.iter() {
-            let Some(m) = measured.get(at * 11..at * 11 + 11) else { break };
+            let Some(&(sizes, d)) = measured.get(at) else { break };
             at += 1;
-            let sizes: [f64; 10] = m[..10].try_into().expect("ten sizes");
             if sizes[ob.box_at] == ob.last[0] && sizes[ob.box_at + 1] == ob.last[1] {
                 continue;
             }
-            if m[10] > depth {
-                observer.active.push(Active { serial, held: ob.held.clone(), sizes, depth: m[10] });
+            if d > depth {
+                observer.active.push(Active { serial, held: ob.held.clone(), sizes, depth: d });
             } else {
                 observer.skipped = true;
             }
@@ -207,6 +196,27 @@ fn ro_gather(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     crate::dom::realm(scope, cid).note_resize_foreign(cid);
     let ids: Vec<v8::Local<v8::Value>> = with_active.iter().map(|&id| v8::Integer::new_from_unsigned(scope, id).into()).collect();
     rv.set(v8::Array::new_with_elements(scope, &ids).into());
+}
+// Every observation's target measured, in the order the gather visits them, in the layout of its document — each realm
+// laid out first (`geometry::lay_out_realms_of`: a frame's target is its document's): its sizes at the display's device
+// pixel ratio (viewport.rs `DEVICE_PIXEL_RATIO`; all 0 for one not laid out — no box, or one an SVG graphics element
+// without a CSS box has, which nothing here measures yet) and its depth (resize_observation.rs).
+fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<([f64; 10], f64)> {
+    let targets = crate::dom::realm(scope, cid).resize_observers.targets();
+    crate::geometry::lay_out_realms_of(scope, cid, &targets);
+    // (…the targets as they stand once the layouts ran, whose bindings' steps the gather pairs them with by place)
+    let targets = crate::dom::realm(scope, cid).resize_observers.targets();
+    let ratio = crate::viewport::DEVICE_PIXEL_RATIO;
+    targets
+        .into_iter()
+        .map(|t| {
+            let Some(realm) = crate::dom::dom(scope).arena.get(t).map(|n| n.realm) else { return ([0.0; 10], 0.0) };
+            let laid_out = crate::rendered::rendered_in(scope, realm, t, true, false) == Some(true);
+            let arena = crate::dom::realm(scope, realm);
+            let sizes = if laid_out { arena.observed_box_sizes(t, ratio) } else { [0.0; 10] };
+            (sizes, f64::from(arena.flat_depth(t)))
+        })
+        .collect()
 }
 
 // __dom.roTakeActive(id) -> null where the gather found nothing active of the observer (or it was disconnected since),

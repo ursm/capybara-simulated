@@ -1127,17 +1127,23 @@ impl Answered {
 fn rendered_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let [ignore_visibility, honour_skips] = [args.get(1).is_true(), args.get(2).is_true()];
-    let way = usize::from(ignore_visibility) | usize::from(honour_skips) << 1;
     let cid = crate::dom::realm_id(scope, &args);
-    if let Some(r) = Answered::of(crate::dom::realm(scope, cid), cid, id).and_then(|a| a.rendered.get(&id)?[way]) {
-        return rv.set_bool(r);
-    }
-    if let Some(r) = with_engine(scope, &args, |engine, arena, now| rendered(engine, arena, id, ignore_visibility, honour_skips, None, now)) {
-        if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
-            a.rendered.entry(id).or_default()[way] = Some(r);
-        }
+    if let Some(r) = rendered_in(scope, cid, id, ignore_visibility, honour_skips) {
         rv.set_bool(r);
     }
+}
+// …of a node of realm `cid`, whichever realm's op asks: kept (`Answered`) for as long as nothing it reads can have
+// moved. None where the realm has no engine.
+pub(crate) fn rendered_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, ignore_visibility: bool, honour_skips: bool) -> Option<bool> {
+    let way = usize::from(ignore_visibility) | usize::from(honour_skips) << 1;
+    if let Some(r) = Answered::of(crate::dom::realm(scope, cid), cid, id).and_then(|a| a.rendered.get(&id)?[way]) {
+        return Some(r);
+    }
+    let r = with_engine_in(scope, cid, |engine, arena, now| rendered(engine, arena, id, ignore_visibility, honour_skips, None, now))?;
+    if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
+        a.rendered.entry(id).or_default()[way] = Some(r);
+    }
+    Some(r)
 }
 
 // A node's text as a read asks it (`inner` its `innerText`, else its visible text), kept (`Answered`) — but a

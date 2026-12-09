@@ -691,7 +691,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "hitTest", hit_test_op, context_id);
     crate::dom::register(scope, ns, "pointerTarget", pointer_target_op, context_id);
     crate::dom::register(scope, ns, "clickObstructor", click_obstructor_op, context_id);
-    crate::dom::register(scope, ns, "observedVisible", observed_visible_op, context_id);
     crate::dom::register(scope, ns, "clickPoint", click_point_op, context_id);
 }
 
@@ -704,8 +703,12 @@ fn is_inert_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // One painting question asked with the realm's arena and its style engine's animations at the event loop's clock.
 pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
     let cid = crate::dom::realm_id(scope, args);
-    let now = crate::dom::realm_clock(scope, args);
+    painting_in(scope, cid, ask)
+}
+// …of realm `cid`, whichever realm's op asks.
+pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
     let d = crate::dom::dom(scope);
+    let now = d.arena.timeline_time(cid);
     let arena = d.arena.enter_known(cid)?;
     let engine = d.styles.get_mut(&cid);
     let engine = engine.map(|engine| {
@@ -819,14 +822,4 @@ fn click_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     if crate::geometry::flat_inclusive_ancestor(crate::dom::realm(scope, cid), id, hit) {
         rv.set(crate::dom::f64_array(scope, &[x, y]).into());
     }
-}
-
-// __dom.observedVisible(nids) -> Float64Array: for each element `nids` names, 1 where an intersection observer
-// tracking visibility sees it visible, else 0 (`Painting::visible`) — one painting for all of them.
-fn observed_visible_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let nids = crate::dom::f64_arg(args.get(0)).to_vec();
-    let ids: Vec<Option<NodeId>> = nids.iter().map(|&n| NodeId::from_i64(n as i64).filter(|_| n >= 0.0)).collect();
-    let answers = painting(scope, &args, |p| ids.iter().map(|id| f64::from(u8::from(id.is_some_and(|id| p.visible(id))))).collect::<Vec<f64>>())
-        .unwrap_or_else(|| vec![0.0; ids.len()]);
-    rv.set(crate::dom::f64_array(scope, &answers).into());
 }

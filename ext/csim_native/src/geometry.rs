@@ -1589,3 +1589,35 @@ fn layout_root_alone(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         node.laid_at = pass;
     }
 }
+
+// Realm `cid` — the asking realm, by the bindings' `ensureLayout` (layout.js) — and the realms whose arenas hold `nodes`
+// laid out, each by its own, which lays its document out (native-query-shadow.js `laidOutArenaOf`): what an observation
+// of a frame's element reads, as a geometry read of one does. A parent before its frames, whose viewports its pass
+// sizes: in tree order from the top-level realm down (`child_realms_in_tree_order`), any not under it last.
+pub(crate) fn lay_out_realms_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, nodes: &[NodeId]) {
+    let mut wanted: Vec<(i32, Option<NodeId>)> = vec![(cid, None)];
+    for &n in nodes {
+        let Some(r) = crate::dom::dom(scope).arena.get(n).map(|d| d.realm) else { continue };
+        if !wanted.iter().any(|&(w, _)| w == r) {
+            wanted.push((r, Some(n)));
+        }
+    }
+    // (…the common observer's, its targets all its own: no tree to order)
+    if wanted.len() > 1 {
+        let arena = &crate::dom::dom(scope).arena;
+        let mut order = Vec::new();
+        let mut queue = std::collections::VecDeque::from([arena.top_level_realm(cid)]);
+        while let Some(r) = queue.pop_front() {
+            order.push(r);
+            queue.extend(arena.child_realms_in_tree_order(r));
+        }
+        wanted.sort_by_key(|&(r, _)| order.iter().position(|&o| o == r).unwrap_or(usize::MAX));
+    }
+    for (_, n) in wanted {
+        let target = match n {
+            Some(n) => crate::dom::node_value(scope, Some(n)),
+            None => v8::undefined(scope).into(),
+        };
+        crate::dom::call_host_step(scope, "ensureLayoutOf", &[target]);
+    }
+}
