@@ -1057,24 +1057,25 @@ fn pending(scope: &mut v8::PinScope<'_, '_>, realm: i32, subtree: bool) -> bool 
     if arena.is_dropped(realm) {
         return false;
     }
-    let own = arena.realm_state(realm).is_some_and(|st| {
-        !st.timers.frames.is_empty()
-            || !st.timers.by_key.is_empty()
-            || !st.timers.idle.is_empty()
-            || !st.timers.runnable.is_empty()
-            || st.timers.focus_fixup_owed
-            || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0
-            || st.css_images.borrow().owed()
-    });
-    let scrolled = arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc));
-    if own || scrolled || arena.autofocus.pending_in(arena, realm) || crate::animation_ops::frames_due(scope, realm) {
+    let tasks = arena.realm_state(realm).is_some_and(|st| !st.timers.by_key.is_empty() || !st.timers.idle.is_empty() || !st.timers.runnable.is_empty());
+    if tasks || rendering_requested(arena, realm) || crate::animation_ops::frames_due(scope, realm) {
         return true;
     }
     subtree && dom(scope).arena.stepped_realms(realm).into_iter().any(|child| pending(scope, child, true))
 }
 
-// __dom.nextTimerDelay() -> the time, on its clock, to the next work the calling realm's event loop has due — 0 for an
-// animation frame callback requested, else its earliest timer's, or a frame an animation its style engine runs is due —
+// Whether realm `realm` has asked for a rendering update: an animation frame callback, an observation, the focus fixup or a
+// scroll event owed at it (`GEN_OBSERVATIONS`, `Timers::focus_fixup_owed`, scroll_events.rs), a CSS image owed its fetch
+// there (rendered.rs `CssImages::owed`), or an autofocus candidate a flush is owed for.
+fn rendering_requested(arena: &crate::dom::RealmArena, realm: i32) -> bool {
+    let own = arena.realm_state(realm).is_some_and(|st| {
+        !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
+    });
+    own || arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)) || arena.autofocus.pending_in(arena, realm)
+}
+
+// __dom.nextTimerDelay() -> the time, on its clock, to the next work the calling realm's event loop has due — 0 for a
+// rendering update requested (`rendering_requested`), else its earliest timer's, or a frame an animation its style engine runs is due —
 // and its frames', whose tasks its event loop runs too (`agentNext`), the earliest of them; -1 for none. What the host's
 // fast-forward goes as far as, a far-future timer left parked.
 fn next_timer_delay(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1087,7 +1088,11 @@ fn next_timer_delay(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
             continue;
         }
         let Some(state) = arena.realm_state(realm) else { continue };
-        if !state.timers.frames.is_empty() {
+        // (…a rendering update the page needs — an animation frame callback, the observations a change or a scroll owes, a
+        // scroll's events, a focus fix-up, an autofocus candidate, a CSS image's decode — due at the next rendering
+        // opportunity, which the host steps to frame by frame: a driver's scroll's IntersectionObserver entries come a
+        // frame after it, as a browser's do, not at the end of a poll's step)
+        if rendering_requested(arena, realm) {
             return rv.set_double(0.0);
         }
         if let Some(&(Due(due), ..)) = state.timers.order.first() {

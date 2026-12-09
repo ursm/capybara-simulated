@@ -159,6 +159,24 @@ RSpec.describe 'IntersectionObserver', engine_global: true do
     expect(rounds).to eq([true, 2])
   end
 
+  # A driver's scroll asks for a rendering update as a page's does, and the event loop takes the next rendering
+  # opportunity a frame on — not the end of the poll's whole step, a hundred milliseconds of the virtual clock, which
+  # held an infinite list's next page back that long (Chrome: its entry a frame after the scroll).
+  it "delivers a driver's scroll's entries a frame after it" do
+    s = session
+    s.execute_script(<<~JS)
+      window.__at = [];
+      new IntersectionObserver((es) => { for (const e of es) window.__at.push([e.isIntersecting, e.time]); }).observe(document.getElementById('below'));
+    JS
+    pump(s)
+    below = s.find('#below')
+    before = s.evaluate_script('performance.now()')
+    s.scroll_to(below)
+    at = s.evaluate_script('window.__at')
+    expect(at.map(&:first)).to eq([false, true])
+    expect(at.last.last - before).to be < 2 * (1000.0 / 60)
+  end
+
   it 'exposes the spec-shaped surface' do
     s = session
     s.execute_script(<<~JS)

@@ -6368,8 +6368,15 @@ module Capybara
           due = [@runtime.next_timer_delay_ms, worker].compact.select {|t| t >= 0 }.min
           next unless due
 
-          @runtime.run_loop_step(due.ceil)
-          due.ceil
+          step = due.ceil
+          @runtime.run_loop_step(step)
+          # (…a rendering update the page asked for, due "now", runs at the next rendering opportunity, which a step of no
+          # time does not reach: a frame on)
+          if step.zero? && @runtime.next_timer_delay_ms.zero?
+            step = FRAME_STEP_MS
+            @runtime.run_loop_step(step)
+          end
+          step
         end
       end
       # Whether every live service worker is parked on its inbox, nothing in it — its event loop with no task running —

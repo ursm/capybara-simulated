@@ -48,8 +48,6 @@ pub(crate) struct IntersectionObservers {
     // In creation order: ids only grow, and an observer joins as it first observes something, so it is kept sorted.
     observing: Vec<Observer>,
     next: u32,
-    // Whether the last update skipped a target for its observer's delay: one more update is owed once it is over.
-    skipped: bool,
     // Each observer's [[QueuedEntries]], by its number — the observers in the order they first queued one since the last
     // notify task: its notify list. An unobserve() or a disconnect() between the update and the task clears no entries
     // (the spec; Chrome drops them), so they are delivered then, never later with another update's.
@@ -187,12 +185,9 @@ fn io_disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     rv.set_bool(held);
 }
 
-// What an update did (`ioUpdate`): queued an entry — the notify task to queue, where it is not queued already (§3.2.5
-// "queue an intersection observer task") — and skipped a target for its observer's delay: one more update owed once it is over.
-const UPDATE_QUEUED: u32 = 1;
-const UPDATE_SKIPPED: u32 = 2;
-
-// __dom.ioUpdate(time) -> `UPDATE_*`: "run the update intersection observations steps" (§3.2.8) for the realm's document
+// __dom.ioUpdate(time) -> `[queued, wait]`: whether it queued an entry — the notify task to queue, where it is not queued
+// already (§3.2.5 "queue an intersection observer task") — and, where it skipped a target for its observer's delay, how
+// long until the first such is due, one more update owed then (-1 for none): "run the update intersection observations steps" (§3.2.8) for the realm's document
 // at `time`: each observer in creation order, each of its targets due — not updated within its delay — updated now,
 // measured in the layout of its document (each realm laid out first, `geometry::lay_out_realms_of`: a frame's target is
 // its document's) against the root's rectangle grown by the margin — a target in another document than its root's, or
@@ -204,13 +199,13 @@ fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let cid = realm_id(scope, &args);
     // (…which are due, by observer: their nids and their objects)
     let observers = &mut crate::dom::realm(scope, cid).intersection_observers;
-    let mut skipped = false;
+    let mut wait = f64::INFINITY;
     let mut due: Vec<(u32, Vec<(NodeId, v8::Global<v8::Value>)>)> = Vec::new();
     for observer in &mut observers.observing {
         let mut targets = Vec::new();
         for (_, t, r) in observer.targets.iter_mut() {
             if time - r.last_update < observer.delay {
-                skipped = true;
+                wait = wait.min(r.last_update + observer.delay - time);
                 continue;
             }
             r.last_update = time;
@@ -220,12 +215,12 @@ fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             due.push((observer.id, targets));
         }
     }
-    observers.skipped = skipped;
     // (…and whether any target is another realm's node, whose changes its realm's then ask this one's update for)
     crate::dom::realm(scope, cid).note_intersection_foreign(cid);
-    let mut what = if skipped { UPDATE_SKIPPED } else { 0 };
+    let wait = if wait.is_finite() { wait } else { -1.0 };
+    let mut queued = false;
     if due.is_empty() {
-        return rv.set_uint32(what);
+        return rv.set(update_answer(scope, false, wait));
     }
     // (…every document they are in laid out first: its realm's)
     let mut nodes: Vec<NodeId> = due.iter().flat_map(|(_, ts)| ts.iter().map(|(t, _)| *t)).collect();
@@ -254,7 +249,7 @@ fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             if !moved {
                 continue;
             }
-            what |= UPDATE_QUEUED;
+            queued = true;
             let entry = m.entry(time);
             match observers.queued.iter_mut().find(|(q, _)| *q == id) {
                 Some((_, list)) => list.push(entry),
@@ -262,7 +257,12 @@ fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             }
         }
     }
-    rv.set_uint32(what);
+    rv.set(update_answer(scope, queued, wait));
+}
+
+fn update_answer<'s>(scope: &mut v8::PinScope<'s, '_>, queued: bool, wait: f64) -> v8::Local<'s, v8::Value> {
+    let items = [v8::Boolean::new(scope, queued).into(), v8::Number::new(scope, wait).into()];
+    v8::Array::new_with_elements(scope, &items).into()
 }
 
 // One target as an update measured it: its observation (intersection.rs), the root's rectangle it was measured against,
