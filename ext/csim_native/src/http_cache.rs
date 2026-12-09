@@ -188,10 +188,12 @@ const POLICY_FIELDS: [&str; 7] = ["cache-control", "expires", "date", "last-modi
 // (Discourse's per-test themes and colour schemes, a JSON per record): so many responses, and so many bytes of them
 // (their bodies, URLs and fields, and the sources made of them: `Stored::size`), as a browser's disk cache keeps a size. Past either, the least recently used go —
 // down to three quarters of it, so a full store is not swept at every store — and with each, what was made of it. A
-// response of more than a quarter of the bytes is not stored at all (Chrome's: an eighth of its cache).
+// response of more than an eighth of the bytes is not stored at all, as Chrome's disk cache refuses one (Firefox: 50 MB):
+// an app's bundled script runs to megabytes, and one the store refused is fetched and compiled again at every visit
+// (Discourse's 18.7 MB chunk, past the 16 MB a 64 MB store took, cost its suite 6% of its instructions).
 const MAX_ENTRIES: usize = 4096;
-const MAX_BYTES: usize = 64 << 20;
-const MAX_ENTRY_BYTES: usize = MAX_BYTES / 4;
+const MAX_BYTES: usize = 256 << 20;
+const MAX_ENTRY_BYTES: usize = MAX_BYTES / 8;
 
 // A stored response's header fields — each name lowercased, its field lines combined as one value (`combine`) — and what
 // it is kept with: when it was stored, the policy its fields give (`Policy`).

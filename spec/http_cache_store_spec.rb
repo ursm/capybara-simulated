@@ -58,11 +58,11 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(cache.font(key)).to be_nil
   end
 
-  # (…so many bytes of them, as a browser's disk cache keeps a size: 64 MB, the least recently used going first, down to
-  # three quarters of it, and what was made of each with it — and none of more than a quarter of it stored at all)
-  it 'keeps 64 MB of responses, the least recently used going first' do
+  # (…so many bytes of them, as a browser's disk cache keeps a size: 256 MB, the least recently used going first, down to
+  # three quarters of it, and what was made of each with it — and none of more than an eighth of it stored at all)
+  it 'keeps 256 MB of responses, the least recently used going first' do
     cache = described_class.new
-    body  = 'x' * (1 << 20)
+    body  = 'x' * (4 << 20)
     put   = ->(n) { cache.store("http://app/#{n}", 200, nil, {'cache-control' => 'max-age=60'}, body, nil) }
     put.call(0)
     put.call(1)
@@ -75,13 +75,14 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(kept).to include(0, 64)
     expect(kept).not_to include(1)
     expect(cache.source('k1')).to be_nil
-    expect(cache.store('http://app/huge', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (17 << 20), nil)).to be(false)
+    expect(cache.store('http://app/bundle', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (20 << 20), nil)).to be(true)
+    expect(cache.store('http://app/huge', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (33 << 20), nil)).to be(false)
   end
 
   # (…the bytes it keeps counted as they stand: a 304's fields with the response they refresh, a source with the response
-  # it was made of — so either takes the store past its 64 MB as the bodies do)
-  it 'counts the fields a 304 adds and the sources it keeps against its 64 MB' do
-    body   = 'x' * (1 << 20)
+  # it was made of — so either takes the store past its 256 MB as the bodies do)
+  it 'counts the fields a 304 adds and the sources it keeps against its 256 MB' do
+    body   = 'x' * (4 << 20)
     filled = lambda {|count|
       cache = described_class.new
       count.times {|n| cache.store("http://app/#{n}", 200, nil, {'cache-control' => 'max-age=60'}, body, nil) }
@@ -90,7 +91,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     kept = ->(cache, count) { (0...count).count {|n| cache.lookup("http://app/#{n}") } }
 
     refreshed = filled.call(60)
-    refreshed.refresh('http://app/0', refreshed.lookup('http://app/0'), {'x-big' => 'y' * (5 << 20)})
+    refreshed.refresh('http://app/0', refreshed.lookup('http://app/0'), {'x-big' => 'y' * (20 << 20)})
     refreshed.store('http://app/tiny', 200, nil, {'cache-control' => 'max-age=60'}, 'x', nil)
     expect(kept.call(refreshed, 60)).to be < 60
 
