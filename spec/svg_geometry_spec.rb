@@ -61,4 +61,20 @@ RSpec.describe 'SVG geometry' do
     s.find('#ia').click
     expect(s.evaluate_script('window.inner')).to eq([92, 32])
   end
+
+  # Each stretch of a `<text>` is measured in the font of the element it is in — a `<tspan>` of a size or a family of
+  # its own — the line anchored as a whole and as tall as its tallest stretch. Chrome 158 (2026-12-10), rounded to the
+  # tenth its shaping adds; Firefox gives the same widths and stretches (`t` 94.85 from 152.57, `ts` 68.37 from 178.05).
+  it 'measures a tspan of its own font in that font' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8"><body style="margin:0">
+      <svg width="400" height="200" style="font: 20px 'Liberation Sans'"><text id="t" x="200" y="115" text-anchor="middle">Hi <tspan id="ts" font-size="30">there</tspan></text>
+      <text id="u" x="20" y="160"><tspan id="us" font-size="10">small</tspan> big<tspan id="ub" font-family="Liberation Serif" font-size="24">serif</tspan></text></svg>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['t', 'ts', 'u', 'us', 'ub'].map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map((v) => Math.round(v * 10) / 10); })
+    JS
+    expect(got).to eq([[153.6, 88, 92.8, 33], [178, 88, 68.4, 33], [20, 139, 98.2, 26], [20, 151, 23.3, 11], [75.6, 139, 42.6, 26]])
+  end
 end

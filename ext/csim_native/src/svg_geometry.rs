@@ -418,38 +418,48 @@ fn local_bbox(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<[f64; 4]> 
 }
 
 // A `<text>`'s: its characters as one line from its first `x` / `y` — the text of every rendered descendant, white
-// space collapsed and trimmed (SVG 1.1 §10.15, `xml:space` default) — measured in the face of its font, as an HTML run
-// is (font.rs `measure_run`, its `letter-spacing` and `word-spacing`), anchored by `text-anchor` on the side its
-// `direction` starts, and from its ascent above the baseline to its descent below, each rounded at the size (Chrome
-// 158: `svg` at 16px Liberation Sans from (120, 50) is (120, 36) 24.906 by 17; ` hi  there ` anchored `middle` at
-// 150 with a 2px spacing at 20px is 82.719 wide from 108.641). With `part`, an element inside it — a `<tspan>`, an
-// `<a>`, a `<textPath>` — the stretch of that line its own characters take. A `<tspan>` placed on its own, or a font of
-// its own, is not modelled: the line is the whole text's, in the text's font. None for no character, or a face not
-// resolved yet.
+// space collapsed and trimmed (SVG 1.1 §10.15, `xml:space` default) — each stretch measured in the face of the font of
+// the element it is in (a `<tspan font-size=30>`'s at 30), as an HTML run is (font.rs `measure_run`, its
+// `letter-spacing` and `word-spacing`), the line anchored by `text-anchor` on the side its `direction` starts, and each
+// stretch from its ascent above the baseline to its descent below, rounded at its size (Chrome 158: `svg` at 16px
+// Liberation Sans from (120, 50) is (120, 36) 24.906 by 17; ` hi  there ` anchored `middle` at 150 with a 2px spacing at
+// 20px is 82.719 wide from 108.641; `Hi <tspan font-size=30>there</tspan>` anchored `middle` at 200, 115 at 20px is
+// 161.72, 88 76.56 by 33, its `<tspan>` 51.67 by 33). With `part`, an element inside it — a `<tspan>`, an `<a>`, a
+// `<textPath>` — the stretches its own characters take. A `<tspan>` placed on its own (its own `x` / `y` / `dx` / `dy`)
+// is not modelled: the line is the whole text's. None for no character, or a face not resolved yet.
 fn text_bbox(arena: &RealmArena, text: NodeId, part: Option<NodeId>, vp: [f64; 2]) -> Option<[f64; 4]> {
     use style::properties::longhands::text_anchor::computed_value::T as Anchor;
     const SPACE: u16 = b' ' as u16;
-    // (…each white space character a space, none at the start or after another; and where `part`'s characters begin
-    // and end among them)
-    fn gather(arena: &RealmArena, id: NodeId, part: Option<NodeId>, out: &mut Vec<u16>, span: &mut [usize; 2]) {
+    // A stretch of the line: its characters, the element whose font draws them, and whether it is `part`'s.
+    struct Stretch {
+        chars: Vec<u16>,
+        owner: NodeId,
+        in_part: bool,
+    }
+    // (…each white space character a space, none at the start or after another, across stretches)
+    fn gather(arena: &RealmArena, id: NodeId, part: Option<NodeId>, in_part: bool, out: &mut Vec<Stretch>) {
         let Some(n) = arena.get(id) else { return };
         for &c in &n.children {
             let Some(cn) = arena.get(c) else { continue };
             match cn.kind {
                 NodeKind::Text => {
+                    let mut last = out.iter().rev().find_map(|s| s.chars.last().copied());
+                    let mut chars = Vec::new();
                     for &u in &cn.data {
                         let u = if [b'\t', b'\n', b'\r'].iter().any(|&w| u == u16::from(w)) { SPACE } else { u };
-                        if u != SPACE || out.last().is_some_and(|&l| l != SPACE) {
-                            out.push(u);
+                        if u != SPACE || last.is_some_and(|l| l != SPACE) {
+                            chars.push(u);
+                            last = Some(u);
                         }
                     }
-                }
-                NodeKind::Element if is_svg(cn) && !NOT_RENDERED.contains(&&*cn.local_name) => {
-                    let start = out.len();
-                    gather(arena, c, part, out, span);
-                    if Some(c) == part {
-                        *span = [start, out.len()];
+                    if !chars.is_empty() {
+                        out.push(Stretch { chars, owner: id, in_part });
                     }
+                }
+                // (…a `display: none` element's characters, which are not rendered, none of it — nor of what the style
+                // system, which does not style inside one, has no style for)
+                NodeKind::Element if is_svg(cn) && !NOT_RENDERED.contains(&&*cn.local_name) && rendered_text(arena, c) => {
+                    gather(arena, c, part, in_part || Some(c) == part, out);
                 }
                 _ => {}
             }
@@ -457,26 +467,27 @@ fn text_bbox(arena: &RealmArena, text: NodeId, part: Option<NodeId>, vp: [f64; 2
     }
     let n = arena.get(text)?;
     let s = style(arena, text)?;
-    let mut chars = Vec::new();
-    let mut span = [0, 0];
-    gather(arena, text, part, &mut chars, &mut span);
-    if chars.last() == Some(&SPACE) {
-        chars.pop();
+    let mut stretches = Vec::new();
+    gather(arena, text, part, part.is_none(), &mut stretches);
+    if let Some(last) = stretches.last_mut() {
+        if last.chars.last() == Some(&SPACE) {
+            last.chars.pop();
+        }
     }
-    let [from, to] = match part {
-        Some(_) => [span[0].min(chars.len()), span[1].min(chars.len())],
-        None => [0, chars.len()],
-    };
-    if from >= to {
-        return None;
+    // (…each measured: its advance, and its ascent and descent at its size)
+    let mut measured = Vec::with_capacity(stretches.len());
+    for st in stretches.iter().filter(|st| !st.chars.is_empty()) {
+        let os = style(arena, st.owner)?;
+        let font = os.get_font();
+        let size = f64::from(font.font_size.computed_size().px());
+        let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?;
+        let inherited = os.get_inherited_text();
+        let (ls, ws) = (crate::walk::spacing(&inherited.letter_spacing.0, &os), crate::walk::spacing(&inherited.word_spacing, &os));
+        let advance = crate::font::with_font(face.handle, |m| m.measure_run(&st.chars, size, ls, ws, 0.0, 0.0, 0.0))?;
+        let (asc, desc) = (crate::walk::js_round(face.asc * size), crate::walk::js_round(face.desc * size));
+        measured.push((advance, asc, desc, st.in_part));
     }
-    let font = s.get_font();
-    let size = f64::from(font.font_size.computed_size().px());
-    let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?;
-    let inherited = s.get_inherited_text();
-    let (ls, ws) = (crate::walk::spacing(&inherited.letter_spacing.0, &s), crate::walk::spacing(&inherited.word_spacing, &s));
-    let measure = |run: &[u16]| crate::font::with_font(face.handle, |m| m.measure_run(run, size, ls, ws, 0.0, 0.0, 0.0));
-    let (width, before, own) = (measure(&chars)?, measure(&chars[..from])?, measure(&chars[from..to])?);
+    let width: f64 = measured.iter().map(|m| m.0).sum();
     let first = |name: &str, basis: f64| {
         let v = n.plain_attr(name).unwrap_or("");
         let first = v.split(|c: char| c == ',' || c.is_ascii_whitespace()).find(|t| !t.is_empty()).unwrap_or("0");
@@ -489,8 +500,23 @@ fn text_bbox(arena: &RealmArena, text: NodeId, part: Option<NodeId>, vp: [f64; 2
         (Anchor::Middle, _) => x - width / 2.0,
         (Anchor::End, false) | (Anchor::Start, true) => x - width,
     };
-    let (asc, desc) = (crate::walk::js_round(face.asc * size), crate::walk::js_round(face.desc * size));
-    Some([left + before, y - asc, left + before + own, y + desc])
+    let mut out: Option<[f64; 4]> = None;
+    let mut at = left;
+    for (advance, asc, desc, in_part) in measured {
+        if in_part {
+            let b = [at, y - asc, at + advance, y + desc];
+            out = Some(match out {
+                Some(o) => [o[0].min(b[0]), o[1].min(b[1]), o[2].max(b[2]), o[3].max(b[3])],
+                None => b,
+            });
+        }
+        at += advance;
+    }
+    out
+}
+// Whether an element inside a `<text>` renders its characters: styled, and not `display: none`.
+pub(crate) fn rendered_text(arena: &RealmArena, id: NodeId) -> bool {
+    style(arena, id).is_some_and(|s| !s.get_box().clone_display().is_none())
 }
 // The `<text>` an SVG element is part of, where it is inside one.
 fn text_of(arena: &RealmArena, id: NodeId) -> Option<NodeId> {

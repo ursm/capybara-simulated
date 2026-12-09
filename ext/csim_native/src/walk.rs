@@ -2636,19 +2636,29 @@ impl<'a> Walk<'a> {
             }
         }
     }
-    // The faces of the `<text>` elements an `<svg>` renders, named with the pass's own (`face`): the box a geometry read
-    // gives one is measured in its face (svg_geometry.rs `text_bbox`), with no walk to ask for it then. Only the
-    // containers whose children render are looked into — no `<defs>`, `<symbol>`, shape or `<use>`.
+    // The faces of the `<text>` elements an `<svg>` renders — and of every element inside one, a `<tspan>` of a font of
+    // its own — named with the pass's own (`face`): the box a geometry read gives one is measured in its faces
+    // (svg_geometry.rs `text_bbox`), with no walk to ask for them then. Only the containers whose children render are
+    // looked into — no `<defs>`, `<symbol>`, shape or `<use>`.
     fn svg_text_faces(&mut self, id: NodeId) {
         let Some(node) = self.arena.get(id) else { return };
         for &c in &node.children {
             let Some(child) = self.arena.get(c).filter(|n| crate::svg_geometry::is_svg(n)) else { continue };
             if &*child.local_name == "text" {
-                if let Ok(style) = self.style(c) {
-                    let _ = self.face(&style);
-                }
+                self.svg_text_content_faces(c);
             } else if crate::svg_geometry::CONTAINERS.contains(&&*child.local_name) {
                 self.svg_text_faces(c);
+            }
+        }
+    }
+    fn svg_text_content_faces(&mut self, id: NodeId) {
+        if let Ok(style) = self.style(id) {
+            let _ = self.face(&style);
+        }
+        let Some(node) = self.arena.get(id) else { return };
+        for &c in &node.children {
+            if self.arena.get(c).is_some_and(|n| n.kind == NodeKind::Element && crate::svg_geometry::is_svg(n)) && crate::svg_geometry::rendered_text(self.arena, c) {
+                self.svg_text_content_faces(c);
             }
         }
     }
