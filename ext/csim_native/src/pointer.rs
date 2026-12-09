@@ -346,7 +346,7 @@ impl MousePointer {
             return None;
         }
         let forced = self.drag_mode == FORCE_DRAG;
-        if self.press_kept.is_some() && !forced {
+        if self.press_kept.is_some() {
             return None;
         }
         let at = self.press_path.iter().position(|&n| arena.is_connected(n) && crate::reflect::draggable(arena, n));
@@ -837,8 +837,9 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     end_stale_drag(scope);
     let d = crate::dom::dom(scope);
     if phases & PRESS != 0 {
+        // (…none of a press the driver has dragged whatever it is on: `FORCE_DRAG`)
         let held = match (at, d.arena.enter_known(cid)) {
-            (Some(target), Some(arena)) if button == 0 => press_holds(arena, target, point),
+            (Some(target), Some(arena)) if button == 0 && phases & FORCE_DRAG == 0 => press_holds(arena, target, point),
             _ => (None, None),
         };
         (d.mouse.press_kept, d.mouse.press_editor) = held;

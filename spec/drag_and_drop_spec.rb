@@ -181,6 +181,19 @@ RSpec.describe 'drag and drop' do
 
   # HTML leaves when a drag starts to the platform; Chrome begins one 4 pixels from the press, Firefox 5, and less is a
   # click in both — measured from the press, so out and back is a click too.
+  it "drags from an editor's text where html5: true says so, and only then" do
+    started = lambda {|wrap, html5|
+      session.visit('/')
+      session.execute_script(<<~JS)
+        document.body.insertAdjacentHTML('beforeend', `<div id="wrap" ${#{wrap} ? 'draggable="true"' : ''} style="position:absolute;left:0;top:300px">
+          <textarea id="area" rows="1" style="width:300px;height:20px">xxxx xxxx xxxx xxxx xxxx xxxx</textarea></div>`);
+      JS
+      session.find('#area').drag_to(session.find('#dst'), html5: html5)
+      session.evaluate_script('log').grep(/^dragstart/).map { _1[/\S+/] }
+    }
+    expect([started.(true, nil), started.(true, true), started.(false, true)]).to eq([[], ['dragstart@wrap'], ['dragstart@area']])
+  end
+
   it 'begins a drag 4 pixels from the press, and clicks short of that', engine_global: true do
     session.visit('/')
     moved = lambda {|*offsets|
