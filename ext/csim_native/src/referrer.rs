@@ -443,7 +443,8 @@ fn cookie_url(arena: &mut RealmArena, r: i32, own: String) -> Option<String> {
             return Some(url);
         }
         let Some(creator) = arena.parent_realm(at).or_else(|| arena.window_creator(at)) else { break };
-        let Some(creator_url) = arena.enter_known(creator).map(|a| a.location.href().to_owned()) else { break };
+        // (…its document's URL, as the first step reads its own)
+        let Some(creator_url) = arena.enter_known(creator).and_then(|a| Some(a.document_url(a.realm_document(creator)?, false))) else { break };
         (at, url) = (creator, creator_url);
     }
     known_document(arena, r).filter(|origin| http(origin))
