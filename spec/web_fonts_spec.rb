@@ -213,7 +213,9 @@ RSpec.describe 'web fonts', engine_global: true do
   end
 
   # (…`ready` fulfilled as the set switches to loaded, its `loadingdone` / `loadingerror` a task queued then: CSS Font
-  # Loading "switch the FontFaceSet to loaded", steps 4-5 — Chrome and Firefox fire `loadingdone` first)
+  # Loading "switch the FontFaceSet to loaded", steps 4-5 (ED 22 October 2026) — where Chrome fires both events first
+  # and Firefox fulfils it between them: `loading | done:1 | error:1 | ready:loaded` and `loading | done:1 | ready:loaded
+  # | error:1`, Chrome 158 / Firefox 162, 2026-12-09)
   it 'runs a loading cycle with loadingdone and loadingerror events, ready fulfilled as it ends' do
     s = session
     s.execute_script(<<~JS)
@@ -225,9 +227,8 @@ RSpec.describe 'web fonts', engine_global: true do
       document.fonts.ready.then(function (set) { __ev.push('ready:' + set.status); });
     JS
     # A fetch opens a cycle, and closes it. (OPEN: Chrome and Firefox have the set `loading` as the layout that needs
-    # the face is flushed — `ready` read then is the cycle's own, fulfilled before `loadingdone`: `loading`,
-    # `ready:loaded`, `done`. Here the download begins a task later, so a `ready` read in the same script is the
-    # fulfilled one of before; the order held only while a 404 was remembered across sessions, which it no longer is.)
+    # the face is flushed — `ready` read then is the cycle's own. Here the download begins a task later, so a `ready`
+    # read in the same script is the fulfilled one of before, and its reaction may run before `loading`.)
     events = s.evaluate_script('__ev')
     expect(events).to contain_exactly('loading', 'ready:loaded', 'done')
     expect(events.index('loading')).to be < events.index('done')
