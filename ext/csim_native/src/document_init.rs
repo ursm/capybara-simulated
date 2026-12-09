@@ -151,6 +151,9 @@ pub(crate) struct Init {
     // A frame's: the realm of its container's document, whose origin it may inherit, and the sandboxing flags its
     // container and that document give it (realm_location.rs `frame_origins`) — none a top-level document's.
     pub(crate) frame: Option<(i32, u32)>,
+    // A new window's initial about:blank's: the realm of the document that opened it, whose origin it shares — its domain
+    // with it (realm_location.rs `inherit_origin`).
+    pub(crate) opener: Option<i32>,
 }
 
 // What it is made of, as its navigation has it:
@@ -163,7 +166,9 @@ pub(crate) struct Init {
 //   result's), `history` the one its session history entry kept, `initiator` / `parent` those of the document that
 //   initiated it and of its container's; `coop` the opener policy a local scheme's inherits;
 // - `sw` `(partition, site, creator client id, creator origin)`: a site where a fetch made it, the creator's client and
-//   origin where none did; none where no worker may control it (a `javascript:` URL's document).
+//   origin where none did; none where no worker may control it (a `javascript:` URL's document);
+// - `frame` a frame's container's document's realm and the sandboxing it gives it, `opener` a new window's opener's
+//   (`Init`'s).
 #[derive(Debug, Default)]
 pub(crate) struct Made {
     pub(crate) url: String,
@@ -182,6 +187,7 @@ pub(crate) struct Made {
     pub(crate) coop: Option<String>,
     pub(crate) sw: Option<(u64, Option<String>, Option<String>, Option<String>)>,
     pub(crate) frame: Option<(i32, u32)>,
+    pub(crate) opener: Option<i32>,
 }
 
 pub(crate) fn initialize(made: Made) -> Init {
@@ -237,6 +243,7 @@ pub(crate) fn initialize(made: Made) -> Init {
         opener_policy,
         response_origin: response_origin.unwrap_or_else(|| "null".to_owned()),
         frame: made.frame,
+        opener: made.opener,
         url,
     }
 }
@@ -291,7 +298,11 @@ fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> 
 //   that document's policy container, its origin — a new opaque one of an opaque one's — an about:blank one's origins
 //   and base URL too;
 // - `reload_referrer` the realm whose about:blank document a reload makes again: its referrer that document's (HTML's
-//   reload reusing its document state's referrer).
+//   reload reusing its document state's referrer);
+// - `opener` the realm of the document that opened a new window, whose initial about:blank it is (HTML "create a new
+//   auxiliary browsing context and document", its creator that document): its origins (realm_location.rs
+//   `popup_origins`, sandboxed as that document's sandbox propagates to the windows it opens), its base URL and a
+//   clone of its policy container.
 // `params`'s member `k` where it is an Array, and an Array's item `i` as text, none for null or undefined.
 fn list<'s>(scope: &mut v8::PinScope<'s, '_>, params: v8::Local<'_, v8::Object>, k: &str) -> Option<v8::Local<'s, v8::Array>> {
     member(scope, params, k).and_then(|v| v8::Local::<v8::Array>::try_from(v).ok())
@@ -398,6 +409,13 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
             (made.origin, made.location_origin) = (Some(origin.clone()), Some(origin));
         }
     }
+    if let Some(opener) = int(scope, "opener") {
+        let created = crate::realm_location::popup_origins(realm(scope, opener), opener);
+        (made.origin, made.location_origin) = (created.document, created.location.map(str::to_owned));
+        made.about_base = realm_base_url(scope, opener);
+        made.initiator = realm_policy_container(scope, opener);
+        made.opener = Some(opener);
+    }
     if let Some(reloaded) = int(scope, "reload_referrer") {
         made.referrer = realm_doc(scope, reloaded).and_then(|doc| realm(scope, reloaded).document_states.referrer(doc).map(str::to_owned));
     }
@@ -467,6 +485,10 @@ fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s,
         let c = v8::Integer::new_from_unsigned(scope, controller).into();
         put(scope, "controller", c);
     }
+    if let Some(opener) = init.opener {
+        let o = v8::Integer::new(scope, opener).into();
+        put(scope, "opener", o);
+    }
     if let Some((parent, sandbox)) = init.frame {
         let items = [v8::Integer::new(scope, parent).into(), v8::Integer::new_from_unsigned(scope, sandbox).into()];
         let frame = v8::Array::new_with_elements(scope, &items).into();
@@ -478,10 +500,11 @@ fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s,
 // __dom.documentCreate(docNid, init) — the document `init` says (`documentInit`) created in the calling realm, the Document
 // object `docNid` (a realm kept for it — an initial about:blank's, its Window kept — made anew of it), before it loads:
 // HTML "create and initialize a Document object" — its origins and its sandboxing, a frame's (`frame`: its container's)
-// or a top-level one's (realm_location.rs `seed_frame_document`, `seed_top_level_document`), its about base URL, its
+// or a top-level one's (realm_location.rs `seed_frame_document`, `seed_top_level_document`; a new window's initial
+// about:blank's sandboxing its popup sandboxing flag set, its origin its opener's, shared: `opener`), its about base URL, its
 // policy container's CSP list, its agent — an origin-keyed one's where its response asked for it: realm_location.rs
 // `origin_keyed_cluster` — and what it begins with as it loads: its referrer, its referrer policy, its Last-Modified
-// time (document_lifecycle.rs `documentPending`). Every part of it set — none kept of a document before it.
+// time (document_lifecycle.rs `pend_document`). Every part of it set — none kept of a document before it.
 fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let doc = crate::dom::nid_arg(scope, &args, 0);
     let Ok(init) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
@@ -495,7 +518,19 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
             let sandbox = frame.get_index(scope, 1).and_then(|v| v.uint32_value(scope)).unwrap_or(0);
             crate::realm_location::seed_frame_document(scope, cid, parent, sandbox, origin, location_origin, csp.as_deref());
         }
-        None => crate::realm_location::seed_top_level_document(scope, cid, &url, csp.as_deref(), origin, location_origin),
+        None => {
+            // (…a new window's initial about:blank's sandboxed by its popup sandboxing flag set alone: HTML "create a new
+            // browsing context and document" clones its creator's CSP list but determines its flags without it. Neither
+            // engine follows it for an opener sandboxed by its CSP — measured 2026-12-10, a form of `open()`'s document
+            // firing `submit` or not, the opener's own firing none: Chrome 158 sandboxes the pop-up whether or not the
+            // opener lets its pop-ups escape, Firefox 159 in neither case)
+            let opener = member(scope, init, "opener").filter(|v| v.is_number()).and_then(|v| v.int32_value(scope));
+            let sandboxing_csp = csp.as_deref().filter(|_| opener.is_none());
+            crate::realm_location::seed_top_level_document(scope, cid, &url, sandboxing_csp, origin, location_origin);
+            if let Some(opener) = opener {
+                realm(scope, cid).inherit_origin(cid, opener);
+            }
+        }
     }
     let (referrer, policy, about_base) = (text(scope, "referrer"), text(scope, "referrerPolicy"), text(scope, "aboutBase"));
     let last_modified = member(scope, init, "lastModified").and_then(|v| v.number_value(scope));

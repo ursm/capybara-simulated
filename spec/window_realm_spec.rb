@@ -128,6 +128,22 @@ RSpec.describe 'same-isolate window realms' do
       JS
       expect(result).to eq(['about:blank', 'http://www.example.com/', 'http://www.example.com/x/y', false])
     end
+
+    # …sandboxed as its opener's sandbox propagates to the windows it opens, and that alone: its initial about:blank is
+    # made with a clone of its opener's policy container, whose CSP's `sandbox` its flags are not determined by (HTML
+    # "create a new browsing context and document") — an opener escaping with `allow-popups-to-escape-sandbox` opens one
+    # whose modals show, where its own are sandboxed; one that doesn't escape, a sandboxed one. (The spec's text kept:
+    # for an opener sandboxed by its CSP, Chrome 158 sandboxes the pop-up in both cases and Firefox 159 in neither —
+    # measured 2026-12-10, a form of `open()`'s document firing `submit` or not, the opener's own firing none.)
+    it "is sandboxed by none of its opener's CSP where that lets it escape" do
+      answers = ['', ' allow-popups-to-escape-sandbox'].map {|escape|
+        csp = "sandbox allow-scripts allow-same-origin allow-popups#{escape}"
+        app = ->(_env) { [200, {'content-type' => 'text/html', 'content-security-policy' => csp}, ['<!doctype html><body>']] }
+        page = simulated_session(app).tap {|t| t.visit '/' }
+        page.evaluate_script('[confirm("opener"), open().confirm("popup")]')
+      }
+      expect(answers).to eq([[false, false], [false, true]])
+    end
   end
 
   describe 'BroadcastChannel across same-isolate realms' do

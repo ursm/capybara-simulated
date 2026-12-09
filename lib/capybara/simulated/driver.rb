@@ -644,7 +644,7 @@ module Capybara
       # own navigation, and what gives the window the system focus — the driver's own window as a user's gesture's)
       # (…`by_script` whether web content made it — a script's `window.open`, a link's or a form's target — which a script
       # may close, not the driver's `open_new_window`: HTML "is created by web content", its traversable's)
-      def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, referrer: nil, referrer_policy: nil, creator: nil,
+      def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, referrer: nil, referrer_policy: nil,
                           by_script: true, planned: false)
         opener, name, sandbox = made.values_at('opener', 'name', 'sandbox')
         # (…the policy the opening hyperlink sets, else its document's)
@@ -662,7 +662,6 @@ module Capybara
             url.to_s,
             name:            name.to_s,
             opener_realm:    realm.to_i,
-            creator:         creator,
             planned:         planned,
             referrer:        referrer,
             referrer_policy: referrer_policy,
@@ -726,12 +725,11 @@ module Capybara
       # `K02`) — a `blob:` URL's of the blob its plan takes as it is made, the click's (location.js `navigationBlob`), a
       # `javascript:` URL's run as the window's own task (location.js `navigateFrom`) — under the referrer policy a
       # hyperlink set, a script's `open()` its document's. Its handle returned, nil where the isolate made no realm for it.
-      private def open_realm_window(host, url, name:, opener_realm:, creator:, planned:, referrer:, referrer_policy:, activated:)
+      private def open_realm_window(host, url, name:, opener_realm:, planned:, referrer:, referrer_policy:, activated:)
         realm = host.open_window_realm(
           name:            name,
           opener_realm_id: opener_realm,
-          about_base:      creator&.fetch(:base, nil),
-          creator_url:     creator&.fetch(:url, nil) || referrer
+          creator_url:     referrer
         )
         return unless realm
 
@@ -781,8 +779,7 @@ module Capybara
       # ('' for none): the window a realm of its isolate — its number returned, which the script's `open()` hands out as
       # a WindowProxy of that realm, its navigation, if any, planned as a task of its own — or, without its opener, a
       # Browser of its own, nil returned: `window.open` returns null, its about:blank document a new opaque origin, not
-      # the opener's. (…its `base` the opener document's base URL, which its about:blank takes, and `referrer` /
-      # `referrer_policy` its navigation's, the calling document's)
+      # the opener's. (…`referrer` / `referrer_policy` its navigation's, the calling document's)
       def open_script_window(source, made, realm:, referrer:, referrer_policy:)
         handle = open_aux_window(
           made['url'].to_s,
@@ -792,7 +789,6 @@ module Capybara
           activated:       made['activated'] == true,
           referrer:        referrer,
           referrer_policy: referrer_policy,
-          creator:         {base: made['base'].to_s, url: referrer},
           planned:         true
         )
         window = window_browser(handle)

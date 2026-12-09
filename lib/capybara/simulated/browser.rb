@@ -8145,18 +8145,17 @@ module Capybara
       # document of realm `opener_realm_id` — as a realm in THIS browser's isolate, returning the new realm's context id
       # for `window.open` to wrap in a NATIVE WindowProxy: `popup.document` a real same-isolate Document, its listeners and
       # callbacks its own (Driver#open_realm_window).
-      # (…its about:blank document's referrer its creator's URL, `creator_url`, and its policy container its creator's
-      # clone: HTML "create a new browsing context and document")
-      def open_window_realm(name: nil, opener_realm_id: 0, about_base: nil, creator_url: nil)
+      # (…its about:blank document's referrer its creator's URL, `creator_url`, its origins, its base URL and its policy
+      # container its creator's: HTML "create a new auxiliary browsing context and document" — document_init.rs `opener`)
+      def open_window_realm(name: nil, opener_realm_id: 0, creator_url: nil)
+        init = document_init('about:blank', opener: opener_realm_id.to_i, referrer: creator_url.to_s, content_type: 'text/html')
         realm = @runtime.create_window_realm(
-          '', '', 'text/html',
-          window_name:     name,
-          opener_id:       opener_realm_id,
-          about_base:      about_base,
-          referrer:        creator_url,
-          referrer_policy: inherited_referrer_policy(opener_realm_id),
-          viewport:        screen_size,
-          group:           @runtime.window_group(opener_realm_id)
+          '', '',
+          window_name: name,
+          opener_id:   opener_realm_id,
+          viewport:    screen_size,
+          group:       @runtime.window_group(opener_realm_id),
+          init:        init
         )
         # (…and its opener policy its creator's top-level document's, where it takes it)
         window_history(realm)&.opener_policy = inherited_opener_policy(opener_realm_id) if realm
@@ -11283,9 +11282,6 @@ module Capybara
 
         id == @session_history.id ? @session_history : Native::SessionHistory.of(id)
       end
-      # The referrer policy a document realm `realm` (0 the page) creates inherits — a srcdoc or initial about:blank frame
-      # its container's document's, whose policy container it clones (HTML).
-      def inherited_referrer_policy(realm) = realm_referrer_initiator(realm.to_i)[1]
       # …what a frame's document at `url` is made of (`document_init`) in frame realm `realm`, its container's document realm
       # `parent`'s: its response's fields as its build read them (`response`, frame_response.rs, by the same reader as
       # `headers`, the response's own where the host has them) — a local URL's policy container its initiator's

@@ -216,7 +216,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "opaqueOriginCause", opaque_origin_cause, context_id);
     register(scope, ns, "frameOrigins", frame_origins_op, context_id);
     register(scope, ns, "cspSandboxing", csp_sandboxing, context_id);
-    register(scope, ns, "takeOpenerOrigins", take_opener_origins, context_id);
     register(scope, ns, "keepsWindowFor", keeps_window_for, context_id);
     register(scope, ns, "documentCsp", document_csp, context_id);
     register(scope, ns, "documentCommitOrder", document_commit_order, context_id);
@@ -235,7 +234,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "forgetOrigins", forget_origins, context_id);
     register(scope, ns, "setOriginKey", set_origin_key, context_id);
     register(scope, ns, "setCrossOriginIsolation", set_cross_origin_isolation, context_id);
-    register(scope, ns, "obtainAgentCluster", obtain_agent_cluster, context_id);
     register(scope, ns, "originAgentCluster", origin_agent_cluster, context_id);
     register(scope, ns, "setAgentClusterKey", set_agent_cluster_key, context_id);
     register(scope, ns, "agentClusterKey", agent_cluster_key_op, context_id);
@@ -347,19 +345,6 @@ fn frame_origins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 pub(crate) fn navigation_origins(scope: &mut v8::PinScope<'_, '_>, initiator: i32, navigable: i32) -> Creation {
     let flags = realm(scope, navigable).location.sandbox;
     creation(realm(scope, initiator), initiator, "", flags)
-}
-// __dom.takeOpenerOrigins(opener) — the calling realm's about:blank popup document seeded from the document of realm
-// `opener` that opened it (`popup_origins`): its two origins and its sandboxing.
-fn take_opener_origins(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let opener = args.get(0).int32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
-    let created = popup_origins(realm(scope, opener), opener);
-    let arena = realm(scope, cid);
-    let location = &mut arena.location;
-    location.set_sandbox(created.sandbox);
-    location.set_document_origin(created.document);
-    location.origin_override = created.location.map(str::to_owned);
-    arena.inherit_origin(cid, opener);
 }
 // The sandboxing flags a top-level document of realm `cid` — the page's, a window's — is made with, its policy container's
 // CSP list `csp` (None: none): HTML "determine the creation sandboxing flags" for a top-level navigable, its popup
@@ -715,13 +700,6 @@ impl RealmArena {
         }
         keyed
     }
-}
-// __dom.obtainAgentCluster(requests) — the calling realm's document's agent obtained as it is made, `requests` whether
-// its response asked for an origin-keyed agent cluster (`origin_keyed_cluster`).
-fn obtain_agent_cluster(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let requests = args.get(0).is_true();
-    let cid = realm_id(scope, &args);
-    crate::dom::dom(scope).arena.origin_keyed_cluster(cid, requests);
 }
 // __dom.originAgentCluster() -> whether the calling realm's agent cluster is origin-keyed (`origin_keyed_cluster`): HTML's
 // `originAgentCluster` getter.

@@ -156,7 +156,6 @@ impl Lifecycle {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "docLoadBegin", load_begin, context_id);
-    crate::dom::register(scope, ns, "documentPending", document_pending, context_id);
     crate::dom::register(scope, ns, "docOpen", open, context_id);
     crate::dom::register(scope, ns, "docMarkupSteps", markup_steps_op, context_id);
     crate::dom::register(scope, ns, "docContentLoadedDue", content_loaded_due, context_id);
@@ -192,17 +191,8 @@ pub(crate) struct PendingDocument {
     last_modified: Option<f64>,
 }
 
-// __dom.documentPending(referrer, referrerPolicy) — the referrer and referrer policy a new window's initial about:blank,
-// about to load into the calling realm, begins with (`PendingDocument`): its creator's URL and policy
-// (bridge.entry.js `setPendingReferrer`) — null or '' none.
-fn document_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| Some(args.get(i)).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope));
-    let (referrer, policy) = (text(scope, 0), text(scope, 1));
-    let cid = realm_id(scope, &args);
-    pend_document(crate::dom::realm(scope, cid), cid, referrer, policy, None);
-}
 // What the document about to load into realm `cid` begins with, told so as it is created (document_init.rs
-// `documentCreate`, `documentPending`) — an empty text none, a time that is no number none.
+// `documentCreate`) — an empty text none, a time that is no number none.
 pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referrer: Option<String>, policy: Option<String>, last_modified: Option<f64>) {
     let pending = PendingDocument {
         referrer: referrer.filter(|t| !t.is_empty()),
@@ -220,7 +210,7 @@ pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referr
 // preloads, its declarative refresh (it refreshes no more as its last did, and may again), its throw-on-dynamic-markup-
 // insertion counter (a write() that V8 termination aborted skips the finally that brings it down, and every later write()
 // of a reused document would throw), the scroll offset its root kept (a full document load resets it, as a new tab is) —
-// and what it begins with taken (`documentPending`), none where none was told: no part of it a previous document's.
+// and what it begins with taken (`pend_document`), none where none was told: no part of it a previous document's.
 fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let cid = realm_id(scope, &args);

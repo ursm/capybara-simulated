@@ -2020,9 +2020,7 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 //   content area to be ([width, height], each null for the default: `open_size` — null for neither), `activated`
 //   whether the calling window had transient activation, which choosing it consumed, `url` the URL the host opens it
 //   at — none ('') for a `javascript:` URL, whose script its initial about:blank runs where the calling document may
-//   (focus_update.rs `windowOpened`), no document of its own made — and `base` the calling document's base URL, which
-//   an about:blank window's document takes as an empty frame's does (its origin too: realm_location.rs
-//   `takeOpenerOrigins`).
+//   (focus_update.rs `windowOpened`), no document of its own made.
 fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let target = utf16_arg(scope, args.get(1));
@@ -2058,8 +2056,7 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         OpenRoute::New(name) => {
             let activated = arena.transiently_activated(cid);
             if arena.popup_allowed(cid, activated) {
-                let base = arena.realm_document(cid).map(|doc| arena.document_base_url(doc)).unwrap_or_default();
-                made = Some((arena.new_window(cid, &url, name, !noopener), activated, base));
+                made = Some((arena.new_window(cid, &url, name, !noopener), activated));
                 ("new", None, "", None)
             } else {
                 ("blocked", None, "", None)
@@ -2072,7 +2069,7 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     }
     let null: v8::Local<'_, v8::Value> = v8::null(scope).into();
     let made = match made {
-        Some((window, activated, base)) => {
+        Some((window, activated)) => {
             let size = features_size(&tokens).map_or(null, |(w, h)| {
                 let size = [w, h].map(|d| d.map_or(null, |d| v8::Integer::new_from_unsigned(scope, d).into()));
                 v8::Array::new_with_elements(scope, &size).into()
@@ -2086,7 +2083,6 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
                 ("size", size),
                 ("activated", v8::Boolean::new(scope, activated).into()),
                 ("url", v8::String::new(scope, if url.starts_with("javascript:") { "" } else { &url }).unwrap().into()),
-                ("base", v8::String::new(scope, &base).unwrap().into()),
             ];
             record(scope, &members).into()
         }

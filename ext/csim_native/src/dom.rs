@@ -1226,7 +1226,7 @@ pub(crate) struct RealmState {
     // told before the parse begins, let go of as its next document begins (declarative_refresh.rs).
     pub(crate) refresh_pending: Option<(f64, String)>,
     // What the document about to load into it begins with, told before it loads and taken as it does
-    // (document_lifecycle.rs `documentPending`, `docLoadBegin`).
+    // (document_lifecycle.rs `pend_document`, `docLoadBegin`).
     pub(crate) pending_document: crate::document_lifecycle::PendingDocument,
     pub(crate) speculative: Option<std::ops::Range<u64>>,
     // …and the event loop's clock as it began, which those fetches began at.

@@ -743,7 +743,7 @@ module Capybara
         # the descendant frame realms too, not just old_id, so a popup's iframes don't linger.
         dispose_frame_realm_tree(old_id, keep_proxies: true)
         create_window_realm(
-          init['url'], body, nil,
+          init['url'], body,
           opener_id: meta[:opener_id], window_key: meta[:window_key], retarget_from: old_id, group: meta[:group],
           init: init, client_id: client_id, viewport: viewport
         )
@@ -1630,13 +1630,9 @@ module Capybara
       def create_window_realm(
         url,
         body,
-        content_type,
         opener_id: nil,
         window_name: nil,
-        about_base: nil,
         window_key: nil,
-        referrer: nil,
-        referrer_policy: nil,
         retarget_from: nil,
         client_id: nil,
         viewport: nil,
@@ -1658,23 +1654,11 @@ module Capybara
         # `window.open()` with no URL opens about:blank — that IS the new document's URL, and a
         # realm built from the snapshot would otherwise keep reporting the OPENER's (making the
         # popup a phantom duplicate of its opener everywhere a document URL is read, the service-
-        # worker client set included). Its ORIGINS and its sandboxing are the engine's from the
-        # opener's (realm_location.rs `popup_origins`), and its BASE url is inherited from the
-        # opener, exactly as an empty <iframe>'s is (create_frame_realm's frame_about_base): the
-        # origin so the popup isn't cross-origin to the window that opened it, the base so relative
-        # resolution inside it still targets the opener's document.
+        # worker client set included). What it is made of — its opener's origins, base URL and policy container — is
+        # `init`'s, as any document's (document_init.rs `opener`), created as it loads below: its sandboxing the
+        # window's popup sandboxing flag set, which `setSteppedWindow` records first.
         initial = url.to_s.empty?
-        if initial
-          V8Runtime.engine_call(realm, 'updateLocation', 'about:blank')
-          V8Runtime.engine_call(realm, 'setAboutBaseURL', about_base.to_s)   unless about_base.to_s.empty?
-          # (…and its referrer its creator's URL, its referrer policy its creator's: HTML "create a new browsing context and
-          # document")
-          V8Runtime.engine_call(realm, 'setPendingReferrer', referrer.to_s, referrer_policy.to_s) unless referrer.to_s.empty? && referrer_policy.to_s.empty?
-          V8Runtime.engine_call(realm, 'takeOpenerOrigins', opener_id.to_i) unless opener_id.nil?
-          # (…and its agent, obtained as its browsing context is made — HTML "create a new browsing context", no response
-          # its document's to ask for an origin-keyed one: realm_location.rs `origin_keyed_cluster`)
-          V8Runtime.engine_call(realm, 'obtainAgentCluster', false)
-        end
+        V8Runtime.engine_call(realm, 'updateLocation', 'about:blank') if initial
         # Register the realm as alive BEFORE its document loads: its inline scripts run
         # synchronously inside loadDocument and may post to a BroadcastChannel the
         # opener listens on (a blob popup that posts then self.close()s). The delivery
@@ -1693,7 +1677,7 @@ module Capybara
         window_realms_changed
         retarget_window_proxies(retarget_from, realm.id) if retarget_from
         if initial
-          walks_guarded { V8Runtime.engine_call(realm, 'loadDocument', body.to_s, content_type.to_s) }
+          load_document(realm, body, init)
           # (…a new window's initial about:blank completely loaded as it is made, firing no load: bridge.entry.js
           # `completeInitialDocument`)
           V8Runtime.engine_call(realm, 'completeInitialDocument') rescue nil
