@@ -4446,7 +4446,7 @@ impl<'a> Walk<'a> {
         let ws = spacing(&owner.get_inherited_text().word_spacing, owner);
         use style::values::generics::font::GenericLineHeight as LineHeight;
         let lh = match &f.line_height {
-            LineHeight::Normal => js_round(face.asc * size) + js_round(face.desc * size) + js_round(face.gap * size),
+            LineHeight::Normal => normal_line_height(size, face.asc, face.desc, face.gap),
             LineHeight::Number(n) => js_round(f32_exact(n.0) * size),
             LineHeight::Length(l) => js_round(f32_exact(l.0.px())),
         };
@@ -5651,6 +5651,11 @@ fn wrap_mode(style: &ComputedValues) -> u8 {
 // JavaScript's `Math.round`: halves go UP, toward +∞.
 pub(crate) fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()
+}
+// A line height of `normal` at `size`: a face's ascent, descent and line gap (in ems), each rounded at the size — a line
+// box's and a canvas's `lh`.
+pub(crate) fn normal_line_height(size: f64, asc: f64, desc: f64, gap: f64) -> f64 {
+    js_round(asc * size) + js_round(desc * size) + js_round(gap * size)
 }
 
 

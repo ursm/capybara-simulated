@@ -671,7 +671,7 @@ fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>,
             // (…none where the face is not resolved yet, which style_fonts.rs then gives no x-height for either)
             let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(f)))?;
             let line = match &f.line_height {
-                LineHeight::Normal => normal_line(size, face.asc, face.desc, face.gap),
+                LineHeight::Normal => crate::walk::normal_line_height(size, face.asc, face.desc, face.gap),
                 LineHeight::Number(n) => f64::from(n.0) * size,
                 LineHeight::Length(l) => f64::from(l.0.px()),
             };
@@ -696,11 +696,6 @@ fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>,
     }
     base.flatten().unwrap_or_else(|| default_font_base(scope))
 }
-// A line height of `normal`: a face's ascent, descent and line gap (in ems), each rounded at `size`.
-fn normal_line(size: f64, asc: f64, desc: f64, gap: f64) -> f64 {
-    use crate::walk::js_round;
-    js_round(asc * size) + js_round(desc * size) + js_round(gap * size)
-}
 // …and the default font's, 10px sans-serif in the face its family resolves to (font_resolve.rs `handle`): CSS
 // Values' assumptions where no face can be had (`ex` and `ch` 0.5em, `ic` 1em, a line 1.2em, no cap height).
 fn default_font_base(scope: &mut v8::PinScope<'_, '_>) -> FontBase {
@@ -710,7 +705,7 @@ fn default_font_base(scope: &mut v8::PinScope<'_, '_>) -> FontBase {
         let (vertical, _, xh) = m.face([None; 3])?;
         Some(FontBase {
             size: SIZE,
-            line: normal_line(SIZE, vertical.asc, vertical.desc, vertical.gap),
+            line: crate::walk::normal_line_height(SIZE, vertical.asc, vertical.desc, vertical.gap),
             ex: if xh > 0.0 { xh * SIZE } else { SIZE * 0.5 },
             ch: m.zero_advance() * SIZE,
             cap: m.cap_height().unwrap_or(vertical.asc) * SIZE,
