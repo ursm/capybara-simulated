@@ -45,6 +45,11 @@ RSpec.describe 'Native.response_wire' do
     expect(wire(200, {'content-type' => 'text/plain'}, 'é')['body_bytes']).to eq('é'.b)
     binary = wire(200, {'content-type' => 'image/png'}, "\x89PNG".b)
     expect(binary.values_at('body', 'body_bytes')).to eq(["\uFFFDPNG", "\x89PNG".b])
+    # (…the text a UTF-8 string, the bytes a binary one, whichever the body came as — which stays as it came)
+    body = "caf\xC3\xA9 #{'x' * 100}".b
+    utf8 = wire(200, {'content-type' => 'application/json'}, body)
+    expect([utf8['body'], utf8['body'].encoding, utf8['body_bytes'].encoding]).to eq(["café #{'x' * 100}", Encoding::UTF_8, Encoding::BINARY])
+    expect([body.encoding, body.frozen?]).to eq([Encoding::BINARY, false])
   end
 
   it "follows a text body's byte-order mark" do

@@ -7,7 +7,7 @@
 // figures its Resource Timing entry reports. A header value holding a NUL is no HTTP message a server can put on the
 // wire: the response is a network error.
 
-use magnus::{prelude::*, r_hash::ForEach, Error, RHash, RString, Ruby, Value};
+use magnus::{encoding::EncodingCapable, prelude::*, r_hash::ForEach, Error, RHash, RString, Ruby, Value};
 
 use crate::fetch_rules::ruby_bytes;
 use crate::http_cache::combine;
@@ -215,12 +215,13 @@ fn shaped(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, s
     if shape.body_raw {
         out.aset("statusText", "")?;
         out.aset("body", "")?;
-        out.aset("body_raw", ruby.str_from_slice(bytes))?;
+        out.aset("body_raw", tagged(body, ruby.ascii8bit_encindex())?)?;
         return Ok(Some(out));
     }
     let is_text = content_type.as_deref().is_some_and(text_type);
     out.aset("statusText", status_message(status, shape.status_text.map(|reason| isomorphic_decode(&reason))))?;
-    out.aset("body", ruby.str_new(&if is_text { decoded(bytes) } else { String::from_utf8_lossy(bytes) }))?;
+    let ascii = bytes.is_ascii();
+    out.aset("body", body_text(ruby, body, bytes, ascii, is_text)?)?;
     if shape.body_null {
         out.aset("body_null", true)?;
     }
@@ -228,10 +229,26 @@ fn shaped(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, s
     // encoding — so the text is already right, and it round-trips byte-for-byte as an ArrayBuffer or a Blob. Any other
     // body needs the bytes: a non-UTF-8 charset's or an XML-prolog / `<meta charset>`-sniffed encoding's text, or
     // multibyte UTF-8 read as bytes — the client decodes them with the final encoding.
-    if !(is_text && bytes.is_ascii()) {
-        out.aset("body_bytes", ruby.str_from_slice(bytes))?;
+    if !(is_text && ascii) {
+        out.aset("body_bytes", tagged(body, ruby.ascii8bit_encindex())?)?;
     }
     Ok(Some(out))
+}
+// …its text (`decoded` for a text type, UTF-8 for any other): `body` itself, UTF-8-tagged, where its bytes already are
+// that text — ASCII (`ascii`), or valid UTF-8 with no byte-order mark — its buffer shared, not copied; a decoded copy
+// where they are not.
+fn body_text(ruby: &Ruby, body: RString, bytes: &[u8], ascii: bool, is_text: bool) -> Result<RString, Error> {
+    let marked = is_text && matches!(bytes, [0xEF, 0xBB, 0xBF, ..] | [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
+    if !marked && (ascii || std::str::from_utf8(bytes).is_ok()) {
+        return tagged(body, ruby.utf8_encindex());
+    }
+    Ok(ruby.str_new(&if is_text { decoded(bytes) } else { String::from_utf8_lossy(bytes) }))
+}
+// A string of `body`'s bytes in the encoding `index`, its buffer shared with `body`'s.
+fn tagged(body: RString, index: magnus::encoding::Index) -> Result<RString, Error> {
+    let shared = RString::new_shared(body);
+    shared.enc_associate(index)?;
+    Ok(shared)
 }
 
 // A filtered response that shows script nothing (Fetch §2.2.6: status 0, an empty header list, a null body) of type
