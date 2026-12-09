@@ -1,0 +1,214 @@
+// What the driver reads of an element for Capybara — `node[name]` (`hostAttribute`), `node.value` (`hostValue`) and a
+// trace's short description of it (`hostDescribe`) — off the arena: the IDL attribute the element's own interface has
+// of that name where Capybara's other drivers read one (a link's `href` resolved, a list's `start` a number, a control's
+// `checked` its checkedness), else its content attribute. Never through a member of a prototype a page may replace — a
+// page that redefines `HTMLInputElement.prototype.value` changes what its own scripts read, not what the test sees.
+// What only the bindings hold is theirs (`undefined`): a ValidityState object, the rendered text, an image's rendered
+// size, a file input's files, a `<base>`'s own resolution, and the members a custom element's class defines — its
+// interface its author's, which is what any driver of a browser reads there too.
+
+use crate::dom::{realm_id, NodeData, NodeId, NodeKind, RealmArena, STATE_CUSTOM};
+use crate::reflect::{LONG, LONG_NON_NEGATIVE, UNSIGNED, UNSIGNED_POSITIVE, UNSIGNED_RANGE};
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+    crate::dom::register(scope, ns, "hostAttribute", host_attribute, context_id);
+    crate::dom::register(scope, ns, "hostValue", host_value, context_id);
+    crate::dom::register(scope, ns, "hostDescribe", host_describe, context_id);
+}
+
+// The HTML elements whose interface has the member, by the member's name: a URL's `href` and `src` (a `<base>`'s `href`
+// the bindings'), the `disabled` that reflects the content attribute (a `<style>`'s its sheet's), and the constraint
+// validation API's `validationMessage`.
+const HREF: [&str; 3] = ["a", "area", "link"];
+const SRC: [&str; 10] = ["audio", "embed", "frame", "iframe", "img", "input", "script", "source", "track", "video"];
+const DISABLED: [&str; 8] = ["button", "fieldset", "input", "link", "optgroup", "option", "select", "textarea"];
+const VALIDATED: [&str; 7] = ["button", "fieldset", "input", "object", "output", "select", "textarea"];
+// …and the numeric IDL attributes read as the number they reflect (Selenium's `getProperty`: `find('ol')['start']` is
+// 5, not "5") where their content attribute is there — each by its element, its content attribute's name (which names
+// it too, as its IDL attribute's does, ASCII case-insensitively) and how it reflects it: its kind, default, minimum and
+// maximum (reflect.rs). An `<img>`'s `width` and `height` are its rendered size, the bindings'.
+const NUMBERS: [(&str, &str, u32, f64, f64, f64); 13] = [
+    ("ol", "start", LONG, 1.0, 0.0, 0.0),
+    ("li", "value", LONG, 0.0, 0.0, 0.0),
+    ("td", "colspan", UNSIGNED_RANGE, 1.0, 1.0, 1000.0),
+    ("td", "rowspan", UNSIGNED_RANGE, 1.0, 0.0, 65534.0),
+    ("th", "colspan", UNSIGNED_RANGE, 1.0, 1.0, 1000.0),
+    ("th", "rowspan", UNSIGNED_RANGE, 1.0, 0.0, 65534.0),
+    ("input", "maxlength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
+    ("input", "minlength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
+    ("input", "size", UNSIGNED_POSITIVE, 20.0, 0.0, 0.0),
+    ("textarea", "cols", UNSIGNED_POSITIVE, 20.0, 0.0, 0.0),
+    ("textarea", "rows", UNSIGNED_POSITIVE, 2.0, 0.0, 0.0),
+    ("textarea", "maxlength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
+    ("select", "size", UNSIGNED, 0.0, 0.0, 0.0),
+];
+const IMAGE_SIZES: [&str; 2] = ["width", "height"];
+
+// An answer: a string (as code units or text), a number, a boolean, null — the content attribute of a qualified name, to
+// be read — or none of the engine's, the bindings' to read.
+enum Answer {
+    Text(crate::dom::Text),
+    Number(f64),
+    Bool(bool),
+    Null,
+    Content(String),
+    Bindings,
+}
+
+impl Answer {
+    fn units(units: Vec<u16>) -> Answer {
+        Answer::Text(crate::dom::Text::Units(units))
+    }
+    fn text(text: &str) -> Answer {
+        Answer::Text(crate::dom::Text::Utf8(text.to_owned()))
+    }
+    fn set(self, scope: &mut v8::PinScope<'_, '_>, rv: &mut v8::ReturnValue<'_, v8::Value>) {
+        match self {
+            Answer::Text(t) => rv.set(t.value(scope)),
+            Answer::Number(n) => rv.set_double(n),
+            Answer::Bool(b) => rv.set_bool(b),
+            Answer::Null | Answer::Content(_) => rv.set_null(),
+            Answer::Bindings => rv.set_undefined(),
+        }
+    }
+}
+
+// The element `value` is the object of — and the realm whose arena holds it (the caller's where that realm is gone).
+fn element_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(NodeId, i32)> {
+    let id = crate::node_handle::nid_of(scope, args.get(0))?;
+    let caller = realm_id(scope, args);
+    let d = crate::dom::dom(scope);
+    let cid = d.arena.get(id)?.realm;
+    Some((id, if d.arena.enter_known(cid).is_some() { cid } else { caller }))
+}
+
+// __dom.hostAttribute(node, name) -> Capybara's `node[name]` (`attribute`), undefined where it is the bindings' to read.
+fn host_attribute(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some((id, cid)) = element_of(scope, &args) else { return };
+    let name = args.get(1).to_rust_string_lossy(scope);
+    // (…a URL resolved against the node document's base URL, which the node's handle names)
+    let doc = crate::dom::node_document(scope, id);
+    let answer = match attribute(crate::dom::dom(scope), cid, id, doc, &name) {
+        Answer::Content(qualified) => crate::attributes::attribute_by_qname(scope, id, qualified).map_or(Answer::Null, Answer::Text),
+        answer => answer,
+    };
+    answer.set(scope, &mut rv);
+}
+
+fn attribute(d: &mut crate::dom::Dom, cid: i32, id: NodeId, doc: Option<NodeId>, name: &str) -> Answer {
+    let engine = d.styles.get(&cid);
+    let arena: &mut RealmArena = d.arena.enter(cid);
+    let Some(n) = arena.get(id) else { return Answer::Null };
+    let html = |tags: &[&str]| n.is_html() && tags.contains(&&*n.local_name);
+    let custom = n.is_html() && n.state & STATE_CUSTOM != 0;
+    match name {
+        "checked" | "disabled" | "value" | "validity" | "validationMessage" if custom => return Answer::Bindings,
+        "innerText" => return Answer::Bindings,
+        "innerHTML" | "outerHTML" => return if n.kind == NodeKind::Element { Answer::Bindings } else { Answer::Null },
+        "validity" => return if html(&VALIDATED) { Answer::Bindings } else { Answer::Null },
+        "validationMessage" => return if html(&VALIDATED) { Answer::units(arena.validation_message(id)) } else { Answer::text("") },
+        "textContent" => {
+            return match n.kind {
+                NodeKind::Document | NodeKind::Other => Answer::Null,
+                NodeKind::Element | NodeKind::Fragment => Answer::units(arena.text_content(id)),
+                _ => Answer::units(n.data.clone()),
+            };
+        }
+        "checked" => return Answer::Bool(n.is_html_named("input") && arena.checkedness(n)),
+        "disabled" if n.is_html_named("style") => return Answer::Bool(arena.owner_sheet_disabled(id)),
+        "disabled" => return Answer::Bool(html(&DISABLED) && n.plain_attr("disabled").is_some()),
+        "value" => return idl_value(arena, engine, id, n).unwrap_or(Answer::Bindings),
+        "href" if n.is_html_named("base") => return Answer::Bindings,
+        "href" | "src" if html(if name == "href" { &HREF } else { &SRC }) => {
+            let Some(value) = n.plain_attr(name).map(str::to_owned) else { return Answer::text("") };
+            let parsed = doc.and_then(|doc| arena.parse_document_url(doc, &value));
+            return Answer::text(parsed.as_ref().map_or(&*value, |u| u.href()));
+        }
+        _ => {}
+    }
+    let content = name.to_ascii_lowercase();
+    if n.plain_attr(&content).is_some() {
+        if n.is_html_named("img") && IMAGE_SIZES.contains(&content.as_str()) {
+            return Answer::Bindings;
+        }
+        let number = NUMBERS.iter().find(|&&(tag, attr, ..)| n.is_html_named(tag) && attr == content);
+        if let Some(&(_, attr, kind, default, min, max)) = number {
+            return Answer::Number(crate::reflect::reflected(n.plain_attr(attr), kind, default, min, max));
+        }
+    }
+    if n.kind != NodeKind::Element {
+        return Answer::Null;
+    }
+    // (…an ARIA IDL attribute, `ariaExpanded`, its `aria-expanded` content attribute — ARIAMixin reflects them: Discourse's
+    // `replies_button[:ariaExpanded]`)
+    Answer::Content(match name.strip_prefix("aria").filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase())) {
+        Some(rest) => format!("aria-{}{}", rest[..1].to_ascii_lowercase(), &rest[1..]),
+        None => name.to_owned(),
+    })
+}
+
+// The element's `value` IDL attribute, as its interface has it — an input's by its value mode (none for a file input's,
+// whose files the bindings hold), a textarea's the value it edits, a select's its first selected option's, an option's
+// its value, a meter's and a progress's their numbers, an output's its text, a `<li>`'s its reflected number, a button's
+// or a data's its attribute — '' for an element with none.
+fn idl_value(arena: &RealmArena, engine: Option<&crate::style::StyleEngine>, id: NodeId, n: &NodeData) -> Option<Answer> {
+    if !n.is_html() {
+        return Some(Answer::text(""));
+    }
+    let colour = |v: &str| crate::input_value::colour_value(engine, arena, v);
+    Some(match &*n.local_name {
+        "input" => Answer::Text(arena.input_value(n, n.input_type(), &colour)?),
+        "textarea" => Answer::units(arena.relevant_value_with(n, &colour)),
+        "select" => Answer::units(arena.selected_options(id, true).first().map(|&(_, o)| arena.option_value(o)).unwrap_or_default()),
+        "option" => Answer::units(arena.option_value(id)),
+        "meter" => Answer::Number(crate::reflect::meter_value_of(n, 0)),
+        "progress" => Answer::Number(crate::reflect::progress_value_of(n, 0)),
+        "output" => Answer::units(arena.text_content(id)),
+        "li" => Answer::Number(crate::reflect::reflected(n.plain_attr("value"), LONG, 0.0, 0.0, 0.0)),
+        "button" | "data" | "param" => Answer::units(n.plain_attr_units("value").unwrap_or_default()),
+        _ => Answer::text(""),
+    })
+}
+
+// __dom.hostValue(node) -> Capybara's `node.value`, as its Selenium driver reads it: a select's selected options' values
+// (a list for a multiple one, the first or '' else), an input's or a textarea's value (undefined for a file input's, the
+// bindings'), an output's text, any other element's `value` attribute or ''; null for no element.
+fn host_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some((id, cid)) = element_of(scope, &args) else { return };
+    let answer = {
+        let d = crate::dom::dom(scope);
+        let engine = d.styles.get(&cid);
+        let arena: &RealmArena = d.arena.enter(cid);
+        let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return };
+        if n.is_html_named("select") && n.plain_attr("multiple").is_some() {
+            Err(arena.selected_options(id, false).into_iter().map(|(_, o)| arena.option_value(o)).collect::<Vec<_>>())
+        } else if n.is_html() && matches!(&*n.local_name, "input" | "textarea" | "select" | "output") {
+            Ok(idl_value(arena, engine, id, n).unwrap_or(Answer::Bindings))
+        } else {
+            Ok(Answer::units(n.plain_attr_units("value").unwrap_or_default()))
+        }
+    };
+    match answer {
+        Ok(answer) => answer.set(scope, &mut rv),
+        Err(values) => {
+            let items: Vec<v8::Local<'_, v8::Value>> = values.iter().map(|v| crate::dom::utf16_value(scope, v)).collect();
+            rv.set(v8::Array::new_with_elements(scope, &items).into());
+        }
+    }
+}
+
+// __dom.hostDescribe(node) -> what a trace's short form of an element takes off it, `[id, class]`: its `id` and the first
+// of its classes (ASCII whitespace-separated) — so a node of ten utility classes does not drown the trace; null for no
+// element.
+fn host_describe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some((id, cid)) = element_of(scope, &args) else { return };
+    let arena: &RealmArena = crate::dom::dom(scope).arena.enter(cid);
+    let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return };
+    let class = n.plain_attr("class").and_then(|c| c.split_ascii_whitespace().next()).unwrap_or("").to_owned();
+    let element_id = n.plain_attr("id").unwrap_or("").to_owned();
+    let parts: Vec<v8::Local<'_, v8::Value>> = [element_id, class].iter().map(|s| v8::String::new(scope, s).map_or_else(|| v8::undefined(scope).into(), Into::into)).collect();
+    rv.set(v8::Array::new_with_elements(scope, &parts).into());
+}

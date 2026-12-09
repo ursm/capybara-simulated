@@ -7,7 +7,7 @@
 // change — a script prepared, a sheet renewed, a handler compiled, a frame navigated, an image fetched — the op answers
 // as `STEP_*` bits.
 
-use crate::dom::{realm, realm_id, NodeData, NodeId, RealmArena, STATE_CUSTOM, STATE_SELECTED, STATE_SELECTED_DIRTY, STATE_SELECTED_INIT, STATE_XML_DOCUMENT};
+use crate::dom::{realm, realm_id, NodeData, NodeId, RealmArena, Text, STATE_CUSTOM, STATE_SELECTED, STATE_SELECTED_DIRTY, STATE_SELECTED_INIT, STATE_XML_DOCUMENT};
 use crate::namespaces::{valid_attribute_local_name, validate_and_extract};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
@@ -90,28 +90,30 @@ fn attr_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // …__dom.attrGet(element, how, a, b) -> its value, or null — read where the arena holds it, no key copied.
 fn attr_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_null() };
-    let value: Option<Result<Vec<u16>, String>> = if args.get(1).uint32_value(scope) == Some(0) {
-        let name = lowered(scope, id, args.get(2).to_rust_string_lossy(scope));
-        node_of(scope, id).and_then(|n| exact_value(n, n.key_by_qname(&name)?))
+    let value = if args.get(1).uint32_value(scope) == Some(0) {
+        let name = args.get(2).to_rust_string_lossy(scope);
+        attribute_by_qname(scope, id, name)
     } else {
         let ns = if args.get(2).is_null_or_undefined() { String::new() } else { args.get(2).to_rust_string_lossy(scope) };
         let local = args.get(3).to_rust_string_lossy(scope);
         node_of(scope, id).and_then(|n| exact_value(n, n.key_by_ns(&ns, &local)?))
     };
-    let string = match value {
-        Some(Ok(units)) => v8::String::new_from_two_byte(scope, &units, v8::NewStringType::Normal),
-        Some(Err(text)) => v8::String::new(scope, &text),
-        None => return rv.set_null(),
-    };
-    if let Some(s) = string {
-        rv.set(s.into());
+    match value {
+        Some(text) => rv.set(text.value(scope)),
+        None => rv.set_null(),
     }
 }
+// DOM "get an attribute by name": the value of the element's first attribute of qualified name `name` — lowercased first
+// for an HTML element in an HTML document — or None.
+pub(crate) fn attribute_by_qname(scope: &mut v8::PinScope<'_, '_>, id: NodeId, name: String) -> Option<Text> {
+    let name = lowered(scope, id, name);
+    node_of(scope, id).and_then(|n| exact_value(n, n.key_by_qname(&name)?))
+}
 // The value under `key`: the units it was written as where a lone surrogate made them differ from its text, else its text.
-fn exact_value(n: &NodeData, key: &str) -> Option<Result<Vec<u16>, String>> {
+fn exact_value(n: &NodeData, key: &str) -> Option<Text> {
     match n.get_attr_u16(key) {
-        Some(units) => Some(Ok(units.to_vec())),
-        None => n.get_attr(key).map(|v| Err(v.to_owned())),
+        Some(units) => Some(Text::Units(units.to_vec())),
+        None => n.get_attr(key).map(|v| Text::Utf8(v.to_owned())),
     }
 }
 fn find(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(NodeId, String)> {

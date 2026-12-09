@@ -86,6 +86,8 @@ mod geometry;
 // HTML's presentational hints: the declarations an element's attributes add to the cascade.
 mod hints;
 mod hit_test;
+// What the driver reads of an element for Capybara (`node[name]`, `node.value`), off the arena.
+mod host_reads;
 mod input_value;
 mod input_types;
 mod intersection;

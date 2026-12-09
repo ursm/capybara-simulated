@@ -181,11 +181,11 @@ fn element_reflection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 }
 
 // The kinds, as reflect.js names them.
-const LONG: u32 = 0; // `long`
-const LONG_NON_NEGATIVE: u32 = 1; // `long`, [ReflectNonNegative]
-const UNSIGNED: u32 = 2; // `unsigned long`
-const UNSIGNED_POSITIVE: u32 = 3; // `unsigned long`, [ReflectPositive] / [ReflectPositiveWithFallback]
-const UNSIGNED_RANGE: u32 = 4; // `unsigned long`, [ReflectRange=(min, max)]
+pub(crate) const LONG: u32 = 0; // `long`
+pub(crate) const LONG_NON_NEGATIVE: u32 = 1; // `long`, [ReflectNonNegative]
+pub(crate) const UNSIGNED: u32 = 2; // `unsigned long`
+pub(crate) const UNSIGNED_POSITIVE: u32 = 3; // `unsigned long`, [ReflectPositive] / [ReflectPositiveWithFallback]
+pub(crate) const UNSIGNED_RANGE: u32 = 4; // `unsigned long`, [ReflectRange=(min, max)]
 const DOUBLE: u32 = 5; // `double`
 const DOUBLE_POSITIVE: u32 = 6; // `double`, [ReflectPositive]
 const UNSIGNED_POSITIVE_FALLBACK: u32 = 7; // `unsigned long`, [ReflectPositiveWithFallback] (its getter UNSIGNED_POSITIVE's)
@@ -199,7 +199,7 @@ const REFUSED_ZERO: i32 = 2;
 const MAX_LONG: i64 = 2_147_483_647;
 
 // The getter steps: the content attribute's value parsed, or `default` where it is missing or out of the kind's range.
-fn reflected(value: Option<&str>, kind: u32, default: f64, min: f64, max: f64) -> f64 {
+pub(crate) fn reflected(value: Option<&str>, kind: u32, default: f64, min: f64, max: f64) -> f64 {
     let Some(value) = value else { return default };
     match kind {
         LONG => parse_html_integer(value).filter(|v| (-MAX_LONG - 1..=MAX_LONG).contains(v)).map_or(default, |v| v as f64),
@@ -350,24 +350,28 @@ fn progress_values(attr: impl Fn(&str) -> Option<f64>, determinate: bool) -> [f6
     [value, max, if determinate { value / max } else { -1.0 }]
 }
 
+// …of a meter or a progress element, by `which`.
+pub(crate) fn meter_value_of(n: &crate::dom::NodeData, which: usize) -> f64 {
+    meter_values(|name| n.plain_attr(name).and_then(parse_float_value)).get(which).copied().unwrap_or(f64::NAN)
+}
+pub(crate) fn progress_value_of(n: &crate::dom::NodeData, which: usize) -> f64 {
+    let values = progress_values(|name| n.plain_attr(name).and_then(parse_float_value), n.plain_attr("value").is_some());
+    values.get(which).copied().unwrap_or(f64::NAN)
+}
 // __dom.meterValue(nid, which) / __dom.progressValue(nid, which) -> one of those values.
 fn meter_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let which = args.get(1).uint32_value(scope).unwrap_or(0) as usize;
-    let realm = realm(scope, cid);
-    let Some(n) = realm.get(id) else { return };
-    let values = meter_values(|name| n.plain_attr(name).and_then(parse_float_value));
-    rv.set_double(values.get(which).copied().unwrap_or(f64::NAN));
+    let Some(n) = realm(scope, cid).get(id) else { return };
+    rv.set_double(meter_value_of(n, which));
 }
 fn progress_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let which = args.get(1).uint32_value(scope).unwrap_or(0) as usize;
-    let realm = realm(scope, cid);
-    let Some(n) = realm.get(id) else { return };
-    let values = progress_values(|name| n.plain_attr(name).and_then(parse_float_value), n.plain_attr("value").is_some());
-    rv.set_double(values.get(which).copied().unwrap_or(f64::NAN));
+    let Some(n) = realm(scope, cid).get(id) else { return };
+    rv.set_double(progress_value_of(n, which));
 }
 
 // HTML §4.10.18.7.1 autofill: the field names, the ones a contact token (home, work, …) may precede, and those tokens.

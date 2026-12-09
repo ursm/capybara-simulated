@@ -3571,6 +3571,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::clone::install(scope, ns, context_id);
     crate::legacy::install(scope, ns, context_id);
     crate::reflect::install(scope, ns, context_id);
+    crate::host_reads::install(scope, ns, context_id);
     crate::document_encoding::install(scope, ns, context_id);
     register(scope, ns, "nowNanos", now_nanos, context_id);
     // A node's attributes written wholesale, and their namespaces.

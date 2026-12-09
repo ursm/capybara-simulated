@@ -259,6 +259,10 @@ impl RealmArena {
             .collect()
     }
 
+    // An input's checkedness: its own once dirty (a click, a script's `.checked`), the `checked` attribute until then.
+    pub(crate) fn checkedness(&self, n: &NodeData) -> bool {
+        if n.state & STATE_CHECKED_DIRTY != 0 { n.state & STATE_CHECKED != 0 } else { n.plain_attr("checked").is_some() }
+    }
     // `:checked`: an option's selectedness, or a checkbox's / radio button's checkedness — its own once dirty (a
     // click, a script's `.checked`), the `checked` attribute until then.
     pub(crate) fn is_checked(&self, id: NodeId) -> bool {
@@ -267,11 +271,7 @@ impl RealmArena {
             return n.state & STATE_SELECTED != 0;
         }
         if n.is_html_named("input") && matches!(n.input_type(), "checkbox" | "radio") {
-            return if n.state & STATE_CHECKED_DIRTY != 0 {
-                n.state & STATE_CHECKED != 0
-            } else {
-                n.plain_attr("checked").is_some()
-            };
+            return self.checkedness(n);
         }
         false
     }

@@ -312,7 +312,7 @@ pub(crate) struct SheetSet {
 
 impl RealmArena {
     // Whether the sheet `owner` has is disabled: the one the bindings last made of it, where that is its sheet still.
-    fn owner_sheet_disabled(&self, owner: NodeId) -> bool {
+    pub(crate) fn owner_sheet_disabled(&self, owner: NodeId) -> bool {
         let Some(&(sheet, count)) = self.owner_sheets.get(&owner) else { return false };
         self.get(owner).is_some_and(|n| n.sheet_gen == count) && self.sheets.disabled(sheet)
     }
