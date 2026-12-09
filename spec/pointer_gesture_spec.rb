@@ -92,8 +92,8 @@ RSpec.describe 'pointer gestures' do
   # whose element a listener re-rendered away releases over what is there, as a real pointer does)
   # Chrome and Firefox, real input (2026-12-09): a disabled form control — and what a disabled button holds, and a control
   # of a disabled fieldset — gets the pointer's press and release, no `mousedown` or `mouseup`, no `click` or `dblclick`;
-  # its moves and its boundary events, the mouse's too, as any element's. (A right press's `contextmenu` and its
-  # `auxclick` are Chrome's alone.)
+  # its moves and its boundary events, the mouse's too, as any element's. (A right press's `contextmenu` and an
+  # `auxclick` are Chrome's alone, and taken.)
   it 'fires no mousedown or mouseup at a disabled form control, nor at what a disabled button holds' do
     gesture {
       <<~JS

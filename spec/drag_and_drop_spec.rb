@@ -126,8 +126,8 @@ RSpec.describe 'drag and drop' do
   end
 
   # Where html/editing/dnd/interactiveelements and one browser agree (real input, 2026-12-09): a press on the text of a
-  # textarea or an editable element selects (Chrome; Firefox drags), one on a text control's border then moved into it
-  # is no drag (Firefox; Chrome drags). A text field pressed on its text, an editable element on its border, and either
+  # textarea or an editable element selects (Chrome; Firefox drags), one on a text control's border is no drag wherever
+  # the pointer goes (Firefox; Chrome drags). A text field pressed on its text, an editable element on its border, and either
   # pressed off its text drag in both.
   it "keeps a press on an editor's text, or on a text control's border, from dragging", engine_global: true do
     session.visit('/')
@@ -169,7 +169,7 @@ RSpec.describe 'drag and drop' do
       area_text:     false,
       area_off_text: true,
       area_border:   false,
-      border_away:   true,
+      border_away:   false,
       editor_text:   false,
       editor_off:    true,
       editor_border: true,
@@ -201,9 +201,9 @@ RSpec.describe 'drag and drop' do
     expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst copy', 'dragover@dst copy', 'dragover@dst copy', 'drop@dst copy'])
     script = "hooks.dragover = (e) => e.preventDefault(); hooks.dragstart = () => { src.outerHTML = '<div id=placeholder></div>'; }"
     expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst copy', 'dragover@dst copy', 'dragover@dst copy', 'drop@dst copy'])
-    # (…the source it was over, gone, is no related target: Chrome's null)
+    # (…the current target element before, gone, is the related target all the same: HTML names it, connected or not)
     script = "hooks.dragover = (e) => { e.preventDefault(); if (e.target.id === 'src') src.remove(); }"
-    expect(drag(script).grep(/^dragenter@dst/)).to eq(['dragenter@dst copy'])
+    expect(drag(script).grep(/^dragenter@dst/)).to eq(['dragenter@dst copy rel=src'])
   end
 
   it 'ends a drag its command abandoned — its frame removed under it — and holds no button after' do
