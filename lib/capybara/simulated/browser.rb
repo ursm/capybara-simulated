@@ -11625,10 +11625,9 @@ module Capybara
 
         method, url, body, content_type = request
         post = method == 'GET' ? nil : [body, content_type]
-        # (…a GET to a fragment of the document its frame is at moved within it: HTML "navigate to a fragment")
-        if frame && !post && @runtime.frame_realm_alive?(frame) && Native.url_fragment_navigation(@runtime.realm_url(frame), url.to_s)
-          return @runtime.realm_call(frame, 'fragmentNavigate', url, false)
-        end
+        # (…a GET to a fragment of the document its frame is at moved within it: HTML "navigate to a fragment", the frame's
+        # document's to tell — session_history.rs `navigateToFragment`, none of another URL)
+        return if frame && !post && @runtime.frame_realm_alive?(frame) && @runtime.realm_call(frame, 'fragmentNavigate', url, false) == true
         initiator = route[:referrer]
         # (…whether its window had transient activation as it was submitted: navigation_plan.rs `planSubmission`)
         activated = spec['userActivated'] == true
