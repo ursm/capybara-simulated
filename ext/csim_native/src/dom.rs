@@ -2833,8 +2833,10 @@ pub(crate) struct Dom {
     pub(crate) offscreen_canvas_state_template: Option<v8::Global<v8::FunctionTemplate>>,
     pub(crate) crypto_key_template: Option<v8::Global<v8::ObjectTemplate>>,
     pub(crate) blob_data_template: Option<v8::Global<v8::ObjectTemplate>>,
-    // The mouse pointer and the gesture it plays (pointer.rs), and the keyboard's (keys.rs).
+    // The mouse pointer and the gesture it plays (pointer.rs), the driver's drag (drag_and_drop.rs), and the keyboard's
+    // (keys.rs).
     pub(crate) mouse: crate::pointer::MousePointer,
+    pub(crate) drag: crate::drag_and_drop::Drag,
     pub(crate) keyboard: crate::keys::Keyboard,
     // …and a header list's (headers.rs).
     pub(crate) headers_template: Option<v8::Global<v8::FunctionTemplate>>,
@@ -3485,6 +3487,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::system_clipboard::install(scope, ns, context_id);
     crate::blob_registry::install(scope, ns, context_id);
     crate::image_requests::install(scope, ns, context_id);
+    crate::drag_and_drop::install(scope, ns, context_id);
     crate::drag_data_store::install(scope, ns, context_id);
     crate::search_params::install(scope, ns, context_id);
     crate::request_state::install(scope, ns, context_id);

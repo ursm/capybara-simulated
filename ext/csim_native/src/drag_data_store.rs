@@ -333,8 +333,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "dragStoreFiles", files, context_id);
     crate::dom::register(scope, ns, "dragStoreEffect", effect, context_id);
     crate::dom::register(scope, ns, "dragStoreSetEffect", set_effect, context_id);
-    crate::dom::register(scope, ns, "dragStoreBegin", begin, context_id);
-    crate::dom::register(scope, ns, "dragStoreEnd", end, context_id);
     crate::dom::register(scope, ns, "clipboardEventDone", clipboard_event_done, context_id);
 }
 
@@ -544,17 +542,42 @@ fn set_effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         _ => {}
     }
 }
-// __dom.dragStoreBegin(store, type, link): `Store::begin`.
-fn begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(h) = handle(scope, args.get(0)) else { return };
-    let kind = args.get(1).to_rust_string_lossy(scope);
-    h.store.borrow_mut().begin(&kind, args.get(2).is_true());
+// The drag-and-drop processing model's own use of a drag's store (drag_and_drop.rs), `store` the DataTransfer's: the drag
+// begun — its allowed effects "uninitialized", as HTML starts any drag's; the URL of a link or an image dragged, as the
+// user agent seeds it (`text/uri-list`, and its text); "fire a DND event" before its event and after it (`Store::begin`,
+// `Store::end`); the current drag operation none (a canceled `drag`), and whether there is one; the drag over, the store
+// no longer the DataTransfer's.
+pub(crate) fn begin_drag(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>) {
+    let Some(h) = handle(scope, store) else { return };
+    h.store.borrow_mut().effect_allowed = EFFECTS_ALLOWED.len() as u8 - 1;
 }
-// __dom.dragStoreEnd(store, type, canceled): `Store::end`.
-fn end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(h) = handle(scope, args.get(0)) else { return };
-    let kind = args.get(1).to_rust_string_lossy(scope);
-    h.store.borrow_mut().end(&kind, args.get(2).is_true());
+pub(crate) fn seed_url(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, url: &str) {
+    let Some(h) = handle(scope, store) else { return };
+    let mut store = h.store.borrow_mut();
+    for format in ["text/uri-list", "text/plain"] {
+        store.set_data(&format.encode_utf16().collect::<Vec<u16>>(), url.encode_utf16().collect());
+    }
+}
+pub(crate) fn event_firing(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, kind: &str, link: bool) {
+    let Some(h) = handle(scope, store) else { return };
+    h.store.borrow_mut().begin(kind, link);
+}
+pub(crate) fn event_fired(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, kind: &str, canceled: bool) {
+    let Some(h) = handle(scope, store) else { return };
+    h.store.borrow_mut().end(kind, canceled);
+}
+pub(crate) fn no_operation(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>) {
+    let Some(h) = handle(scope, store) else { return };
+    h.store.borrow_mut().operation = NONE;
+}
+pub(crate) fn has_operation(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>) -> bool {
+    handle(scope, store).is_some_and(|h| h.store.borrow().operation != NONE)
+}
+pub(crate) fn end_drag(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>) {
+    let Some(h) = handle(scope, store) else { return };
+    let mut store = h.store.borrow_mut();
+    store.mode = Mode::Gone;
+    store.changed();
 }
 
 #[cfg(test)]

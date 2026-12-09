@@ -101,6 +101,7 @@ mod image_bitmaps;
 mod image_decode;
 mod image_encode;
 mod image_requests;
+mod drag_and_drop;
 mod drag_data_store;
 mod paint;
 mod perf_timeline;

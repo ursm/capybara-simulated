@@ -87,7 +87,10 @@ pub(crate) struct MousePointer {
     // The pending pointer capture target override and the pointer capture target override (§10.1).
     pending_capture: Option<NodeId>,
     capture: Option<NodeId>,
-    // The gesture being played: its phases yet to plan (`MOVE` | `PRESS` | `RELEASE` | `NO_CLICK`), its button and click
+    // Whether the pointer was canceled (`CANCEL`): its own boundary events left what it was over, and enter anew what it
+    // is next over — the mouse's, which no cancellation is of, go on from what is hovered.
+    canceled: bool,
+    // The gesture being played: its phases yet to plan (`MOVE` | `PRESS` | `RELEASE` | `CANCEL`), its button and click
     // count, the realm it plays in, its steps planned, and the event the bindings were last handed.
     phases: u32,
     button: u32,
@@ -97,14 +100,14 @@ pub(crate) struct MousePointer {
     last: Option<&'static str>,
 }
 
-// A gesture's phases: the pointer moved to its target, a button pressed there, and released — with no click where the
-// press became a drag (`NO_CLICK`: a drag-and-drop's release, which no click follows).
-const MOVE: u32 = 1;
-const PRESS: u32 = 2;
-const RELEASE: u32 = 4;
-const NO_CLICK: u32 = 8;
+// A gesture's phases: the pointer moved to its target, a button pressed there, and released — or canceled, the user
+// agent taking the pointer for a drag of its own (HTML's drag-and-drop processing model, drag_and_drop.rs).
+pub(crate) const MOVE: u32 = 1;
+pub(crate) const PRESS: u32 = 2;
+pub(crate) const RELEASE: u32 = 4;
+pub(crate) const CANCEL: u32 = 8;
 // What a gesture's end answers: whether its press's default action was prevented.
-const PRESS_PREVENTED: u32 = 1;
+pub(crate) const PRESS_PREVENTED: u32 = 1;
 
 // A step of a gesture, as the bindings take it: an event to fire, or a default action of the press.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,6 +200,13 @@ impl MousePointer {
         let (leave, enter) = if moved { crate::event_path::hover_chains(arena, from, Some(to)) } else { Default::default() };
         if moved {
             self.steps.push_back(Step::Hover(to));
+        }
+        // (…a canceled pointer's own are back from nowhere: Chrome's `pointerover` at what a drag was let go over, the
+        // mouse's `mouseout` at what it hovered when the drag began following)
+        if std::mem::take(&mut self.canceled) && arena.is_connected(to) {
+            let (_, enter) = crate::event_path::hover_chains(arena, None, Some(to));
+            self.boundary_events(None, to, &[], &enter, ["pointerout", "pointerleave", "pointerover", "pointerenter"], -1);
+        } else if moved {
             self.boundary_events(from, to, &leave, &enter, ["pointerout", "pointerleave", "pointerover", "pointerenter"], -1);
         }
         if let Some(got) = got {
@@ -291,7 +301,7 @@ impl MousePointer {
         self.fire("mouseup", target, None, button, self.detail, When::CompatRelease);
         let pressed = self.pressed.take();
         let click = captured.or_else(|| pressed.and_then(|p| flat_common_ancestor(arena, p, target)));
-        if let Some(click) = click.filter(|_| self.phases & NO_CLICK == 0) {
+        if let Some(click) = click {
             self.fire(if button == 0 { "click" } else { "auxclick" }, click, None, button, self.detail, When::Click);
             if button == 0 && self.detail == 2 {
                 self.fire("dblclick", click, None, button, 2, When::Click);
@@ -301,6 +311,29 @@ impl MousePointer {
             let (leave, enter) = crate::event_path::hover_chains(arena, Some(c), Some(at));
             self.boundary_events(Some(c), at, &leave, &enter, ["mouseout", "mouseleave", "mouseover", "mouseenter"], 0);
         }
+    }
+
+    // The pointer canceled (Pointer Events §"the pointercancel event": the user agent "has determined that a pointer is
+    // unlikely to continue to produce events" — a drag of its own beginning): nothing `:active`, `pointercancel` at what
+    // the pointer is over — with the button and the pressure of the pointer event before it, as the spec has its
+    // properties match and Firefox fires it (Chrome's holds no button) — the capture lost, and the `pointerout` and
+    // `pointerleave` the spec has follow it; no mouse event (Chrome, Firefox), and none of the press left: no button
+    // held, no click to come.
+    fn plan_cancel(&mut self, arena: &RealmArena) {
+        self.steps.push_back(Step::Active(None));
+        if let Some(target) = self.target() {
+            self.fire("pointercancel", target, None, -1, 0, When::Always);
+            if let Some(c) = self.capture {
+                self.fire("lostpointercapture", c, None, -1, 0, When::Connected);
+            }
+            let (leave, _) = crate::event_path::hover_chains(arena, Some(target), None);
+            self.fire("pointerout", target, None, -1, 0, When::Connected);
+            for el in leave {
+                self.fire("pointerleave", el, None, -1, 0, When::Connected);
+            }
+        }
+        self.abandon();
+        self.canceled = true;
     }
 
     // The gesture's press let go of with no release: no button held, no flag, no capture.
@@ -315,13 +348,14 @@ impl MousePointer {
     // The next phase planned, where the steps planned are all taken.
     fn plan(&mut self, arena: &RealmArena) {
         let hovered = arena.hover.filter(|&h| arena.is_connected(h));
-        for phase in [MOVE, PRESS, RELEASE] {
+        for phase in [MOVE, PRESS, RELEASE, CANCEL] {
             if self.phases & phase != 0 {
                 self.phases &= !phase;
                 match phase {
                     MOVE => self.plan_move(arena, hovered),
                     PRESS => self.plan_press(arena, hovered),
-                    _ => self.plan_release(arena, hovered),
+                    RELEASE => self.plan_release(arena, hovered),
+                    _ => self.plan_cancel(arena),
                 }
                 return;
             }
@@ -348,7 +382,7 @@ impl MousePointer {
     fn next(&mut self, arena: &mut RealmArena) -> Option<Step> {
         loop {
             if self.steps.is_empty() {
-                if self.phases & (MOVE | PRESS | RELEASE) == 0 {
+                if self.phases & (MOVE | PRESS | RELEASE | CANCEL) == 0 {
                     return None;
                 }
                 self.plan(arena);
@@ -425,7 +459,7 @@ fn fire_value<'s>(scope: &mut v8::PinScope<'s, '_>, f: Fire) -> v8::Local<'s, v8
     // cancelable — Pointer Events' and UI Events' tables)
     let flags = match f.ty {
         "pointerenter" | "pointerleave" | "mouseenter" | "mouseleave" => 0,
-        "gotpointercapture" | "lostpointercapture" => BUBBLES,
+        "gotpointercapture" | "lostpointercapture" | "pointercancel" => BUBBLES,
         _ => BUBBLES | CANCELABLE,
     };
     // (…a pointer's pressure 0.5 while a button is held, 0 while none is: a pointer that reports none, Pointer Events)
@@ -461,7 +495,7 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
 }
 
 // __dom.pointerGesture(phases, nid, button, count) -> the first step of a gesture of the mouse pointer at the element
-// `nid` — where it is from now on — of `phases` (MOVE | PRESS | RELEASE | NO_CLICK), its `button` pressed or released the
+// `nid` — where it is from now on — of `phases` (MOVE | PRESS | RELEASE | CANCEL), its `button` pressed or released the
 // `count`th time; its answer where it has none.
 fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     let phases = args.get(0).uint32_value(scope).unwrap_or(0);
