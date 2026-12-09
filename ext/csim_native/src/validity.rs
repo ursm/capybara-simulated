@@ -150,7 +150,8 @@ fn step_range(n: &NodeData, ty: &str) -> Option<StepRange> {
 
 // A value of `ty` as Chrome's validation messages write it, en-US: a number as JavaScript does (to 15 significant
 // digits, as a step's arithmetic leaves it), a date `01/05/2020`, a time `1:05:30.250 PM` (seconds and their fraction
-// where there are any), a local date and time the two with a comma between, a month `May 2020`, a week `Week 05, 2020`.
+// where there are any, a U+202F before the day period), a local date and time the two with a comma between, a month
+// `May 2020`, a week `Week 05, 2020`.
 fn localized_value(ty: &str, x: f64) -> String {
     if matches!(ty, "number" | "range") {
         return crate::numbers::to_js_string(crate::numbers::to_precision(x, 15));
@@ -173,7 +174,8 @@ fn localized_value(ty: &str, x: f64) -> String {
                 out.push_str(&format!(".{frac:0<3}"));
             }
         }
-        out + if h < 12 { " AM" } else { " PM" }
+        // (…U+202F NARROW NO-BREAK SPACE before the day period, as Chrome's ICU writes it)
+        out + if h < 12 { "\u{202F}AM" } else { "\u{202F}PM" }
     };
     match ty {
         "date" => date(&value),
@@ -327,6 +329,23 @@ impl RealmArena {
         }
         let (Some(range), Some(num)) = (step_range(n, ty), number_of(ty, &val)) else { return String::new() };
         let numeric = matches!(ty, "number" | "range");
+        if v & (RANGE_UNDERFLOW | RANGE_OVERFLOW) != 0 {
+            if let (Some(min), Some(max)) = (range.min, range.max) {
+                let (lo, hi) = (localized_value(ty, min), localized_value(ty, max));
+                // (…a range of one value; a reversed one — a time's, which accepts what lies outside it; any other
+                // type's, which accepts nothing, its bounds the author's mistake)
+                if min == max {
+                    return format!("Value must be {lo}.");
+                }
+                if min > max {
+                    return match ty {
+                        "time" => format!("Value must be between {lo} and {hi}."),
+                        _ if numeric => format!("Minimum value ({lo}) must be less than the maximum value ({hi})."),
+                        _ => format!("Minimum date ({lo}) must come before Maximum date ({hi})."),
+                    };
+                }
+            }
+        }
         if let Some(min) = range.min.filter(|_| v & RANGE_UNDERFLOW != 0) {
             let min = localized_value(ty, min);
             return if numeric { format!("Value must be greater than or equal to {min}.") } else { format!("Value must be {min} or later.") };
@@ -469,8 +488,9 @@ impl RealmArena {
         let mut v = 0;
         let (min, max) = (range.min, range.max);
         match (min, max) {
-            // A reversed range accepts value <= max or >= min: a value between suffers both.
-            (Some(lo), Some(hi)) if lo > hi => {
+            // A reversed range — a time's, the one type of a periodic domain — accepts value <= max or >= min: a value
+            // between suffers both. Any other type's min above its max leaves no value in range.
+            (Some(lo), Some(hi)) if lo > hi && ty == "time" => {
                 if num > hi && num < lo {
                     v |= RANGE_UNDERFLOW | RANGE_OVERFLOW;
                 }

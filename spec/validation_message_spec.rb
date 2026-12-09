@@ -7,7 +7,9 @@ require_relative 'support/session_teardown'
 # constraint, so every constraint has one — the user agent's own words, here Chrome's (en-US), measured against
 # headless Chrome 2026-12-09: the first constraint in Chrome's order (bad input, valueMissing, typeMismatch,
 # patternMismatch, tooLong, tooShort, rangeUnderflow, rangeOverflow, stepMismatch), a value in it written as Chrome
-# writes it.
+# writes it. A range of one value has its own words, and so has a reversed one: a time's, which accepts what lies
+# outside it (13:00 within 12:00 to 10:00 suffers nothing — Chrome words a message there all the same, which HTML's
+# "empty when not suffering" overrules), and any other type's, which accepts nothing.
 RSpec.describe 'validationMessage' do
   let(:page) {
     <<~HTML
@@ -24,6 +26,9 @@ RSpec.describe 'validationMessage' do
       <input type="email" value="a@-c"><input type="email" multiple value="a@b,"><input type="url" value="abc">
       <input pattern="[0-9]+" value="abc"><input type="checkbox" required><input type="radio" name="r" required>
       <input type="file" multiple required><select required><option value="">x</select><textarea required></textarea>
+      <input type="number" min="5" max="5" value="3"><input type="time" min="10:00" max="10:00" value="11:00">
+      <input type="number" min="5" max="3" value="7"><input type="month" min="2020-05" max="2020-01" value="2020-07">
+      <input type="time" min="12:00" max="10:00" value="11:00"><input type="time" min="12:00" max="10:00" value="13:00">
       </div>
       <input id="short" minlength="5"><input id="long" maxlength="3" value="abcdef"><input id="n" type="number">
     HTML
@@ -43,11 +48,11 @@ RSpec.describe 'validationMessage' do
       '',
       'Value must be 01/05/2020 or later.',
       'Value must be 01/05/2020 or earlier.',
-      'Value must be 1:05:30.250 PM or later.',
-      'Please enter a valid value. The two nearest valid values are 10:00 AM and 10:15 AM.',
+      "Value must be 1:05:30.250\u202FPM or later.",
+      "Please enter a valid value. The two nearest valid values are 10:00\u202FAM and 10:15\u202FAM.",
       'Value must be May 2020 or later.',
       'Please enter a valid value. The two nearest valid values are Week 52, 2020 and Week 01, 2021.',
-      'Value must be 01/05/2020, 12:00:30 AM or later.',
+      "Value must be 01/05/2020, 12:00:30\u202FAM or later.",
       "Please include an '@' in the email address. 'abc' is missing an '@'.",
       "Please enter a part following '@'. 'a@' is incomplete.",
       "Please enter a part followed by '@'. '@b' is incomplete.",
@@ -62,7 +67,13 @@ RSpec.describe 'validationMessage' do
       'Please select one of these options.',
       'Please select one or more files.',
       'Please select an item in the list.',
-      'Please fill out this field.'
+      'Please fill out this field.',
+      'Value must be 5.',
+      "Value must be 10:00\u202FAM.",
+      'Minimum value (5) must be less than the maximum value (3).',
+      'Minimum date (May 2020) must come before Maximum date (January 2020).',
+      "Value must be between 12:00\u202FPM and 10:00\u202FAM.",
+      ''
     ])
   end
 
