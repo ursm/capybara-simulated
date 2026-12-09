@@ -3333,6 +3333,12 @@ fn frame_navigable_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     ];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
+// …the session history and the id of that entry (none made), for a decision of the engine's that reads or keeps what it
+// has (document_init.rs `documentInit`).
+pub(crate) fn frame_entry_of(arena: &crate::dom::RealmArena, realm: i32) -> Option<(SessionHistory, u64)> {
+    let (frame, id) = frame_entry(arena, realm, false)?;
+    Some((SessionHistory::of(frame.traversable_id)?, id))
+}
 // __dom.frameEntry(realm, create) -> [traversable, entry] of frame realm `realm`'s active entry (`frame_entry`), the
 // host's — null for none.
 fn frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

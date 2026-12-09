@@ -1,7 +1,9 @@
 // HTML "create and initialize a Document object" — what the document a navigation commits is made of, decided once for
 // every navigable the host makes one in: the page (its top-level traversable), a window `window.open` made in an isolate,
-// a frame. The host (browser.rb / v8_runtime.rb) keeps the realm it loads into — a new one, or the initial about:blank's
-// whose Window it keeps (`keeps_window`) — and the parse; what the document is OF is this:
+// a frame — in the isolate (`documentInit`), where the documents it is decided by are: the one that initiated its
+// navigation, the one it replaces, its container's. The host (browser.rb / v8_runtime.rb) asks it as it commits, with
+// the response it fetched; it keeps the realm it loads into — a new one, or the initial about:blank's whose Window it
+// keeps (`keeps_window`) — and the parse. What the document is OF is this:
 // - what its response says (response_headers.rs `ResponseFields`): its type, its Refresh, whether it asks for an
 //   origin-keyed agent cluster, its opener policy — none of an inline content document's (a PDF's viewer's) nor an error
 //   document's, which HTML makes of no response's policy;
@@ -11,7 +13,7 @@
 //   one), and the origin its response's opener policy is judged by (`response_origin`);
 // - the service worker that controls it (Service Workers §2.5.1 "Window client").
 
-use magnus::{prelude::*, Error, IntoValue, RHash, Ruby, TryConvert, Value};
+use crate::dom::{member, realm, register};
 
 use crate::response_headers::ResponseFields;
 
@@ -122,102 +124,332 @@ pub(crate) fn keeps_window(initial: bool, own: &str, domain_set: bool, origin: O
     initial && !sandboxed && !domain_set && own != "null" && origin == Some(own)
 }
 
-// Native.initialize_document(params) -> what the document a navigation commits is made of, keyed as the bindings read it
-// (bridge.entry.js `initializeDocument`): 'url', 'contentType', 'csp', 'referrer', 'referrerPolicy', 'refresh',
-// 'originAgentCluster', 'origin' (where its URL does not say it: 'null' a new opaque one), 'locationOrigin', 'aboutBase',
-// 'controller' (the handle of the worker that controls it), 'historyPolicyContainer' (`[referrer policy, csp]` its entry
-// keeps, none where its URL needs none), and, for the host's commit of its opener policy (session_history.rs `opener_policy_verdict`), 'openerPolicy' and
-// 'responseOrigin'.
-// `params` (symbol keys):
-// - `url`; `headers` its response's (nil none: a document of no response), or `fields` in their place,
-//   `[Referrer-Policy, Refresh, origin-keyed, Content-Security-Policy]`, a frame's response as its build read it
-//   (frame_response.rs, by the same `ResponseFields`); `inline` an inline content document's (a PDF viewer's, an error
-//   document's), made of none of its response's policies; `content_type` the type its body said or it is made as, over
-//   its response's; `loopback` the host's stand-in for a secure context;
-// - `origin` its origin where its URL does not say it, with the origin its location reports (`location_origin`, an
-//   about:blank one's its initiator's) and its base URL (`about_base`); `referrer` the Referer its request sent;
-// - the policy containers `[referrer policy, csp]` it may be made of: `container` the one it is made with outright (a
-//   `javascript:` URL's result's), `history` the one its session history entry kept, `initiator` / `parent` those of the
-//   document that initiated it and of its container's; `coop` the opener policy a local scheme's inherits;
-// - `sw` `[partition, site]` where a fetch made it, `[partition, nil, creator client id, creator origin]` where none did,
-//   nil where no worker may control it (a `javascript:` URL's document).
-pub(crate) fn initialize_document(ruby: &Ruby, params: RHash) -> Result<RHash, Error> {
-    let get = |key: &str| params.aref::<_, Value>(ruby.to_symbol(key));
-    let text = |key: &str| -> Result<Option<String>, Error> { Option::<String>::try_convert(get(key)?) };
-    let container = |key: &str| -> Result<Option<PolicyContainer>, Error> {
-        Ok(Option::<(Option<String>, Option<String>)>::try_convert(get(key)?)?.map(|(p, csp)| PolicyContainer { csp: csp.filter(|c| !c.is_empty()), referrer_policy: p.unwrap_or_default() }))
-    };
-    let url = text("url")?.unwrap_or_default();
-    let inline = get("inline")?.to_bool();
-    let headers: Option<Value> = Option::try_convert(get("headers")?)?;
-    let mut fields = ResponseFields::read(headers)?;
-    // (…or, a frame's response as its build read it — frame_response.rs `frameResponse` — the fields it gave: its
-    // Referrer-Policy, its Refresh, whether it asked for an origin-keyed agent cluster)
-    let given = Option::<(Option<String>, Option<String>, bool, Option<String>)>::try_convert(get("fields")?)?;
-    if let Some((policy, refresh, origin_agent_cluster, csp)) = &given {
-        fields.referrer_policy = policy.as_deref().and_then(crate::url_ops::policy_of_header);
-        (fields.refresh, fields.origin_agent_cluster, fields.csp) = (refresh.clone(), *origin_agent_cluster, csp.clone().filter(|c| !c.is_empty()));
-    }
-    let response = (!inline && (headers.is_some() || given.is_some())).then(|| PolicyContainer { csp: fields.csp.clone(), referrer_policy: fields.referrer_policy.unwrap_or_default().to_owned() });
+// What the document a navigation commits is made of (HTML "create and initialize a Document object"), keyed as the
+// bindings read it (bridge.entry.js `initializeDocument`), each only where it has a value: its URL, its type, its policy
+// container's CSP list and referrer policy (and the one its session history entry keeps, where its URL needs that),
+// its referrer, its Refresh, whether it asks for an origin-keyed agent cluster, its origin where its URL does not say
+// it ('null' a new opaque one), its location's, its about base URL, its controller (the handle of the worker that
+// controls it), its Last-Modified time — and, for the host's commit of its opener policy (session_history.rs
+// `opener_policy_verdict`), its opener policy and the origin that is judged by.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Init {
+    pub(crate) url: String,
+    pub(crate) content_type: Option<String>,
+    pub(crate) history_policy_container: Option<(String, Option<String>)>,
+    pub(crate) csp: Option<String>,
+    pub(crate) referrer_policy: Option<String>,
+    pub(crate) referrer: Option<String>,
+    pub(crate) refresh: Option<String>,
+    pub(crate) origin_agent_cluster: bool,
+    pub(crate) origin: Option<String>,
+    pub(crate) location_origin: Option<String>,
+    pub(crate) about_base: Option<String>,
+    pub(crate) controller: Option<u32>,
+    pub(crate) opener_policy: String,
+    pub(crate) response_origin: String,
+}
+
+// What it is made of, as its navigation has it:
+// - `url`; `response` the fields of its response (none: a document of no response), `inline` an inline content
+//   document's (a PDF viewer's, an error document's), made of none of its response's policies; `content_type` the type
+//   its body said or it is made as, over its response's; `loopback` the host's stand-in for a secure context;
+// - `origin` its origin where its URL does not say it, with the origin its location reports (`location_origin`) and its
+//   about base URL (`about_base`); `referrer` the Referer its request sent;
+// - the policy containers it may be made of: `container` the one it is made with outright (a `javascript:` URL's
+//   result's), `history` the one its session history entry kept, `initiator` / `parent` those of the document that
+//   initiated it and of its container's; `coop` the opener policy a local scheme's inherits;
+// - `sw` `(partition, site, creator client id, creator origin)`: a site where a fetch made it, the creator's client and
+//   origin where none did; none where no worker may control it (a `javascript:` URL's document).
+#[derive(Debug, Default)]
+pub(crate) struct Made {
+    pub(crate) url: String,
+    pub(crate) response: Option<ResponseFields>,
+    pub(crate) inline: bool,
+    pub(crate) content_type: Option<String>,
+    pub(crate) loopback: bool,
+    pub(crate) origin: Option<String>,
+    pub(crate) location_origin: Option<String>,
+    pub(crate) about_base: Option<String>,
+    pub(crate) referrer: Option<String>,
+    pub(crate) container: Option<PolicyContainer>,
+    pub(crate) history: Option<PolicyContainer>,
+    pub(crate) initiator: Option<PolicyContainer>,
+    pub(crate) parent: Option<PolicyContainer>,
+    pub(crate) coop: Option<String>,
+    pub(crate) sw: Option<(u64, Option<String>, Option<String>, Option<String>)>,
+}
+
+pub(crate) fn initialize(made: Made) -> Init {
+    let Made { url, response, inline, loopback, .. } = made;
+    let fields = response.clone().unwrap_or_default();
+    let from_response = (!inline && response.is_some()).then(|| PolicyContainer { csp: fields.csp.clone(), referrer_policy: fields.referrer_policy.unwrap_or_default().to_owned() });
     // (…an inline content document's — a PDF viewer's, an error document's — a new one: HTML "create a document for
     // inline content that doesn't have a DOM", whose navigation params' request is null, so no referrer either)
     // (…or the one it is made with outright: a `javascript:` URL's result's, the active document's it replaces — HTML
     // "evaluate a javascript: URL", whatever its URL or its entry say)
-    let policies = if let Some(given) = container("container")? {
+    let policies = if let Some(given) = made.container {
         given
     } else if inline {
         PolicyContainer::default()
     } else {
-        policy_container(&url, container("history")?.as_ref(), container("initiator")?.as_ref(), container("parent")?.as_ref(), response)
+        policy_container(&url, made.history.as_ref(), made.initiator.as_ref(), made.parent.as_ref(), from_response)
     };
-    let given_origin = text("origin")?;
-    let coop = text("coop")?;
     // (…the origin its response's opener policy is judged by: its own, but an inline content document's of a `blob:` URL,
     // whose policy is its blob's, its URL's though its viewer's document is opaque)
-    let response_origin = match (&given_origin, inline && coop.is_some()) {
+    let response_origin = match (&made.origin, inline && made.coop.is_some()) {
         (Some(o), false) => Some(o.clone()),
         _ => url_origin(&url),
     };
     // (…the origin it is of, as a worker controlling it is judged by — none an opaque one, its policy container's
     // `sandbox` making it so too: realm_location.rs `seedTopLevelDocument`, frame_response.rs)
     let sandboxed = crate::sandbox::sandboxing(policies.csp.as_deref(), None) & crate::sandbox::ORIGIN != 0;
-    let origin = given_origin.clone().or_else(|| url_origin(&url)).filter(|o| o != "null" && !sandboxed);
-    let loopback = get("loopback")?.to_bool();
-    let opener_policy = coop.unwrap_or_else(|| if inline { "unsafe-none".to_owned() } else { fields.opener_policy(&url, loopback).name().to_owned() });
-
-    let out = ruby.hash_new();
-    // (…each key only where it has a value: the bindings read a missing one as none, and the fewer the cheaper the
-    // hand-over, on every visit)
-    let put = |key: &str, value: Option<Value>| -> Result<(), Error> { value.map_or(Ok(()), |v| out.aset(key, v)) };
-    out.aset("url", url.as_str())?;
-    let content_type = text("content_type")?.filter(|t| !t.is_empty()).or_else(|| if inline { Some("text/html".to_owned()) } else { fields.content_type.clone().filter(|t| !t.is_empty()) });
-    put("contentType", content_type.map(|t| t.into_value_with(ruby)))?;
-    // (…kept with its session history entry where its URL requires it)
-    let kept = stores_policy_container(&url).then(|| (policies.referrer_policy.clone(), policies.csp.clone()));
-    put("historyPolicyContainer", kept.map(|k| k.into_value_with(ruby)))?;
-    put("csp", policies.csp.map(|c| c.into_value_with(ruby)))?;
-    put("referrerPolicy", Some(policies.referrer_policy).filter(|p| !p.is_empty()).map(|p| p.into_value_with(ruby)))?;
-    put("referrer", text("referrer")?.filter(|r| !r.is_empty() && !inline).map(|r| r.into_value_with(ruby)))?;
-    put("refresh", if inline { None } else { fields.refresh.clone() }.map(|r| r.into_value_with(ruby)))?;
-    put("originAgentCluster", (!inline && fields.origin_agent_cluster).then(|| true.into_value_with(ruby)))?;
-    put("origin", given_origin.map(|o| o.into_value_with(ruby)))?;
-    put("locationOrigin", text("location_origin")?.map(|o| o.into_value_with(ruby)))?;
-    put("aboutBase", text("about_base")?.filter(|b| !b.is_empty()).map(|b| b.into_value_with(ruby)))?;
-    let sw = match Option::<magnus::RArray>::try_convert(get("sw")?)? {
-        Some(a) => Some((a.entry::<u64>(0)?, a.entry::<Option<String>>(1)?, a.entry::<Option<String>>(2)?, a.entry::<Option<String>>(3)?)),
-        None => None,
-    };
-    let found = sw.as_ref().and_then(|(partition, site, client, creator_origin)| {
+    let origin = made.origin.clone().or_else(|| url_origin(&url)).filter(|o| o != "null" && !sandboxed);
+    let controller = made.sw.as_ref().and_then(|(partition, site, client, creator_origin)| {
         let control = match site {
             Some(site) => Control::Fetched { site },
             None => Control::Created { creator: client.as_deref().zip(creator_origin.as_deref()) },
         };
         controller(*partition, &url, origin.as_deref(), control)
     });
-    put("controller", found.map(|f| f.into_value_with(ruby)))?;
-    out.aset("openerPolicy", opener_policy)?;
-    out.aset("responseOrigin", response_origin.unwrap_or_else(|| "null".to_owned()))?;
-    Ok(out)
+    let opener_policy = made.coop.unwrap_or_else(|| if inline { "unsafe-none".to_owned() } else { fields.opener_policy(&url, loopback).name().to_owned() });
+    let content_type = made.content_type.filter(|t| !t.is_empty()).or_else(|| if inline { Some("text/html".to_owned()) } else { fields.content_type.clone().filter(|t| !t.is_empty()) });
+    Init {
+        content_type,
+        // (…kept with its session history entry where its URL requires it)
+        history_policy_container: stores_policy_container(&url).then(|| (policies.referrer_policy.clone(), policies.csp.clone())),
+        csp: policies.csp,
+        referrer_policy: Some(policies.referrer_policy).filter(|p| !p.is_empty()),
+        referrer: made.referrer.filter(|r| !r.is_empty() && !inline),
+        refresh: if inline { None } else { fields.refresh },
+        origin_agent_cluster: !inline && fields.origin_agent_cluster,
+        origin: made.origin,
+        location_origin: made.location_origin,
+        about_base: made.about_base.filter(|b| !b.is_empty()),
+        controller,
+        opener_policy,
+        response_origin: response_origin.unwrap_or_else(|| "null".to_owned()),
+        url,
+    }
+}
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+    register(scope, ns, "documentInit", document_init_op, context_id);
+}
+
+// A realm's document, where the realm is one the engine knows and has a document still (none of a realm gone): what
+// the decisions below read of the document that initiated a navigation, of the one it replaces, of its container's.
+fn realm_doc(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<crate::dom::NodeId> {
+    let arena = crate::dom::dom(scope).arena.enter_known(cid)?;
+    arena.realm_document(cid)
+}
+// …its policy container (its `<meta name=referrer>`'s referrer policy, its CSP list).
+fn realm_policy_container(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<PolicyContainer> {
+    let doc = realm_doc(scope, cid)?;
+    let arena = realm(scope, cid);
+    Some(PolicyContainer { csp: arena.location.csp.clone(), referrer_policy: arena.document_referrer_policy(doc).to_owned() })
+}
+// …its base URL ("document base URL").
+fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> {
+    let doc = realm_doc(scope, cid)?;
+    Some(realm(scope, cid).document_base_url(doc))
+}
+
+// __dom.documentInit(params) -> `Init` of the document a navigation commits (HTML "create and initialize a Document
+// object"), the one decision of what it is of for every navigable the host makes one in — the page's top-level
+// traversable, a window `window.open` made in this isolate, a frame — asked by the host as it commits, before the
+// document it replaces is unloaded (browser.rb `document_init`). `params` (`Made`'s, by name):
+// - `url`, `response` its response's fields (`[Content-Type, Content-Security-Policy, Referrer-Policy, Refresh,
+//   origin-keyed, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy]`, response_headers.rs `document_response`),
+//   `inline`, `content_type`, `loopback`, `referrer`, `coop`, `sw`; `origin`, `location_origin`, `about_base`; the
+//   policy containers `[referrer policy, csp]` `container`, `initiator`;
+// and what the isolate has of it, read here:
+// - `entry` `[traversable, entry]`, the session history entry it is made with (`frame_entry` a frame realm, its
+//   navigable's active one), where its URL requires storing a policy container (`stores_policy_container`): the one it
+//   kept (HTML "determine navigation params policy container") — kept by it as the document is made, where it has none
+//   yet or where the document is made with one outright — and an about:blank one's about base URL, its document
+//   state's, which `replay` (a reload's, a traversal's) makes it with again;
+// - `parent_realm` the realm of its container's document (a frame's): its policy container the one an about:srcdoc
+//   document clones, and the initiator's where none is given;
+// - an about:blank document's origin and base URL (HTML "determine the origin": a URL matching about:blank takes the
+//   initiator's origin; its about base URL the initiator's base URL): `creator` `[initiator realm, navigable realm]`,
+//   the initiator's origins (realm_location.rs `navigation_origins`, sandboxed as the navigable is) and its document's
+//   base URL; or `about_origin` the initiator origin its navigation had (none, or an opaque one: a new opaque origin, no
+//   about base URL), its base URL `base_realm`'s document's or `about_base`;
+// - `javascript` the realm whose `javascript:` URL's string result it is (HTML "evaluate a javascript: URL"): made with
+//   that document's policy container, its origin — a new opaque one of an opaque one's — an about:blank one's origins
+//   and base URL too;
+// - `reload_referrer` the realm whose about:blank document a reload makes again: its referrer that document's (HTML's
+//   reload reusing its document state's referrer).
+// `params`'s member `k` where it is an Array, and an Array's item `i` as text, none for null or undefined.
+fn list<'s>(scope: &mut v8::PinScope<'s, '_>, params: v8::Local<'_, v8::Object>, k: &str) -> Option<v8::Local<'s, v8::Array>> {
+    member(scope, params, k).and_then(|v| v8::Local::<v8::Array>::try_from(v).ok())
+}
+fn item_text(scope: &mut v8::PinScope<'_, '_>, a: v8::Local<'_, v8::Array>, i: u32) -> Option<String> {
+    a.get_index(scope, i).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope))
+}
+fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(params) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return rv.set_null() };
+    let has = |scope: &mut v8::PinScope<'_, '_>, k: &str| v8::String::new(scope, k).is_some_and(|k| params.has_own_property(scope, k.into()) == Some(true));
+    let text = |scope: &mut v8::PinScope<'_, '_>, k: &str| member(scope, params, k).map(|v| v.to_rust_string_lossy(scope));
+    let flag = |scope: &mut v8::PinScope<'_, '_>, k: &str| member(scope, params, k).is_some_and(|v| v.is_true());
+    let int = |scope: &mut v8::PinScope<'_, '_>, k: &str| member(scope, params, k).filter(|v| v.is_number()).and_then(|v| v.int32_value(scope));
+    let container = |scope: &mut v8::PinScope<'_, '_>, k: &str| {
+        list(scope, params, k).map(|a| PolicyContainer { referrer_policy: item_text(scope, a, 0).unwrap_or_default(), csp: item_text(scope, a, 1).filter(|c| !c.is_empty()) })
+    };
+
+    let url = text(scope, "url").unwrap_or_default();
+    let response = list(scope, params, "response").map(|a| {
+        let field = |scope: &mut v8::PinScope<'_, '_>, i: u32| item_text(scope, a, i);
+        ResponseFields {
+            content_type: field(scope, 0).filter(|t| !t.is_empty()),
+            csp: field(scope, 1).filter(|c| !c.is_empty()),
+            referrer_policy: field(scope, 2).as_deref().and_then(crate::url_ops::policy_of_header),
+            refresh: field(scope, 3),
+            origin_agent_cluster: a.get_index(scope, 4).is_some_and(|v| v.is_true()),
+            coop: field(scope, 5),
+            coep: field(scope, 6),
+            ..ResponseFields::default()
+        }
+    });
+    let sw = list(scope, params, "sw").map(|a| {
+        let partition = a.get_index(scope, 0).and_then(|v| v.number_value(scope)).unwrap_or(0.0) as u64;
+        (partition, item_text(scope, a, 1), item_text(scope, a, 2), item_text(scope, a, 3))
+    });
+    let mut made = Made {
+        response,
+        inline: flag(scope, "inline"),
+        content_type: text(scope, "content_type"),
+        loopback: flag(scope, "loopback"),
+        origin: text(scope, "origin"),
+        location_origin: text(scope, "location_origin"),
+        about_base: text(scope, "about_base"),
+        referrer: text(scope, "referrer"),
+        container: container(scope, "container"),
+        initiator: container(scope, "initiator"),
+        coop: text(scope, "coop"),
+        sw,
+        ..Made::default()
+    };
+    // (…the entry it is made with, and what that kept — of a URL that requires its storing any: HTML "determine navigation
+    // params policy container" — a frame's its navigable's active one)
+    let entry = if !stores_policy_container(&url) {
+        None
+    } else if let Some(frame) = int(scope, "frame_entry") {
+        let cid = crate::dom::realm_id(scope, &args);
+        crate::session_history::frame_entry_of(realm(scope, cid), frame)
+    } else {
+        list(scope, params, "entry").and_then(|a| {
+            let number = |scope: &mut v8::PinScope<'_, '_>, i: u32| a.get_index(scope, i).and_then(|v| v.number_value(scope)).filter(|n| *n >= 0.0).map(|n| n as u64);
+            Some((crate::session_history::SessionHistory::of(number(scope, 0)?)?, number(scope, 1)?))
+        })
+    };
+    let kept = |key: &str| entry.as_ref().and_then(|(history, id)| history.text_of(*id, key));
+    made.history = kept("container_policy").map(|policy| PolicyContainer { referrer_policy: policy, csp: kept("container_csp").filter(|c| !c.is_empty()) });
+    if let Some(parent) = int(scope, "parent_realm") {
+        made.parent = realm_policy_container(scope, parent);
+        made.initiator = made.initiator.or_else(|| made.parent.clone());
+    }
+    // (…an about:blank document's origin and base URL, its initiator's)
+    let replayed_base = flag(scope, "replay").then(|| kept("about_base")).flatten();
+    if let Some(creator) = list(scope, params, "creator") {
+        let realm_at = |scope: &mut v8::PinScope<'_, '_>, i: u32| creator.get_index(scope, i).and_then(|v| v.int32_value(scope));
+        let initiator = realm_at(scope, 0).unwrap_or(0);
+        let navigable = realm_at(scope, 1).unwrap_or(initiator);
+        let created = crate::realm_location::navigation_origins(scope, initiator, navigable);
+        (made.origin, made.location_origin) = (created.document, created.location.map(str::to_owned));
+        made.about_base = realm_base_url(scope, initiator);
+    }
+    if has(scope, "about_origin") {
+        match text(scope, "about_origin").filter(|o| !o.is_empty() && !o.starts_with("null")) {
+            Some(origin) => {
+                // (…a replay's its entry's document state's)
+                made.about_base = match (replayed_base, int(scope, "base_realm")) {
+                    (Some(base), _) => Some(base),
+                    (None, Some(realm)) => realm_base_url(scope, realm),
+                    (None, None) => made.about_base.take(),
+                };
+                (made.origin, made.location_origin) = (Some(origin.clone()), Some(origin));
+            }
+            None => (made.origin, made.location_origin, made.about_base) = (Some("null".to_owned()), None, None),
+        }
+    }
+    if let Some(realm) = int(scope, "javascript") {
+        made.container = realm_policy_container(scope, realm);
+        let created = crate::realm_location::navigation_origins(scope, realm, realm);
+        let origin = created.document.unwrap_or_else(|| "null".to_owned());
+        if origin.starts_with("null") {
+            made.origin = Some("null".to_owned());
+        } else if crate::url_ops::about_blank_url_for_ruby(url.clone()) {
+            made.about_base = realm_base_url(scope, realm);
+            (made.origin, made.location_origin) = (Some(origin.clone()), Some(origin));
+        }
+    }
+    if let Some(reloaded) = int(scope, "reload_referrer") {
+        made.referrer = realm_doc(scope, reloaded).and_then(|doc| realm(scope, reloaded).document_states.referrer(doc).map(str::to_owned));
+    }
+    let outright = made.container.is_some();
+    made.url = url;
+    let init = initialize(made);
+    if let Some((history, id)) = &entry {
+        if let Some((policy, csp)) = init.history_policy_container.clone().filter(|_| outright || kept("container_policy").is_none()) {
+            history.set_text_of(*id, "container_policy", policy);
+            history.set_text_of(*id, "container_csp", csp.unwrap_or_default());
+        }
+        if let Some(base) = init.about_base.clone().filter(|_| kept("about_base").is_none()) {
+            history.set_text_of(*id, "about_base", base);
+        }
+    }
+    let out = init_value(scope, init);
+    rv.set(out.into());
+}
+
+// `Init` as the bindings read it — and the host: each key only where it has a value (a missing one is none, and the
+// fewer the cheaper the hand-over, on every visit).
+fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s, v8::Object> {
+    let out = v8::Object::new(scope);
+    let put = |scope: &mut v8::PinScope<'s, '_>, key: &str, value: v8::Local<'s, v8::Value>| {
+        if let Some(k) = v8::String::new(scope, key) {
+            out.set(scope, k.into(), value);
+        }
+    };
+    let string = |scope: &mut v8::PinScope<'s, '_>, s: &str| -> v8::Local<'s, v8::Value> { v8::String::new(scope, s).map_or_else(|| v8::null(scope).into(), Into::into) };
+    let texts = [
+        ("url", Some(init.url)),
+        ("contentType", init.content_type),
+        ("csp", init.csp),
+        ("referrerPolicy", init.referrer_policy),
+        ("referrer", init.referrer),
+        ("refresh", init.refresh),
+        ("origin", init.origin),
+        ("locationOrigin", init.location_origin),
+        ("aboutBase", init.about_base),
+        ("openerPolicy", Some(init.opener_policy)),
+        ("responseOrigin", Some(init.response_origin)),
+    ];
+    for (key, value) in texts {
+        if let Some(value) = value {
+            let value = string(scope, &value);
+            put(scope, key, value);
+        }
+    }
+    if let Some((policy, csp)) = init.history_policy_container {
+        let policy = string(scope, &policy);
+        let csp = match csp {
+            Some(csp) => string(scope, &csp),
+            None => v8::null(scope).into(),
+        };
+        let kept = v8::Array::new_with_elements(scope, &[policy, csp]);
+        put(scope, "historyPolicyContainer", kept.into());
+    }
+    if init.origin_agent_cluster {
+        let t = v8::Boolean::new(scope, true).into();
+        put(scope, "originAgentCluster", t);
+    }
+    if let Some(controller) = init.controller {
+        let c = v8::Integer::new_from_unsigned(scope, controller).into();
+        put(scope, "controller", c);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -243,6 +475,25 @@ mod tests {
         assert!(!stores_policy_container("blob:https://a.test/x") && !stores_policy_container("https://a.test/"));
         // (…a local URL no document initiated: its response's, else a new one)
         assert_eq!(policy_container("about:blank", None, None, None, None), PolicyContainer::default());
+    }
+
+    #[test]
+    fn a_document_is_made_of_its_response_but_an_inline_ones_and_one_made_with_a_policy_container_outright() {
+        let response = || Some(ResponseFields { csp: Some("img-src 'none'".to_owned()), referrer_policy: Some("origin"), refresh: Some("5".to_owned()), origin_agent_cluster: true, ..ResponseFields::default() });
+        let made = |url: &str| Made { url: url.to_owned(), response: response(), referrer: Some("https://a.test/from".to_owned()), ..Made::default() };
+        let init = initialize(made("https://a.test/"));
+        assert_eq!((init.csp.as_deref(), init.referrer_policy.as_deref(), init.refresh.as_deref()), (Some("img-src 'none'"), Some("origin"), Some("5")));
+        assert!(init.origin_agent_cluster && init.history_policy_container.is_none());
+        assert_eq!((init.referrer.as_deref(), init.response_origin.as_str()), (Some("https://a.test/from"), "https://a.test"));
+        // (…an inline content document's none of its response's, nor a referrer)
+        let init = initialize(Made { inline: true, ..made("https://a.test/x.pdf") });
+        assert_eq!((init.csp, init.referrer_policy, init.refresh, init.referrer), (None, None, None, None));
+        assert_eq!((init.content_type.as_deref(), init.opener_policy.as_str()), (Some("text/html"), "unsafe-none"));
+        // (…a `javascript:` URL's result's the one it is given, kept with its entry where its URL needs it)
+        let init = initialize(Made { container: Some(pc("no-referrer")), origin: Some("null".to_owned()), ..made("about:blank") });
+        assert_eq!(init.referrer_policy.as_deref(), Some("no-referrer"));
+        assert_eq!(init.history_policy_container, Some(("no-referrer".to_owned(), None)));
+        assert_eq!((init.origin.as_deref(), init.response_origin.as_str()), (Some("null"), "null"));
     }
 
     #[test]

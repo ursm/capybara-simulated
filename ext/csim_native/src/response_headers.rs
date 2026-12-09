@@ -1,5 +1,5 @@
 // The fields of a navigation's response a navigation reads (navigation_fetch.rs `response`) and the document it makes is
-// made with (`Native.document_params`), read off the host's header map in one pass: a Rack app's — its names in any case
+// made with (`Native.document_response`, document_init.rs), read off the host's header map in one pass: a Rack app's — its names in any case
 // (a Rack 2 app's may be mixed-case), a value a String or, Rack 3's form, an Array of fields; several fields of a name a
 // Rack 2 app joins with newlines — or a service worker's response's, its fields combined already.
 
@@ -10,7 +10,7 @@ use crate::http_cache::combine;
 // (…a header value as script reads it: each byte the code point it is)
 use crate::isomorphic::decode as isomorphic_decode;
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ResponseFields {
     // The first Location header's fields as they came, distinct — none for no header (an empty Array too).
     pub(crate) locations: Vec<Vec<u8>>,
@@ -236,20 +236,22 @@ impl ResponseFields {
     }
 }
 
-// Native.document_params(headers, url, stand_in) -> [content type, Content-Security-Policy, referrer policy, Refresh, opener policy,
-// origin-keying]: what the document a response of header map `headers` (nil none) makes at `url` is made with (HTML
-// "create and initialize a Document object": its MIME type and charset, its policy container's CSP list and referrer
-// policy, its declarative refresh, whether it asks for an origin-keyed agent cluster; and "obtain an opener policy") —
-// nil each it has none of (a content type none where it is empty), the opener policy by its name (coop.rs).
-pub(crate) fn document_params(ruby: &Ruby, headers: Option<Value>, url: String, stand_in: bool) -> Result<RArray, Error> {
+// Native.document_response(headers) -> [Content-Type, Content-Security-Policy, referrer policy, Refresh, origin-keyed,
+// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy]: the fields of a response of header map `headers` (nil none)
+// the document it makes is made of (HTML "create and initialize a Document object": its MIME type and charset, its policy
+// container's CSP list and referrer policy, its declarative refresh, whether it asks for an origin-keyed agent cluster;
+// "obtain an opener policy") — nil each it has none of — as the engine's decision of that reads them, in the isolate
+// (document_init.rs `documentInit`'s `response`).
+pub(crate) fn document_response(ruby: &Ruby, headers: Option<Value>) -> Result<RArray, Error> {
     let fields = ResponseFields::read(headers)?;
-    let out = ruby.ary_new_capa(6);
-    out.push(fields.content_type.clone().filter(|t| !t.is_empty()))?;
-    out.push(fields.csp.clone())?;
+    let out = ruby.ary_new_capa(7);
+    out.push(fields.content_type.filter(|t| !t.is_empty()))?;
+    out.push(fields.csp)?;
     out.push(fields.referrer_policy)?;
-    out.push(fields.refresh.clone())?;
-    out.push(fields.opener_policy(&url, stand_in).name())?;
+    out.push(fields.refresh)?;
     out.push(fields.origin_agent_cluster)?;
+    out.push(fields.coop)?;
+    out.push(fields.coep)?;
     Ok(out)
 }
 

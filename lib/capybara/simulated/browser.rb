@@ -2302,31 +2302,6 @@ module Capybara
       # …and its top-level traversable, whose session history it is (session_history.rs): whether it closed, and what was
       # asked of it (the navigation it was opened for, its close).
       def traversable = @session_history
-      # The document that initiated a navigation to about:blank, as the document it makes takes it: its origin (HTML
-      # "determine the origin": a URL matching about:blank takes the initiator origin) and its base URL ("about base URL") —
-      # none for an opaque one: a new opaque origin is what the document is of otherwise.
-      private def about_blank_creator(origin, base)
-        {origin: origin.to_s, base: base.to_s} unless origin.to_s.empty? || origin.to_s.start_with?('null')
-      end
-      # …what that makes the document of (document_init.rs `initialize_document`): its origin and its location's that
-      # one, its base URL that one's — a new opaque origin of none.
-      private def about_blank_made(creator)
-        creator ? {origin: creator[:origin], location_origin: creator[:origin], about_base: creator[:base]} : {origin: 'null'}
-      end
-      # …and what the document a `javascript:` URL's string result makes in realm `realm`'s navigable is of: the policy
-      # container of the document it replaces, live (HTML "evaluate a javascript: URL": its policy container a clone of
-      # the active document's — whatever its entry kept), and that document's origin — a new opaque one of an opaque
-      # one's — an about:blank one's origins and base URL that document's.
-      # (…its own origin, `navigationOrigins` of its realm by itself — not `document_origin`, whose request client a
-      # window's realm reads the page's creator URL for)
-      private def javascript_document_made(realm, url)
-        container = policy_container(realm)
-        origin, = @runtime.realm_direct_call(0, 'navigationOrigins', realm, realm)
-        return {container: container, origin: 'null'} if origin.to_s.start_with?('null')
-        return {container: container} unless about_blank_url?(url)
-
-        {container: container, **about_blank_made(about_blank_creator(origin, @runtime.realm_direct_call(realm, 'baseURL')))}
-      end
       # The policy container of the document that initiated navigation `navigation` as it began, `[referrer policy,
       # Content-Security-Policy]` (HTML's source snapshot params' source policy container: navigate.rs `source_policy`) —
       # the one a document of a local URL it makes clones (document_init.rs `policy_container`) — none for one no document
@@ -2341,29 +2316,14 @@ module Capybara
       rescue StandardError
         nil
       end
-      # …and the one session history entry `id` of `history` kept for its document (HTML's document state's history policy
-      # container: document_init.rs `stores_policy_container`), which a reload or a traversal to it makes its document
-      # with again — none where it kept none.
-      def entry_policy_container(history, id)
-        policy = history&.text(id, :container_policy) or return nil
-        [policy, history.text(id, :container_csp)]
+      # HTML "create and initialize a Document object": what the document a navigation commits at `url` is made of — the
+      # engine's decision, in the isolate, where what the documents involved are of is (document_init.rs `documentInit`,
+      # `params` as that reads them: what of them it reads named by their realms) — of its response's `headers` (nil none)
+      # as the engine reads them; the host's to make it in a realm and load.
+      def document_init(url, headers: nil, **params)
+        params[:response] = Native.document_response(headers) if headers
+        @runtime.call('documentInit', params.merge!(url: url.to_s, loopback: loopback_stand_in?))
       end
-      # …kept by that entry as the document `init` makes is made, where its URL requires it and the entry has none yet — and
-      # an about:blank one's about base URL, its document state's too, which a traversal back to it makes it with again as
-      # its origin (`entry_about_base`; the origin the entry's `document_origin`: navigation_commit.rs `replayed_origin`).
-      # (…`replace` where the document was made with one outright, a `javascript:` URL's: `javascript_document_made`)
-      def keep_policy_container(history, id, init, replace: false)
-        return if history.nil? || id.nil?
-
-        kept = init['historyPolicyContainer']
-        history.update(id, {container_policy: kept[0].to_s, container_csp: kept[1]}) if kept && (replace || !history.text(id, :container_policy))
-        history.update(id, {about_base: init['aboutBase']}) if init['aboutBase'] && !history.text(id, :about_base)
-      end
-      # …and the about base URL an about:blank entry's document state kept, nil for none.
-      def entry_about_base(history, id) = history&.text(id, :about_base)
-      # HTML "create and initialize a Document object": what the document a navigation commits at `url` is made of
-      # (document_init.rs `initialize_document`, `params` as that reads them) — the host's to make it in a realm and load.
-      def document_init(url, **params) = Native.initialize_document(params.merge!(url: url.to_s, loopback: loopback_stand_in?))
       # …the page's next document's: of the response the page has (`@last_response_headers`), at its URL, its referrer the
       # Referer its navigation sent (`@current_referer`) — `made` what its navigation makes of it besides; controlled where
       # a fetch made it (`controlled` false: a `javascript:` URL's, an initial about:blank) by the worker its URL matches in
@@ -2371,16 +2331,16 @@ module Capybara
       # §2.5.1 would give it its creator's, but §2.5 says it is "not fully specified yet", and Chrome 157 and Firefox 159
       # agree on none — measured 2026-11-25: a pop-up its controlled opener navigates to either fetches from the network,
       # its `controller` null)
-      # (…its policy container the one its entry kept, a reload's or a traversal's: `entry_policy_container` — kept by it
-      # where it is a new one's)
+      # (…its policy container the one its entry kept, a reload's or a traversal's — kept by it where it is a new one's:
+      # document_init.rs)
       private def page_document_init(controlled: true, **made)
         url = page_url.to_s
         sw  = [@sw_partition, Native.site(url).to_s] if controlled && http_url?(url) && sw_registered?
-        entry = @session_history.active(0)
-        init = document_init(url, headers: @last_response_headers, referrer: @current_referer.to_s, sw: sw, history: entry_policy_container(@session_history, entry), **made)
-        keep_policy_container(@session_history, entry, init, replace: made.key?(:container))
-        init
+        document_init(url, headers: @last_response_headers, referrer: @current_referer.to_s, sw: sw, entry: active_entry(@session_history), **made)
       end
+      # The session history entry `history`'s top-level navigable is at, as the engine names it — none of a history with
+      # no entry yet (a window at its initial about:blank).
+      private def active_entry(history) = (id = history.active(0)) && [history.id, id]
       # HTML "create a new top-level traversable": a new window's initial about:blank, made with the window — a new opaque
       # origin, of no creator (a window this one opens without its opener) — and completely loaded as it is, no parse run
       # and no `load` fired (Chrome and Firefox measured: none at the window `open(url)` returns, none at `open()`'s), no
@@ -10876,19 +10836,18 @@ module Capybara
         return restore_flushed_nav_intents if @runtime.call('flushedLocation')
 
         @session_history.commit_javascript_document(url.to_s)
-        made    = javascript_document_made(0, url)
-        headers = javascript_document_headers(made[:container])
+        headers = javascript_document_headers(policy_container(0))
         self.page_url = url
         record_response(200, headers)
         @current_referer = ''
-        boot_response_into_ctx(markup, keep_traversals: true, coop: @session_history.opener_policy, controlled: false, **made)
+        boot_response_into_ctx(markup, keep_traversals: true, coop: @session_history.opener_policy, controlled: false, javascript: 0)
         @session_history.hold_traversals(false)
         @runtime.call('applyOwnTraversals', true)
         consume_planned_traversal
       end
       # …the response it is recorded as having, HTML's: `text/html;charset=utf-8`, the policy container it is made with
-      # (`container`, `javascript_document_made`) given as its headers — what a later `javascript:` URL's document of it
-      # reads none of, taking its own live one.
+      # (`container`, the document's it replaces: document_init.rs `javascript`) given as its headers — what a later
+      # `javascript:` URL's document of it reads none of, taking its own live one.
       private def javascript_document_headers(container)
         policy, csp = container
         response = {'content-type' => 'text/html;charset=utf-8'}
@@ -11074,13 +11033,12 @@ module Capybara
         when 'about_blank'
           body, made = '', {content_type: 'text/html', coop: payload, origin: 'null', initiator: initiator}
           unless host.by_user && kind != 'traverse'
-            referrer, made = window_about_blank(realm_id, kind, source, host.source, host.plan[:policy], host.plan[:referred], url, made)
+            made[:creator] = [source, realm_id]
+            referrer = window_about_blank_referrer(realm_id, kind, source, host.source, host.plan[:policy], host.plan[:referred], url, made)
           end
           # (…a replay's origin and base URL its entry's document state's — navigation_commit.rs `replayed_origin`, the step's
-          # — whoever asked for it)
-          if type && fetch.replays?
-            made = made.merge(origin: type, location_origin: type, about_base: entry_about_base(history, history.active(0)) || made[:about_base])
-          end
+          # — whoever asked for it: document_init.rs `about_origin`)
+          made.update(about_origin: type, replay: true) if type && fetch.replays?
         when 'blob_document'
           body, made = document_payload(blob[:bytes]), {content_type: type, coop: payload, initiator: initiator}
         # (…the document of its response, the Referer it sent its referrer, its reserved client its own — a `data:` URL's
@@ -11094,9 +11052,7 @@ module Capybara
         end
         response ||= [hop.status, hop.headers] if hop
         sw  = [@sw_partition, Native.site(url).to_s] if hop && http_url?(url) && sw_registered?
-        entry = history.active(0)
-        init = document_init(url, referrer: referrer.to_s, sw: sw, history: entry_policy_container(history, entry), **made)
-        keep_policy_container(history, entry, init)
+        init = document_init(url, referrer: referrer.to_s, sw: sw, entry: active_entry(history), **made)
         client_id = hop&.client_id if %w[document inline].include?(step)
         # (…a response whose opener policy its browsing context group cannot hold, a group of its own: the window leaves
         # this isolate for a Browser of its own, the document it makes that one's — HTML "obtain a browsing context to
@@ -11104,7 +11060,7 @@ module Capybara
         # (…decided before the document it replaces unloads, its policy committed after: `replace_window_document`)
         switch, = history.opener_policy_verdict(init['openerPolicy'], init['responseOrigin'], fetch.coop_switch?) { coop_leaving_facts(realm_id) }
         if switch && @driver.respond_to?(:move_window_to_new_group)
-          moved = {init: made.except(:headers), referrer: referrer, client_id: client_id, blob: (blob.merge(type: init['contentType']) if step == 'blob_document')}
+          moved = {init: made_elsewhere(made, init), referrer: init['referrer'], client_id: client_id, blob: (blob.merge(type: init['contentType']) if step == 'blob_document')}
           return @driver.move_window_to_new_group(self, realm_id, url, response || [200, {'content-type' => init['contentType'] || 'text/html'}], body, moved)
         end
         # (…a replay's document made with its entry's classic history API state — `history.state` before its scripts run,
@@ -11119,6 +11075,14 @@ module Capybara
         @runtime.window_realm_meta[new_id][:response] = response || [200, {'content-type' => init['contentType'] || 'text/html'}]
         retarget_scope(realm_id, new_id)
         new_id
+      end
+      # …what the navigation made of the document, `made`, for a Browser of its own the window leaves for to make it with:
+      # what the engine read of this isolate's documents for it (`init`, document_init.rs: an about:blank one's initiator's
+      # origins and base URL, a reload's referrer) as it read them, the other isolate having none of them.
+      private def made_elsewhere(made, init)
+        read = made.key?(:creator) || made.key?(:about_origin)
+        made = made.except(:headers, :creator, :reload_referrer, :about_origin, :replay)
+        read ? made.merge(origin: init['origin'], location_origin: init['locationOrigin'], about_base: init['aboutBase']) : made
       end
       # …the document it makes replacing the one it is at, the window's next document's realm returned: `init` what the
       # document is made of (`document_init`), `client_id` the client its navigation reserved. (…`reuses` where its initial
@@ -11159,11 +11123,9 @@ module Capybara
         history = window_history(realm_id)
         return unless history
 
-        made    = javascript_document_made(realm_id, url)
-        headers = javascript_document_headers(made[:container])
-        init    = document_init(url, headers: headers, **made)
         history.commit_javascript_document(url.to_s)
-        keep_policy_container(history, history.active(0), init, replace: true)
+        headers = javascript_document_headers(policy_container(realm_id))
+        init    = document_init(url, headers: headers, javascript: realm_id, entry: active_entry(history))
         new_id = replace_window_document(realm_id, markup, init, reuses: true, keep_traversals: true)
         return unless new_id
 
@@ -11176,28 +11138,21 @@ module Capybara
       # The session history of window realm `realm`'s document — its traversable's, a window `window.open` made in this
       # isolate (`traversable_history`).
       private def window_history(realm) = traversable_history(@runtime.frame_realm_tree(realm)[4])
-      # …what an about:blank document a navigation of window realm `realm_id` makes is of (`made`, merged): the initiator's
-      # origins and base URL — and its referrer, returned first: a reload's the document's it replaces, a traversal's its
-      # entry's (`referred`), else the initiator's under the policy it navigated under (`source`, `policy`).
-      private def window_about_blank(realm_id, kind, initiator, source, policy, referred, url, made)
-        doc_origin, location_origin, = @runtime.realm_direct_call(0, 'navigationOrigins', initiator, realm_id)
+      # …the referrer of an about:blank document a navigation of window realm `realm_id` makes: a reload's the document's it
+      # replaces (`made`'s, the engine's to read: document_init.rs `reload_referrer`), a traversal's its entry's
+      # (`referred`), else the initiator's under the policy it navigated under (`source`, `policy`).
+      private def window_about_blank_referrer(realm_id, kind, initiator, source, policy, referred, url, made)
         case kind
         when 'reload'
-          referrer = @runtime.realm_direct_call(realm_id, 'documentReferrer')
-          policy   = @runtime.realm_direct_call(realm_id, 'documentReferrerPolicy')
+          made[:reload_referrer] = realm_id
+          nil
         when 'traverse'
-          referrer = referred
+          referred
         else
           source, own = realm_referrer_initiator(initiator) if source.nil?
           policy      = own if policy.to_s.empty?
-          referrer    = source && Native.request_referrer(policy, source, url)
+          source && Native.request_referrer(policy, source, url)
         end
-        made = made.merge(
-          origin:          doc_origin,
-          location_origin: location_origin,
-          about_base:      @runtime.realm_direct_call(initiator, 'baseURL')
-        )
-        [referrer, made]
       end
       # The page's reload its `location.reload()` planned (navigation_plan.rs `planReload`), taken after the call returns:
       # running it inside the V8 call would rebuild the Context under it, which V8 terminates with a
@@ -11334,8 +11289,8 @@ module Capybara
       # …what a frame's document at `url` is made of (`document_init`) in frame realm `realm`, its container's document realm
       # `parent`'s: its response's fields as its build read them (`policy`, `refresh`, `origin_agent_cluster`, `csp` —
       # frame_response.rs, by the same reader) — a local URL's policy container its initiator's (`source_policy`), else
-      # the one its navigation carried, else its container's document's — and the policy container its navigable's entry kept, a reload's
-      # or a traversal's (`entry_policy_container`), kept by it where it is a new one's; where a service worker may control
+      # the one its navigation carried, else its container's document's — and the policy container its navigable's entry
+      # kept, a reload's or a traversal's, kept by it where it is a new one's (document_init.rs); where a service worker may control
       # it, a fetch's matched in its top-level site, else (about:blank, srcdoc, a blob) its creator's, its container's
       # document's (Service Workers §2.5.1).
       # (…`source_policy` the policy container of the document that began its navigation where another than its
@@ -11343,19 +11298,13 @@ module Capybara
       # (…`headers` the response's own where the host has them, read by the engine: its fields given otherwise)
       def frame_document_init(url, parent, realm, headers: nil, policy: nil, csp: nil, source_policy: nil, refresh: nil, origin_agent_cluster: false, **made)
         url = url.to_s
-        if (local = url.empty? || url.match?(/\A(?:about|blob|data):/i))
-          container = policy_container(parent)
-          initiator = source_policy || (policy ? [policy, csp] : container)
-        end
+        local = url.empty? || url.match?(/\A(?:about|blob|data):/i)
         if sw_registered?
           sw = http_url?(url) ? [@sw_partition, blob_partition_site(parent)] : [@sw_partition, nil, sw_client_id(parent), document_origin(parent)]
         end
-        # (…an entry keeps one only for a local URL: none asked of another's)
-        history, entry = frame_entry(realm) if local
-        response = headers ? {headers: headers} : {fields: [(policy unless local), refresh, origin_agent_cluster == true, (csp unless local)]}
-        init = document_init(url.empty? ? 'about:blank' : url, parent: container, initiator: initiator, sw: sw, history: entry_policy_container(history, entry), **response, **made)
-        keep_policy_container(history, entry, init)
-        init
+        response = headers ? {headers: headers} : {response: [nil, (csp unless local), (policy unless local), refresh, origin_agent_cluster == true, nil, nil]}
+        initiator = source_policy || ([policy, csp] if policy) if local
+        document_init(url.empty? ? 'about:blank' : url, parent_realm: parent.to_i, initiator: initiator, sw: sw, frame_entry: realm.to_i, **response, **made)
       end
       # Frame realm `realm_id`'s document made, its referrer `referrer` (its navigation's request's Referer): kept in its
       # session history entry, where it has none yet — the document state's (HTML), which a reload or a traversal to the
@@ -12340,16 +12289,14 @@ module Capybara
         # params made with no fetch): its origin its initiator's (`type`), an opaque one for none (a visit's — HTML
         # "determine the origin", Chrome measured — or an opaque initiator's: a sandboxed document's), and its base URL that
         # document's: the page's own where the page navigates itself, else the initiator's URL (its base URL not known
-        # here — a gap); its referrer the request's, under the initiator's policy — the initiator's, though the window be at
-        # its initial about:blank still (that one made with the window, its creator's: `open_initial_document`).
+        # here — a gap) — a replay's its entry's document state's (document_init.rs `about_origin`); its referrer the
+        # request's, under the initiator's policy — the initiator's, though the window be at its initial about:blank still
+        # (that one made with the window, its creator's: `open_initial_document`).
         when 'about_blank'
-          # (…a replay's origin and base URL its entry's document state's: `entry_about_base`)
-          base    = entry_about_base(@session_history, @session_history.active(0)) if fetch.replays?
-          base  ||= initiator == page_url ? @runtime.realm_direct_call(0, 'baseURL').to_s : initiator.to_s
-          creator = about_blank_creator(type, base) if type
+          base = initiator == page_url ? {base_realm: 0} : {about_base: initiator.to_s}
           self.page_url = url
           record_response(*ABOUT_BLANK_RESPONSE)
-          boot_response_into_ctx('', coop: payload, initiator: source_policy_container(fetch), **about_blank_made(creator))
+          boot_response_into_ctx('', coop: payload, initiator: source_policy_container(fetch), about_origin: type, replay: fetch.replays?, **base)
         when 'blob_document'
           boot_blob_document(url, blob[:bytes], type, flushed: true, coop: payload, initiator: source_policy_container(fetch))
         # Full-reload navigation rebuilds the JS Context from the warm
