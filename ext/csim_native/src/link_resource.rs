@@ -46,8 +46,8 @@ pub(crate) fn link_destination(obtains: u32, module: Option<&'static str>, prelo
 // A link's plan, `media_matches` asked of its `media` where that decides it: a disabled one obtains nothing; a style
 // sheet whose `type` names no styling language no sheet (HTML `rel=stylesheet`: "If the type attribute is present ...
 // the user agent must not fetch", Chrome and Firefox no event at all — rv-r13-probe `s4_badtype`); a
-// modulepreload or a preload — one that is no style sheet — whose `media` does not match obtains nothing until a change
-// of it matches (the element's `STATE_LINK_MEDIA_SKIPPED`, which `linkMediaSkipped` reads); a preload whose `as` names
+// modulepreload or a preload whose `media` does not match obtains nothing — one that is no style sheet until a change of
+// it matches (the element's `STATE_LINK_MEDIA_SKIPPED`, which `linkMediaSkipped` reads); a preload whose `as` names
 // no preload destination nothing; one with no `href` nothing; a modulepreload whose `as` names a destination no module
 // is fails without a fetch; anything else fetches.
 pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl FnOnce(&str) -> bool) -> Plan {
@@ -58,8 +58,11 @@ pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl 
     }
     let rel = link_types(n.plain_attr("rel").unwrap_or(""));
     let stylesheet = rel & LINK_STYLESHEET != 0 && crate::sheet_owners::style_is_css(n);
-    let module = rel & LINK_MODULEPRELOAD != 0;
     let preload = rel & LINK_PRELOAD != 0 && rel & (LINK_STYLESHEET | LINK_MODULEPRELOAD | LINK_PREFETCH | LINK_MANIFEST) == 0;
+    let media_matched = (rel & LINK_MODULEPRELOAD != 0 || preload) && n.plain_attr("media").is_none_or(media_matches);
+    // (…a style sheet's modulepreload obtained where its media matches, the sheet whatever it is — headless Chrome one
+    // `load` of a `rel="stylesheet modulepreload" media="not all"`, the sheet's)
+    let module = rel & LINK_MODULEPRELOAD != 0 && (!stylesheet || media_matched);
     let obtains = u32::from(stylesheet) * OBTAINS_STYLESHEET
         | u32::from(!stylesheet && rel & LINK_PREFETCH != 0) * OBTAINS_PREFETCH
         | u32::from(module) * OBTAINS_MODULEPRELOAD
@@ -68,9 +71,8 @@ pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl 
     let as_value = n.plain_attr("as").unwrap_or("");
     let module_destination = if module { crate::script::modulepreload_destination(as_value) } else { None };
     let preload_destination = if preload { crate::script::preload_destination(as_value) } else { None };
-    let media = n.plain_attr("media").map(str::to_owned);
     let href = n.plain_attr("href").is_some_and(|h| !h.is_empty());
-    let skipped = (module || preload) && !stylesheet && media.is_some_and(|m| !media_matches(&m));
+    let skipped = (module || preload) && !stylesheet && !media_matched;
     if let Some(n) = arena.get_mut_quietly(id) {
         n.state = if skipped { n.state | STATE_LINK_MEDIA_SKIPPED } else { n.state & !STATE_LINK_MEDIA_SKIPPED };
     }

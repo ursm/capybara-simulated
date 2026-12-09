@@ -188,16 +188,24 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     // (…a modulepreload's fetch begun now, as the link is processed — HTML "fetch and process the linked resource" — its
     // document's module map's entry, in parallel, as late as its server takes, whose module a module script prepared after
     // it takes (module_map.rs `preload_begin`); its event the task's, once the entry lands — its integrity metadata its
-    // `integrity` attribute's, an empty one none, of none the import map's)
+    // `integrity` attribute's, an empty one none, of none the import map's) — a link that is a stylesheet too goes on to
+    // its style sheet's load as well, each link type processed (Chrome: the modulepreload's `error`, the sheet's `load`)
+    // (…one whose `as` names no module failing at once, no fetch — a stylesheet's plan fetches whatever its `as`)
     if modulepreload && fetches {
-        let url = url_of(scope, doc, href.as_deref());
-        let request = as_it_begins(scope, cid, planned, el, kind);
-        let integrity = attr_integrity.map(|_| integrity);
-        let destination = plan.module_destination.unwrap_or("");
-        let gid = crate::module_map::preload_begin(scope, cid, host, url, (request, integrity), destination, kind)?;
+        let gid = match plan.module_destination {
+            Some(destination) => {
+                let url = url_of(scope, doc, href.as_deref());
+                let request = as_it_begins(scope, cid, planned, el, kind);
+                let integrity = attr_integrity.map(|_| integrity.clone());
+                crate::module_map::preload_begin(scope, cid, host, url, (request, integrity), destination, kind)?
+            }
+            None => None,
+        };
         let id = queue_task(scope, cid, Task { el, blocking: 0, owned: false, step: Step::ModulePreload(gid) });
         steps.push(Action::Queue(id, trickle));
-        return Ok(());
+        if !stylesheet {
+            return Ok(());
+        }
     }
     // (…a style sheet that blocks scripts blocks them until its task has run)
     let blocking = crate::script_lists::sheet_queued(realm(scope, cid), cid, el, true, delay);
@@ -205,7 +213,7 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     // for this link type" — Chrome and Firefox `load … pre:l`, csim-bench rv-r13-probe `r3_pre2`, `r3_mpreload`; a style
     // sheet's holding it however late it is — one wptserve trickles too: HTML "delay the load event" until it is
     // processed, WPT html/dom/render-blocking/remove-attr-stylesheet-link-keeps-blocking.html)
-    let delays_load = !preload && !modulepreload;
+    let delays_load = stylesheet || (!preload && !modulepreload);
     let holds = fetch.is_some();
     let load = LinkLoad { plan, kind, planned, href, integrity, preload_plan, fetch };
     let owned = load.fetch.is_some();
