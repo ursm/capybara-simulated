@@ -133,7 +133,7 @@ impl RealmLocation {
         effective_domain(self.origin(), self.domain.as_deref())
     }
     // Its document's sandboxing is `flags` — its origin a new opaque one where they have the sandboxed origin flag.
-    fn set_sandbox(&mut self, flags: u32) {
+    pub(crate) fn set_sandbox(&mut self, flags: u32) {
         self.sandbox = flags;
         if self.sandboxed_origin() {
             self.document_origin = Some("null".to_owned());
@@ -211,23 +211,17 @@ impl RealmArena {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "locationPart", location_part, context_id);
     register(scope, ns, "setLocationURL", set_location_url, context_id);
-    register(scope, ns, "setLocationOrigin", set_location_origin, context_id);
     register(scope, ns, "setTargetHash", set_target_hash, context_id);
     register(scope, ns, "documentOrigin", document_origin, context_id);
     register(scope, ns, "opaqueOriginCause", opaque_origin_cause, context_id);
     register(scope, ns, "frameOrigins", frame_origins_op, context_id);
     register(scope, ns, "cspSandboxing", csp_sandboxing, context_id);
-    register(scope, ns, "setSandbox", set_sandbox, context_id);
     register(scope, ns, "takeOpenerOrigins", take_opener_origins, context_id);
-    register(scope, ns, "seedTopLevelDocument", seed_top_level_document, context_id);
     register(scope, ns, "keepsWindowFor", keeps_window_for, context_id);
-    register(scope, ns, "setDocumentCsp", set_document_csp, context_id);
     register(scope, ns, "documentCsp", document_csp, context_id);
     register(scope, ns, "documentCommitOrder", document_commit_order, context_id);
     register(scope, ns, "pageSandbox", page_sandbox, context_id);
-    register(scope, ns, "sandboxByPolicy", sandbox_by_policy, context_id);
     register(scope, ns, "sandboxed", sandboxed_op, context_id);
-    register(scope, ns, "setDocumentOrigin", set_document_origin, context_id);
     register(scope, ns, "originKey", origin_key, context_id);
     register(scope, ns, "originStorageKey", origin_storage_key, context_id);
     register(scope, ns, "bcKey", bc_key, context_id);
@@ -354,13 +348,6 @@ pub(crate) fn navigation_origins(scope: &mut v8::PinScope<'_, '_>, initiator: i3
     let flags = realm(scope, navigable).location.sandbox;
     creation(realm(scope, initiator), initiator, "", flags)
 }
-// __dom.setSandbox(flags) — the calling realm's document's active sandboxing flag set, before it loads
-// (`RealmLocation::set_sandbox`).
-fn set_sandbox(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let flags = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
-    realm(scope, cid).location.set_sandbox(flags);
-}
 // __dom.takeOpenerOrigins(opener) — the calling realm's about:blank popup document seeded from the document of realm
 // `opener` that opened it (`popup_origins`): its two origins and its sandboxing.
 fn take_opener_origins(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -389,41 +376,19 @@ fn page_sandbox(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let flags = top_level_flags(scope, cid, csp.as_deref());
     rv.set_uint32(flags);
 }
-// __dom.sandboxByPolicy(csp) — the calling realm's frame document, its origins and its container's sandboxing seeded,
-// sandboxed by its policy container's CSP list `csp` too (null for none) — the one document_init.rs settled: its
-// response's, its initiator's, the one its session history entry kept — as a top-level document is by
-// `seedTopLevelDocument`: HTML "create and initialize a Document object", the final sandboxing flag set the navigable's
-// with the policy container's CSP-derived ones; a new opaque origin where they say so (`set_sandbox`).
-fn sandbox_by_policy(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let csp = (!args.get(0).is_null_or_undefined()).then(|| args.get(0).to_rust_string_lossy(scope));
-    let added = crate::sandbox::sandboxing(csp.as_deref(), None);
-    if added == 0 {
-        return;
-    }
-    let cid = realm_id(scope, &args);
-    let location = &mut realm(scope, cid).location;
-    let flags = location.sandbox | added;
-    location.set_sandbox(flags);
-}
-// __dom.seedTopLevelDocument(url, csp, origin, locationOrigin) — the calling realm's document, one a navigation of a
-// top-level traversable (the page's, a window's `window.open` made in this isolate) makes at `url` whose policy
-// container's Content-Security-Policy is `csp` (null for none), seeded before it loads: sandboxed as its navigable is —
-// HTML "determine the creation sandboxing flags" for a top-level navigable: its popup sandboxing flag set
-// (session_history.rs `popup_sandbox_of`) — and by that policy's `sandbox`; its origin a new opaque one where they say
-// so, else `origin` and `locationOrigin` where the navigation gave it one its URL does not say (document_init.rs: an
-// about:blank one's its initiator's, 'null' a new opaque one), else its URL's (`creation`).
-fn seed_top_level_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| (!args.get(i).is_null_or_undefined()).then(|| args.get(i).to_rust_string_lossy(scope));
-    let url = args.get(0).to_rust_string_lossy(scope);
-    let csp = text(scope, 1);
-    let (origin, location_origin) = (text(scope, 2), text(scope, 3));
-    let cid = realm_id(scope, &args);
-    let flags = top_level_flags(scope, cid, csp.as_deref());
+// Realm `cid`'s document, one a navigation of a top-level traversable (the page's, a window's `window.open` made in this
+// isolate) makes at `url` whose policy container's Content-Security-Policy is `csp`, seeded before it loads: sandboxed
+// as its navigable is — HTML "determine the creation sandboxing flags" for a top-level navigable: its popup sandboxing
+// flag set (session_history.rs `popup_sandbox_of`) — and by that policy's `sandbox`; its origin a new opaque one where
+// they say so, else `origin` and `location_origin` where the navigation gave it one its URL does not say
+// (document_init.rs: an about:blank one's its initiator's, 'null' a new opaque one), else its URL's (`creation`).
+pub(crate) fn seed_top_level_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, csp: Option<&str>, origin: Option<String>, location_origin: Option<String>) {
+    let flags = top_level_flags(scope, cid, csp);
     let arena = realm(scope, cid);
     let (document, location_origin) = match origin.filter(|_| flags & crate::sandbox::ORIGIN == 0) {
         Some(origin) => (Some(origin), location_origin),
         None => {
-            let created = creation(arena, cid, &url, flags);
+            let created = creation(arena, cid, url, flags);
             (created.document, created.location.map(str::to_owned))
         }
     };
@@ -431,6 +396,26 @@ fn seed_top_level_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     location.set_sandbox(flags);
     location.set_document_origin(document);
     location.origin_override = location_origin;
+}
+// …a frame's: its sandboxing flags `sandbox` (its container's and its creator's: `frame_origins`), its origin `origin`
+// (none: its URL's) — a tuple one inherited from realm `parent`'s document the record that one is (`inherit_origin`), its
+// domain with it — and its location's `location_origin` (none: its URL's), sandboxed by its policy container's CSP list
+// `csp` too, as a top-level document's is: the final sandboxing flag set the navigable's with the policy container's
+// CSP-derived ones, a new opaque origin where they say so (`set_sandbox`).
+pub(crate) fn seed_frame_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: i32, sandbox: u32, origin: Option<String>, location_origin: Option<String>, csp: Option<&str>) {
+    let arena = realm(scope, cid);
+    arena.location.set_sandbox(sandbox);
+    let inherits = origin.is_some();
+    arena.location.set_document_origin(origin);
+    if inherits {
+        arena.inherit_origin(cid, parent);
+    }
+    arena.location.origin_override = location_origin;
+    let added = crate::sandbox::sandboxing(csp, None);
+    if added != 0 {
+        let flags = arena.location.sandbox | added;
+        arena.location.set_sandbox(flags);
+    }
 }
 // __dom.sandboxed(flag, nid) -> whether the document of the realm node `nid` is in — the calling realm's for null — is
 // sandboxed by `flag` (`SANDBOXED_*`, the bindings' names for sandbox.rs's flags): against scripts (scripting disabled —
@@ -447,20 +432,6 @@ fn sandboxed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     rv.set_bool(arena.sandboxed(realm, flag));
 }
 
-// __dom.setDocumentOrigin(text[, creator]) — the calling realm's document's origin (`set_document_origin`; null: its
-// location's) — a tuple one realm `creator`'s document has, inherited from it (a frame's about:blank, its parent's:
-// `frame_origins`), the record that document's origin is (`share_origin`), its domain with it.
-fn set_document_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let text = (!args.get(0).is_null_or_undefined()).then(|| args.get(0).to_rust_string_lossy(scope));
-    // (…none inherited where no origin is given: the document's own, its URL's)
-    let creator = args.get(1).is_int32().then(|| args.get(1).int32_value(scope)).flatten().filter(|_| text.is_some());
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
-    arena.location.set_document_origin(text);
-    if let Some(creator) = creator {
-        arena.inherit_origin(cid, creator);
-    }
-}
 // __dom.renewOrigin() — the calling realm's document's origin a new record, with no domain set, and its agent to obtain
 // anew: the next document of a window, which a realm kept for it (dom-nodes.js `renewDocument`).
 fn renew_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -491,13 +462,8 @@ fn document_commit_order(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCa
     let names: Vec<v8::Local<v8::Value>> = crate::document_init::COMMIT_ORDER.iter().map(|n| v8::String::new(scope, n).unwrap().into()).collect();
     rv.set(v8::Array::new_with_elements(scope, &names).into());
 }
-// __dom.setDocumentCsp(csp) / __dom.documentCsp() — the calling realm's document's policy container's CSP list, as the
-// document is made (bridge.entry.js `initializeDocument`), null for none.
-fn set_document_csp(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let csp = (!args.get(0).is_null_or_undefined()).then(|| args.get(0).to_rust_string_lossy(scope)).filter(|c| !c.is_empty());
-    let cid = realm_id(scope, &args);
-    realm(scope, cid).location.csp = csp;
-}
+// __dom.documentCsp() — the calling realm's document's policy container's CSP list, as the document was made
+// (document_init.rs `documentCreate`), null for none.
 fn document_csp(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     match realm(scope, cid).location.csp.clone() {
@@ -662,7 +628,7 @@ impl RealmArena {
     }
     // Realm `cid`'s document's origin the record realm `creator`'s document's is, its domain with it, where it inherited
     // that origin (`creation`): a tuple one, the same.
-    fn inherit_origin(&mut self, cid: i32, creator: i32) {
+    pub(crate) fn inherit_origin(&mut self, cid: i32, creator: i32) {
         let Some(from) = self.realm_state(creator).map(|s| &s.location) else { return };
         if from.origin() == "null" || self.realm_state(cid).map(|s| s.location.origin()) != Some(from.origin()) {
             return;
@@ -820,13 +786,6 @@ fn set_location_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     arena.note_state_changed();
 }
 
-// __dom.setLocationOrigin(origin) — the origin the realm's location reports, that of its document's opaque URL (null:
-// its URL's own).
-fn set_location_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let origin = (!args.get(0).is_null_or_undefined()).then(|| args.get(0).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
-    realm(scope, cid).location.origin_override = origin;
-}
 
 // __dom.setTargetHash(docNid[, hash]) — the realm's target fragment is `hash`, as `location.hash` spells it (none: the
 // one it has, the URL's until something scrolled to one), and its document's target (-1: none in the arena yet) the

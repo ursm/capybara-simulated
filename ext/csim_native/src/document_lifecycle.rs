@@ -196,14 +196,20 @@ pub(crate) struct PendingDocument {
 // begins with (`PendingDocument`), told as it is created (bridge.entry.js `initializeDocument`; a new window's initial
 // about:blank its creator's URL and policy: `setPendingReferrer`): null or '' none.
 fn document_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| Some(args.get(i)).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope)).filter(|t| !t.is_empty());
-    let pending = PendingDocument {
-        referrer: text(scope, 0),
-        referrer_policy: text(scope, 1).unwrap_or_default(),
-        last_modified: Some(args.get(2)).filter(|v| v.is_number()).and_then(|v| v.number_value(scope)).filter(|t| t.is_finite()),
-    };
+    let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| Some(args.get(i)).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope));
+    let (referrer, policy) = (text(scope, 0), text(scope, 1));
+    let last_modified = Some(args.get(2)).filter(|v| v.is_number()).and_then(|v| v.number_value(scope));
     let cid = realm_id(scope, &args);
-    if let Some(state) = crate::dom::realm(scope, cid).realm_state_mut(cid) {
+    pend_document(crate::dom::realm(scope, cid), cid, referrer, policy, last_modified);
+}
+// …realm `cid`'s, told so (an empty text none, a time that is no number none).
+pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referrer: Option<String>, policy: Option<String>, last_modified: Option<f64>) {
+    let pending = PendingDocument {
+        referrer: referrer.filter(|t| !t.is_empty()),
+        referrer_policy: policy.unwrap_or_default(),
+        last_modified: last_modified.filter(|t| t.is_finite()),
+    };
+    if let Some(state) = arena.realm_state_mut(cid) {
         state.pending_document = pending;
     }
 }

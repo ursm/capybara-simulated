@@ -1466,7 +1466,7 @@ module Capybara
         frame_realms.delete(id)
         loading_frame_realms[id] = realm
         V8Runtime.engine_call(realm, 'renewDocument')
-        load_frame_document(realm, url, body, content_type, parent_id, reused: true, **made)
+        load_frame_document(realm, url, body, content_type, parent_id, **made)
         id
       rescue StandardError => e
         @browser.log_console('warn', "frame realm load failed: #{e.message}")
@@ -1477,8 +1477,9 @@ module Capybara
 
       # …and the document it is made for, loaded into frame realm `realm` — a new one's, `link` the container whose
       # navigable it is the active document of from now on, or its initial about:blank's, whose Window the document keeps
-      # (`reused`: `reuse_frame_realm`): what its response and its container give it seeded first, then parsed, its load
-      # fired; the realm registered as alive.
+      # (no `link`: `reuse_frame_realm`): what its response and its container give it seeded first — every part of it, a
+      # kept realm's reseeded whatever it had (document_init.rs `documentCreate`) — then parsed, its load fired; the realm
+      # registered as alive.
       def load_frame_document(
         realm,
         url,
@@ -1486,7 +1487,6 @@ module Capybara
         content_type,
         parent_id,
         link: nil,
-        reused: false,
         doc_origin: nil,
         location_origin: nil,
         js_url_source: nil,
@@ -1527,6 +1527,9 @@ module Capybara
           url, parent_id, realm.id,
           content_type:         content_type,
           origin:               doc_origin,
+          location_origin:      location_origin,
+          about_base:           (about_base unless about_base.to_s.empty?),
+          frame_sandbox:        sandbox.to_i,
           referrer:             referrer,
           policy:               referrer_policy,
           csp:                  csp,
@@ -1545,25 +1548,6 @@ module Capybara
           V8Runtime.engine_call(realm, 'frameViewportChanged', viewport)
           # …and the container's `marginwidth` / `marginheight`, which the framed body's first style already reads.
           V8Runtime.engine_call(realm, 'frameMarginsChanged', *margins) if margins
-          # Seed the frame's sandboxing and its document origin (opaque/inherited) BEFORE the
-          # document loads, so its load-time scripts read the right self.origin and run (or
-          # not) under its sandbox. nil → a real-URL frame whose origin is its own location origin.
-          # (…a realm kept for the document — its initial about:blank's, `reuse_frame_realm` — reseeded whatever it had)
-          # (…an origin inherited the parent's, which made it: the one record, its domain with it — realm_location.rs
-          # `inherit_origin`)
-          V8Runtime.engine_call(realm, 'setSandbox', sandbox.to_i) unless sandbox.to_i.zero? && !reused
-          V8Runtime.engine_call(realm, 'setDocumentOrigin', doc_origin&.to_s, parent_id.to_i) unless doc_origin.nil? && !reused
-          # The frame's location.origin (opaque "null" for about:blank / srcdoc /
-          # javascript:); decoupled from the location string so navigation is intact.
-          V8Runtime.engine_call(realm, 'setLocationOrigin', location_origin&.to_s) unless location_origin.nil? && !reused
-          # An about:blank / about:srcdoc frame's URL is opaque, but its base URL (for
-          # relative-URL resolution) is INHERITED from the creator. Seed that inherited
-          # base BEFORE the document loads so its load-time scripts resolve relative URLs
-          # against the parent, even though location.href reports about:blank/srcdoc.
-          V8Runtime.engine_call(realm, 'setAboutBaseURL', about_base.to_s) unless about_base.to_s.empty? && !reused
-          # (…and sandboxed by its policy container's CSP list as well — its response's, its initiator's, its entry's: the
-          # one document_init.rs settled on, as a top-level document's `seedTopLevelDocument` is)
-          V8Runtime.engine_call(realm, 'sandboxByPolicy', init['csp']) if init['csp']
           # The navigable's WindowProxy, held in any realm, its new document's window's from its first script on — as a
           # window's (`create_window_realm`).
           retarget_window_proxies(retarget_from, realm.id) if retarget_from >= 0
@@ -1616,15 +1600,14 @@ module Capybara
         # document was booted)
         V8Runtime.engine_call(realm, 'setTimeTravel', @browser.window_travel_offset_ms)
         adopt_client_id(realm, client_id)
-        load_document(realm, body, init) { V8Runtime.engine_call(realm, 'seedTopLevelDocument', init['url'], init['csp'], init['origin'], init['locationOrigin']) }
+        load_document(realm, body, init)
         @browser.sw_document_loaded(realm.id)
       end
       # …and either's — a frame's too — made of `init` in realm `realm`, its origins seeded by the block first: its base
       # URL, what HTML "create and initialize a Document object" makes it of (bridge.entry.js `initializeDocument`), its
       # parse.
       private def load_document(realm, body, init)
-        yield
-        V8Runtime.engine_call(realm, 'setAboutBaseURL', init['aboutBase']) if init['aboutBase']
+        yield if block_given?
         V8Runtime.engine_call(realm, 'initializeDocument', init)
         # (…its response's `Refresh` header its declarative refresh: HTML "create and initialize a Document object")
         walks_guarded { V8Runtime.engine_call(realm, 'loadDocument', body.to_s, init['contentType'].to_s, init['refresh']) }

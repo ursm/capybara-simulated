@@ -212,7 +212,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     // (…and the policy container of the document that began its navigation, where another than this one did: a sibling
     // frame's script, a link targeting it — `take_frame_source` — which a document of a local URL clones; the CSP-derived
     // sandboxing of the policy container document_init.rs settles on is the document's own to take as it is made:
-    // v8_runtime.rb `load_frame_document`, `sandboxByPolicy`)
+    // document_init.rs `documentCreate`)
     let source = match error_document {
         Some(error) => error.source,
         None if initial => None,

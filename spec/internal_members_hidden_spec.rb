@@ -185,7 +185,7 @@ RSpec.describe 'internal members' do
       (() => {
         const call = (f) => { try { f(); return 'ok'; } catch (e) { return e.constructor.name; } };
         globalThis.RustyRacer = {};
-        return [call(() => RustyRacer.setSandbox(0)), call(() => RustyRacer.dropRealm(0)), document.querySelectorAll('iframe').length];
+        return [call(() => RustyRacer.documentInit({})), call(() => RustyRacer.dropRealm(0)), document.querySelectorAll('iframe').length];
       })()
     JS
   end

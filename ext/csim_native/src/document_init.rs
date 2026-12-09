@@ -147,6 +147,9 @@ pub(crate) struct Init {
     pub(crate) controller: Option<u32>,
     pub(crate) opener_policy: String,
     pub(crate) response_origin: String,
+    // A frame's: the realm of its container's document, whose origin it may inherit, and the sandboxing flags its
+    // container and that document give it (realm_location.rs `frame_origins`) — none a top-level document's.
+    pub(crate) frame: Option<(i32, u32)>,
 }
 
 // What it is made of, as its navigation has it:
@@ -177,6 +180,7 @@ pub(crate) struct Made {
     pub(crate) parent: Option<PolicyContainer>,
     pub(crate) coop: Option<String>,
     pub(crate) sw: Option<(u64, Option<String>, Option<String>, Option<String>)>,
+    pub(crate) frame: Option<(i32, u32)>,
 }
 
 pub(crate) fn initialize(made: Made) -> Init {
@@ -201,7 +205,7 @@ pub(crate) fn initialize(made: Made) -> Init {
         _ => url_origin(&url),
     };
     // (…the origin it is of, as a worker controlling it is judged by — none an opaque one, its policy container's
-    // `sandbox` making it so too: realm_location.rs `seedTopLevelDocument`, frame_response.rs)
+    // `sandbox` making it so too: realm_location.rs `seed_top_level_document`, frame_response.rs)
     let sandboxed = crate::sandbox::sandboxing(policies.csp.as_deref(), None) & crate::sandbox::ORIGIN != 0;
     let origin = made.origin.clone().or_else(|| url_origin(&url)).filter(|o| o != "null" && !sandboxed);
     let controller = made.sw.as_ref().and_then(|(partition, site, client, creator_origin)| {
@@ -228,12 +232,14 @@ pub(crate) fn initialize(made: Made) -> Init {
         controller,
         opener_policy,
         response_origin: response_origin.unwrap_or_else(|| "null".to_owned()),
+        frame: made.frame,
         url,
     }
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "documentInit", document_init_op, context_id);
+    register(scope, ns, "documentCreate", document_create_op, context_id);
 }
 
 // A realm's document, where the realm is one the engine knows and has a document still (none of a realm gone): what
@@ -269,7 +275,8 @@ fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> 
 //   yet or where the document is made with one outright — and an about:blank one's about base URL, its document
 //   state's, which `replay` (a reload's, a traversal's) makes it with again;
 // - `parent_realm` the realm of its container's document (a frame's): its policy container the one an about:srcdoc
-//   document clones, and the initiator's where none is given;
+//   document clones, and the initiator's where none is given; `frame_sandbox` the sandboxing flags the frame's container
+//   gives it (realm_location.rs `frame_origins`), which it is made with (`documentCreate`);
 // - an about:blank document's origin and base URL (HTML "determine the origin": a URL matching about:blank takes the
 //   initiator's origin; its about base URL the initiator's base URL): `creator` `[initiator realm, navigable realm]`,
 //   the initiator's origins (realm_location.rs `navigation_origins`, sandboxed as the navigable is) and its document's
@@ -348,6 +355,7 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     if let Some(parent) = int(scope, "parent_realm") {
         made.parent = realm_policy_container(scope, parent);
         made.initiator = made.initiator.or_else(|| made.parent.clone());
+        made.frame = Some((parent, member(scope, params, "frame_sandbox").and_then(|v| v.uint32_value(scope)).unwrap_or(0)));
     }
     // (…an about:blank document's origin and base URL, its initiator's)
     let replayed_base = flag(scope, "replay").then(|| kept("about_base")).flatten();
@@ -449,7 +457,46 @@ fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s,
         let c = v8::Integer::new_from_unsigned(scope, controller).into();
         put(scope, "controller", c);
     }
+    if let Some((parent, sandbox)) = init.frame {
+        let items = [v8::Integer::new(scope, parent).into(), v8::Integer::new_from_unsigned(scope, sandbox).into()];
+        let frame = v8::Array::new_with_elements(scope, &items).into();
+        put(scope, "frame", frame);
+    }
     out
+}
+
+// __dom.documentCreate(docNid, init) — the document `init` says (`documentInit`) created in the calling realm, the Document
+// object `docNid` (a realm kept for it — an initial about:blank's, its Window kept — made anew of it), before it loads:
+// HTML "create and initialize a Document object" — its origins and its sandboxing, a frame's (`frame`: its container's)
+// or a top-level one's (realm_location.rs `seed_frame_document`, `seed_top_level_document`), its about base URL, its
+// policy container's CSP list, its agent — an origin-keyed one's where its response asked for it: realm_location.rs
+// `origin_keyed_cluster` — and what it begins with as it loads: its referrer, its referrer policy, its Last-Modified
+// time (document_lifecycle.rs `documentPending`). Every part of it set — none kept of a document before it.
+fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let doc = crate::dom::nid_arg(scope, &args, 0);
+    let Ok(init) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
+    let text = |scope: &mut v8::PinScope<'_, '_>, k: &str| member(scope, init, k).map(|v| v.to_rust_string_lossy(scope));
+    let (url, csp) = (text(scope, "url").unwrap_or_default(), text(scope, "csp"));
+    let (origin, location_origin) = (text(scope, "origin"), text(scope, "locationOrigin"));
+    let cid = crate::dom::realm_id(scope, &args);
+    match list(scope, init, "frame") {
+        Some(frame) => {
+            let parent = frame.get_index(scope, 0).and_then(|v| v.int32_value(scope)).unwrap_or(0);
+            let sandbox = frame.get_index(scope, 1).and_then(|v| v.uint32_value(scope)).unwrap_or(0);
+            crate::realm_location::seed_frame_document(scope, cid, parent, sandbox, origin, location_origin, csp.as_deref());
+        }
+        None => crate::realm_location::seed_top_level_document(scope, cid, &url, csp.as_deref(), origin, location_origin),
+    }
+    let (referrer, policy, about_base) = (text(scope, "referrer"), text(scope, "referrerPolicy"), text(scope, "aboutBase"));
+    let last_modified = member(scope, init, "lastModified").and_then(|v| v.number_value(scope));
+    let requests_origin_keyed = member(scope, init, "originAgentCluster").is_some_and(|v| v.is_true());
+    let arena = realm(scope, cid);
+    if let Some(doc) = doc {
+        arena.document_states.set_text(doc, crate::document_state::TEXT_ABOUT_BASE, about_base);
+    }
+    crate::document_lifecycle::pend_document(arena, cid, referrer, policy, last_modified);
+    arena.location.csp = csp;
+    arena.origin_keyed_cluster(cid, requests_origin_keyed);
 }
 
 #[cfg(test)]
