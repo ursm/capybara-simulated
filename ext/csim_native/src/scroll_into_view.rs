@@ -102,15 +102,16 @@ fn align_through(
 }
 
 // The plan a driver's interaction runs first (Blink's `scrollIntoViewIfNeeded`, CDP `DOM.scrollIntoViewIfNeeded`, which
-// Cuprite and Playwright click through): nothing at all while `id` already shows — in the viewport and clipped away by
-// no scroller — else every scroll box from the innermost out moved by `delta_if_needed`. A gratuitous scroll moves the
-// page out from under the rest of a test, and fires `scroll` at every ancestor an editor or a virtual scroller reacts
-// to.
+// Cuprite and Playwright click through, and ChromeDriver's element click): every scroll box from the innermost out that
+// `id` does not fully show in — the viewport the last — moved by `delta_if_needed`, and none it does. A gratuitous
+// scroll moves the page out from under the rest of a test, and fires `scroll` at every ancestor an editor or a virtual
+// scroller reacts to; but one that shows only PART of it is moved, `overflow: hidden` included (Chrome 158 through
+// ChromeDriver and CDP alike: a 100px-wide block 80px into a 100px `overflow: hidden` box scrolls it to 80 and clicks
+// the block's centre).
 fn if_needed_plan(arena: &mut RealmArena, id: NodeId, nearest: bool) -> Vec<(NodeId, [f64; 2])> {
     let root = arena.layout_root;
     let [vw, vh] = arena.viewport;
-    let Some([x, y, w, h]) = rendered_box(arena, id) else { return Vec::new() };
-    if !crate::hit_test::clipped_away(arena, id) && fits_within(x, w, vw) && fits_within(y, h, vh) {
+    if rendered_box(arena, id).is_none() {
         return Vec::new();
     }
     let mut plan = Plan::default();
@@ -167,6 +168,11 @@ impl Plan {
             Some(range) => [0, 1].map(|a| (was[a] + delta[a]).clamp(range[a][0], range[a][1])),
             None => [was[0] + delta[0], was[1] + delta[1]],
         };
+        // (…a box its range holds where it is — one that clips without scrolling, `overflow: hidden` on content that
+        // fits — is no move: nothing of the page's is touched, not even the generation a scroll moves)
+        if to == was {
+            return;
+        }
         self.was.push((p, was));
         self.moves.push((p, to));
         set_scroll(arena, p, to);

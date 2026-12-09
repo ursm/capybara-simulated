@@ -65,14 +65,18 @@ RSpec.describe 'click interception' do
     expect(s.evaluate_script('window.__clicked')).to be true
   end
 
-  # The pointer aims at the centre of the part of the element that can be seen: a button whose right half an
-  # `overflow: hidden` ancestor cuts off is clicked in its left half, where the centre of its whole box would land on
-  # the ancestor (and a browser's WebDriver click there is intercepted).
-  it 'clicks a clipped element in the part that shows' do
+  # An element an `overflow: hidden` ancestor shows only part of is scrolled into it first, as ChromeDriver's click and
+  # CDP's `DOM.scrollIntoViewIfNeeded` do (Chrome 158: the box scrolled to 80, the click at the element's centre); and
+  # one wider than the box that clips it, which no scroll shows whole, is clicked in the part that shows rather than at
+  # its centre, which the box clips away.
+  it 'scrolls a partly clipped element into its clipping box, and clicks what shows of one wider than it' do
     s = session(<<~HTML)
-      <div style="overflow:hidden;width:100px;height:30px"><button id="btn" style="display:block;margin-left:80px;width:100px;height:20px;border:0;padding:0" onclick="window.__at = [event.clientX, event.clientY]">go</button></div>
+      <div id="c1" style="overflow:hidden;width:100px;height:30px"><div id="btn" style="margin-left:80px;width:100px;height:20px" onclick="window.__at = [event.clientX, event.clientY, c1.scrollLeft]">go</div></div>
+      <div id="c2" style="overflow:hidden;width:100px;height:30px"><div id="wide" style="width:300px;height:20px" onclick="window.__wide = [event.clientX, event.clientY, c2.scrollLeft]">wide</div></div>
     HTML
     s.find('#btn').click
-    expect(s.evaluate_script('window.__at')).to eq([90, 10])
+    expect(s.evaluate_script('window.__at')).to eq([50, 10, 80])
+    s.find('#wide').click
+    expect(s.evaluate_script('window.__wide')).to eq([50, 40, 0])
   end
 end
