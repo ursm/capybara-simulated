@@ -76,13 +76,29 @@ RSpec.describe 'validationMessage' do
     session.find('#short').send_keys('b')
     two = session.evaluate_script("document.getElementById('short').validationMessage")
     session.find('#long').send_keys(:end, :backspace)
-    session.find('#n').send_keys('1.e')
+    session.find('#n').send_keys('1-')
     got = session.evaluate_script("['long', 'n'].map((id) => document.getElementById(id).validationMessage)")
     expect([one, two, *got]).to eq([
       'Please lengthen this text to 5 characters or more (you are currently using 1 character).',
       'Please lengthen this text to 5 characters or more (you are currently using 2 characters).',
       'Please shorten this text to 3 characters or less (you are currently using 5 characters).',
       'Please enter a number.'
+    ])
+  end
+
+  # A number field holds the text its keystroke filter takes — Chrome's: a digit, one `.` and one exponent, a sign
+  # anywhere before the exponent and right after its `e` — whether or not it is a number; its value is that number or
+  # "", and text that is none suffers from bad input (HTML §4.10.5.1.12: the user agent may let the user enter it). Each
+  # figure is Chrome's (Playwright, 2026-12-09); Firefox, which filters nothing, agrees wherever Chrome takes the keys.
+  it "keeps what a user types into a number field, bad input and all" do
+    keys = ['1-', '--1', '1e+1+', '1.2.3', 'abc', '1x', '+1', '-1e+5-2']
+    html = "<!doctype html><meta charset=\"utf-8\">#{keys.each_index.map {|i| %(<input type="number" id="n#{i}">) }.join}"
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    session.visit '/'
+    keys.each_with_index {|k, i| session.find("#n#{i}").send_keys(k) }
+    got = session.evaluate_script("[...document.querySelectorAll('input')].map((e) => [e.value, e.validity.badInput])")
+    expect(got).to eq([
+      ['', true], ['', true], ['1e+1', false], ['1.23', false], ['', false], ['1', false], ['1', false], ['-1e+52', false]
     ])
   end
 end

@@ -133,8 +133,8 @@ impl RealmArena {
     // The user typing `text` into the control `id`: what it inserts replacing its selection (`at`: the caret at its
     // value's end where none was ever set; its start, as a script reads it; or its whole value, as a driver's fill
     // does) — the text entry cursor after it —
-    // but no keystroke that leaves a number field's text no prefix of a scientific number being entered ("1e+1" takes
-    // no second sign; "1.", "1e", "1e+" stand), and of the text no more than `maxlength` has room for where it applies
+    // but no text a number field's keystroke filter refuses (`number_takes`: "1e+1" takes no second sign, "1" takes a
+    // `-`, its value then "" and bad input), and of the text no more than `maxlength` has room for where it applies
     // (a textarea, a text-like input): what the value keeps besides the selection is left whole, and a surrogate pair
     // goes in whole or not at all (Chrome: "abcde" at maxlength 5 takes no "X"; a script's longer value takes nothing,
     // and loses nothing). What it changed (`TYPED_*`); the value written is the engine's, the string the bindings held
@@ -169,7 +169,7 @@ impl RealmArena {
         next.extend_from_slice(&current[..start]);
         next.extend_from_slice(text);
         next.extend_from_slice(&current[end..]);
-        if number && !number_being_entered(&next) {
+        if number && !number_takes(&current[..start], text, &current[end..]) {
             return (0, Vec::new());
         }
         let caret = (start + text.len()) as u32;
@@ -456,31 +456,32 @@ fn is_low(u: u16) -> bool {
     (0xDC00..0xE000).contains(&u)
 }
 
-// Whether `units` is a prefix of a floating-point number as one is typed — `[-+]?\d*\.?\d*([eE][-+]?\d*)?`.
-fn number_being_entered(units: &[u16]) -> bool {
-    let mut i = 0;
-    let at = |i: usize| units.get(i).copied();
-    let digits = |mut i: usize| {
-        while at(i).is_some_and(|u| (0x30..=0x39).contains(&u)) {
-            i += 1;
-        }
-        i
-    };
-    if matches!(at(i), Some(0x2B | 0x2D)) {
-        i += 1;
-    }
-    i = digits(i);
-    if at(i) == Some(0x2E) {
-        i = digits(i + 1);
-    }
-    if matches!(at(i), Some(0x45 | 0x65)) {
-        i += 1;
-        if matches!(at(i), Some(0x2B | 0x2D)) {
-            i += 1;
-        }
-        i = digits(i);
-    }
-    i == units.len()
+// Whether a number field takes `text` typed between `before` and `after`, each character as Chrome's keystroke filter
+// takes it: a digit; a `.` where the rest holds no `.` and no exponent; an `e` / `E` where it holds no exponent; a sign
+// at the start, right after an `e` that no sign follows yet, and anywhere else only while there is no exponent —
+// anything else none, and no part of a text with one (WPT number-invalid-scientific-key-events: `1e+1` takes no sign
+// after its `e`, and a `+` or `-` before its `1`). What it takes need be no number: `1-` is text the field holds, its value "" and suffering from bad
+// input (HTML: the user agent may let the user enter such text). Firefox takes every character; Chrome's is the stricter
+// filter, and every text it takes Firefox does too.
+fn number_takes(before: &[u16], text: &[u16], after: &[u16]) -> bool {
+    let is_e = |u: u16| matches!(u, 0x45 | 0x65);
+    let mut before = before.to_vec();
+    text.iter().all(|&u| {
+        let rest = || before.iter().chain(after);
+        let takes = match u {
+            0x30..=0x39 => true,
+            0x2E => !rest().any(|&r| r == 0x2E || is_e(r)),
+            0x45 | 0x65 => !rest().any(|&r| is_e(r)),
+            0x2B | 0x2D => match before.last() {
+                None => true,
+                Some(&p) if is_e(p) => !after.first().is_some_and(|&n| matches!(n, 0x2B | 0x2D)),
+                Some(_) => !rest().any(|&r| is_e(r)),
+            },
+            _ => false,
+        };
+        before.push(u);
+        takes
+    })
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
@@ -642,6 +643,34 @@ mod tests {
     }
     fn u(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    // What Chrome's number field holds after each text is typed a key at a time (Playwright, 2026-12-09).
+    #[test]
+    fn a_number_field_takes_what_chromes_takes() {
+        let typed = |keys: &str| {
+            let mut text = Vec::new();
+            for k in u(keys) {
+                if number_takes(&text, &[k], &[]) {
+                    text.push(k);
+                }
+            }
+            String::from_utf16(&text).unwrap()
+        };
+        for (keys, held) in [
+            ("1-", "1-"), ("--1", "--1"), ("1-+", "1-+"), ("1+e5", "1+e5"), ("1.e", "1.e"),
+            ("1e+1+", "1e+1"), ("1.2.3", "1.23"), ("1e5e", "1e5"), ("1e.5", "1e5"), ("1e5.", "1e5"),
+            ("-1e+5-2", "-1e+52"), ("1e+-", "1e+"), ("abc", ""), ("1x", "1"), (" 1", "1"), ("1,5", "15"),
+        ] {
+            assert_eq!(typed(keys), held, "{keys}");
+        }
+        // (…a text inserted at once goes in whole or not at all)
+        assert!(!number_takes(&u("1"), &u("2x"), &[]));
+        assert!(!number_takes(&u("1"), &u("."), &u("e5")));
+        // (…and a sign at the start of an exponent's number, or right after an `e` no sign follows)
+        assert!(number_takes(&[], &u("-"), &u("1e+1")));
+        assert!(!number_takes(&u("1e"), &u("-"), &u("+1")));
+        assert!(number_takes(&u("1e"), &u("-"), &u("1")));
     }
 
     #[test]
