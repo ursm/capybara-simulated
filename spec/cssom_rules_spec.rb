@@ -350,4 +350,19 @@ RSpec.describe 'CSSOM rules' do
     JS
     expect(got).to eq(['rgb(2, 0, 0)', nil, nil, 'rgb(0, 0, 0)', false, 'p { color: rgb(1, 0, 0); }', 'rgb(1, 0, 0)'])
   end
+
+  # A `@keyframes` rule's keyframes, never read before, changed by appendRule / deleteRule: the list the rule reads after
+  # is the engine's — one keyframe appended, not two, and the one deleted the `from` keyframe it names.
+  it "appends and deletes a keyframe of a rule whose keyframes nothing read yet" do
+    got = page('@keyframes a { from { top: 0px } to { top: 1px } } @keyframes b { from { top: 0px } to { top: 1px } }').evaluate_script(<<~JS)
+      (() => {
+        const [a, b] = document.styleSheets[0].cssRules;
+        a.appendRule('50% { top: 2px }');
+        b.deleteRule('from');
+        const keys = (rule) => Array.from(rule.cssRules, (k) => k.keyText);
+        return [keys(a), keys(b), a.length, b[0].keyText];
+      })()
+    JS
+    expect(got).to eq([%w[0% 100% 50%], %w[100%], 3, '100%'])
+  end
 end
