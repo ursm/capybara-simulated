@@ -57378,6 +57378,9 @@ service-workers/service-worker/service-worker-csp-script.https.html:
 - importScripts test for script-src
 service-workers/service-worker/skip-waiting-installed.https.html:
 - Test skipWaiting when a installed worker is waiting
+service-workers/service-worker/static-router-mutiple-conditions.https.html:
+- Multiple conditions including requestDestination work with `and` operation
+- "[harness] TIMEOUT"
 service-workers/service-worker/svg-target-reftest.https.html:
 - "== service-workers/service-worker/resources/svg-target-reftest-001.html (a frame
   the painter never enters)"

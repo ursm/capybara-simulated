@@ -563,9 +563,10 @@ fn guarded<R>(scope: &mut v8::PinScope<'_, '_>, id: Option<u32>, op: impl FnOnce
     None
 }
 
-// __dom.htmlParse(html, wellFormed, scripting, declarative, docNid) -> [id]: a live document's parse, its active parser
-// from now on, whose batches `htmlRunBuilt` builds — an iframe srcdoc document's, at a URL that matches about:srcdoc, one
-// no missing or legacy doctype puts in quirks mode; with `declarative`, one that attaches declarative shadow roots.
+// __dom.htmlParse(html, wellFormed, scripting, declarative, docNid, text) -> [id]: a live document's parse, its active
+// parser from now on, whose batches `htmlRunBuilt` builds — an iframe srcdoc document's, at a URL that matches
+// about:srcdoc, one no missing or legacy doctype puts in quirks mode; with `declarative`, one that attaches declarative
+// shadow roots; with `text`, a text document's (`ParseStart::plaintext`).
 fn html_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     // (…a parse that panicked starting is parse 0, which there is none of)
     parser_op(scope, None, &mut rv, &[0], |scope, rv| {
@@ -580,28 +581,40 @@ fn html_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             declarative: args.get(3).boolean_value(scope),
             script_created: false,
             streaming: true,
+            plaintext: args.get(5).boolean_value(scope),
         };
         let id = begin_parse(scope, cid, doc, html, standins, start);
         rv.set(v8::Array::new_with_elements(scope, &[v8::Integer::new_from_unsigned(scope, id).into()]).into());
     });
 }
 // How a parse begins: with its scripting flag, as an iframe srcdoc document's, attaching declarative shadow roots, as a
-// script-created parser's, and under the bindings' stream hooks.
+// script-created parser's, under the bindings' stream hooks, and as a text document's: HTML "load a text document" steps
+// 2-4 — the parser cannot change the document's mode, no-quirks (html5ever's `iframe_srcdoc` is that flag), and the
+// tokenizer acts as if it had emitted a `pre` start tag and a U+000A LF, then goes on in the PLAINTEXT state: the text
+// is the `<pre>`'s, every character of it — a `<` or `&` no markup, a U+0000 a U+FFFD, a leading newline kept (the LF
+// after `<pre>` is the one the tree builder drops).
 struct ParseStart {
     scripting: bool,
     iframe_srcdoc: bool,
     declarative: bool,
     script_created: bool,
     streaming: bool,
+    plaintext: bool,
 }
 // A parse of `doc`, of `html`, begun: the document's active parser — its number.
 fn begin_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::NodeId, html: String, standins: StandIns, start: ParseStart) -> u32 {
     // (…its scripting flag off, too, in a document sandboxed against scripts: HTML "scripting is disabled", which a
     // `<noscript>`'s content is then parsed as markup for)
     let scripting = start.scripting && !crate::dom::realm(scope, cid).scripts_sandboxed(cid);
-    let opts = TreeBuilderOpts { scripting_enabled: scripting, iframe_srcdoc: start.iframe_srcdoc, ..Default::default() };
+    let opts = TreeBuilderOpts { scripting_enabled: scripting, iframe_srcdoc: start.iframe_srcdoc || start.plaintext, ..Default::default() };
     // (…the text is decoded already, its byte order mark gone with the decoding: a U+FEFF left is text)
     let tokenizer = Tokenizer::new(TreeBuilder::new(Sink::new(None, start.declarative, true), opts), TokenizerOpts { discard_bom: false, ..Default::default() });
+    if start.plaintext {
+        let preamble = BufferQueue::default();
+        preamble.push_back(StrTendril::from("<pre>\n"));
+        let _ = tokenizer.feed(&preamble);
+        tokenizer.set_plaintext_state();
+    }
     let input = BufferQueue::default();
     input.push_back(StrTendril::from(html));
     // (…a script-created parser the document had goes: nothing reaches it once it is no longer the document's — one a
@@ -648,7 +661,7 @@ pub(crate) fn begin_script_created(scope: &mut v8::PinScope<'_, '_>, cid: i32, d
     if let Some(p) = parses(scope).active_mut(doc, old).filter(|p| !p.script_created) {
         p.abort();
     }
-    let start = ParseStart { scripting: streaming, iframe_srcdoc, declarative: streaming, script_created: true, streaming };
+    let start = ParseStart { scripting: streaming, iframe_srcdoc, declarative: streaming, script_created: true, streaming, plaintext: false };
     guarded(scope, None, |scope| begin_parse(scope, cid, doc, String::new(), StandIns::default(), start)).unwrap_or(0)
 }
 // The parses of realm `realm` gone with it (its context reset for the next page, or dropped): a script-created one never

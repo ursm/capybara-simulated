@@ -24,6 +24,7 @@ RSpec.describe 'a navigation response by its type' do
       when '/unknown' then [200, {'content-type' => 'unknown/unknown'}, ["PK\x03\x04zip".b]]
       when '/apache' then [200, {'content-type' => 'text/plain'}, ["\x00\x01\x02bin".b]]
       when '/apachetext' then [200, {'content-type' => 'text/plain; charset=UTF-8'}, ['words']]
+      when '/t.txt' then [200, {'content-type' => 'text/plain;charset=utf-8'}, ["\na\u0000b\r\nc<d>&amp;\n"]]
       when '/img' then [200, {'content-type' => 'image/x-foo'}, ['abc']]
       when '/x.csv' then [200, {'content-type' => 'text/csv'}, ["a,b\n"]]
       else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><title>start</title><p id=start>start']]
@@ -47,6 +48,16 @@ RSpec.describe 'a navigation response by its type' do
       session.visit path
       expect([session.current_path, session.evaluate_script('document.contentType'), Dir.children(@downloads)]).to eq([path, type, []])
     end
+  end
+
+  # A text document is its text in a `<pre>`, every character of it (HTML "load a text document"): no markup, a U+0000
+  # a U+FFFD, its leading newline kept, in no-quirks mode. Chrome 154 and Firefox 157 alike (a `<pre>` alone in the body;
+  # Chrome styles it, Firefox links a sheet into the head).
+  it 'makes a text document of its text verbatim' do
+    session.visit '/t.txt'
+    expect(session.evaluate_script('[document.compatMode, document.body.innerHTML, [...document.body.textContent].map(c => c.charCodeAt(0))]')).to eq(
+      ['CSS1Compat', "<pre>\na\uFFFDb\nc&lt;d&gt;&amp;amp;\n</pre>", [10, 97, 0xFFFD, 98, 10, 99, 60, 100, 62, 38, 97, 109, 112, 59, 10]]
+    )
   end
 
   # (…named by its URL, an extensionless one given its supplied type's extension where that has one: downloads.rs)
