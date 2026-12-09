@@ -889,6 +889,21 @@ pub(crate) fn client_rects(arena: &RealmArena, id: NodeId) -> Option<Vec<[f64; 4
     })
 }
 
+// The box a driver's synthetic POINTER is aimed at, in the viewport `[width, height]`: WebDriver measures its in-view
+// centre point on the element's FIRST client rect, not on its bounding box — for an inline that wrapped, the bounding
+// box's centre can miss the element entirely: a link's union spans two lines and its middle is the paragraph text
+// between them (Chrome puts the click at 550,137; the union centre is 347,146, which hit-tests to the `<p>`) — its
+// border box where it has none, clipped to the viewport as the in-view centre point is: a first fragment scrolled half
+// off the top would otherwise put the pointer at a negative clientY, which reads as obscured and is not where a browser
+// would click. All 0 for an element not laid out (`rendered`, ignoring `visibility`).
+pub(crate) fn pointer_rect(engine: &mut crate::style::StyleEngine, arena: &RealmArena, id: NodeId, viewport: [f64; 2], now: f64) -> [f64; 4] {
+    let laid_out = crate::rendered::rendered(engine, arena, id, true, false, None, now);
+    let first = laid_out.then(|| client_rects(arena, id).and_then(|rects| rects.first().copied()).or_else(|| rendered_box(arena, id)));
+    let [x, y, w, h] = first.flatten().unwrap_or([0.0; 4]);
+    let [left, top] = [x.max(0.0), y.max(0.0)];
+    [left, top, ((x + w).min(viewport[0]) - left).max(0.0), ((y + h).min(viewport[1]) - top).max(0.0)]
+}
+
 // The origin of the border edge of `id`'s FIRST box, as `client_rects` would give it with no transform applied — in the
 // viewport, where the page's scrolling carried it (CSSOM View's `x` / `y` of an `<img>`: Chrome and Firefox read 30
 // for a `translate(7px, 9px)` image laid out at 30, and -50 for one at 50 on a page scrolled by 100). None where it
@@ -1379,11 +1394,11 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "renderedBox", rendered_box_op, context_id);
     register(scope, ns, "scrollSize", scroll_size_op, context_id);
     register(scope, ns, "contentSize", content_size_op, context_id);
-    register(scope, ns, "scrollRange", scroll_range_op, context_id);
     register(scope, ns, "clientBox", client_box_op, context_id);
     register(scope, ns, "frameViewport", frame_viewport_op, context_id);
     register(scope, ns, "usedInsets", used_insets_op, context_id);
     register(scope, ns, "clientRects", client_rects_op, context_id);
+    register(scope, ns, "pointerRect", pointer_rect_op, context_id);
     register(scope, ns, "offsets", offsets_op, context_id);
     register(scope, ns, "firstBoxOrigin", first_box_origin_op, context_id);
     register(scope, ns, "scrollOffset", scroll_offset, context_id);
@@ -1410,11 +1425,6 @@ fn content_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
             Some([(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)])
         })
     });
-}
-// __dom.scrollRange(nid, out) -> whether `nid` has a box, and the range its offsets may take written to `out` as `[min x,
-// max x, min y, max y]` (`scroll_range`): what a scroll offset written to it is clamped to.
-fn scroll_range_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    answer_into(scope, &args, rv, |arena, id| scroll_range(arena, id).map(|[[x0, x1], [y0, y1]]| [x0, x1, y0, y1]));
 }
 fn answer_into<const N: usize>(
     scope: &mut v8::PinScope<'_, '_>,
@@ -1498,6 +1508,15 @@ fn client_rects_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         .map(|rects| rects.into_iter().flatten().collect())
         .unwrap_or_default();
     rv.set(crate::dom::f64_array(scope, &flat).into());
+}
+
+// __dom.pointerRect(nid, out): the box the driver's pointer aimed at `nid` takes its centre on (`pointer_rect`), `[x, y,
+// w, h]` written to `out`.
+fn pointer_rect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let viewport = crate::viewport::here(scope, &args);
+    let rect = crate::rendered::with_engine(scope, &args, |engine, arena, now| pointer_rect(engine, arena, id, viewport, now));
+    crate::dom::write_f64s(args.get(1), &rect.unwrap_or([0.0; 4]));
 }
 
 // __dom.scrollOffset(nid, axis, shown) -> the scroll offset `nid` keeps in `axis` (0 x, 1 y) — or, with `shown`, the

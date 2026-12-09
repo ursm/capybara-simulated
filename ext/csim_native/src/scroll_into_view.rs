@@ -1,12 +1,14 @@
-// Bringing a box into view: which scroll boxes move, and to where — planned over the boxes the last layout left, and
-// applied by the caller in order through the `scrollLeft` / `scrollTop` setters, which fire the events (layout.js
-// `applyScrollIntoView` / `ensureInView`). Each step of a plan is applied while the plan is made, since an inner
+// Bringing a box into view — and a driver's scroll of one — which scroll boxes move, and to where: planned over the
+// boxes the last layout left, and applied by the caller in order through the `scrollLeft` / `scrollTop` setters, which
+// fire the events (layout.js `applyScrollPlan`). Each step of a plan is applied while the plan is made, since an inner
 // scroller's move is what carries the target for the outer ones, and the offsets are put back before it is answered.
 
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, edges, flat_parent, inverse_homography, is_fixed, is_table_box, laid, laid_out_box, rendered_box, scroll_range, transform_chain, transformed_rect};
 use crate::walk::Side;
 use crate::layout::CLIP_SCROLLS;
+use crate::scroll_boxes::scroll_holder;
+use crate::style::StyleEngine;
 
 // Where a box is aligned in a scrollport along one axis (`ScrollIntoViewOptions`' `block` / `inline`).
 #[derive(Clone, Copy, PartialEq)]
@@ -255,9 +257,48 @@ fn fits_within(pos: f64, size: f64, visible: f64) -> bool {
     (pos >= 0.0 && pos + size <= visible) || (pos <= 0.0 && pos + size >= visible)
 }
 
+// How a driver scrolls the box an element's scroll moves (Capybara's `scroll_to` and `scroll_to(:current, offset:)`): to
+// a point, by an offset from where it is, or to a keyword's place on the block axis — its top, its bottom, its middle —
+// the inline axis staying.
+const SCROLL_TO: i32 = 0;
+const SCROLL_BY: i32 = 1;
+const SCROLL_TOP: i32 = 2;
+const SCROLL_BOTTOM: i32 = 3;
+const SCROLL_CENTER: i32 = 4;
+
+// The plan for a driver's scroll of `id` (`how`, `given` its point or offset): the move of the box that keeps its offset
+// (scroll_boxes.rs `scroll_holder`) — the VIEWPORT's, kept on the root, for the document's scrolling element; none for
+// the root in quirks mode, where a real driver's `scrollTo` on `<html>` moves nothing (which is why Capybara's
+// `scroll_to` takes `quirks: true` to aim at the body); `id`'s own for any other element, as a real driver's
+// `body.scrollTo()` in standards mode moves the body alone — the bottom the far end of its range, where
+// `scroll_to(:bottom)` goes, and clamped to that range, as a browser clamps a scroll past the end to the end and a page
+// reads the same number back as `scrollHeight - clientHeight`. A box with no box has none, and goes to 0.
+fn driver_plan(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, quirks: bool, how: i32, given: [f64; 2], now: f64) -> Vec<(NodeId, [f64; 2])> {
+    let Some(p) = scroll_holder(engine, arena, id, quirks, now) else { return Vec::new() };
+    let Some(at) = arena.get(p).map(|n| n.scroll) else { return Vec::new() };
+    let range = scroll_range(arena, p);
+    let end = range.map_or(0.0, |r| r[1][1]);
+    let to = match how {
+        SCROLL_TO => given,
+        SCROLL_BY => [at[0] + given[0], at[1] + given[1]],
+        SCROLL_TOP => [at[0], 0.0],
+        SCROLL_BOTTOM => [at[0], end],
+        SCROLL_CENTER => [at[0], end / 2.0],
+        _ => at,
+    };
+    vec![(p, [0, 1].map(|axis| range.map_or(0.0, |r| to[axis].max(r[axis][0]).min(r[axis][1]))))]
+}
+
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "scrollIntoViewPlan", plan_op, context_id);
     crate::dom::register(scope, ns, "scrollFrameTargetPlan", frame_plan_op, context_id);
+    crate::dom::register(scope, ns, "driverScrollPlan", driver_plan_op, context_id);
+}
+
+// The moves of a plan as the bindings apply them: `[scroller nid, x, y, …]`.
+fn plan_value<'s>(scope: &mut v8::PinScope<'s, '_>, plan: Vec<(NodeId, [f64; 2])>) -> v8::Local<'s, v8::Float64Array> {
+    let out: Vec<f64> = plan.into_iter().flat_map(|(p, [x, y])| [p.to_f64(), x, y]).collect();
+    crate::dom::f64_array(scope, &out)
 }
 
 // __dom.scrollFrameTargetPlan(containerNid, x, y, w, h, block, inline) -> Float64Array `[x, y, w, h, scroller nid, x, y,
@@ -287,6 +328,19 @@ fn plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let arena = crate::dom::realm(scope, cid);
     let plan = if if_needed { if_needed_plan(arena, id, inline == Align::Nearest) } else { cssom_plan(arena, id, block, inline) };
-    let out: Vec<f64> = plan.into_iter().flat_map(|(p, [x, y])| [p.to_f64(), x, y]).collect();
-    rv.set(crate::dom::f64_array(scope, &out).into());
+    rv.set(plan_value(scope, plan).into());
+}
+
+// __dom.driverScrollPlan(nid, docNid, how, x, y) -> Float64Array `[scroller nid, x, y]`, or empty: the move a driver's
+// scroll of `nid` makes (`driver_plan`), in its document's mode (`document_mode`).
+fn driver_plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let doc = crate::dom::nid_arg(scope, &args, 1);
+    let how = args.get(2).int32_value(scope).unwrap_or(-1);
+    let given = [3, 4].map(|i| args.get(i).number_value(scope).filter(|v| !v.is_nan()).unwrap_or(0.0));
+    let plan = crate::rendered::with_engine(scope, &args, |engine, arena, now| {
+        let quirks = arena.document_mode(doc).0;
+        driver_plan(engine, arena, id, quirks, how, given, now)
+    });
+    rv.set(plan_value(scope, plan.unwrap_or_default()).into());
 }
