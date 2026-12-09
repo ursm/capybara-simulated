@@ -83,11 +83,21 @@ RSpec.describe 'drag and drop' do
     expect(drag('hooks.drag = (e) => e.preventDefault()').grep(/^drag/)).to eq(['dragstart@src none', 'drag@src none', 'dragend@src none'])
   end
 
-  # A NAMED DIVERGENCE (drag_and_drop.rs `UNCANCELED_DRAGENTER_KEEPS_TARGET`): HTML has a `dragenter` that is not canceled
-  # fired again at the body element, which is then the current target element; Chrome and Firefox keep the element.
-  it 'keeps an element the current target whether or not its dragenter was canceled, as Chrome and Firefox do' do
-    log = drag('hooks.dragover = (e) => e.preventDefault()')
-    expect(log.grep(/dragenter|drop/)).to eq(['dragenter@src copy', 'dragenter@dst copy rel=src', 'drop@dst copy'])
+  # The element a `dragenter` was fired at is the current target element whether or not it was canceled, as Chrome,
+  # Firefox and Safari have it: a drop zone that cancels `dragover` alone is dropped on. HTML has one that is not
+  # canceled hand the target to the body: "Otherwise: Fire a DND event named dragenter at the body element, if there is
+  # one, or at the Document object, if not. Then, set the current target element to the body element, regardless of
+  # whether that event was canceled or not." html/editing/dnd drop/001-006.xhtml, drop/029.html and
+  # events/pointer-suppression.html expect the browsers' sequence, and whatwg/html#11608 (open) proposes aligning the
+  # text; re-check when it resolves.
+  it 'keeps an element the current target whether or not its dragenter was canceled' do
+    expect(drag('hooks.dragover = (e) => { if (e.target.id === "dst") e.preventDefault(); }').grep(/^drag|^drop/)).to eq(
+      [
+        'dragstart@src none', 'drag@src none', 'dragenter@src copy', 'dragover@src copy', 'drag@src none',
+        'dragenter@dst copy rel=src', 'dragleave@src none rel=dst', 'dragover@dst copy', 'drag@src none', 'dragover@dst copy',
+        'drop@dst copy', 'dragend@src none'
+      ]
+    )
   end
 
   it 'enters the innermost element under the pointer, and leaves the one before' do

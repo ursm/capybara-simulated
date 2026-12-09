@@ -421,8 +421,8 @@ impl MousePointer {
     // the pointer is the page's still (Chrome, Firefox) — else the pointer canceled and the first iteration, where the
     // pointer is; after `drag`, the drag's end with no drag operation where it was canceled ("If this event is
     // canceled, the user agent must set the current drag operation to "none"", and the drag ends: HTML — Chrome goes
-    // on to drop), else the rest of the iteration; after `dragenter`, the current target element (drag_and_drop.rs
-    // `target_after_dragenter`), `dragleave` at the one before with the new one its related target, and `dragover`.
+    // on to drop), else the rest of the iteration; after `dragenter`, its target the current target element, `dragleave`
+    // at the one before with the new one its related target, and `dragover`.
     fn drag_outcome(&mut self, arena: &RealmArena, ty: &'static str, target: NodeId, canceled: bool) {
         match ty {
             "dragstart" if canceled => self.steps.push_back(Step::DragEnd),
@@ -434,27 +434,25 @@ impl MousePointer {
             }
             "drag" if canceled => self.plan_drag_end(false),
             "drag" => self.plan_over(),
+            // (…the element entered the current target element, its `dragenter` canceled or not. HTML has one that is not
+            // canceled hand the target on: "If the immediate user selection is a text control … or an editing host or
+            // editable element, and the drag data store item list has an item with the drag data item type string
+            // "text/plain" … Set the current target element to the immediate user selection anyway. If the immediate
+            // user selection is the body element: Leave the current target element unchanged. Otherwise: Fire a DND event
+            // named dragenter at the body element, if there is one, or at the Document object, if not. Then, set the
+            // current target element to the body element, regardless of whether that event was canceled or not." That
+            // is not followed: Chrome, Firefox and Safari keep the element, and so a page that cancels `dragover` alone
+            // has its drop; html/editing/dnd drop/001-006.xhtml, drop/029.html and events/pointer-suppression.html
+            // expect it (drop zones with an `ondragover` and no `ondragenter`; a `dragleave` at the image dragged), and
+            // so do pages — Discourse's sidebar reorder among them; whatwg/html#11608, open, proposes aligning the
+            // text. Re-check when it resolves.)
             "dragenter" => {
                 let Some(drag) = &mut self.drag else { return };
-                let body = crate::drag_and_drop::body_of(arena, target);
-                // (…a `dragenter` at the body element fired for an element's that was not canceled makes the body the
-                // target "regardless of whether that event was canceled or not")
-                let second = drag.current != Some(target) && self.at != Some(target);
-                let takes_text = arena.is_editable(target) || arena.get(target).is_some_and(|n| n.is_html_named("textarea") || n.is_html_named("input"));
-                let entered = if second { Ok(Some(target)) } else { crate::drag_and_drop::target_after_dragenter(target, canceled, takes_text, body) };
-                match entered {
-                    Err(body) => self.steps.push_back(Step::Drag("dragenter", body, drag.current)),
-                    Ok(entered) => {
-                        let previous = drag.current;
-                        drag.current = entered.or(previous);
-                        if let Some(previous) = previous.filter(|&p| Some(p) != drag.current) {
-                            self.steps.push_back(Step::Drag("dragleave", previous, drag.current));
-                        }
-                        if let Some(current) = drag.current {
-                            self.steps.push_back(Step::Drag("dragover", current, None));
-                        }
-                    }
+                let previous = drag.current.replace(target);
+                if let Some(previous) = previous.filter(|&p| p != target) {
+                    self.steps.push_back(Step::Drag("dragleave", previous, Some(target)));
                 }
+                self.steps.push_back(Step::Drag("dragover", target, None));
             }
             _ => {}
         }

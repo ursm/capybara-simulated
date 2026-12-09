@@ -45,39 +45,6 @@ pub(crate) struct Drag {
     pub(crate) document: NodeId,
 }
 
-// HTML, of a `dragenter` fired at the immediate user selection that is NOT canceled: "If the immediate user selection
-// is a text control … or an editing host or editable element, and the drag data store item list has an item with the
-// drag data item type string "text/plain" … Set the current target element to the immediate user selection anyway. If
-// the immediate user selection is the body element: Leave the current target element unchanged. Otherwise: Fire a DND
-// event named dragenter at the body element, if there is one, or at the Document object, if not. Then, set the current
-// target element to the body element, regardless of whether that event was canceled or not."
-//
-// A NAMED DIVERGENCE, the coordinator's ruling of 2026-12-09 pending the user's: Chrome and Firefox make the element the
-// current target element whether or not its `dragenter` was canceled — identical in all four combinations of a canceled
-// `dragenter` and a canceled `dragover` (real input, measured 2026-12-09: a page that cancels `dragover` alone gets the
-// `drop` at its element in both, where the text above would drop it on the body) — and whatwg/html#11608 reports the
-// same of all three engines. `true`: as the browsers; `false`: as the text reads.
-pub(crate) const UNCANCELED_DRAGENTER_KEEPS_TARGET: bool = true;
-// What a `dragenter` at `entered` that was `canceled` or not leaves to do: the current target element it (`Ok`), or a
-// second `dragenter` to fire, at the body element `Err` holds, which is then the current target element.
-pub(crate) fn target_after_dragenter(entered: NodeId, canceled: bool, takes_text: bool, body: Option<NodeId>) -> Result<Option<NodeId>, NodeId> {
-    if canceled || UNCANCELED_DRAGENTER_KEEPS_TARGET || takes_text {
-        return Ok(Some(entered));
-    }
-    match body {
-        // (…"Leave the current target element unchanged")
-        Some(body) if body == entered => Ok(None),
-        Some(body) => Err(body),
-        None => Ok(Some(entered)),
-    }
-}
-
-// The body element of the document `node` is in: its document element's first `body` or `frameset` child.
-pub(crate) fn body_of(arena: &crate::dom::RealmArena, node: NodeId) -> Option<NodeId> {
-    let html = arena.get(arena.root_of(node))?.children.iter().copied().find(|&c| arena.get(c).is_some_and(|n| n.is_html_named("html")))?;
-    arena.get(html)?.children.iter().copied().find(|&c| arena.get(c).is_some_and(|n| n.is_html_named("body") || n.is_html_named("frameset")))
-}
-
 // The centre of a box, as a pointer is aimed at it: whole pixels.
 fn centre_of([x, y, w, h]: [f64; 4]) -> Point {
     ((x + w / 2.0).floor(), (y + h / 2.0).floor())
@@ -171,13 +138,5 @@ mod tests {
         assert_eq!(entry_point((125.0, 0.0), rect), (125.0, 100.0));
         assert_eq!(entry_point((125.0, 500.0), rect), (125.0, 120.0));
         assert_eq!(entry_point((125.0, 110.0), rect), (125.0, 110.0));
-    }
-
-    #[test]
-    fn an_uncanceled_dragenter_keeps_its_element_the_target_as_browsers_do() {
-        let (el, body) = (NodeId { idx: 7, generation: 0 }, NodeId { idx: 3, generation: 0 });
-        assert_eq!(target_after_dragenter(el, true, false, Some(body)), Ok(Some(el)));
-        assert_eq!(target_after_dragenter(el, false, false, Some(body)), if UNCANCELED_DRAGENTER_KEEPS_TARGET { Ok(Some(el)) } else { Err(body) });
-        assert_eq!(target_after_dragenter(el, false, true, Some(body)), Ok(Some(el)));
     }
 }
