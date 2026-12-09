@@ -1651,6 +1651,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "setHostWindow", set_host_window, context_id);
     crate::dom::register(scope, ns, "auxiliaryRefused", auxiliary_refused, context_id);
     crate::dom::register(scope, ns, "linkRoute", link_route, context_id);
+    crate::dom::register(scope, ns, "followHyperlink", follow_hyperlink, context_id);
     crate::dom::register(scope, ns, "navigationVerdict", navigation_verdict, context_id);
     crate::dom::register(scope, ns, "downloadAllowed", download_allowed, context_id);
     crate::dom::register(scope, ns, "secureContext", secure_context_op, context_id);
@@ -1888,6 +1889,54 @@ fn download_allowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         a.get_index(scope, 0).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope))
     });
     rv.set_bool(crate::dom::dom(scope).arena.download_allowed(source, target, begun.as_ref().map(Option::as_deref)));
+}
+// __dom.followHyperlink(nid, newWindow) -> what HTML "follow the hyperlink" of the hyperlink `nid` comes to, in the calling
+// realm — its node document's, whose bindings follow it — as `[how, url, target, features]`, undefined for nothing more to
+// do: nothing from a document that is not fully active (step 1: an `<a>`'s "cannot navigate"), nor for an `href` (an SVG
+// `<a>`'s XLink one where it has none) that parses to no URL against its document's base URL. Its target `_blank` where
+// the user asked for a new window (`newWindow`: a trusted click with Control, Meta or Shift held), else its own
+// (`elementTarget`). A `javascript:` URL's script run in the navigable that target chooses: this one's ("script"), or
+// another's through the window open steps ("open", `features` its noopener's: a new window with none has an opaque origin,
+// which runs no javascript: URL of this document's — Chrome); a `download` link's resource planned to be saved (none from
+// a document sandboxed against downloads: HTML "allowed to download"), under the referrer policy its `rel` /
+// `referrerpolicy` set (Firefox 159 follows both and Chrome 156 the attribute: measured 2026-10-31); anything else
+// navigated there ("navigate").
+fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let new_window = args.get(1).is_true();
+    let Some(doc) = crate::dom::node_document(scope, id) else { return };
+    let cid = realm_id(scope, &args);
+    let target = if new_window { "_blank".encode_utf16().collect() } else { crate::url_ops::element_target(scope, id) };
+    let arena = crate::dom::realm(scope, cid);
+    if !arena.document_fully_active(doc) {
+        return;
+    }
+    let Some(node) = arena.get(id) else { return };
+    let (href, download, policy) = (node.hyperlink_href().map(str::to_owned), node.plain_attr("download").map(str::to_owned), crate::url_ops::hyperlink_referrer_policy(node));
+    let Some(url) = href.and_then(|href| arena.parse_document_url(doc, &href)) else { return };
+    let (how, features) = if url.protocol() == "javascript:" {
+        if arena.targets_own(cid, &target) {
+            ("script", "")
+        } else {
+            let rel = arena.get(id).and_then(|n| n.plain_attr("rel")).unwrap_or_default();
+            ("open", if crate::token_list::noopener(crate::token_list::link_types(rel), &String::from_utf16_lossy(&target)) { "noopener" } else { "" })
+        }
+    } else if let Some(download) = download {
+        let realm = arena.get(id).map_or(cid, |n| n.realm);
+        if !arena.sandboxed(realm, crate::sandbox::DOWNLOADS) {
+            arena.navigation_plan.plan_download(url.href().to_owned(), download, policy.to_owned());
+        }
+        return;
+    } else {
+        ("navigate", "")
+    };
+    let items = [
+        v8::String::new(scope, how).unwrap().into(),
+        v8::String::new(scope, url.href()).unwrap().into(),
+        crate::dom::utf16_value(scope, &target),
+        v8::String::new(scope, features).unwrap().into(),
+    ];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // __dom.linkRoute(target, nid) -> `[route, at, container]`: `RealmArena::link_route` of a hyperlink — the
 // element `nid` — followed in the calling realm: "none", "refused", "frame" (`at` its realm), "unbuilt" (`at` the realm

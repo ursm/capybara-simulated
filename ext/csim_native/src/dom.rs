@@ -461,6 +461,10 @@ impl NodeData {
             _ => false,
         }
     }
+    // …and the URL it is followed to, as it is written: its `href`, an SVG `<a>`'s XLink one where it has none.
+    pub(crate) fn hyperlink_href(&self) -> Option<&str> {
+        self.plain_attr("href").or_else(|| if self.ns == ns!(svg) { self.ns_attr("http://www.w3.org/1999/xlink", "href") } else { None })
+    }
     // The tag HTML's rendering rules know an element by: its local name in the HTML namespace, `svg` for an SVG root (a
     // replaced element to the HTML around it), and none — "" — for every other element, which CSS lays out by its style
     // alone (an element of an unknown namespace is no `<img>` and no `<br>`, whatever its local name).

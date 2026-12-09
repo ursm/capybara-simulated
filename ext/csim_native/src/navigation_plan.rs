@@ -252,6 +252,11 @@ impl Own {
 }
 
 impl NavigationPlan {
+    // A `download` hyperlink's resource at `url` to be saved as `filename`, under referrer policy `policy` ('' the
+    // document's), in the order it was planned among the rest.
+    pub(crate) fn plan_download(&mut self, url: String, filename: String, policy: String) {
+        self.download.push_back((url, filename, policy, next_planned()));
+    }
     // What was planned let go, a navigation planned after it — which begins the navigable's ongoing navigation, as the
     // caller has the traversable record (session_history.rs `begin_navigation_of`).
     fn supersede(&mut self) {
@@ -381,7 +386,7 @@ fn plan_download(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let url = args.get(0).to_rust_string_lossy(scope);
     let filename = args.get(1).to_rust_string_lossy(scope);
     let policy = if args.get(2).is_null_or_undefined() { String::new() } else { args.get(2).to_rust_string_lossy(scope) };
-    plan(scope, &args).download.push_back((url, filename, policy, next_planned()));
+    plan(scope, &args).plan_download(url, filename, policy);
 }
 
 // __dom.supersedePlanned(): a navigation of the top-level document planned elsewhere (a traversal making its document again,
