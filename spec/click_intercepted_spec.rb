@@ -64,4 +64,15 @@ RSpec.describe 'click interception' do
     s.find('#btn').click
     expect(s.evaluate_script('window.__clicked')).to be true
   end
+
+  # The pointer aims at the centre of the part of the element that can be seen: a button whose right half an
+  # `overflow: hidden` ancestor cuts off is clicked in its left half, where the centre of its whole box would land on
+  # the ancestor (and a browser's WebDriver click there is intercepted).
+  it 'clicks a clipped element in the part that shows' do
+    s = session(<<~HTML)
+      <div style="overflow:hidden;width:100px;height:30px"><button id="btn" style="display:block;margin-left:80px;width:100px;height:20px;border:0;padding:0" onclick="window.__at = [event.clientX, event.clientY]">go</button></div>
+    HTML
+    s.find('#btn').click
+    expect(s.evaluate_script('window.__at')).to eq([90, 10])
+  end
 end

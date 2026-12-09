@@ -893,15 +893,34 @@ pub(crate) fn client_rects(arena: &RealmArena, id: NodeId) -> Option<Vec<[f64; 4
 // centre point on the element's FIRST client rect, not on its bounding box — for an inline that wrapped, the bounding
 // box's centre can miss the element entirely: a link's union spans two lines and its middle is the paragraph text
 // between them (Chrome puts the click at 550,137; the union centre is 347,146, which hit-tests to the `<p>`) — its
-// border box where it has none, clipped to the viewport as the in-view centre point is: a first fragment scrolled half
-// off the top would otherwise put the pointer at a negative clientY, which reads as obscured and is not where a browser
-// would click. All 0 for an element not laid out (`rendered`, ignoring `visibility`).
+// border box where it has none — cut to the part of it that can be seen: to the padding box of every box that clips it
+// (in the axes it clips, `clipping_ancestors`), and to the viewport as the in-view centre point is. A button half
+// hidden by an `overflow: hidden` ancestor is clicked in the half that shows, where the centre of the whole would
+// land on the ancestor; a first fragment scrolled half off the top would otherwise put the pointer at a negative
+// clientY, which reads as obscured and is not where a browser would click. All 0 for an element not laid out
+// (`rendered`, ignoring `visibility`).
 pub(crate) fn pointer_rect(engine: &mut crate::style::StyleEngine, arena: &RealmArena, id: NodeId, viewport: [f64; 2], now: f64) -> [f64; 4] {
+    use crate::layout::{CLIP_X, CLIP_Y};
     let laid_out = crate::rendered::rendered(engine, arena, id, true, false, None, now);
     let first = laid_out.then(|| client_rects(arena, id).and_then(|rects| rects.first().copied()).or_else(|| rendered_box(arena, id)));
     let [x, y, w, h] = first.flatten().unwrap_or([0.0; 4]);
-    let [left, top] = [x.max(0.0), y.max(0.0)];
-    [left, top, ((x + w).min(viewport[0]) - left).max(0.0), ((y + h).min(viewport[1]) - top).max(0.0)]
+    // (…as edges, `[left, top, right, bottom]`, each cut in turn)
+    let mut seen = [x.max(0.0), y.max(0.0), (x + w).min(viewport[0]), (y + h).min(viewport[1])];
+    if w > 0.0 || h > 0.0 {
+        crate::hit_test::clipping_ancestors(arena, id, |at, clip| {
+            if let Some([cx, cy, cw, ch]) = (clip != 0).then(|| crate::hit_test::clip_rect(arena, at)).flatten() {
+                if clip & CLIP_X != 0 {
+                    seen = [seen[0].max(cx), seen[1], seen[2].min(cx + cw), seen[3]];
+                }
+                if clip & CLIP_Y != 0 {
+                    seen = [seen[0], seen[1].max(cy), seen[2], seen[3].min(cy + ch)];
+                }
+            }
+            true
+        });
+    }
+    let [left, top, right, bottom] = seen;
+    [left, top, (right - left).max(0.0), (bottom - top).max(0.0)]
 }
 
 // The origin of the border edge of `id`'s FIRST box, as `client_rects` would give it with no transform applied — in the

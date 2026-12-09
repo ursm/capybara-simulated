@@ -39,4 +39,26 @@ RSpec.describe 'SVG geometry' do
     session.find('#icon').click
     expect(session.evaluate_script('window.clicked')).to eq('hit')
   end
+
+  # A `<text>`'s box is its characters measured in its face, from its ascent above the baseline to its descent below,
+  # anchored by `text-anchor`, and a link inside one the stretch of that line its characters take — Chrome 158's
+  # figures, to the tenth its shaping adds — and a link around or inside one is clicked there rather than at the
+  # origin.
+  it 'gives SVG text a box, and clicks a link around it there' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8"><body style="margin:8px">
+      <svg width="300" height="120" style="font: 16px 'Liberation Sans'"><a id="sa" href="#" onclick="window.clicked = [event.clientX, event.clientY]; return false"><text x="120" y="50">svg</text></a>
+      <text id="t2" x="150" y="90" text-anchor="middle" font-size="20" letter-spacing="2">  hi   there </text>
+      <text x="10" y="30">Go to <a id="ia" href="#" onclick="window.inner = [event.clientX, event.clientY]; return false"><tspan>the page</tspan></a> now<title>tip</title></text></svg>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['sa', 't2', 'ia'].map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map((v) => Math.round(v)); })
+    JS
+    expect(got).to eq([[128, 44, 25, 17], [117, 80, 83, 22], [62, 24, 62, 17]])
+    s.find('#sa').click
+    expect(s.evaluate_script('window.clicked')).to eq([140, 52])
+    s.find('#ia').click
+    expect(s.evaluate_script('window.inner')).to eq([92, 32])
+  end
 end

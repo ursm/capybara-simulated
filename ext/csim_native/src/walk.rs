@@ -2556,7 +2556,10 @@ impl<'a> Walk<'a> {
                     _ => sized(177.0, 15.0),
                 }
             }
-            "svg" => self.svg_intrinsic(id)?,
+            "svg" => {
+                self.svg_text_faces(id);
+                self.svg_intrinsic(id)?
+            }
             "select" => {
                 // (…a drop-down is its widest option and an arrow, in whole px; a LIST BOX has no arrow and no rounding,
                 // and a row per displayed row)
@@ -2629,6 +2632,22 @@ impl<'a> Walk<'a> {
                 NodeKind::Text => out.extend_from_slice(&n.data),
                 NodeKind::Element => self.collect_text(c, out),
                 _ => {}
+            }
+        }
+    }
+    // The faces of the `<text>` elements an `<svg>` renders, named with the pass's own (`face`): the box a geometry read
+    // gives one is measured in its face (svg_geometry.rs `text_bbox`), with no walk to ask for it then. Only the
+    // containers whose children render are looked into — no `<defs>`, `<symbol>`, shape or `<use>`.
+    fn svg_text_faces(&mut self, id: NodeId) {
+        let Some(node) = self.arena.get(id) else { return };
+        for &c in &node.children {
+            let Some(child) = self.arena.get(c).filter(|n| crate::svg_geometry::is_svg(n)) else { continue };
+            if &*child.local_name == "text" {
+                if let Ok(style) = self.style(c) {
+                    let _ = self.face(&style);
+                }
+            } else if crate::svg_geometry::CONTAINERS.contains(&&*child.local_name) {
+                self.svg_text_faces(c);
             }
         }
     }
@@ -5532,7 +5551,7 @@ fn length(lp: &LengthPercentage) -> Result<f64, &'static str> {
 // at 16px, and Chrome takes one for `letter-spacing` too), and it inherits as the percentage, so each element resolves
 // it against its own. Written as the JS side reduces it (`spacingToPx`: the written percentage over 100, times the font
 // size), a `calc()` holding one resolved with its percentage as that px.
-fn spacing(lp: &LengthPercentage, style: &ComputedValues) -> f64 {
+pub(crate) fn spacing(lp: &LengthPercentage, style: &ComputedValues) -> f64 {
     if let Some(l) = lp.to_length() {
         return f32_exact(l.px());
     }
