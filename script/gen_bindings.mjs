@@ -447,7 +447,7 @@ const INTERFACES = [
   ['screen-orientation', 'ScreenOrientation', { shell: true }],
   ['html', 'MessageChannel', { shell: true, slots: ['port1', 'port2'] }],
   ['html', 'MessagePort', {
-    install: true,
+    shell: true, platform: 0,
     omitMembers: { onclose: 'withdrawn from the HTML Standard — no close event is fired at a port; Chrome and Firefox have none' }
   }],
   ['html', 'BroadcastChannel', { shell: true, slots: ['name'] }],
@@ -521,10 +521,10 @@ const INTERFACES = [
   ['requestidlecallback', 'IdleDeadline', { shell: true, platform: 1, slots: ['didTimeout'] }],
   ['web-locks', 'LockManager', { shell: true }],
   ['web-locks', 'Lock', { shell: true, platform: 2, slots: ['name', 'mode'] }],
-  ['service-workers', 'ServiceWorker', { install: true, slots: ['scriptURL', 'state'] }],
+  ['service-workers', 'ServiceWorker', { shell: true, platform: 3, slots: ['scriptURL', 'state'] }],
   ['service-workers', 'ServiceWorkerRegistration', {
     slots: ['scope'],
-    install: true,
+    shell: true, platform: 2,
     omit: {
       'background-fetch': 'backgroundFetch: Background Fetch is not implemented',
       'background-sync': 'sync: Background Sync is not implemented',
@@ -536,8 +536,8 @@ const INTERFACES = [
       PushManagerAttribute: 'pushManager: the Push API is not implemented'
     }
   }],
-  ['service-workers', 'ServiceWorkerContainer', { install: true }],
-  ['service-workers', 'NavigationPreloadManager', { install: true }],
+  ['service-workers', 'ServiceWorkerContainer', { shell: true, platform: 0 }],
+  ['service-workers', 'NavigationPreloadManager', { shell: true, platform: 1 }],
   ['html', 'Worker', { install: true }],
   ['html', 'SharedWorker', { install: true, slots: ['port'] }],
   ['credential-management', 'Credential', { shell: true, slots: ['id', 'type'] }],
@@ -558,7 +558,7 @@ const INTERFACES = [
       ancestorOrigins: "the ancestor origins of a client: Location's ancestorOrigins, which it mirrors, is not implemented (Firefox has neither)"
     }
   }],
-  ['service-workers', 'Clients', { install: true }],
+  ['service-workers', 'Clients', { shell: true }],
   ['service-workers', 'ExtendableEvent', { event: { init: [] } }],
   ['service-workers', 'ExtendableMessageEvent', { event: {} }],
   ['service-workers', 'FetchEvent', { event: { steps: ['handled'], init: ['preloadResponse'] } }],
