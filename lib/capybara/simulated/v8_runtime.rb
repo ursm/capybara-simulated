@@ -705,23 +705,21 @@ module Capybara
         dispose_frame_realm_tree(old_id, keep_proxies: true)
         create_frame_realm(
           ctx,
-          url,
-          body,
-          content_type,
-          parent_id,
-          seed['container'],
-          seed['docOrigin'],
-          seed['locationOrigin'],
-          nil,
-          nil,
-          seed['viewport'],
-          client_id,
-          seed['margins'],
-          seed['sandbox'],
-          history_state: history_state,
-          referrer:      referrer,
-          headers:       headers,
-          inline:        inline
+          url:             url,
+          body:            body,
+          content_type:    content_type,
+          parent_id:       parent_id,
+          link:            seed['container'],
+          doc_origin:      seed['docOrigin'],
+          location_origin: seed['locationOrigin'],
+          viewport:        seed['viewport'],
+          client_id:       client_id,
+          margins:         seed['margins'],
+          sandbox:         seed['sandbox'],
+          history_state:   history_state,
+          referrer:        referrer,
+          headers:         headers,
+          inline:          inline
         )
       end
 
@@ -1198,74 +1196,20 @@ module Capybara
         failures
       end
 
-      # The bridge calls `createFrameRealm(url, body, contentType, parentId)`
-      # (from `iframe.contentWindow`'s getter) to spin up a real per-iframe realm
-      # whose `parent`/`top` point at the realm `parentId` identifies. This
-      # runs re-entrantly inside the main ctx's eval — rusty services nested
-      # requests while a host callback is in flight. Returns the realm's context
-      # id, or nil on failure: the frame then has no window, as one past the
-      # nesting limit has none (navigables.rs `MAX_FRAME_DEPTH`).
-      # The bridge maps `iframe.contentWindow` to `RustyRacer.contextGlobal(id)`.
+      # The bridge calls `createFrameRealm(frame)` (from `iframe.contentWindow`'s getter) to spin up a real per-iframe
+      # realm whose `parent`/`top` point at the realm the frame's container is in. This runs re-entrantly inside the main
+      # ctx's eval — rusty services nested requests while a host callback is in flight. Returns the realm's context id,
+      # or nil on failure: the frame then has no window, as one past the nesting limit has none (navigables.rs
+      # `MAX_FRAME_DEPTH`). The bridge maps `iframe.contentWindow` to `RustyRacer.contextGlobal(id)`. `frame` is the
+      # document the frame loads, as the bridge has it (bridge.entry.js `realmHooks.frameWindow`), read by `frame_load`.
       def attach_frame_realm_loader(c)
-        c.attach('@createFrameRealm', ->(
-          url,
-          body,
-          content_type,
-          parent_id = 0,
-          container = nil,
-          frame_doc_origin = nil,
-          frame_location_origin = nil,
-          js_url_source = nil,
-          frame_about_base = nil,
-          frame_viewport = nil,
-          client_id = nil,
-          frame_margins = nil,
-          frame_sandbox = 0,
-          referrer = nil,
-          response = nil,
-          source = nil
-        ) {
-          RuntimeShared.safe_call do
-            create_frame_realm(c, url, body, content_type, parent_id, container, frame_doc_origin, frame_location_origin, js_url_source, frame_about_base, frame_viewport, client_id, frame_margins,
-                               frame_sandbox, referrer: referrer, response: response, source_policy: source)
-          end
+        c.attach('@createFrameRealm', ->(frame) {
+          RuntimeShared.safe_call { create_frame_realm(c, **frame_load(frame)) }
         })
         # …and a frame's initial about:blank navigated to a document of its origin: loaded into the same realm, its Window
         # kept (`reuse_frame_realm`).
-        c.attach('@reuseFrameRealm', ->(
-          id,
-          url,
-          body,
-          content_type,
-          parent_id,
-          frame_doc_origin = nil,
-          frame_location_origin = nil,
-          js_url_source = nil,
-          frame_about_base = nil,
-          frame_viewport = nil,
-          client_id = nil,
-          frame_margins = nil,
-          frame_sandbox = 0,
-          referrer = nil,
-          response = nil,
-          source = nil
-        ) {
-          RuntimeShared.safe_call do
-            reuse_frame_realm(
-              id.to_i, url, body, content_type, parent_id,
-              doc_origin:           frame_doc_origin,
-              location_origin:      frame_location_origin,
-              js_url_source:        js_url_source,
-              about_base:           frame_about_base,
-              viewport:             frame_viewport,
-              client_id:            client_id,
-              margins:              frame_margins,
-              sandbox:              frame_sandbox,
-              referrer:             referrer,
-              response:             response,
-              source_policy:        source
-            )
-          end
+        c.attach('@reuseFrameRealm', ->(id, frame) {
+          RuntimeShared.safe_call { reuse_frame_realm(id.to_i, **frame_load(frame)) }
         })
         # Re-navigating an iframe (src/srcdoc reassigned) builds a fresh realm;
         # the bridge calls this to tear down the superseded one so it doesn't
@@ -1360,28 +1304,31 @@ module Capybara
         top unless top.negative?
       end
 
-      def create_frame_realm(
-        parent_ctx,
-        url,
-        body,
-        content_type,
-        parent_id = 0,
-        container = nil,
-        frame_doc_origin = nil,
-        frame_location_origin = nil,
-        js_url_source = nil,
-        frame_about_base = nil,
-        frame_viewport = nil,
-        client_id = nil,
-        frame_margins = nil,
-        frame_sandbox = 0,
-        history_state: nil,
-        referrer: nil,
-        response: nil,
-        source_policy: nil,
-        headers: nil,
-        inline: false
-      )
+      # The members of the record the bridge hands `@createFrameRealm` / `@reuseFrameRealm` (bridge.entry.js
+      # `realmHooks.frameWindow`), as `load_frame_document` takes them.
+      FRAME_LOAD_KEYS = {
+        'url'            => :url,
+        'body'           => :body,
+        'contentType'    => :content_type,
+        'parent'         => :parent_id,
+        'container'      => :link,
+        'docOrigin'      => :doc_origin,
+        'locationOrigin' => :location_origin,
+        'jsUrlSource'    => :js_url_source,
+        'aboutBase'      => :about_base,
+        'viewport'       => :viewport,
+        'clientId'       => :client_id,
+        'margins'        => :margins,
+        'sandbox'        => :sandbox,
+        'referrer'       => :referrer,
+        'response'       => :response,
+        'source'         => :source_policy
+      }.freeze
+      private def frame_load(frame) = frame.each_with_object({}) {|(key, value), load| load[FRAME_LOAD_KEYS.fetch(key)] = value }
+
+      # A new realm for a frame's document — `load` what it is made of, as `load_frame_document` takes it — its id
+      # returned, nil where it failed to load.
+      def create_frame_realm(parent_ctx, parent_id: 0, link: nil, **load)
         realm = parent_ctx.create_context
         # (…its depth and its parent the engine's once its container's navigable is given it, before its document loads:
         # the frame's own scripts run during loadDocument below and may synchronously build NESTED frames, whose
@@ -1397,24 +1344,7 @@ module Capybara
         # main frame — platform-globals.js `setParentRealm`, which answers nothing (a WindowProxy marshalled back would run
         # its traps, a cross-origin parent's `ownKeys` a SecurityError).
         V8Runtime.engine_call(realm, 'setParentRealm', parent_id.to_i)
-        load_frame_document(
-          realm, url, body, content_type, parent_id,
-          link:                 container,
-          doc_origin:           frame_doc_origin,
-          location_origin:      frame_location_origin,
-          js_url_source:        js_url_source,
-          about_base:           frame_about_base,
-          viewport:             frame_viewport,
-          client_id:            client_id,
-          margins:              frame_margins,
-          sandbox:              frame_sandbox,
-          history_state:        history_state,
-          referrer:             referrer,
-          response:             response,
-          source_policy:        source_policy,
-          headers:              headers,
-          inline:               inline
-        )
+        load_frame_document(realm, parent_id: parent_id, link: link, **load)
         realm.id
       rescue StandardError => e
         @browser.log_console('warn', "frame realm load failed: #{e.message}")
@@ -1427,7 +1357,7 @@ module Capybara
         # retargeted over it kept for the navigable's next document or its destruction to
         # retarget or drop; the explicit dispose is the backstop, as it is untracked.
         if realm
-          realm_call(parent_id.to_i, 'linkFrameRealm', container, -1) rescue nil if container
+          realm_call(parent_id.to_i, 'linkFrameRealm', link, -1) rescue nil if link
           dispose_frame_realm(realm.id, keep_proxies: true)
           realm.dispose rescue nil
         end
@@ -1441,7 +1371,7 @@ module Capybara
       # Firefox 159 measured: an expando and a load listener set as the parent parsed). Its Document object is the one
       # its realm has, renewed (dom-nodes.js `renewDocument`) and parsed again — the gap CLAUDE.md lists for a
       # window's. Its id, or nil where the realm is gone.
-      def reuse_frame_realm(id, url, body, content_type, parent_id, **made)
+      def reuse_frame_realm(id, **load)
         realm = frame_realms[id] or return nil
         # (…the initial about:blank a service-worker client no more, as a window's: `reuse_window_realm` — while the realm
         # is still among the frame realms, which a state the unregister's Try Activate tells reaches)
@@ -1450,7 +1380,7 @@ module Capybara
         frame_realms.delete(id)
         loading_frame_realms[id] = realm
         V8Runtime.engine_call(realm, 'renewDocument')
-        load_frame_document(realm, url, body, content_type, parent_id, **made)
+        load_frame_document(realm, **load)
         id
       rescue StandardError => e
         @browser.log_console('warn', "frame realm load failed: #{e.message}")
@@ -1466,10 +1396,10 @@ module Capybara
       # registered as alive.
       def load_frame_document(
         realm,
-        url,
-        body,
-        content_type,
-        parent_id,
+        url:,
+        body:,
+        content_type:,
+        parent_id:,
         link: nil,
         doc_origin: nil,
         location_origin: nil,
