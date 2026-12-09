@@ -1,23 +1,22 @@
 // fontconfig, the library Chrome resolves a font family through on Linux, opened at load (`require`): a pattern matched
 // as fc-match matches it — parsed, substituted by this machine's rules and the defaults, matched against its fonts —
-// and the families a pattern expands to that are STRONGLY bound (what `fc-pattern -c` marks `(s)`), which is how
-// Skia tells a family fontconfig substituted (Arial → Liberation Sans) from one it ignored for its fallback.
+// the family a pattern's substitution puts first, which is how Skia tells a family fontconfig answered from one it
+// ignored for its fallback, and the font listed under a name of its own (a `local()` source's).
 
-use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::OnceLock;
 
 type Pattern = c_void;
 
-// An FcValue: its type, and the union (a pointer wide) holding it.
+// An FcFontSet: the patterns a listing answers with.
 #[repr(C)]
-struct Value {
-    kind: c_uint,
-    u: *const c_void,
+struct FontSet {
+    count: c_int,
+    _capacity: c_int,
+    fonts: *mut *mut Pattern,
 }
-const TYPE_STRING: c_uint = 3;
 const RESULT_MATCH: c_int = 0;
 const MATCH_PATTERN: c_int = 0;
-const BINDING_STRONG: c_int = 1;
 
 struct Fc {
     _lib: libloading::Library,
@@ -27,8 +26,11 @@ struct Fc {
     font_match: unsafe extern "C" fn(*mut c_void, *mut Pattern, *mut c_int) -> *mut Pattern,
     get_string: unsafe extern "C" fn(*const Pattern, *const c_char, c_int, *mut *const c_char) -> c_int,
     get_integer: unsafe extern "C" fn(*const Pattern, *const c_char, c_int, *mut c_int) -> c_int,
-    // (…fontconfig 2.13.1 and later; without it no family counts as substituted)
-    get_with_binding: Option<unsafe extern "C" fn(*const Pattern, *const c_char, c_int, *mut Value, *mut c_int) -> c_int>,
+    object_set_create: unsafe extern "C" fn() -> *mut c_void,
+    object_set_add: unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int,
+    object_set_destroy: unsafe extern "C" fn(*mut c_void),
+    font_list: unsafe extern "C" fn(*mut c_void, *mut Pattern, *mut c_void) -> *mut FontSet,
+    font_set_destroy: unsafe extern "C" fn(*mut FontSet),
     destroy: unsafe extern "C" fn(*mut Pattern),
 }
 // SAFETY: fontconfig's matching entry points are thread-safe (its configuration is reference-counted and locked, since
@@ -64,7 +66,11 @@ impl Fc {
                 font_match: sym!("FcFontMatch"),
                 get_string: sym!("FcPatternGetString"),
                 get_integer: sym!("FcPatternGetInteger"),
-                get_with_binding: lib.get(b"FcPatternGetWithBinding\0").ok().map(|s| *s),
+                object_set_create: sym!("FcObjectSetCreate"),
+                object_set_add: sym!("FcObjectSetAdd"),
+                object_set_destroy: sym!("FcObjectSetDestroy"),
+                font_list: sym!("FcFontList"),
+                font_set_destroy: sym!("FcFontSetDestroy"),
                 destroy: sym!("FcPatternDestroy"),
                 _lib: lib,
             })
@@ -119,8 +125,19 @@ fn strings(fc: &Fc, p: *const Pattern, object: &CStr) -> Vec<String> {
     out
 }
 
-// The face `pattern` matches, as fc-match answers it: the face (`font::face_name`: its file, and its index there where
-// the file is a collection), and its family names (a face may declare several). None where the file is not there.
+// The face a pattern fontconfig answered with is: its file, and its index there where the file is a collection
+// (`font::face_name`). None where the file is not there.
+fn face_of(fc: &Fc, p: *const Pattern) -> Option<String> {
+    let file = strings(fc, p, c"file").into_iter().next().filter(|f| std::path::Path::new(f).exists())?;
+    let mut index = 0;
+    // SAFETY: a live pattern; the integer is written where it holds one.
+    if unsafe { (fc.get_integer)(p, c"index".as_ptr(), 0, &mut index) } != RESULT_MATCH {
+        index = 0;
+    }
+    Some(crate::font::face_name(&file, index.max(0) as u32))
+}
+
+// The face `pattern` matches, as fc-match answers it, and its family names (a face may declare several).
 pub(crate) fn font_match(pattern: &str) -> Option<(String, Vec<String>)> {
     let fc = fc().ok()?;
     let p = substituted(fc, pattern)?;
@@ -133,45 +150,53 @@ pub(crate) fn font_match(pattern: &str) -> Option<(String, Vec<String>)> {
     if matched.0.is_null() || result != RESULT_MATCH {
         return None;
     }
-    let file = strings(fc, matched.0, c"file").into_iter().next().filter(|f| std::path::Path::new(f).exists())?;
-    let mut index = 0;
-    // SAFETY: a live pattern; the integer is written where it holds one.
-    if unsafe { (fc.get_integer)(matched.0, c"index".as_ptr(), 0, &mut index) } != RESULT_MATCH {
-        index = 0;
-    }
-    Some((crate::font::face_name(&file, index.max(0) as u32), strings(fc, matched.0, c"family")))
+    Some((face_of(fc, matched.0)?, strings(fc, matched.0, c"family")))
 }
 
-// The families `pattern` expands to under this machine's rules, in their order, each with whether it is strongly bound.
-fn substituted_families(pattern: &str) -> Vec<(String, bool)> {
-    let Ok(fc) = fc() else { return Vec::new() };
-    let (Some(get), Some(p)) = (fc.get_with_binding, substituted(fc, pattern)) else { return Vec::new() };
-    let mut out = Vec::new();
-    for id in 0.. {
-        let mut v = Value { kind: 0, u: std::ptr::null() };
-        let mut binding = 0;
-        // SAFETY: a live pattern; a string value lives as long as it does, and is copied out here.
-        if unsafe { get(p.0, c"family".as_ptr(), id, &mut v, &mut binding) } != RESULT_MATCH {
-            break;
-        }
-        if v.kind == TYPE_STRING && !v.u.is_null() {
-            out.push((unsafe { CStr::from_ptr(v.u.cast()) }.to_string_lossy().into_owned(), binding == BINDING_STRONG));
-        }
-    }
-    out
-}
-// …those strongly bound,
-pub(crate) fn strong_families(pattern: &str) -> Vec<String> {
-    substituted_families(pattern).into_iter().filter_map(|(family, strong)| strong.then_some(family)).collect()
-}
-// …and the one the rules put first, whatever its binding.
+// The family this machine's rules put first for `pattern`: what Skia calls the post-config family.
 pub(crate) fn first_family(pattern: &str) -> Option<String> {
-    substituted_families(pattern).into_iter().next().map(|(family, _)| family)
+    let fc = fc().ok()?;
+    strings(fc, substituted(fc, pattern)?.0, c"family").into_iter().next()
+}
+
+// The first face fontconfig LISTS for `pattern` (fc-list's question, no substitution and no fallback: `:fullname=Noto
+// Sans Bold` is the fonts of that full name, none where there is none — a listing compares a name without its case).
+pub(crate) fn font_listed(pattern: &str) -> Option<String> {
+    let fc = fc().ok()?;
+    let c = CString::new(pattern).ok()?;
+    // SAFETY: a NUL-terminated pattern parsed into one we own; an object set we own, naming what `face_of` reads; the
+    // listing's set, whose patterns live until it is destroyed, read before that.
+    unsafe {
+        let p = (fc.name_parse)(c.as_ptr());
+        if p.is_null() {
+            return None;
+        }
+        let p = Owned(p);
+        let objects = (fc.object_set_create)();
+        if objects.is_null() {
+            return None;
+        }
+        (fc.object_set_add)(objects, c"file".as_ptr());
+        (fc.object_set_add)(objects, c"index".as_ptr());
+        let set = (fc.font_list)(std::ptr::null_mut(), p.0, objects);
+        (fc.object_set_destroy)(objects);
+        if set.is_null() {
+            return None;
+        }
+        let fonts = if (*set).fonts.is_null() { &[][..] } else { std::slice::from_raw_parts((*set).fonts, (*set).count.max(0) as usize) };
+        let face = fonts.iter().find_map(|&font| face_of(fc, font));
+        (fc.font_set_destroy)(set);
+        face
+    }
 }
 
 // Capybara::Simulated::Native.font_match(pattern) -> `[face, families]`, or nil where fontconfig matches nothing.
 pub(crate) fn font_match_for_ruby(pattern: String) -> Option<(String, Vec<String>)> {
     font_match(&pattern)
+}
+// Capybara::Simulated::Native.font_listed(pattern) -> the first face fontconfig lists for it (`font_listed`), or nil.
+pub(crate) fn font_listed_for_ruby(pattern: String) -> Option<String> {
+    font_listed(&pattern)
 }
 
 #[cfg(test)]
@@ -182,8 +207,10 @@ mod tests {
     fn matches_as_fc_match_does() {
         let (face, families) = font_match("sans-serif").expect("a sans-serif face");
         assert!(std::path::Path::new(crate::font::face_file(&face).0).exists() && !families.is_empty());
-        // (…a family fontconfig has no rule for is not strongly bound to anything but itself)
-        assert_eq!(strong_families("No Such Family Anywhere"), vec!["No Such Family Anywhere".to_owned()]);
+        // (…a family fontconfig has no rule for is first of its own substitution)
         assert_eq!(first_family("No Such Family Anywhere").as_deref(), Some("No Such Family Anywhere"));
+        // (…and a listing answers nothing for a name no font has, where a match never fails)
+        assert_eq!(font_listed(":fullname=No Such Font Anywhere"), None);
+        assert_eq!(font_listed(":family=No Such Family Anywhere"), None);
     }
 }

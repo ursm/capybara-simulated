@@ -112,7 +112,7 @@ fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, bucket:
     // (…a family of no faces before its own face answered by whether it is installed: `installed_before`)
     let installed = installed_before(&faces, family, bucket);
     let mut tentative = false;
-    let own = match crate::font_faces::first_available(&faces, family, bucket, |f| installed.iter().any(|i| i == f)) {
+    let own = match crate::font_faces::first_available(&faces, family, bucket, |f, quoted| installed.iter().any(|(i, q)| i == f && *q == quoted)) {
         Some(k) if !host.in_pass || !unasked(realm(scope, cid), k) => indexed_file(scope, cid, k, host)?.file().map(|path| (k, path)),
         Some(k) if !realm(scope, cid).own_refused.contains(&k) => {
             let path = known(scope, k)?;
@@ -168,11 +168,11 @@ fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, bucket:
 
 // The families of the stack `family` that `font_faces::first_available` asks about (`unknown_families`) that are installed
 // — none asked where the realm has no faces.
-fn installed_before(faces: &[crate::font_faces::FaceRecord], family: &str, bucket: &str) -> Vec<String> {
+fn installed_before(faces: &[crate::font_faces::FaceRecord], family: &str, bucket: &str) -> Vec<(String, bool)> {
     if faces.is_empty() {
         return Vec::new();
     }
-    crate::font_faces::unknown_families(faces, family, bucket).into_iter().filter(|name| crate::font_files::installed(name, bucket)).collect()
+    crate::font_faces::unknown_families(faces, family, bucket).into_iter().filter(|(name, quoted)| crate::font_files::installed(name, *quoted, bucket)).collect()
 }
 
 // A `unicode-range` split registered as one face: each candidate its own registered face — a downloaded one under its

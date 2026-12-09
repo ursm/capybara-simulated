@@ -100,11 +100,10 @@ fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, 
                         return Ok(Got::Pending);
                     }
                 },
-                // (…a `local()` name the font installed under it, none where this machine has no such font — fontconfig
-                // substitutes silently, so the exact-match test the family stack uses tells an installed face from a
-                // fallback: a face whose every `local()` misses and that has no readable `url()` fails, as a browser
-                // rejects a load it cannot satisfy)
-                FaceSource::Local(name) => crate::system_fonts::installed(name, bucket),
+                // (…a `local()` name the font of that full or PostScript name, none where this machine has no such font:
+                // a face whose every `local()` misses and that has no readable `url()` fails, as a browser rejects a
+                // load it cannot satisfy)
+                FaceSource::Local(name) => crate::system_fonts::local(name),
             };
             realm(scope, cid).font_files.files.insert(key, got.clone());
             got
@@ -113,10 +112,10 @@ fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, 
     let took = if kind == URL { realm(scope, cid).font_files.took.get(value).copied().unwrap_or(0.0) } else { 0.0 };
     Ok(path.filter(|p| crate::font::register_path(p) >= 0).map_or(Got::None(took), |p| Got::File(p, took)))
 }
-// Whether a font native reads is installed under the family name `name` at the weight / style `bucket`: what a `local()`
-// source of it would give.
-pub(crate) fn installed(name: &str, bucket: &str) -> bool {
-    crate::system_fonts::installed(name, bucket).is_some_and(|path| crate::font::register_path(&path) >= 0)
+// Whether the family `name` of a stack (`quoted`: written as a string) is set in a system font native reads, at the
+// weight / style `bucket` — where it is not, the stack goes on to its next family.
+pub(crate) fn installed(name: &str, quoted: bool, bucket: &str) -> bool {
+    crate::system_fonts::family(name, quoted, bucket).is_some_and(|path| crate::font::register_path(&path) >= 0)
 }
 // …and what a face's sources come to: a buffer face's own `file`, else the first of its `sources` that gives one — a
 // browser tries each in turn: a `src` listing woff2, then woff, then ttf takes the first that comes; a `local()` name

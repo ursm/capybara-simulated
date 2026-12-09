@@ -215,14 +215,15 @@ fn family_pick(faces: &[FaceRecord], family: &str, bucket: &str) -> Vec<usize> {
 // by family, the best match whose range does not exclude the space — a family all of whose faces exclude it passed over
 // (WPT fontface-descriptor-updates: a face scoped to U+0000 is no line's metrics; Chrome and Firefox lay a split scoped
 // to letters alone out by the next family, csim-bench font7 `sp1`) — and none where a family of no faces comes first that
-// is a generic family or one `installed` (§5.2: an installed font covers all of Unicode; Chrome and Firefox `fa1`:
-// `U, serif, B` lays its lines out by `serif`, `U, NoSuchFont, B` by B). `installed` is asked of a family's name as
-// written, for a family of no faces that is no generic one.
-pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, bucket: &str, mut installed: impl FnMut(&str) -> bool) -> Option<usize> {
+// is `installed` — a system font's, a generic family's or a named one's (§5.2: an installed font covers all of Unicode;
+// Chrome and Firefox `fa1`: `U, serif, B` lays its lines out by `serif`, `U, NoSuchFont, B` by B, and a generic that
+// names nothing on the machine is passed over as that name is: system_fonts.rs). `installed` is asked of a family's
+// name as written, and whether it was written as a string, for a family of no faces.
+pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, bucket: &str, mut installed: impl FnMut(&str, bool) -> bool) -> Option<usize> {
     for (family, quoted) in family_list(stack) {
         let picked = family_pick(faces, &family.to_ascii_lowercase(), bucket);
         if picked.is_empty() {
-            if (!quoted && is_generic(&family)) || installed(&family) {
+            if installed(&family, quoted) {
                 return None;
             }
             continue;
@@ -233,12 +234,12 @@ pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, bucket: &str, m
     }
     None
 }
-// …the families it would ask `installed` about: of no faces and no generic ones, before the first family that has a face
-// not excluding the space.
-pub(crate) fn unknown_families(faces: &[FaceRecord], stack: &str, bucket: &str) -> Vec<String> {
+// …the families it would ask `installed` about: of no faces, before the first family that has a face not excluding the
+// space.
+pub(crate) fn unknown_families(faces: &[FaceRecord], stack: &str, bucket: &str) -> Vec<(String, bool)> {
     let mut asked = Vec::new();
-    first_available(faces, stack, bucket, |f| {
-        asked.push(f.to_owned());
+    first_available(faces, stack, bucket, |f, quoted| {
+        asked.push((f.to_owned(), quoted));
         false
     });
     asked
@@ -641,7 +642,7 @@ mod tests {
     #[test]
     fn picks_by_style_then_weight() {
         let faces = [face("a", (400.0, 400.0), false), face("a", (700.0, 700.0), false), face("a", (400.0, 400.0), true), face("b", (300.0, 300.0), false)];
-        let first = |faces: &[FaceRecord], stack: &str, bucket: &str| first_available(faces, stack, bucket, |f| f == "Installed");
+        let first = |faces: &[FaceRecord], stack: &str, bucket: &str| first_available(faces, stack, bucket, |f, quoted| f == "Installed" || !quoted && is_generic(f));
         assert_eq!(first(&faces, "A, b", ""), Some(0));
         assert_eq!(first(&faces, "\"A\"", "bold"), Some(1));
         assert_eq!(first(&faces, "a", "italic"), Some(2));

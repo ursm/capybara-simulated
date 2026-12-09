@@ -52,7 +52,7 @@ RSpec.describe 'native layout web-font', engine_global: true do
   end
 
   # A face that ALSO lists a local() source prefers a font INSTALLED under that name to the download, so native
-  # registers the installed file where one is (`localFontFile`), the url's where none is. It declined
+  # registers the installed file where one is (system_fonts.rs `local`), the url's where none is. It declined
   # outright until 2026-09-26, which was every text block on every Mastodon page (`src: local("Roboto"), url(…)`).
   it 'measures a face carrying a local() source with the installed file, or the download' do
     # …no such font here: the download, Ahem's 20px squares
@@ -62,9 +62,13 @@ RSpec.describe 'native layout web-font', engine_global: true do
     session = simulated_session(page(body, face: face))
     session.visit '/'
     expect(session.evaluate_script("document.getElementById('m').getBoundingClientRect().width")).to eq(80)
-    # …and whatever this machine has installed under a common name
-    expect_layout('<div style="width:120px;font:20px MixFont">aa bb cc dd ee ff gg</div>',
-                  face: "@font-face{font-family:'MixFont';src:local('Arial'),local('Noto Sans'),url('/f.ttf')}")
+    # …and a face this machine has under that full name, where it has one: no Ahem's squares then
+    body = '<div style="width:400px;font:20px MixFont"><span id="m">XXXX</span></div>'
+    face = "@font-face{font-family:'MixFont';src:local('Liberation Sans Bold'),url('/f.ttf')}"
+    session = simulated_session(page(body, face: face))
+    session.visit '/'
+    installed = !Capybara::Simulated::Native.font_listed(':fullname=Liberation Sans Bold').nil?
+    expect(session.evaluate_script("document.getElementById('m').getBoundingClientRect().width") == 80).to be(!installed)
   end
 
   # The native handle memo must invalidate when an @font-face is ADDED at runtime — otherwise native stays on
@@ -88,17 +92,16 @@ RSpec.describe 'native layout web-font', engine_global: true do
     expect(session.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
   end
 
-  # A `local()` source names a face by its FULL name or its PostScript name (CSS Fonts 4 §4.3.1), and the layout
-  # asks fontconfig for it as a FAMILY, which answers `Arial` with its metric alias, Liberation Sans: two lines, 46
-  # tall. No face on this machine is named "Arial" or "Noto Sans" in full, so Chrome falls through to the download —
-  # Ahem's four 20px lines, 80 tall.
-  it 'matches a local() source by family name (Chrome: by full name, so the download)' do
+  # A `local()` source names a face by its FULL name or its PostScript name (CSS Fonts 4 §4.3.3), never by a family:
+  # no face on this machine is named "Arial" or "Noto Sans" in full — fontconfig answers `Arial` as a family with its
+  # metric alias, Liberation Sans, and the regular Noto Sans is "Noto Sans Regular" — so the face is the download, as
+  # in Chrome and Firefox: Ahem's four 20px lines, 80 tall.
+  it 'matches a local() source by full name alone, a family name being none (the download)' do
     face = "@font-face{font-family:'MixFont';src:local('Arial'),local('Noto Sans'),url('/f.ttf')}"
     body = '<div id="m" style="width:120px;font:20px MixFont">aa bb cc dd ee ff gg</div>'
     expect_layout(body, face: face)
     session = simulated_session(page(body, face: face))
     session.visit '/'
-    height = session.evaluate_script("document.getElementById('m').getBoundingClientRect().height")
-    expect_shared_gap(height, shared: 46, chrome: 80, what: "#{body}: #m height")
+    expect(session.evaluate_script("document.getElementById('m').getBoundingClientRect().height")).to eq(80)
   end
 end
