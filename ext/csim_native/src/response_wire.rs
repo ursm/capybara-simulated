@@ -15,7 +15,7 @@ use crate::isomorphic::decode as isomorphic_decode;
 
 // The reason phrase an HTTP/1.1 server gives a status code (RFC 9110 §15, IANA's HTTP Status Code Registry): what the
 // status message of an in-process app's response is — Rack's has a status and no status line, so the host answers as
-// the server in front of it would. A response that came with a status line of its own carries its reason (REASON).
+// the server in front of it would. A response that came with a status line of its own has that line's reason (`Shape::status_text`).
 const REASON_PHRASES: [(i64, &str); 60] = [
     (100, "Continue"),
     (101, "Switching Protocols"),
@@ -78,14 +78,9 @@ const REASON_PHRASES: [(i64, &str); 60] = [
     (508, "Loop Detected"),
     (511, "Network Authentication Required"),
 ];
-// The header a response's own reason phrase rides in on, from whatever read its status line — the host's HTTP client, a
-// test server that writes one — lifted into its status message and never a header script sees. An empty one says the
-// response came with none: HTTP/2 and HTTP/3 have no reason phrase (RFC 9113 §8.3.1), so their status message is the
-// empty string.
-pub(crate) const REASON: &str = "x-csim-status-text";
-
 // The status message of a response of `status` that carried the reason phrase `own` (none where it carried no status
-// line at all).
+// line at all). An empty one says the response came with none: HTTP/2 and HTTP/3 have no reason phrase (RFC 9113
+// §8.3.1), so their status message is the empty string.
 fn status_message(status: i64, own: Option<String>) -> String {
     own.unwrap_or_else(|| REASON_PHRASES.iter().find(|(code, _)| *code == status).map_or("", |(_, phrase)| phrase).to_owned())
 }
@@ -133,6 +128,10 @@ struct Shape {
     // The response's headers unfiltered, where the ones script sees were filtered: what its Resource Timing checks read
     // (a cross-origin fetch exposes only the CORS-safelisted headers to script, and none of these is one).
     raw_headers: Option<Value>,
+    // The reason phrase of its status line, where it came with one — read off a wire by the host (its HTTP client, a
+    // hijacked response's reader), kept by the HTTP cache with the response, or what a test server says its status
+    // line would read (browser.rb `REASON_PHRASE_ENV`). A NUL in it fails the response, as one in a header does.
+    status_text: Option<String>,
 }
 
 impl Shape {
@@ -149,6 +148,7 @@ impl Shape {
             cached: text("cached")?,
             encoded: get("encoded").filter(|v| !v.is_nil()).map(u64::try_convert).transpose()?,
             raw_headers: get("raw_headers").filter(|v| !v.is_nil()),
+            status_text: text("status_text")?,
         })
     }
 }
@@ -167,17 +167,13 @@ pub(crate) fn response_wire(ruby: &Ruby, status: i64, headers: Value, body: RStr
 fn shaped(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, shape: Shape) -> Result<Option<RHash>, Error> {
     let headers = crate::response_headers::header_map(ruby, headers)?;
     let out = ruby.hash_new();
-    let (mut content_type, mut reason, mut network_error) = (None, None, false);
+    let (mut content_type, mut network_error) = (None, shape.status_text.as_deref().is_some_and(|reason| reason.contains('\0')));
     let shown = ruby.hash_new();
     headers.foreach(|name: Value, value: Value| {
         let name: RString = name.funcall("to_s", ())?;
         let text = header_text(value)?;
         network_error |= text.contains('\0');
         let bytes = ruby_bytes(name);
-        if bytes == REASON.as_bytes() {
-            reason = Some(text);
-            return Ok(ForEach::Continue);
-        }
         if bytes.eq_ignore_ascii_case(b"content-type") && content_type.is_none() {
             content_type = Some(text.clone());
         }
@@ -222,7 +218,7 @@ fn shaped(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, s
         return Ok(Some(out));
     }
     let is_text = content_type.as_deref().is_some_and(text_type);
-    out.aset("statusText", status_message(status, reason))?;
+    out.aset("statusText", status_message(status, shape.status_text))?;
     out.aset("body", ruby.str_new(&if is_text { decoded(bytes) } else { String::from_utf8_lossy(bytes) }))?;
     if shape.body_null {
         out.aset("body_null", true)?;

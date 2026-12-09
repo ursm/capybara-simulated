@@ -3472,17 +3472,18 @@ module Capybara
 
       # Every background async channel's deliveries (EventSource / Worker / hijacked fetch / postMessage / WebSocket /
       # image / agent notices) taken into JS state: how many there were.
-      private def deliver_async_channels
-        [
-          deliver_event_source_events,
-          deliver_worker_messages,
-          deliver_hijacked_fetches,
-          deliver_window_messages,
-          deliver_websocket_events,
-          deliver_image_fetches,
-          deliver_agent_notices
-        ].sum
-      end
+      ASYNC_CHANNEL_DELIVERIES = %i[
+        deliver_event_source_events
+        deliver_worker_messages
+        deliver_hijacked_fetches
+        deliver_window_messages
+        deliver_websocket_events
+        deliver_image_fetches
+        deliver_agent_notices
+      ].freeze
+      private_constant :ASYNC_CHANNEL_DELIVERIES
+
+      private def deliver_async_channels = ASYNC_CHANNEL_DELIVERIES.sum {|deliver| send(deliver) }
       # …marking the find cache dirty if any delivered, which is what it returns: a poll's (`tick_real_time`), a
       # background window's step's.
       private def drain_async_channels
@@ -4951,7 +4952,7 @@ module Capybara
           response =
             unless r['error']
               store_set_cookies(r['headers'], context[:url], context[:cookie_context])
-              Native.response_wire(r['status'].to_i, r['headers'], r['body'].to_s, context[:url], redirected: context[:redirected])
+              Native.response_wire(r['status'].to_i, r['headers'], r['body'].to_s, context[:url], redirected: context[:redirected], status_text: r['status_text'])
             end
           by_realm[context[:realm]] << {'handle' => r['handle'], 'response' => response}
         end
@@ -5011,6 +5012,7 @@ module Capybara
       # `HTTP/1.1 200 OK\r\nheader: value\r\n...\r\n\r\nbody`.
       private def parse_hijacked_http_response(buf)
         status   = 200
+        reason   = nil
         headers  = {}
         sep_idx  = buf.index("\r\n\r\n") || buf.index("\n\n")
         head, body =
@@ -5021,8 +5023,9 @@ module Capybara
             [buf, '']
           end
         head.split(/\r?\n/).each_with_index do |line, i|
-          if i == 0 && (m = line.match(%r{\AHTTP/[\d.]+\s+(\d+)}))
+          if i == 0 && (m = line.match(%r{\AHTTP/[\d.]+\s+(\d+)(?: (.*))?}n))
             status = m[1].to_i
+            reason = m[2]
           elsif (idx = line.index(':'))
             k = line[0...idx].strip.downcase
             v = line[(idx + 1)..].to_s.strip
@@ -5039,7 +5042,8 @@ module Capybara
           headers.delete('transfer-encoding')
           body = dechunk_http_body(body)
         end
-        {'status' => status, 'headers' => headers, 'body' => body}
+        # (…its status line's reason phrase its status message)
+        {'status' => status, 'status_text' => reason && RuntimeShared.utf8_text(reason), 'headers' => headers, 'body' => body}
       end
 
       # An HTTP/1.1 chunked body's chunks, joined: each a hex size line and its bytes, up to the zero-size one (RFC 9112
@@ -7251,7 +7255,7 @@ module Capybara
         end
         # (…a response the host cannot hand on — a NUL in a header — a network error at its URL, as one of no response is)
         # (…a PDF's body none of its document's, unread: closed with the hop)
-        out = Native.response_wire(hop.status.to_i, hop.headers, step == 'inline' ? '' : document.to_s, target, redirected: fetch.redirected?) or return failed
+        out = Native.response_wire(hop.status.to_i, hop.headers, step == 'inline' ? '' : document.to_s, target, redirected: fetch.redirected?, status_text: hop.status_text) or return failed
         # The final reserved client id — the JS frame builder hands it to the new realm
         # (create_frame_realm tells the realm its client id + records the adoption).
         out['resulting_client_id'] = hop.client_id
@@ -7290,8 +7294,8 @@ module Capybara
       # What a navigation's hops hold of the last one's response: its status, headers and body — a Rack one unread
       # (`rack_body`) or a service worker's bytes (`document`) — its reserved client id and the MIME type its document is
       # made as where its body said it (`document_type`, MIME Sniffing's computed type: its headers left as the server
-      # sent them).
-      NavigationHop = Struct.new(:status, :headers, :rack_body, :document, :client_id, :document_type)
+      # sent them) — and the reason phrase it came with (`status_text`: `said_reason_phrase`).
+      NavigationHop = Struct.new(:status, :headers, :rack_body, :document, :client_id, :document_type, :status_text)
       # What a navigation's host steps read of its navigable (`run_navigation`): its kind (:page, :window, :frame,
       # :container) and realm (0 the page), its session history, the initiating document's realm and the URL it referred
       # by as it began (a local scheme's document's origins: `inherited_opener_policy`, `window_about_blank`), and what its
@@ -7391,7 +7395,7 @@ module Capybara
         hop.rack_body = hop.document = nil
         response = dispatch_navigation_hop(target, method, headers, body: body, content_type: content_type, cookie_context: cookie_context) or return nil
         app_served(target) if reaches_app?(target)
-        hop.status, hop.headers, hop.rack_body = response
+        hop.status, hop.headers, hop.rack_body, hop.status_text = response
         [hop.status, hop.headers]
       end
       # …its Rack body read, and let go.
@@ -10577,7 +10581,7 @@ module Capybara
           when 'serve_cache'
             # Cached asset — log headers/type/size but skip the (boring) body.
             trace_network(method, target, cache_entry.status, headers, body, cache_headers, nil, t0, false)
-            out = Native.response_wire(cache_entry.status, cache_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'cache', encoded: cache_entry.encoded)
+            out = Native.response_wire(cache_entry.status, cache_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'cache', encoded: cache_entry.encoded, status_text: cache_entry.status_text)
             return chain_response(out, plan, args[0])
           when 'cache_follow'
             # (…a redirect the cache answered followed through it, to the next hop the cache may answer too)
@@ -10603,7 +10607,7 @@ module Capybara
             Thread.current[:csim_fetch_cookie_context] = cookie_context
           end
           response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
-          status, resp_headers, resp_body = response
+          status, resp_headers, resp_body, reason = response
           step, *args = plan.response(status.to_i, response_fields(resp_headers), env.key?('HTTP_AUTHORIZATION'))
           # Transparent HTTP Basic auth (RFC 7617; http_auth.rs `answers_challenge`): a request carrying CHALLENGE
           # credentials (open() user/pass / URL userinfo) re-sent ONCE with them where a 401 "Basic" challenge asks; only
@@ -10612,7 +10616,7 @@ module Capybara
             close_rack_body(resp_body)
             env['HTTP_AUTHORIZATION'] = args[0]
             response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
-            status, resp_headers, resp_body = response
+            status, resp_headers, resp_body, reason = response
             step, *args = plan.response(status.to_i, response_fields(resp_headers), true)
           end
           # (…its Set-Cookie stored in the hop's cookie context — not at all where it includes no credentials: Fetch
@@ -10629,7 +10633,7 @@ module Capybara
             # a 304 revalidation must not leak headers the original cross-origin fetch hid.
             expose, tainted = args
             cached_headers = expose.nil? ? cache_headers : cors_exposed_headers(cache_headers, expose)
-            out = Native.response_wire(cache_entry.status, cached_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'validated', raw_headers: cache_headers, encoded: cache_entry.encoded)
+            out = Native.response_wire(cache_entry.status, cached_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'validated', raw_headers: cache_headers, encoded: cache_entry.encoded, status_text: cache_entry.status_text)
             return chain_response(out, plan, tainted)
           when 'error'
             message, store_redirect = args
@@ -10637,7 +10641,7 @@ module Capybara
             # it before the redirect is handled)
             unless store_redirect.nil?
               trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, true)
-              @@asset_cache.store(target, status.to_i, resp_headers, '', nil) if store_redirect
+              @@asset_cache.store(target, status.to_i, reason, resp_headers, '', nil) if store_redirect
             end
             close_rack_body(resp_body)
             raise StandardError, message if message
@@ -10654,7 +10658,7 @@ module Capybara
             # cacheable 3xx with freshness) BEFORE following it, so a later only-if-cached / force-cache request can follow
             # the chain from the cache (request-cache "uses cached … redirects").
             trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, true)
-            @@asset_cache.store(target, status.to_i, resp_headers, '', nil) if store_redirect
+            @@asset_cache.store(target, status.to_i, reason, resp_headers, '', nil) if store_redirect
             body = nil if to_get
             close_rack_body(resp_body)
             next
@@ -10685,12 +10689,12 @@ module Capybara
           exposed_headers = expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose)
           exposed_headers = exposed_headers.merge('X-Csim-Server-Delay-Ms' => total_delay.to_s) if total_delay.positive?
           trace_network(method, target, status, hop_headers, body, resp_headers, body_str, t0, false)
-          @@asset_cache.store(target, status.to_i, resp_headers, body_str, encoded_size) if store && !cut_short
+          @@asset_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size) if store && !cut_short
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
           # "Opaque filter") — what its load's own steps read past the filter beside it (response_wire.rs).
           return Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw) if kind == 'opaque'
 
-          out = Native.response_wire(status.to_i, exposed_headers, body_str, target, redirected: plan.redirected?, type: kind, body_null: null_body, body_cut_short: cut_short, body_raw: body_raw, encoded: encoded_size, raw_headers: resp_headers)
+          out = Native.response_wire(status.to_i, exposed_headers, body_str, target, redirected: plan.redirected?, type: kind, body_null: null_body, body_cut_short: cut_short, body_raw: body_raw, encoded: encoded_size, status_text: reason, raw_headers: resp_headers)
           return chain_response(out, plan, tainted)
         end
       rescue StandardError => e
@@ -10752,14 +10756,7 @@ module Capybara
       # Each of the headers as one line of text, which the block reads: a request's are the page's text already, a
       # response's are the server's bytes.
       def normalize_trace_headers(headers)
-        return nil unless headers
-        headers.each_with_object({}) do |(k, v), out|
-          # `x-csim-status-text` is an internal sentinel carrying the HTTP reason
-          # phrase (response_wire.rs lifts it into statusText); it's never a real wire
-          # header, so keep it out of the trace.
-          next if k.to_s.downcase == 'x-csim-status-text'
-          out[k.to_s] = yield(v)
-        end
+        headers&.to_h {|k, v| [k.to_s, yield(v)] }
       end
 
       # CGI convention: `Content-Type` and `Content-Length` land in env
@@ -13040,7 +13037,7 @@ module Capybara
           extra_headers:  {'HTTP_SERVICE_WORKER_NAVIGATION_PRELOAD' => header_value.to_s},
           cookie_context: cookie_context
         ) or return PRELOAD_NETWORK_ERROR
-        status, headers, resp_body = response
+        status, headers, resp_body, reason = response
         store_set_cookies(headers, url, cookie_context)
         cut_short = resp_body.is_a?(CutShortBody)
         # The UA transparently decodes a Content-Encoding'd body (gzip/deflate) before the SW's
@@ -13050,7 +13047,7 @@ module Capybara
         # A network response's status message and headers as every other's cross (response_wire.rs) — a NUL in a
         # header a network error — less the forbidden response headers no script sees (set-cookie / set-cookie2 —
         # which Rack 2 joins with a newline).
-        wire = Native.response_wire(status.to_i, headers, '', url, {}) or return PRELOAD_NETWORK_ERROR
+        wire = Native.response_wire(status.to_i, headers, '', url, status_text: reason) or return PRELOAD_NETWORK_ERROR
         {
           'status'     => status,
           'statusText' => wire['statusText'],
@@ -13136,12 +13133,31 @@ module Capybara
           remote = transport ? transport.(url, env) : net_http_fetch(url, env, method: method, body: body)
           return nil if remote == :network_error
         end
-        response = framed_response(method, *(remote || app_call(env, deferring: !transport.nil?, own_host: own)))
+        status, headers, body, reason = remote || [*app_call(env, deferring: !transport.nil?, own_host: own), said_reason_phrase(env)]
+        response = framed_response(method, status, headers, body)
         # (…the app's body the caller's own from here, which a cancel while it was framed left to the reader: app_call)
         Thread.current[:csim_event_stream_app_body] = nil if transport
         return nil unless response
         status, headers, body = response
-        [status, utf8_tagged_headers(headers), body]
+        [status, utf8_tagged_headers(headers), body, reason]
+      end
+
+      # A response's reason phrase is what its status line gave, which a Rack response has none of: its status message is
+      # its status's own (response_wire.rs) unless whoever serves it says what its status line would read — a test
+      # server that writes one, in the request's `env` under REASON_PHRASE_ENV (an empty one: a response with no reason
+      # phrase, HTTP/2's) — or the host read one off a wire (`net_http_fetch`, a hijacked response's). It is a part of
+      # the response beside its status, headers and body, the fourth, which the HTTP cache keeps with it and the wire
+      # takes (`status_text:`): no header's to give.
+      REASON_PHRASE_ENV = 'capybara.simulated.reason_phrase'
+      # (…RFC 9110 §15.1's `reason-phrase`: tabs, spaces, visible characters and obs-text — no CR or LF. A NUL is let
+      # through to the engine, which fails the response for it as for one in a header: response_wire.rs)
+      REASON_PHRASE     = /\A[\0\t\x20-\x7E\x80-\xFF]*\z/n
+      private_constant :REASON_PHRASE
+
+      # …what the server of `env`'s request said its is, nil for none — or for one no status line could carry.
+      private def said_reason_phrase(env)
+        reason = env[REASON_PHRASE_ENV]
+        reason if reason.is_a?(String) && reason.b.match?(REASON_PHRASE)
       end
 
       # The app's answer to `env`. A reader thread the session may cancel as it goes (an event stream's:
@@ -13370,9 +13386,8 @@ module Capybara
           # and two Set-Cookie fields, the first's Expires holding a comma, made one cookie)
           headers = {}
           resp.each_capitalized_name {|k| fields = resp.get_fields(k); headers[k] = fields.one? ? fields.first : fields }
-          # (…and the reason phrase its status line gave, which is its status message: response_wire.rs `REASON`)
-          headers['x-csim-status-text'] = resp.message.to_s
-          [resp.code.to_i, headers, [resp.body || '']]
+          # (…and the reason phrase its status line gave, which is its status message)
+          [resp.code.to_i, headers, [resp.body || ''], resp.message.to_s]
         end
       rescue SystemExit, Interrupt, NoMemoryError
         raise
@@ -13539,8 +13554,7 @@ module Capybara
 
       # The response headers a cross-origin "cors" response exposes to getResponseHeader / getAllResponseHeaders
       # (cors.rs `exposed_names_for_ruby`): the CORS-safelisted ones and those Access-Control-Expose-Headers names — every
-      # one for its `*`, but for a credentialed response — never a forbidden one (Set-Cookie); our internal reason-phrase
-      # sentinel (`x-csim-status-text`, which response_wire.rs lifts into statusText) kept.
+      # one for its `*`, but for a credentialed response — never a forbidden one (Set-Cookie).
       def cors_exposed_headers(headers, credentialed = false)
         names = headers.keys
         kept  = Native.cors_exposed_names(names.map(&:to_s), cors_value(headers, 'access-control-expose-headers'), credentialed == true)

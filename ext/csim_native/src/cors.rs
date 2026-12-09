@@ -231,8 +231,7 @@ pub(crate) fn grant_preflight(
 }
 // The names of a CORS response's headers it exposes (Fetch "CORS-filtered response"): the CORS-safelisted response-header
 // names and those `Access-Control-Expose-Headers` names (`expose`) — every one for its `*` where not `credentialed` —
-// never a forbidden response-header name; and the host's marker of the reason phrase (`x-csim-status-text`), which the
-// response's `statusText` is.
+// never a forbidden response-header name.
 pub(crate) fn exposed<'a>(names: impl IntoIterator<Item = &'a [u8]>, expose: Option<&str>, credentialed: bool) -> Vec<usize> {
     let expose: Vec<Vec<u8>> = token_list(expose).unwrap_or_default().into_iter().map(|h| h.to_ascii_lowercase().into_bytes()).collect();
     let all = !credentialed && expose.iter().any(|e| e == b"*");
@@ -241,7 +240,7 @@ pub(crate) fn exposed<'a>(names: impl IntoIterator<Item = &'a [u8]>, expose: Opt
         .enumerate()
         .filter(|(_, name)| {
             let lower = name.to_ascii_lowercase();
-            let shown = all || cors_safelisted_response_header(&lower) || expose.contains(&lower) || lower == b"x-csim-status-text";
+            let shown = all || cors_safelisted_response_header(&lower) || expose.contains(&lower);
             shown && !forbidden_response_header(&lower)
         })
         .map(|(i, _)| i)
@@ -336,11 +335,11 @@ mod tests {
 
     #[test]
     fn a_cors_response_exposes_its_safelisted_and_named_headers() {
-        let names: [&[u8]; 5] = [b"Content-Type", b"X-Secret", b"Set-Cookie", b"X-Shown", b"x-csim-status-text"];
-        assert_eq!(exposed(names, Some("x-shown"), false), [0, 3, 4]);
-        assert_eq!(exposed(names, Some("*"), false), [0, 1, 3, 4]);
-        assert_eq!(exposed(names, Some("*"), true), [0, 4]);
+        let names: [&[u8]; 4] = [b"Content-Type", b"X-Secret", b"Set-Cookie", b"X-Shown"];
+        assert_eq!(exposed(names, Some("x-shown"), false), [0, 3]);
+        assert_eq!(exposed(names, Some("*"), false), [0, 1, 3]);
+        assert_eq!(exposed(names, Some("*"), true), [0]);
         // (…a list naming a non-token none of them)
-        assert_eq!(exposed(names, Some("x-shown, a b"), false), [0, 4]);
+        assert_eq!(exposed(names, Some("x-shown, a b"), false), [0]);
     }
 }

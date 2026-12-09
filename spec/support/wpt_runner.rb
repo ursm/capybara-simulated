@@ -33,6 +33,7 @@ require_relative 'engine_global'
 # the two kinds identically.
 module WptRunner
   ROOT              = File.expand_path('../wpt', __dir__)
+  REASON_PHRASE_ENV = Capybara::Simulated::Browser::REASON_PHRASE_ENV
   # The generic WPT `.py` request-handler executor (a minimal wptserve shim), one process serving them in turn.
   PY_HANDLER        = File.expand_path('../../script/wpt_py_handler.py', __dir__)
   # One .py request at a time — see `run_py_handler`.
@@ -348,9 +349,9 @@ module WptRunner
     hdrs = combine_headers(Array(meta['headers']).map {|name, value| [name, value.to_s.encode(Encoding::ISO_8859_1).force_encoding(Encoding::UTF_8)] })
     # (…`?pipe=header(…)` on it too, as wptserve runs a response's pipes whatever made it)
     req.GET['pipe'].to_s.scan(/header\(([^)]*)\)/) {|(args)| pipe_header(hdrs, args) }
-    # A custom HTTP reason phrase (status.py's `status = (code, "text")`) rides an
-    # internal header; rack_fetch lifts it into the response's statusText and strips it.
-    hdrs['x-csim-status-text'] = meta['status_text'].to_s if meta['status_text']
+    # A custom HTTP reason phrase (status.py's `status = (code, "text")`): what the response's status line would read,
+    # which the driver takes from the request's env (Browser::REASON_PHRASE_ENV).
+    req.env[REASON_PHRASE_ENV] ||= meta['status_text'].to_s if meta['status_text']
     [meta['status'].to_i, hdrs, [rbody]]
   rescue StandardError, JSON::ParserError
     nil
@@ -396,7 +397,7 @@ module WptRunner
   # the body. Served verbatim with NO added Content-Type / Date / Server (the point of
   # .asis), so getAllResponseHeaders reflects exactly the listed fields. Returns a Rack
   # `[status, headers, [body]]`.
-  def serve_asis(file)
+  def serve_asis(file, env)
     raw           = File.binread(file)
     head, _, body = raw.partition(/\r?\n\r?\n/)
     lines         = head.split(/\r?\n/)
@@ -407,7 +408,7 @@ module WptRunner
     reason        = status_line[/\A\S+\s+\d{3}\s+(.+)/, 1]
     pairs         = lines.filter_map {|l| n, v = l.split(':', 2); [n, v] unless n.to_s.empty? }
     hdrs          = combine_headers(pairs)
-    hdrs['x-csim-status-text'] = reason if reason && !reason.empty?
+    env[REASON_PHRASE_ENV] ||= reason if reason && !reason.empty?
     [code, hdrs, [body]]
   end
 
@@ -773,16 +774,15 @@ module WptRunner
 
   # wptserve serves a `.h2.` test over HTTP/2, and so what the test fetches from it: a response with no reason phrase
   # (RFC 9113 §8.3.1), whatever its handler gave. The driver's transport is the app's own, one of no HTTP version, so the
-  # server says so — the header a response's reason phrase rides in on, empty (response_wire.rs `REASON`) — for a test
-  # that is one, and for the requests it makes (its own Referer, a worker variant's script's).
+  # server says so — its status line's reason phrase the empty one (Browser::REASON_PHRASE_ENV), before any handler
+  # may give its own — for a test that is one, and for the requests it makes (its own Referer, a worker variant's
+  # script's).
   class NoReasonOverH2
     def initialize(app) = @app = app
 
     def call(env)
-      status, headers, body = @app.call(env)
-      return [status, headers, body] unless headers.is_a?(Hash) && "#{env['PATH_INFO']} #{env['HTTP_REFERER']}".include?('.h2.')
-
-      [status, headers.merge('x-csim-status-text' => ''), body]
+      env[REASON_PHRASE_ENV] = '' if "#{env['PATH_INFO']} #{env['HTTP_REFERER']}".include?('.h2.')
+      @app.call(env)
     end
   end
 
@@ -987,7 +987,7 @@ module WptRunner
 
         # `.asis` files are raw HTTP responses, served verbatim (status line + the
         # listed headers, no Content-Type added) — the getAllResponseHeaders fixtures.
-        next WptRunner.serve_asis(file) if path.end_with?('.asis')
+        next WptRunner.serve_asis(file, env) if path.end_with?('.asis')
 
         ct   = WptRunner::CONTENT_TYPES.fetch(File.extname(path).downcase, 'text/plain')
         body = File.binread(file)

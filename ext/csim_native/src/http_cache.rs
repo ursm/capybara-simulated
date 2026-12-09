@@ -225,6 +225,8 @@ impl Kept {
 // kept with, which a 304 replaces whole (`refresh`) so a thread reading it reads one of them.
 struct Stored {
     status: u32,
+    // (…the reason phrase its status line gave, where it came with one: its status message, as a hit's is)
+    status_text: Option<String>,
     body: Opaque<RString>,
     encoded: Option<u64>,
     kept: RwLock<Arc<Kept>>,
@@ -494,7 +496,7 @@ impl HttpCache {
     // #store(url, status, headers, body, encoded) -> whether it was stored: the response `rack_fetch` got for `url`, its
     // cookies not kept (they were set as it came, and a replay is no response that sets them), where its fields allow it
     // (`storable`); `encoded` its body's size on the wire.
-    fn store(&self, url: RString, status: u32, headers: RHash, body: RString, encoded: Option<u64>) -> Result<bool, Error> {
+    fn store(&self, url: RString, status: u32, status_text: Option<String>, headers: RHash, body: RString, encoded: Option<u64>) -> Result<bool, Error> {
         let url = crate::fetch_rules::ruby_bytes(url);
         let mut headers = header_fields(headers)?;
         headers.retain(|(k, _)| k != "set-cookie");
@@ -502,6 +504,7 @@ impl HttpCache {
         let Some(policy) = Kept::policy_of(&headers, |f| storable(status, f, stored_at)) else { return Ok(false) };
         let stored = Stored {
             status,
+            status_text,
             body: RString::new_frozen(body).into(),
             encoded,
             kept: RwLock::new(Arc::new(Kept { headers, stored_at, policy })),
@@ -556,6 +559,10 @@ impl Entry {
     // #status / #encoded / #body: its status, its body's size on the wire (nil, its size), its body.
     fn status(&self) -> u32 {
         self.0.status
+    }
+    // #status_text: the reason phrase it came with, nil for none.
+    fn status_text(&self) -> Option<String> {
+        self.0.status_text.clone()
     }
     fn encoded(&self) -> Option<u64> {
         self.0.encoded
@@ -613,10 +620,11 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     class.define_method("font_file", method!(HttpCache::font_file, 1))?;
     class.define_method("keep_font_file", method!(HttpCache::keep_font_file, 2))?;
     class.define_method("clear_volatile", method!(HttpCache::clear_volatile, 0))?;
-    class.define_method("store", method!(HttpCache::store, 5))?;
+    class.define_method("store", method!(HttpCache::store, 6))?;
     class.define_method("refresh", method!(HttpCache::refresh, 3))?;
     let entry = class.define_class("Entry", ruby.class_object())?;
     entry.define_method("status", method!(Entry::status, 0))?;
+    entry.define_method("status_text", method!(Entry::status_text, 0))?;
     entry.define_method("encoded", method!(Entry::encoded, 0))?;
     entry.define_method("body", method!(Entry::body, 0))?;
     entry.define_method("headers", method!(Entry::headers, 0))?;
@@ -726,6 +734,6 @@ mod tests {
         assert!(!fresh(100.0, Some(60.0), true, 101.0));
         assert!(!fresh(100.0, Some(0.0), false, 100.0));
         assert!(!fresh(100.0, None, false, 100.0));
-        assert!(unrefreshed("content-length") && unrefreshed("x-csim-status-text") && !unrefreshed("etag"));
+        assert!(unrefreshed("content-length") && !unrefreshed("etag"));
     }
 }

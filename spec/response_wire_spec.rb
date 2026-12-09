@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
+require_relative 'support/session_teardown'
 
 # A response as the host hands it to the realm that asked for it (response_wire.rs).
 RSpec.describe 'Native.response_wire' do
@@ -15,9 +16,10 @@ RSpec.describe 'Native.response_wire' do
   end
 
   it "gives one that came with a status line that line's reason — none where it had none, HTTP/2's" do
-    custom = wire(200, {'x-csim-status-text' => 'HELLO', 'x-a' => '1'})
+    custom = wire(200, {'x-a' => '1'}, status_text: 'HELLO')
     expect(custom.values_at('statusText', 'headers')).to eq(['HELLO', {'x-a' => '1'}])
-    expect(wire(200, {'x-csim-status-text' => ''})['statusText']).to eq('')
+    expect(wire(200, {}, status_text: '')['statusText']).to eq('')
+    expect(wire(200, {}, status_text: "a\0b")).to be_nil
   end
 
   it 'reads a header value as its fields combined, each byte the code point it is' do
@@ -34,16 +36,16 @@ RSpec.describe 'Native.response_wire' do
     expect(ascii.values_at('body', 'body_bytes', 'bytes', 'encoded')).to eq(['abc', nil, 3, 3])
     expect(wire(200, {'content-type' => 'text/plain'}, 'é')['body_bytes']).to eq('é'.b)
     binary = wire(200, {'content-type' => 'image/png'}, "\x89PNG".b)
-    expect(binary.values_at('body', 'body_bytes')).to eq(["�PNG", "\x89PNG".b])
+    expect(binary.values_at('body', 'body_bytes')).to eq(["\uFFFDPNG", "\x89PNG".b])
   end
 
   it "follows a text body's byte-order mark" do
     expect(wire(200, {'content-type' => 'text/plain'}, "\xEF\xBB\xBFa".b)['body']).to eq('a')
     expect(wire(200, {'content-type' => 'text/plain'}, "\xFF\xFEa\x00".b)['body']).to eq('a')
-    expect(wire(200, {'content-type' => 'image/png'}, "\xEF\xBB\xBFa".b)['body']).to eq("﻿a")
+    expect(wire(200, {'content-type' => 'image/png'}, "\xEF\xBB\xBFa".b)['body']).to eq("\uFEFFa")
   end
 
-  it "hands a host-side consumer the bytes alone, and reports the figures a Resource Timing entry reads" do
+  it 'hands a host-side consumer the bytes alone, and reports the figures a Resource Timing entry reads' do
     raw = wire(200, {'content-type' => 'font/woff2'}, 'abc', body_raw: true, encoded: 2, cached: 'validated', raw_headers: {'Timing-Allow-Origin' => '*'})
     expect(raw.values_at('body', 'body_raw', 'bytes', 'encoded', 'cached', 'tao')).to eq(['', 'abc'.b, 3, 2, 'validated', '*'])
     expect(native.resource_timing_meta(raw)).to include(
@@ -67,5 +69,53 @@ RSpec.describe 'Native.response_wire' do
     expect(one.values_at('status', 'type', 'url', 'redirect_status', 'redirect_loc')).to eq([0, 'opaqueredirect', 'http://app/a', 302, 'http://app/b%FF'])
     none = native.opaque_redirect_wire(302, {'content-type' => 'text/html'}, 'doc', 'http://app/a')
     expect(none.values_at('redirect_loc', 'redirect_ct', 'opaque_render')).to eq([nil, 'text/html', 'doc'.b])
+  end
+end
+
+# A Rack response has no status line, so its status message is its status's own — unless whoever serves it says what
+# the line would read, in the request's env. It is a part of the response of its own, which the HTTP cache keeps with
+# it; no header gives it — one of the name the host once carried the phrase under is a header like any other.
+RSpec.describe "a response's reason phrase" do
+  let(:app) {
+    lambda {|env|
+      case env['PATH_INFO']
+      when '/header' then [200, {'content-type' => 'text/plain', 'X-Csim-Status-Text' => 'FORGED', 'x-kept' => '1'}, ['h']]
+      when '/said'
+        env[Capybara::Simulated::Browser::REASON_PHRASE_ENV] = env['QUERY_STRING'] == 'bad' ? "A\r\nB" : 'HELLO THERE'
+        [200, {'content-type' => 'text/plain', 'cache-control' => 'max-age=60'}, ['s']]
+      when '/none'
+        env[Capybara::Simulated::Browser::REASON_PHRASE_ENV] = ''
+        [404, {'content-type' => 'text/plain'}, ['n']]
+      else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8>']]
+      end
+    }
+  }
+  let(:session) { simulated_session(app) }
+
+  def answered(path)
+    session.evaluate_async_script(<<~JS, path)
+      const done = arguments[1];
+      fetch(arguments[0]).then((r) => {
+        const x = new XMLHttpRequest();
+        x.open('GET', arguments[0], false);
+        x.send();
+        done([r.statusText, x.statusText, [...r.headers.keys()].sort().join(' ')]);
+      });
+    JS
+  end
+
+  before { session.visit '/' }
+
+  it 'is none a header of the response gives' do
+    expect(answered('/header')).to eq(['OK', 'OK', 'content-type x-csim-status-text x-kept'])
+  end
+
+  it 'is the one its server says its status line reads, the HTTP cache keeping it' do
+    expect(answered('/said')).to eq(['HELLO THERE', 'HELLO THERE', 'cache-control content-type'])
+    expect(answered('/none').first(2)).to eq(['', ''])
+  end
+
+  it 'is none that no status line could carry' do
+    expect(answered('/said?bad').first(2)).to eq(%w[OK OK])
   end
 end
