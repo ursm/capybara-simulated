@@ -148,6 +148,7 @@ const INTERFACES = [
   ['html', 'HTMLMenuElement', { install: true }],
   ['html', 'HTMLLIElement', { install: true }],
   ['html', 'HTMLDListElement', { install: true }],
+  ['html', 'HTMLUnknownElement', { install: true }],
   ['html', 'HTMLDivElement', { install: true }],
   ['html', 'HTMLDataElement', { install: true }],
   ['html', 'HTMLTimeElement', { install: true }],
@@ -263,8 +264,17 @@ const INTERFACES = [
     }
   }],
   ['SVG', 'SVGElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
-  // (…SVG's `<a>` alone of SVG's element interfaces: its link types, which no other SVG element has — its class extends
-  // SVGElement directly, as SVGGraphicsElement is not modelled)
+  ['SVG', 'SVGGraphicsElement', {
+    install: true,
+    omit: { SVGTests: 'requiredExtensions / systemLanguage: SVGStringList is not implemented' },
+    omitMembers: {
+      transform: 'SVGAnimatedTransformList is not implemented',
+      getBBox: 'not implemented yet',
+      getCTM: 'not implemented yet',
+      getScreenCTM: 'not implemented yet'
+    }
+  }],
+  // (…SVG's `<a>`: its link types, which no other SVG element has)
   ['SVG', 'SVGAElement', {
     install: true,
     omit: {
@@ -1912,7 +1922,9 @@ function generateInterface(def, options = {}) {
     if (setlike) setlike.declared = memberList.filter((o) => o.type === 'operation' && ['add', 'delete', 'clear'].includes(o.name)).map((o) => o.name);
     if (maplike) maplike.declared = memberList.filter((o) => o.type === 'operation' && ['set', 'delete', 'clear'].includes(o.name)).map((o) => o.name);
     const installed = installInterface(def, { shell: options.shell, body, statics, unforgeables, checks, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties: globalNamedProperties(def) });
-    const made = options.shell ? `${installed}\n${shellClass(def, constructors, legacy !== null)}` : installed;
+    const made = options.shell ? `${installed}\n${shellClass(def, constructors, legacy !== null)}`
+      : isElementInterface(def) ? `${installed}\n${elementClass(def, constructors)}`
+      : installed;
     return legacy ? `${legacy}\n${made}` : made;
   }
   if (unforgeables.length) throw new Error(`${name}: [LegacyUnforgeable] members of an interface the binding makes are not generated yet`);
@@ -2079,6 +2091,35 @@ function installInterface(def, { shell, body, statics, unforgeables, checks, uns
 
 // An interface's class, of a `shell`: what `install<Name>` puts its members on (see `shell` above). No `super` makes its object
 // (`class extends Object` makes it none before its body): webidl.js `createObject`.
+// Whether `def` is an element interface — one that inherits Element — whose interface object the binding makes
+// (`elementClass`), every one of them in the order they inherit (`defineElementInterfaces`).
+function isElementInterface(def) {
+  for (let d = definitions.get(def.inheritance); d; d = definitions.get(d.inheritance)) if (d.name === 'Element') return true;
+  return false;
+}
+// An element interface's interface object: a class whose constructor is HTML's HTML element constructor where its IDL
+// says [HTMLConstructor] — `construct(active, newTarget)`, the active function object the class — and throws otherwise
+// (an element of it the platform's alone to make: Element's constructor, past the interfaces'); chained to the
+// interface it inherits, its members installed.
+function elementClass(def, constructors) {
+  const name = def.name;
+  const [ctor] = constructors;
+  if (constructors.length > 1 || (ctor && !(ctor.extAttrs || []).some((e) => e.name === 'HTMLConstructor'))) {
+    throw new Error(`${name}: an element interface's constructor that is no [HTMLConstructor] is not generated yet`);
+  }
+  const body = ctor
+    ? `return construct(${name}, new.target);`
+    : `throw new TypeError("Failed to construct '${name}': Illegal constructor");`;
+  return [
+    `export function define${name}(Parent, construct, impl) {`,
+    `  const ${name} = ({ ${name}: class extends Object { constructor() { ${body} } } }).${name};`,
+    `  inheritInterface(${name}, Parent);`,
+    `  install${name}(${name}, impl);`,
+    `  return ${name};`,
+    `}`
+  ].join('\n');
+}
+
 function shellClass(def, constructors, legacy = false) {
   const name = def.name;
   if (constructors.length > 1) throw new Error(`${name}: an overloaded constructor of a shell is not generated yet`);
@@ -2559,11 +2600,6 @@ const legacyWindowAliases = Object.fromEntries([...definitions.values()].flatMap
   if (!alias) return [];
   return [[d.name, alias.rhs.type === 'identifier' ? [alias.rhs.value] : alias.rhs.value.map((v) => v.value)]];
 }).sort(([a], [b]) => (a < b ? -1 : 1)));
-// The interface each HTML element interface inherits: what its interface object extends.
-const htmlParents = [...definitions.values()]
-  .filter((d) => d.type === 'interface' && /^HTML\w*Element$/.test(d.name) && d.inheritance)
-  .map((d) => [d.name, d.inheritance])
-  .sort(([a], [b]) => (a < b ? -1 : 1));
 // The element interface of each HTML element (HTML "element interface", DOM §4.9) — @webref/elements' of every spec, the
 // HTML ones and their extensions' (ruby's `rb` / `rtc`), an HTMLUnknownElement one left out: a name absent is one.
 // …but where @webref/elements says otherwise than the steps, each the steps' and why; one it has come to agree with is
@@ -2586,7 +2622,17 @@ for (const [name, iface] of Object.entries(ELEMENT_INTERFACE_CORRECTIONS)) {
 const htmlElementInterfaces = [...elementInterfaces].filter(([, i]) => i !== 'HTMLUnknownElement').sort(([a], [b]) => (a < b ? -1 : 1));
 // …and the event handlers of WindowEventHandlers (its own and its partials' — but those of specs the Window omits):
 // what `<body>` / `<frameset>` reflect to their Window (events.js).
-const htmlElementInstalls = INTERFACES.filter(([, n, o]) => o?.install && /^HTML.+Element$/.test(n)).map(([, n]) => n);
+// …and every element interface the bindings make, each after the one it inherits.
+const elementInterfaceOrder = [];
+const ordered = new Set(['Element']);
+const pending = INTERFACES.filter(([, , o]) => o?.install).map(([, n]) => definitions.get(n)).filter(isElementInterface);
+while (pending.length) {
+  const at = pending.findIndex((d) => ordered.has(d.inheritance));
+  if (at < 0) throw new Error(`${pending.map((d) => d.name).join(', ')}: an element interface inheriting one the bindings do not make`);
+  const [d] = pending.splice(at, 1);
+  ordered.add(d.name);
+  elementInterfaceOrder.push(d);
+}
 const windowOptions = INTERFACES.find(([, n]) => n === 'Window')[2];
 const windowHandlers = [mixins.get('WindowEventHandlers'), ...(additions.get('WindowEventHandlers') || [])
   .filter((a) => !Object.hasOwn(windowOptions.omit, a.partial)).map((a) => a.def)]
@@ -2612,20 +2658,19 @@ export const FORWARDED_EVENT_HANDLERS = new InternalSet(${JSON.stringify(FORWARD
 // The event type of each event handler whose type is not its name past \`on\` (HTML's legacy WebKit-prefixed four).
 export const LEGACY_HANDLER_EVENT_TYPES = ${JSON.stringify(LEGACY_HANDLER_EVENT_TYPES)};
 
-// The interface each HTML element interface inherits.
-export const HTML_INTERFACE_PARENTS = {
-${htmlParents.map(([n, p]) => `  ${n}: '${p}'`).join(',\n')}
-};
-
 // The element interface of each HTML element whose interface is not HTMLUnknownElement, by its local name.
 export const HTML_ELEMENT_INTERFACES = {
 ${htmlElementInterfaces.map(([n, i]) => `  ${/^[a-z][a-z0-9]*$/.test(n) ? n : `'${n}'`}: '${i}'`).join(',\n')}
 };
 
-// The HTML element interfaces generated, each its install, which dom-class-aliases.js runs on the class it makes of it.
-export const HTML_ELEMENT_INSTALLS = {
-${htmlElementInstalls.map((n) => `  ${n}: install${n}`).join(',\n')}
-};
+// The element interfaces, each its interface object made in the order they inherit — its parent's first — with
+// \`construct(active, newTarget)\` its [HTMLConstructor] constructor's steps and \`members[name]\` its members' (none
+// for an interface whose members are all reflections); by name.
+export function defineElementInterfaces(Element, construct, members) {
+${elementInterfaceOrder.map((d) => `  const ${d.name} = define${d.name}(${d.inheritance}, construct, members.${d.name} ?? NO_MEMBERS);`).join('\n')}
+  return { __proto__: null, ${elementInterfaceOrder.map((d) => d.name).join(', ')} };
+}
+const NO_MEMBERS = Object.freeze({ __proto__: null });
 ${crossOriginTables.map(([n, table]) => `
 // ${n}'s CrossOriginProperties (HTML §7.2.1.3.1): what an object of it answers to a script of another origin — by name,
 // and each one's kind, an operation's 'method', an attribute's what of it is exposed ('get', 'set' or 'get set').

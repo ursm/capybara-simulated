@@ -313,9 +313,9 @@ RSpec.describe 'IDL bindings' do
     ])
   end
 
-  # Link types are an `<a>`'s, `<area>`'s, `<link>`'s and `<form>`'s, and SVG's `<a>`'s (SVGAElement, its class extending
-  # SVGElement here — SVGGraphicsElement is not modelled): no other element has `rel` or `relList` (Chrome 154: `'rel' in
-  # div` false, `svgA.relList` a DOMTokenList).
+  # Link types are an `<a>`'s, `<area>`'s, `<link>`'s and `<form>`'s, and SVG's `<a>`'s (SVGAElement, extending
+  # SVGGraphicsElement): no other element has `rel` or `relList` (Chrome 154: `'rel' in div` false, `svgA.relList` a
+  # DOMTokenList).
   it 'gives link types to the elements IDL gives them alone' do
     got = outcome(<<~JS)
       (() => {
@@ -328,7 +328,7 @@ RSpec.describe 'IDL bindings' do
         return [
           ['a', 'area', 'link', 'form'].map((t) => 'relList' in document.createElement(t)),
           others.map((e) => 'rel' in e || 'relList' in e),
-          Object.prototype.toString.call(svgA), Object.getPrototypeOf(SVGAElement.prototype) === SVGElement.prototype,
+          Object.prototype.toString.call(svgA), Object.getPrototypeOf(SVGAElement.prototype) === SVGGraphicsElement.prototype,
           svgA.rel, svgA.relList.length, svgA.relList === svgA.relList
         ];
       })()

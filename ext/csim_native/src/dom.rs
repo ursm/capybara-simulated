@@ -3179,6 +3179,23 @@ fn engine_of(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         rv.set(ops);
     }
 }
+// __dom.functionRealm(f) -> the global of GetFunctionRealm(f) (ECMA-262 §7.3.24): a proxy's target's — a TypeError for a
+// revoked one — a bound function's target's, any other function's own realm's (V8's creation context); the current
+// realm's for anything else.
+fn function_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let mut f = args.get(0);
+    while let Ok(proxy) = v8::Local::<v8::Proxy>::try_from(f) {
+        if proxy.is_revoked() {
+            let message = v8::String::new(scope, "Cannot perform 'GetFunctionRealm' on a proxy that has been revoked").unwrap();
+            let error = v8::Exception::type_error(scope, message);
+            scope.throw_exception(error);
+            return;
+        }
+        f = proxy.get_target(scope);
+    }
+    let context = v8::Local::<v8::Function>::try_from(f).ok().and_then(|f| f.get_creation_context(scope)).unwrap_or_else(|| scope.get_current_context());
+    rv.set(context.global(scope).into());
+}
 // __dom.realmOfGlobal(global) -> the realm whose global `global` is, as `install` stamped it (`realm_of_global`), or
 // undefined — a JS Proxy of one, a WindowProxy, none.
 fn realm_of_global_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -3627,6 +3644,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     // The layout walk's reuse counts (the pass itself, `layoutBuild`, is walk_ops.rs's).
     register(scope, ns, "layoutMeasureCounts", layout_measure_counts, context_id);
     register(scope, ns, "engineOf", engine_of, context_id);
+    register(scope, ns, "functionRealm", function_realm, context_id);
     register(scope, ns, "realmOfGlobal", realm_of_global_op, context_id);
     register(scope, ns, "isProxy", is_proxy, context_id);
     register(scope, ns, "proxyTarget", proxy_target, context_id);
