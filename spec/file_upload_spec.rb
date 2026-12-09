@@ -133,6 +133,6 @@ RSpec.describe 'programmatic file upload' do
       reader.readAsArrayBuffer(file);
       Promise.all([name(file.text()), name(file.arrayBuffer()), name(file.bytes()), streamed, read]).then(done);
     JS
-    expect(got).to eq(['NotReadableError'] * 5)
+    expect(got).to eq(['NotFoundError'] * 5)
   end
 end

@@ -147,7 +147,7 @@ pub(crate) fn now(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Func
 
 // The bytes a body's view is — an empty one's no bytes missing — none for anything but a view.
 pub(crate) fn view_bytes(scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>) -> Option<Vec<u8>> {
-    v.is_array_buffer_view().then(|| crate::blob_data::bytes_arg(scope, v))
+    v.is_array_buffer_view().then(|| crate::blob_data::bytes_arg(scope, v).unwrap_or_default())
 }
 
 pub(crate) fn text<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> v8::Local<'s, v8::Value> {

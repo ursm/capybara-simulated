@@ -265,7 +265,7 @@ RSpec.describe 'User action events', engine_global: true do
       'false true true'
     ])
     file.close!
-    expect(session.evaluate_async_script('const done = arguments[0]; __copy.text().then(() => done("read"), (e) => done(e.name))')).to eq('NotReadableError')
+    expect(session.evaluate_async_script('const done = arguments[0]; __copy.text().then(() => done("read"), (e) => done(e.name))')).to eq('NotFoundError')
   end
 
   it 'drops a format given twice as its last value' do

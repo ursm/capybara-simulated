@@ -181,7 +181,7 @@ pub(crate) fn response_of(scope: &mut v8::PinScope<'_, '_>, resp: Option<v8::Loc
         // (…a network response's `bytes` its size: its bytes the view of the two that is one)
         let view = ["body_bytes", "bytes"].into_iter().find_map(|key| member(scope, resp, key).filter(|v| v.is_array_buffer_view()));
         let body = match view {
-            Some(bytes) => crate::blob_data::bytes_arg(scope, bytes),
+            Some(bytes) => crate::blob_data::bytes_arg(scope, bytes).unwrap_or_default(),
             None => text(scope, "body").unwrap_or_default().into_bytes(),
         };
         Some(Response {

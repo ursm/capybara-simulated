@@ -132,7 +132,8 @@ fn window_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgum
 fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(window) = window_arg(scope, &args) else { return };
     let url = args.get(1).to_rust_string_lossy(scope);
-    let bytes = (!args.get(2).is_null_or_undefined()).then(|| crate::blob_data::bytes_arg(scope, args.get(2)).into());
+    // (…a view's, which is read: blob.js `registryBytes` has a blob's read already, or left the entry its marker)
+    let bytes = (!args.get(2).is_null_or_undefined()).then(|| crate::blob_data::bytes_arg(scope, args.get(2)).unwrap_or_default().into());
     let ty = args.get(3).to_rust_string_lossy(scope);
     let owner = Some(args.get(4).to_rust_string_lossy(scope));
     let cid = crate::dom::realm_id(scope, &args);
@@ -154,7 +155,7 @@ fn markers_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 fn fill_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(window) = window_arg(scope, &args) else { return };
     let url = args.get(1).to_rust_string_lossy(scope);
-    let bytes: Arc<[u8]> = crate::blob_data::bytes_arg(scope, args.get(2)).into();
+    let bytes: Arc<[u8]> = crate::blob_data::bytes_arg(scope, args.get(2)).unwrap_or_default().into();
     if let Some(entry) = lock().get_mut(&window).and_then(|e| e.get_mut(&url)).filter(|e| e.bytes.is_none()) {
         entry.bytes = Some(bytes);
     }

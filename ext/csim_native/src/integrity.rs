@@ -50,7 +50,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // object, or a view (blob_data.rs `bytes_arg`) — opaque or not.
 fn refuses_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let metadata = args.get(1).to_rust_string_lossy(scope);
-    let bytes = crate::blob_data::bytes_arg(scope, args.get(0));
+    let Some(bytes) = crate::blob_data::bytes_arg(scope, args.get(0)) else { return };
     let opaque = args.get(2).boolean_value(scope);
     rv.set_bool(integrity_refuses(&bytes, &metadata, opaque));
 }

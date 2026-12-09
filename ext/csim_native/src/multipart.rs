@@ -182,7 +182,8 @@ fn encode_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
                 let part = |i: u32| file.get_index(scope, i);
                 let filename = part(0).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
                 let kind = part(1).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
-                let bytes = part(2).map_or_else(Vec::new, |v| crate::blob_data::bytes_arg(scope, v));
+                // (…a picked file's that cannot be read: no body is made, the read's exception the op's)
+                let Some(bytes) = part(2).map_or_else(|| Some(Vec::new()), |v| crate::blob_data::bytes_arg(scope, v)) else { return };
                 Err((filename, kind, bytes))
             }
             None => Ok(value.map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default()),
@@ -207,7 +208,7 @@ fn encode_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // UTF-8 decoded (a BOM kept), a file's its bytes, a Uint8Array — or null where the body is no `multipart/form-data` of
 // the type's boundary. `bytes` a body's bytes object, or a view (blob_data.rs `bytes_arg`).
 fn multipart_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let body = crate::blob_data::bytes_arg(scope, args.get(0));
+    let Some(body) = crate::blob_data::bytes_arg(scope, args.get(0)) else { return };
     let content_type = args.get(1).to_rust_string_lossy(scope);
     let Some(parts) = boundary(&content_type).and_then(|b| parse(&body, &b)) else { return rv.set_null() };
     let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(parts.len() * 4);

@@ -139,7 +139,7 @@ fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         let mut k = 0;
         while k + 1 < list.length() {
             let ty = list.get_index(scope, k).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
-            let bytes = list.get_index(scope, k + 1).map_or_else(Vec::new, |v| crate::blob_data::bytes_arg(scope, v));
+            let Some(bytes) = list.get_index(scope, k + 1).map_or_else(|| Some(Vec::new()), |v| crate::blob_data::bytes_arg(scope, v)) else { return };
             entries.push((ty, bytes));
             k += 2;
         }

@@ -4,7 +4,6 @@
 // multibyte CJK decoders and their state machines.
 
 use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding};
-use std::os::unix::ffi::OsStringExt;
 
 use crate::dom::{realm_id, register};
 
@@ -55,8 +54,8 @@ fn bytes_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) 
         return Some(Vec::new());
     }
     // (…or a body's, the engine's bytes object: blob_data.rs — no BufferSource a page passes, and so none of its TypeError)
-    if let Some(bytes) = crate::blob_data::handle_bytes(scope, value) {
-        return Some(bytes);
+    if let Ok(bytes) = crate::blob_data::handle_bytes(scope, value) {
+        return bytes;
     }
     let (data, len) = if let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(value) {
         if !resizable_view(view) {
@@ -379,10 +378,11 @@ pub(crate) enum Entry {
     Text(String),
     File { filename: String, kind: String, bytes: FileBytes },
 }
-// …a file entry's bytes: its own, or ones asked for only where they are sent — a file on disk, or the page side's.
+// …a file entry's bytes: its own, or ones asked for only where they are sent — a picked file's, on disk, or the page
+// side's.
 pub(crate) enum FileBytes {
     Own(Vec<u8>),
-    Path(std::path::PathBuf),
+    Picked(crate::blob_data::Picked),
     Ask(usize),
 }
 
@@ -428,7 +428,7 @@ pub(crate) fn form_request<E>(
         let mut asked: Vec<Option<Vec<u8>>> = Vec::with_capacity(entries.len());
         for (_, value) in entries {
             asked.push(match value {
-                Entry::File { bytes: bytes @ (FileBytes::Path(_) | FileBytes::Ask(_)), .. } => Some(read(bytes)?),
+                Entry::File { bytes: bytes @ (FileBytes::Picked(_) | FileBytes::Ask(_)), .. } => Some(read(bytes)?),
                 _ => None,
             });
         }
@@ -441,7 +441,7 @@ pub(crate) fn form_request<E>(
                     Entry::File { filename, kind, bytes } => {
                         let bytes = match bytes {
                             FileBytes::Own(own) => own.as_slice(),
-                            FileBytes::Path(_) | FileBytes::Ask(_) => asked.as_deref().unwrap_or_default(),
+                            FileBytes::Picked(_) | FileBytes::Ask(_) => asked.as_deref().unwrap_or_default(),
                         };
                         crate::multipart::Value::File { name: filename.clone(), kind, bytes }
                     }
@@ -475,10 +475,11 @@ pub(crate) fn form_request_for_ruby(
         let entry = magnus::RArray::try_convert(entry)?;
         let name = String::try_convert(entry.entry(0)?)?;
         let value = if entry.len() >= 5 {
-            let path: Option<magnus::RString> = entry.entry(3)?;
-            let bytes = match path {
-                // SAFETY: the bytes are copied out before anything can run Ruby code.
-                Some(path) => FileBytes::Path(std::ffi::OsString::from_vec(unsafe { path.as_slice() }.to_vec()).into()),
+            let picked: Option<magnus::RString> = entry.entry(3)?;
+            // SAFETY: the bytes are copied out before anything can run Ruby code.
+            let picked = picked.and_then(|reference| crate::blob_data::Picked::from_reference(unsafe { reference.as_slice() }));
+            let bytes = match picked {
+                Some(picked) => FileBytes::Picked(picked),
                 None => {
                     let own: Option<magnus::RString> = entry.entry(4)?;
                     // SAFETY: the bytes are copied out before anything can run Ruby code.
@@ -492,7 +493,9 @@ pub(crate) fn form_request_for_ruby(
         list.push((name, value));
     }
     let mut read = |bytes: &FileBytes| match bytes {
-        FileBytes::Path(path) => std::fs::read(path).map_err(|e| magnus::Error::new(ruby.exception_io_error(), format!("{}: {e}", path.display()))),
+        // (…a picked file gone, or no longer the file that was picked: nothing is submitted, as a fetch of it as a body
+        // is a network error — File API §7.1)
+        FileBytes::Picked(picked) => picked.read_whole().map_err(|e| magnus::Error::new(ruby.exception_io_error(), format!("{}: {}", picked.path().display(), e.name()))),
         _ => Ok(Vec::new()),
     };
     let Some(request) = form_request(&action, &method, &enctype, Encoding::for_label(encoding.as_bytes()), &list, &mut read)? else { return Ok(None) };
@@ -532,7 +535,7 @@ fn form_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         let undefined = v8::undefined(scope).into();
         // (…a throw the op's own: nothing is submitted)
         let got = f.call(scope, undefined, &[k]).ok_or(())?;
-        Ok(crate::blob_data::bytes_arg(scope, got))
+        crate::blob_data::bytes_arg(scope, got).ok_or(())
     };
     let Ok(request) = form_request(&action, &method, &enctype, encoding, &list, &mut read) else { return };
     let Some(request) = request else { return rv.set_null() };

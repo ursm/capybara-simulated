@@ -3,7 +3,11 @@
 // of it), and read as a script asks for them. The buffer is an ArrayBuffer no script is handed, so the collector counts
 // it as any array, and it lives while some blob's handle does. A File the user picked from disk (§4: one "backed by a
 // file on the user's file system") is a run of that file instead, read from it when its bytes are asked for — whichever
-// input it was picked for, whichever realm reads it, and whatever that input was given since.
+// input it was picked for, whichever realm reads it, and whatever that input was given since — as the file was when it
+// was picked (§4's snapshot state): a read of one changed since fails with a NotReadableError, of one gone with a
+// NotFoundError (§3.3 "read operation" on a file that "has been modified on disk since the File object reference is
+// created" / "cannot be found"; Chrome does so, Firefox reads what is there now), and so does every use of its bytes —
+// a body it is sent as, a blob it is made part of.
 
 use std::cell::UnsafeCell;
 use std::ffi::OsString;
@@ -19,10 +23,91 @@ const TAG: u16 = 18;
 // What marks an object as a blob's bytes (its internal field 0).
 static BRAND: u8 = 0;
 
-// What a blob's bytes are a run of: the engine's buffer, or a picked file — its path, and the size it was picked with.
+// What a blob's bytes are a run of: the engine's buffer, or a picked file — its path, and the size and modification
+// time it was picked with.
 enum Source {
     Buffer(UnsafeCell<v8::TracedReference<v8::Object>>),
-    File { path: PathBuf, size: usize },
+    File(Picked),
+}
+#[derive(Clone)]
+pub(crate) struct Picked {
+    path: PathBuf,
+    size: usize,
+    modified: Option<std::time::SystemTime>,
+}
+// Why a picked file's bytes cannot be read: it is not there, or is no longer the file that was picked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Unreadable {
+    NotFound,
+    Changed,
+}
+
+impl Unreadable {
+    // The DOMException a read fails with (File API §7.1).
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Unreadable::NotFound => "NotFoundError",
+            Unreadable::Changed => "NotReadableError",
+        }
+    }
+    fn of(error: &std::io::Error) -> Unreadable {
+        if error.kind() == std::io::ErrorKind::NotFound { Unreadable::NotFound } else { Unreadable::Changed }
+    }
+    // …thrown, in this realm.
+    fn throw(self, scope: &mut v8::PinScope<'_, '_>) {
+        let words = match self {
+            Unreadable::NotFound => "A requested file or directory could not be found at the time an operation was processed.",
+            Unreadable::Changed => "The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.",
+        };
+        if let Some(message) = v8::String::new(scope, words) {
+            crate::clone::throw_dom_exception(scope, message, self.name());
+        }
+    }
+}
+
+impl Picked {
+    fn at(path: PathBuf) -> Picked {
+        let found = std::fs::metadata(&path).ok();
+        Picked { size: found.as_ref().map_or(0, |m| m.len() as usize), modified: found.and_then(|m| m.modified().ok()), path }
+    }
+    // The run `start..start + len` of the file, where it is the file that was picked still.
+    fn read(&self, start: usize, len: usize) -> Result<Vec<u8>, Unreadable> {
+        let mut file = std::fs::File::open(&self.path).map_err(|e| Unreadable::of(&e))?;
+        let now = file.metadata().map_err(|e| Unreadable::of(&e))?;
+        if now.len() as usize != self.size || now.modified().ok() != self.modified {
+            return Err(Unreadable::Changed);
+        }
+        let mut run = Vec::with_capacity(len);
+        if len > 0 {
+            file.seek(SeekFrom::Start(start as u64)).map_err(|e| Unreadable::of(&e))?;
+            file.take(len as u64).read_to_end(&mut run).map_err(|e| Unreadable::of(&e))?;
+        }
+        Ok(run)
+    }
+    pub(crate) fn read_whole(&self) -> Result<Vec<u8>, Unreadable> {
+        self.read(0, self.size)
+    }
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+    // What names it to the host, which reads it where a form's submission carries it (`from_reference`'s argument): its
+    // path's bytes, then its size and its modification time — seconds and nanoseconds since the epoch, -1 for none —
+    // as three little-endian 64-bit numbers.
+    fn reference(&self) -> Vec<u8> {
+        let since = self.modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok());
+        let mut out = self.path.as_os_str().as_bytes().to_vec();
+        out.extend((self.size as u64).to_le_bytes());
+        out.extend(since.map_or(-1, |d| d.as_secs() as i64).to_le_bytes());
+        out.extend(since.map_or(0, |d| u64::from(d.subsec_nanos())).to_le_bytes());
+        out
+    }
+    pub(crate) fn from_reference(reference: &[u8]) -> Option<Picked> {
+        let at = reference.len().checked_sub(24)?;
+        let number = |k: usize| u64::from_le_bytes(reference[at + k * 8..at + k * 8 + 8].try_into().unwrap_or_default());
+        let secs = number(1) as i64;
+        let modified = (secs >= 0).then(|| std::time::UNIX_EPOCH + std::time::Duration::new(secs as u64, number(2) as u32));
+        Some(Picked { path: PathBuf::from(OsString::from_vec(reference[..at].to_vec())), size: number(0) as usize, modified })
+    }
 }
 
 pub(crate) struct BlobHandle {
@@ -44,27 +129,22 @@ unsafe impl GarbageCollected for BlobHandle {
 }
 
 impl BlobHandle {
-    // Its bytes, copied out — none where they cannot be read: a picked file gone from the disk (what is left of one
-    // that shrank since, as far as its run reaches).
-    fn bytes(&self, scope: &mut v8::PinScope<'_, '_>) -> Option<Vec<u8>> {
+    // Its bytes, copied out — or why they cannot be read: a picked file gone from the disk, or changed there.
+    fn bytes(&self, scope: &mut v8::PinScope<'_, '_>) -> Result<Vec<u8>, Unreadable> {
         match &self.source {
             Source::Buffer(buffer) => {
                 // SAFETY: the main thread reads the reference; nothing else writes it meanwhile.
                 let buffer = unsafe { (*buffer.get()).get(scope) }.and_then(|b| v8::Local::<v8::ArrayBuffer>::try_from(b).ok());
-                let Some(buffer) = buffer else { return Some(Vec::new()) };
+                let Some(buffer) = buffer else { return Ok(Vec::new()) };
                 let store = buffer.get_backing_store();
-                Some(store.get(self.start..self.start + self.len).map_or_else(Vec::new, |run| run.iter().map(std::cell::Cell::get).collect()))
+                Ok(store.get(self.start..self.start + self.len).map_or_else(Vec::new, |run| run.iter().map(std::cell::Cell::get).collect()))
             }
-            Source::File { path, .. } => {
-                let mut file = std::fs::File::open(path).ok()?;
-                let mut run = Vec::with_capacity(self.len);
-                if self.len > 0 {
-                    file.seek(SeekFrom::Start(self.start as u64)).ok()?;
-                    file.take(self.len as u64).read_to_end(&mut run).ok()?;
-                }
-                Some(run)
-            }
+            Source::File(picked) => picked.read(self.start, self.len),
         }
+    }
+    // …or None, the DOMException that says why thrown.
+    fn bytes_or_throw(&self, scope: &mut v8::PinScope<'_, '_>) -> Option<Vec<u8>> {
+        self.bytes(scope).map_err(|unreadable| unreadable.throw(scope)).ok()
     }
 
     // The same source, for another run of it.
@@ -75,7 +155,7 @@ impl BlobHandle {
                 let buffer = unsafe { (*buffer.get()).get(scope) }?;
                 Some(buffer_source(scope, buffer))
             }
-            Source::File { path, size } => Some(Source::File { path: path.clone(), size: *size }),
+            Source::File(picked) => Some(Source::File(picked.clone())),
         }
     }
 }
@@ -129,23 +209,24 @@ fn handle<'h>(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>)
     Some(unsafe { &*(ptr.as_ref() as *const BlobHandle) })
 }
 
-// The bytes `value` gives an op that takes a blob's: a blob's bytes object's (none of a picked file's that cannot be
-// read), or a view's — none for anything else.
-pub(crate) fn bytes_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Vec<u8> {
+// The bytes `value` gives an op that takes a blob's: a blob's bytes object's, or a view's, and no bytes for anything
+// else — or None, after throwing the DOMException a read of them fails with, for a picked file's that cannot be read:
+// the op makes nothing of bytes it does not have.
+pub(crate) fn bytes_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Vec<u8>> {
     if let Some(h) = handle(scope, value) {
-        return h.bytes(scope).unwrap_or_default();
+        return h.bytes_or_throw(scope);
     }
-    let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(value) else { return Vec::new() };
+    let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(value) else { return Some(Vec::new()) };
     let mut run = vec![0; view.byte_length()];
     let copied = view.copy_contents(&mut run);
     run.truncate(copied);
-    run
+    Some(run)
 }
 
-// The bytes of the blob's bytes object `value`, copied out — none for anything else: what an op that also takes a view
-// asks first (a body's bytes, fetch.js).
-pub(crate) fn handle_bytes(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Vec<u8>> {
-    handle(scope, value).map(|h| h.bytes(scope).unwrap_or_default())
+// The bytes of the blob's bytes object `value`, copied out, as `bytes_arg` gives them — `Err` for anything else: what
+// an op that also takes a view asks first (a body's bytes, fetch.js).
+pub(crate) fn handle_bytes(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Result<Option<Vec<u8>>, ()> {
+    handle(scope, value).map(|h| h.bytes_or_throw(scope)).ok_or(())
 }
 
 // A Uint8Array of `bytes`, a script's to keep.
@@ -171,7 +252,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "blobSize", size_op, context_id);
     crate::dom::register(scope, ns, "blobBytes", bytes_op, context_id);
     crate::dom::register(scope, ns, "blobFile", file_op, context_id);
-    crate::dom::register(scope, ns, "blobFilePath", file_path_op, context_id);
+    crate::dom::register(scope, ns, "blobFileReference", file_reference_op, context_id);
+    crate::dom::register(scope, ns, "blobFileOf", file_of_op, context_id);
 }
 
 // __dom.blobMake(parts, native) -> a blob's bytes, its parts' (§3.1 "process blob parts") in order: a string's UTF-8
@@ -191,7 +273,9 @@ fn make_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         if part.is_string() {
             bytes.extend(crate::blob_rules::blob_text(&crate::dom::utf16_arg(scope, part), native));
         } else if handle(scope, part).is_some() || part.is_array_buffer_view() {
-            bytes.extend(bytes_arg(scope, part));
+            // (…a picked file's that cannot be read: no blob is made of it)
+            let Some(part) = bytes_arg(scope, part) else { return };
+            bytes.extend(part);
         } else if let Ok(buffer) = v8::Local::<v8::ArrayBuffer>::try_from(part) {
             let store = buffer.get_backing_store();
             bytes.extend(store.iter().take(buffer.byte_length()).map(std::cell::Cell::get));
@@ -215,36 +299,77 @@ fn size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     rv.set_double(handle(scope, args.get(0)).map_or(0.0, |h| h.len as f64));
 }
 
-// __dom.blobBytes(bytes) -> a Uint8Array of a copy of them, a script's to keep — null where they cannot be read (a picked
-// file gone from the disk: a read of it fails with a NotReadableError).
+// __dom.blobBytes(bytes) -> a Uint8Array of a copy of them, a script's to keep — the DOMException a read fails with
+// thrown where they cannot be read (a picked file gone from the disk, or changed there).
 fn bytes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    match handle(scope, args.get(0)).map_or_else(|| Some(Vec::new()), |h| h.bytes(scope)) {
-        Some(bytes) => rv.set(byte_array(scope, bytes)),
-        None => rv.set_null(),
+    if let Some(bytes) = handle(scope, args.get(0)).map_or_else(|| Some(Vec::new()), |h| h.bytes_or_throw(scope)) {
+        rv.set(byte_array(scope, bytes));
     }
 }
 
-// __dom.blobFile(path, size) -> the bytes of a file the user picked (`attach_file`'s, a `drop`'s): the `size` bytes of
-// the file at `path` — the path's own bytes, a Uint8Array: a file system names a file in bytes, which are no text — as
-// the host found it when it was picked.
+// __dom.blobFile(path) -> the bytes of a file the user picked (`attach_file`'s, a `drop`'s): the file at `path` — the
+// path's own bytes, a Uint8Array: a file system names a file in bytes, which are no text — as it is now, being picked:
+// its size and its modification time, which a later read holds it to.
 fn file_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(path) = v8::Local::<v8::ArrayBufferView>::try_from(args.get(0)) else { return };
     let mut bytes = vec![0; path.byte_length()];
     let copied = path.copy_contents(&mut bytes);
     bytes.truncate(copied);
-    let size = args.get(1).number_value(scope).unwrap_or(0.0).max(0.0) as usize;
-    rv.set(blob_object(scope, Source::File { path: PathBuf::from(OsString::from_vec(bytes)), size }, 0, size));
+    let picked = Picked::at(PathBuf::from(OsString::from_vec(bytes)));
+    let size = picked.size;
+    rv.set(blob_object(scope, Source::File(picked), 0, size));
 }
 
-// __dom.blobFilePath(bytes) -> the path (its bytes, a Uint8Array) of the picked file `bytes` are the whole of, null for
-// any other blob's: what a form submission names to the host rather than read (form-fields.js `serializeEntryList`).
-fn file_path_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.blobFileReference(bytes) -> what names the picked file `bytes` are the whole of to the host (`Picked::reference`,
+// a Uint8Array), null for any other blob's: what a form submission hands the host rather than read (form-fields.js
+// `serializeEntryList`), and a structured clone carries rather than copy (structured-clone.js).
+fn file_reference_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(h) = handle(scope, args.get(0)) else { return };
-    if let Source::File { path, size } = &h.source {
-        if h.start == 0 && h.len == *size {
-            rv.set(byte_array(scope, path.as_os_str().as_bytes().to_vec()));
+    if let Source::File(picked) = &h.source {
+        if h.start == 0 && h.len == picked.size {
+            rv.set(byte_array(scope, picked.reference()));
         }
     }
 }
+// __dom.blobFileOf(reference) -> the bytes of the picked file `reference` names, as it was picked: another realm's File
+// of the same file (a structured clone's).
+fn file_of_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(args.get(0)) else { return };
+    let mut bytes = vec![0; view.byte_length()];
+    let copied = view.copy_contents(&mut bytes);
+    bytes.truncate(copied);
+    let Some(picked) = Picked::from_reference(&bytes) else { return };
+    let size = picked.size;
+    rv.set(blob_object(scope, Source::File(picked), 0, size));
+}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picked_file_reads_as_it_was_picked_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("csim-picked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("f.bin");
+        std::fs::write(&path, b"0123456789").unwrap();
+        let picked = Picked::at(path.clone());
+        assert_eq!(picked.read(2, 3).as_deref(), Ok(&b"234"[..]));
+        // (…named to the host and back, the same snapshot)
+        let again = Picked::from_reference(&picked.reference()).unwrap();
+        assert_eq!((again.path.clone(), again.size, again.modified), (picked.path.clone(), picked.size, picked.modified));
+        assert_eq!(again.read(0, 10).as_deref(), Ok(&b"0123456789"[..]));
+        // (…grown, or written again at the same size at another time: no longer the file picked)
+        std::fs::write(&path, b"0123456789ABCDEF").unwrap();
+        assert_eq!(picked.read(0, 10), Err(Unreadable::Changed));
+        std::fs::write(&path, b"abcdefghij").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+        assert_eq!(picked.read(0, 10), Err(Unreadable::Changed));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(picked.read(0, 10), Err(Unreadable::NotFound));
+        assert_eq!((Unreadable::NotFound.name(), Unreadable::Changed.name()), ("NotFoundError", "NotReadableError"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
