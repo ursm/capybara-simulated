@@ -139,4 +139,15 @@ RSpec.describe 'the pop-up blocker' do
     expect(s.evaluate_script('log')).to eq(%w[window window])
     expect(s.windows.size).to eq(3)
   end
+
+  # HTML "follow the hyperlink" parses the link's URL before it chooses a navigable (steps 4-5, then 7): a `_blank` link
+  # whose href is no URL chooses none, so neither blocks a pop-up nor says it did. (Chrome 158, measured 2026-12-10,
+  # chooses first and logs a sandbox's refusal of `https://a:99999/` all the same; Firefox 159 logs neither case.)
+  it 'blocks nothing for a link whose href is no URL, and says nothing' do
+    browser = session.driver.browser
+    allow(browser).to receive(:log_console).and_call_original
+    session.execute_script("const a = document.body.appendChild(document.createElement('a')); a.target = '_blank'; a.href = 'https://a:99999/'; a.click(); document.getElementById('blank').click()")
+    expect(windows).to eq(1)
+    expect(browser).to have_received(:log_console).with(anything, a_string_matching(/Blocked opening/)).once
+  end
 end
