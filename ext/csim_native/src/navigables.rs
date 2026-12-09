@@ -774,6 +774,11 @@ impl RealmArena {
     pub(crate) fn window_opener(&self, key: i32) -> Option<i32> {
         if self.navigables.disowned.contains(&key) { None } else { self.opener_now(key) }
     }
+    // …of a window realm `realm`, whether its page disowned it or not (`window.opener = null` takes no document's creator
+    // from it): None for a realm of no window of this isolate's — the page's, a frame's — and for one its opener is gone.
+    pub(crate) fn window_creator(&self, realm: i32) -> Option<i32> {
+        self.navigables.window_keys.get(&realm).and_then(|&key| self.opener_now(key))
+    }
     // …the realm of the document the browsing context that opened it shows now — a window's, whichever document it
     // navigated to since — None for one whose browsing context is gone: a window closed, a frame removed (HTML: the opener
     // browsing context, discarded, is no WindowProxy's — WPT opener-closed.html).

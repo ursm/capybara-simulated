@@ -364,7 +364,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // The HTTP cache's policy (http_cache.rs): what is stored, for how long, and what a 304 updates.
     native.define_module_function("cookie_jar_clear", magnus::function!(cookie_jar::clear_for_ruby, 1))?;
     native.define_module_function("cookie_context", magnus::function!(cookie_jar::context_for_ruby, 3))?;
-    native.define_module_function("document_cookie_context", magnus::function!(cookie_jar::document_context_for_ruby, 1))?;
     native.define_module_function("cookie_jar_set", magnus::function!(cookie_jar::set_for_ruby, 5))?;
     native.define_module_function("cookie_jar_get", magnus::function!(cookie_jar::get_for_ruby, 4))?;
     native.define_module_function("cookie_jar_get_with", magnus::function!(cookie_jar::get_with_for_ruby, 5))?;

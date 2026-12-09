@@ -12028,55 +12028,20 @@ module Capybara
         replay_history_entry(@session_history.active(0), is_reload: true, user_activated: user_activated, by_user: through_ui)
         restore_flushed_nav_intents
       end
-      # The host a URL names, or nil for one with none (about:blank / data: / a relative current_url before the first
-      # navigate).
-      def cookie_host(url)
-        h = parse_url(url.to_s)&.fetch(:hostname)
-        h && !h.empty? ? h : nil
-      end
-
       # (…the time a cookie expires by: the app's clock, which a test may travel)
       def cookie_now = Time.now.to_f * 1000
 
       # Every cookie of the session gone (WebDriver "Delete All Cookies", which the WPT harness's testdriver asks for).
       def delete_all_cookies = Native.cookie_jar_clear(@cookie_jar)
 
-      # `document.cookie` reads/writes the cookies of a document's cookie URL (`url`, Chrome's: its own, or an about:blank
-      # / srcdoc frame's creator's, which the bindings find); a pop-up's about:blank one its opener's (realm `realm`'s, a
-      # window realm's), else the session's default host's — the page's, whose window has no opener (a window a Browser
-      # hosts is of a browsing context group of its own) — a frame's that comes to none, none (nil: no cookies).
-      def document_cookie_url(url = nil, realm = nil)
-        url = opener_cookie_url(realm) unless http_url?(url)
-        return url if cookie_host(url)
-
-        realm.to_i.positive? && !@runtime.window_realm_meta.key?(realm.to_i) ? nil : default_host
+      # `document.cookie` reads/writes the cookies of a document's cookie URL `url` in `context`, both the engine's
+      # (referrer.rs `documentCookieURL`: Chrome's cookie URL, cross-site where a document above its browsing context is).
+      # (…its text: HTML's UTF-8 decode of the bytes)
+      def document_cookie(url, context)
+        RuntimeShared.utf8_text(Native.cookie_jar_get(@cookie_jar, url, context, cookie_now))
       end
-      private def opener_cookie_url(realm)
-        meta = @runtime.window_realm_meta[realm.to_i] if realm.to_i.positive?
-        return unless meta
-
-        opener = meta[:opener_id].to_i
-        opener.positive? ? frame_realm_url(opener) : page_url
-      end
-
-      # (…its text: HTML's UTF-8 decode of the bytes) — in `context`, the one the page's engine gave its document's cookie
-      # URL (referrer.rs `documentCookieContext`: cross-site where a document above its browsing context is), or, where
-      # the host found another URL for it — an about:blank window's opener's, the session's default host's — a top-level
-      # document's, which no ancestor makes cross-site.
-      def document_cookie(url = nil, realm = nil, context = nil)
-        cookie_url = document_cookie_url(url, realm) or return ''
-        RuntimeShared.utf8_text(Native.cookie_jar_get(@cookie_jar, cookie_url, document_cookie_context(cookie_url, url, context), cookie_now))
-      end
-      def write_document_cookie(s, url = nil, realm = nil, context = nil)
-        return if s.nil? || s.empty?
-
-        cookie_url = document_cookie_url(url, realm) or return
-        Native.cookie_jar_set(@cookie_jar, cookie_url, s, document_cookie_context(cookie_url, url, context), cookie_now)
-      end
-      private def document_cookie_context(cookie_url, url, context)
-        return context if context && cookie_url == url
-
-        Native.document_cookie_context(cookie_url)
+      def write_document_cookie(s, url, context)
+        Native.cookie_jar_set(@cookie_jar, url, s, context, cookie_now) unless s.empty?
       end
 
       # Web Storage's sheds for the bindings (storage.js): [localStorage's, sessionStorage's] — the engine keeps their

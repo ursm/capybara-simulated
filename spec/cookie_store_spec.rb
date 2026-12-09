@@ -684,13 +684,25 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
     expect(seen.map {|_, path, _| path }).not_to include('/w.js')
   end
 
-  # (…the page's own document of no http(s) URL its bindings name a creator of: the session's default host's cookie URL,
-  # its window of no opener — a browsing context group of its own — Browser#document_cookie_url; a pop-up's its opener's)
-  it "reads the default host's cookies for the page's document of no cookie URL of its own, and a pop-up's opener's" do
+  # (…a document of no http(s) URL its creator's — a pop-up's its opener's, a frame of that pop-up's too, disowned or not —
+  # and one of no creator of one its origin's: an about:blank the page navigated itself to; referrer.rs
+  # `documentCookieURL`. Chrome 157, measured 2026-12-09: `popup:a=1 frame:a=1 page:a=1; b=2`, and the pop-up's
+  # `a=1; b=2` after `w.opener = null`.)
+  it "reads a pop-up's about:blank's opener's cookies, and the page's own about:blank its origin's" do
     s = simulated_session(app)
     s.visit('http://a.test/set')
-    browser = s.driver.browser
-    expect(browser.document_cookie_url('about:blank', 0)).to eq(browser.class.default_host)
-    expect(s.evaluate_script("open('about:blank').document.cookie")).to eq('here=2')
+    read = s.evaluate_script(<<~JS)
+      (() => {
+        const w = open(''), f = w.document.body.appendChild(w.document.createElement('iframe'));
+        const read = [w.document.cookie, f.contentDocument.cookie];
+        f.contentDocument.cookie = 'framed=1';
+        w.opener = null;
+        return [...read, document.cookie, w.document.cookie];
+      })()
+    JS
+    expect(read).to eq(['here=2', 'here=2', 'here=2; framed=1', 'here=2; framed=1'])
+    s.execute_script("location = 'about:blank'")
+    expect(poll_until { s.evaluate_script('location.href').then {|h| h if h == 'about:blank' } }).to eq('about:blank')
+    expect(s.evaluate_script('document.cookie')).to eq('here=2; framed=1')
   end
 end

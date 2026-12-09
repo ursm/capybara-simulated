@@ -188,7 +188,7 @@ impl RedirectTaint {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "requestClient", request_client_op, context_id);
     register(scope, ns, "siteForCookies", site_for_cookies_op, context_id);
-    register(scope, ns, "documentCookieContext", document_cookie_context_op, context_id);
+    register(scope, ns, "documentCookieURL", document_cookie_url_op, context_id);
     register(scope, ns, "ancestorDocuments", ancestor_documents_op, context_id);
 }
 
@@ -428,15 +428,43 @@ fn ancestor_documents_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.documentCookieContext(realm, url) -> the context `document.cookie` reads and writes the cookies of `url` in, for
-// the document of realm `realm` (cookie_jar.rs): through no HTTP API, over a secure channel where `url`'s origin is
-// potentially trustworthy, cross-site where a document above its browsing context is (`frame_cross_site`: RFC 6265bis
-// "site for cookies" — no SameSite cookie read or stored there but a None one), never a navigation's.
-fn document_cookie_context_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let r = args.get(0).int32_value(scope).unwrap_or(0);
-    let url = args.get(1).to_rust_string_lossy(scope);
+// The URL `document.cookie` reads and writes the cookies of, for a document of realm `r` at `url` (Chrome's cookie URL:
+// HTML's, the document's own URL, has no host for an about:blank or srcdoc one, whose origin is its creator's): its own,
+// an http(s) one — else its creator's, so on up: a frame's the document its container is in, a window's its opener's
+// (`window_creator`), whatever URL they have now. Where that comes to none — a top-level about:blank its own document
+// navigated to, a window's whose opener is gone — its origin's (a tuple one: an opaque one reads no cookies at all), none
+// where it is not known.
+fn cookie_url(arena: &mut RealmArena, r: i32, own: String) -> Option<String> {
+    let http = |url: &str| url.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"));
+    let (mut at, mut url) = (r, own);
+    // (…bounded, as the nesting of frames is)
+    for _ in 0..32 {
+        if http(&url) {
+            return Some(url);
+        }
+        let Some(creator) = arena.parent_realm(at).or_else(|| arena.window_creator(at)) else { break };
+        let Some(creator_url) = arena.enter_known(creator).map(|a| a.location.href().to_owned()) else { break };
+        (at, url) = (creator, creator_url);
+    }
+    known_document(arena, r).filter(|origin| http(origin))
+}
+// __dom.documentCookieURL(docNid) -> [url, context] of `document.cookie` of the document — its cookie URL (`cookie_url`)
+// and the context its cookies are read and written in (cookie_jar.rs): through no HTTP API, over a secure channel where
+// the URL's origin is potentially trustworthy, cross-site where a document above its browsing context is
+// (`frame_cross_site`: RFC 6265bis "site for cookies" — no SameSite cookie read or stored there but a None one), never a
+// navigation's — or null, none: no cookies.
+fn document_cookie_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
+    let cid = crate::dom::realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let r = arena.get(doc).map_or(cid, |n| n.realm);
+    let own = arena.document_url(doc, false);
+    let Some(url) = cookie_url(&mut dom(scope).arena, r, own) else { return rv.set_null() };
     let cross = frame_cross_site(&mut dom(scope).arena, r, &url);
-    rv.set_uint32(crate::cookie_jar::document_context(crate::cookie_jar::secure_target(&url), cross));
+    let context = crate::cookie_jar::document_context(crate::cookie_jar::secure_target(&url), cross);
+    let Some(url) = v8::String::new(scope, &url) else { return };
+    let context = v8::Integer::new_from_unsigned(scope, context);
+    rv.set(v8::Array::new_with_elements(scope, &[url.into(), context.into()]).into());
 }
 
 #[cfg(test)]

@@ -54,8 +54,8 @@ module Capybara
         'frameUnloaded'                => ->(b, *a) { b.frame_document_unloaded(a[0].to_i); nil },
         'setTimersActive'              => ->(b, *a) { b.timers_active = !!a[0]; nil },
         'navigationTurnQueued'         => ->(b, *_a) { b.navigation_turn_queued = true; nil },
-        'getDocumentCookie'            => ->(b, *a) { b.document_cookie(a[0], a[1], a[2]) },
-        'setDocumentCookie'            => ->(b, *a) { b.write_document_cookie(a[0].to_s, a[1], a[2], a[3]); nil },
+        'getDocumentCookie'            => ->(b, *a) { b.document_cookie(a[0].to_s, a[1]) },
+        'setDocumentCookie'            => ->(b, *a) { b.write_document_cookie(a[0].to_s, a[1].to_s, a[2]); nil },
         'deleteAllCookies'             => ->(b, *_) { b.delete_all_cookies; nil },
         'storagePartitions'            => ->(b, *_a) { b.storage_partitions },
         # A window `window.open` made in this isolate closing, or closed (window.js): its RealmWindow asks again.
