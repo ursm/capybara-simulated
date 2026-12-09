@@ -78,6 +78,28 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(cache.store('http://app/huge', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (17 << 20), nil)).to be(false)
   end
 
+  # (…the bytes it keeps counted as they stand: a 304's fields with the response they refresh, a source with the response
+  # it was made of — so either takes the store past its 64 MB as the bodies do)
+  it 'counts the fields a 304 adds and the sources it keeps against its 64 MB' do
+    body   = 'x' * (1 << 20)
+    filled = lambda {|count|
+      cache = described_class.new
+      count.times {|n| cache.store("http://app/#{n}", 200, nil, {'cache-control' => 'max-age=60'}, body, nil) }
+      cache
+    }
+    kept = ->(cache, count) { (0...count).count {|n| cache.lookup("http://app/#{n}") } }
+
+    refreshed = filled.call(60)
+    refreshed.refresh('http://app/0', refreshed.lookup('http://app/0'), {'x-big' => 'y' * (5 << 20)})
+    refreshed.store('http://app/tiny', 200, nil, {'cache-control' => 'max-age=60'}, 'x', nil)
+    expect(kept.call(refreshed, 60)).to be < 60
+
+    sourced = filled.call(40)
+    40.times {|n| sourced.keep_source("k#{n}", body, nil, nil, ["http://app/#{n}"]) }
+    expect(kept.call(sourced, 40)).to be < 40
+    expect(sourced.source('k39')).not_to be_nil
+  end
+
   # (…the file itself by the bytes it was made of, for the process: no cache's, nor a response's)
   it 'keeps one file for a font, by the digest of its bytes' do
     files = Capybara::Simulated::Native::FontFiles.new

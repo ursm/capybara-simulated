@@ -1770,12 +1770,19 @@ module Capybara
         when Hash
           arg.map {|type, value| {'kind' => 'string', 'type' => type.to_s, 'value' => value.to_s} }
         when ->(x) { x.respond_to?(:to_path) }
-          [{'kind' => 'file', 'file' => picked_file(arg.to_path)}]
+          [dropped_file(arg.to_path)]
         when String
-          [{'kind' => 'file', 'file' => picked_file(arg)}]
+          [dropped_file(arg)]
         else
           []
         end
+      end
+      # (…a file there is none of refused before anything is dragged, as `attach_file` refuses one: the user can drag
+      # only what is on disk)
+      private def dropped_file(path)
+        raise Capybara::FileNotFound, "cannot drop file, #{path} does not exist" unless File.exist?(path)
+
+        {'kind' => 'file', 'file' => picked_file(path)}
       end
 
       def double_click(handle, keys = [], **opts)

@@ -186,7 +186,7 @@ pub(crate) fn unrefreshed(name: &str) -> bool {
 const POLICY_FIELDS: [&str; 7] = ["cache-control", "expires", "date", "last-modified", "etag", "vary", "age"];
 // What it keeps at most — a session's store outlives every reset, and a long app suite mints fresh URLs per example
 // (Discourse's per-test themes and colour schemes, a JSON per record): so many responses, and so many bytes of them
-// (their bodies, URLs and fields), as a browser's disk cache keeps a size. Past either, the least recently used go —
+// (their bodies, URLs and fields, and the sources made of them: `Stored::size`), as a browser's disk cache keeps a size. Past either, the least recently used go —
 // down to three quarters of it, so a full store is not swept at every store — and with each, what was made of it. A
 // response of more than a quarter of the bytes is not stored at all (Chrome's: an eighth of its cache).
 const MAX_ENTRIES: usize = 4096;
@@ -232,9 +232,10 @@ struct Stored {
     body: Opaque<RString>,
     encoded: Option<u64>,
     kept: RwLock<Arc<Kept>>,
-    // (…the bytes it counts against `MAX_BYTES`, and when it was last used — stored, looked up, or answered from by what
-    // was made of it — by the store's own clock)
-    size: usize,
+    // (…the bytes it counts against `MAX_BYTES` — its URL's, body's and fields', as a 304 leaves them, and those of the
+    // sources made of it (`Source::size`) — and when it was last used — stored, looked up, or answered from by what was
+    // made of it — by the store's own clock)
+    size: AtomicUsize,
     used: AtomicU64,
 }
 
@@ -242,6 +243,13 @@ impl Stored {
     fn kept(&self) -> Arc<Kept> {
         self.kept.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
+    fn size(&self) -> usize {
+        self.size.load(Ordering::Relaxed)
+    }
+}
+// The bytes of a response's fields.
+fn fields_size(headers: &[(String, Vec<u8>)]) -> usize {
+    headers.iter().map(|(name, value)| name.len() + value.len()).sum()
 }
 // Whether `stored` is served without revalidation at the time `at` (RFC 9111 §4.2).
 fn served_fresh(stored: &Stored, at: f64) -> bool {
@@ -307,11 +315,13 @@ fn now() -> f64 {
 // the client it was fetched as, whose CORS check it passed (CSS Fonts 4 §4.9.1: another origin's request of it is a
 // fetch of its own). Each is of the responses it was derived FROM (`Hops`) and is answered only while they are the
 // store's: it has no lifetime of its own that could outlast theirs.
+// (…a source's bytes — its text's and its bytes' — counted with the response it was made of, the last of its hops)
 struct Source {
     text: Opaque<Value>,
     meta: Opaque<Value>,
     bytes: Opaque<Value>,
     hops: Hops,
+    size: usize,
 }
 struct FontFile {
     path: Opaque<Value>,
@@ -337,6 +347,7 @@ pub(crate) struct HttpCache {
     entries: Mutex<HashMap<Vec<u8>, Arc<Stored>>>,
     derived: Mutex<Derived>,
     // The bytes its entries count (`Stored::size`), written with `entries` locked; the clock their uses are told by.
+    // (…a font's file is on disk, no bytes of the store's)
     bytes: AtomicUsize,
     clock: AtomicU64,
 }
@@ -385,6 +396,20 @@ impl HttpCache {
     fn touch(&self, stored: &Stored) {
         stored.used.store(self.clock.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
     }
+    // `stored`'s size moved by `delta` bytes, and the store's with it where it is still the entry of `url` (`entries`
+    // locked).
+    fn resize(&self, entries: &HashMap<Vec<u8>, Arc<Stored>>, url: &[u8], stored: &Arc<Stored>, delta: isize) {
+        stored.size.store(stored.size().wrapping_add_signed(delta), Ordering::Relaxed);
+        if entries.get(url).is_some_and(|e| Arc::ptr_eq(e, stored)) {
+            self.bytes.store(self.bytes.load(Ordering::Relaxed).wrapping_add_signed(delta), Ordering::Relaxed);
+        }
+    }
+    // …a source's bytes taken off the response it was counted with, as it goes.
+    fn forget_source(&self, entries: &HashMap<Vec<u8>, Arc<Stored>>, source: &Source) {
+        if let Some((url, owner)) = source.hops.last() {
+            self.resize(entries, url, owner, -(source.size as isize));
+        }
+    }
     // #lookup(url) -> its stored response, or nil.
     fn lookup(&self, url: RString) -> Option<Entry> {
         let url = crate::fetch_rules::ruby_bytes(url);
@@ -423,25 +448,40 @@ impl HttpCache {
         let key = crate::fetch_rules::ruby_bytes(key);
         let mut derived = rb_self.derived();
         let source = derived.sources.get(&key)?;
-        if Self::live(&rb_self.lock(), &source.hops, now()) {
+        let entries = rb_self.lock();
+        if Self::live(&entries, &source.hops, now()) {
             source.hops.iter().for_each(|(_, stored)| rb_self.touch(stored));
             return Some((ruby.get_inner(source.text), ruby.get_inner(source.meta), ruby.get_inner(source.bytes)));
         }
-        derived.sources.remove(&key);
+        if let Some(gone) = derived.sources.remove(&key) {
+            rb_self.forget_source(&entries, &gone);
+        }
         None
     }
     // #keep_source(key, text, meta, bytes, url_list) -> whether it was kept: …kept with the responses stored for
-    // `url_list`, the URLs its fetch went through — not at all where one of them is not stored and fresh. As many as
-    // the responses the store keeps (`MAX_ENTRIES`), a full table starting again empty.
+    // `url_list`, the URLs its fetch went through — not at all where one of them is not stored and fresh — its bytes
+    // counted with the last of them, which may go past `MAX_BYTES` as a stored response's do. As many as the responses
+    // the store keeps (`MAX_ENTRIES`), a full table starting again empty.
     fn keep_source(&self, key: RString, text: Value, meta: Value, bytes: Value, url_list: RArray) -> Result<bool, Error> {
         let key = crate::fetch_rules::ruby_bytes(key);
         let Some(hops) = self.hops(url_list)?.filter(|hops| !hops.is_empty()) else { return Ok(false) };
-        let source = Source { text: text.into(), meta: meta.into(), bytes: bytes.into(), hops };
+        let size = [text, bytes].into_iter().filter_map(RString::from_value).map(|s| s.len()).sum();
+        let source = Source { text: text.into(), meta: meta.into(), bytes: bytes.into(), hops, size };
         let mut derived = self.derived();
+        let mut entries = self.lock();
         if derived.sources.len() >= MAX_ENTRIES && !derived.sources.contains_key(&key) {
-            derived.sources.clear();
+            derived.sources.drain().for_each(|(_, gone)| self.forget_source(&entries, &gone));
         }
-        derived.sources.insert(key, source);
+        if let Some((url, owner)) = source.hops.last() {
+            self.resize(&entries, url, owner, size as isize);
+        }
+        if let Some(gone) = derived.sources.insert(key, source) {
+            self.forget_source(&entries, &gone);
+        }
+        if self.bytes.load(Ordering::Relaxed) > MAX_BYTES {
+            self.evict(&mut entries);
+            self.prune_locked(&mut derived, &entries);
+        }
         Ok(true)
     }
     // #font(key) -> [path, meta]: the font file kept under `key`, as a source is kept, with the facts of the fetch that
@@ -490,7 +530,7 @@ impl HttpCache {
         headers.retain(|(k, _)| k != "set-cookie");
         let stored_at = now();
         let Some(policy) = Kept::policy_of(&headers, |f| storable(status, f, stored_at)) else { return Ok(false) };
-        let size = url.len() + body.len() + headers.iter().map(|(name, value)| name.len() + value.len()).sum::<usize>();
+        let size = url.len() + body.len() + fields_size(&headers);
         if size > MAX_ENTRY_BYTES {
             return Ok(false);
         }
@@ -500,13 +540,13 @@ impl HttpCache {
             body: RString::new_frozen(body).into(),
             encoded,
             kept: RwLock::new(Arc::new(Kept { headers, stored_at, policy })),
-            size,
+            size: AtomicUsize::new(size),
             used: AtomicU64::new(0),
         });
         self.touch(&stored);
         let full = {
             let mut entries = self.lock();
-            let replaced = entries.insert(url, stored).map_or(0, |old| old.size);
+            let replaced = entries.insert(url, stored).map_or(0, |old| old.size());
             let bytes = self.bytes.load(Ordering::Relaxed) + size - replaced;
             self.bytes.store(bytes, Ordering::Relaxed);
             (bytes > MAX_BYTES || entries.len() > MAX_ENTRIES) && {
@@ -529,7 +569,7 @@ impl HttpCache {
                 break;
             }
             if let Some(gone) = entries.remove(&url) {
-                bytes -= gone.size;
+                bytes -= gone.size();
             }
         }
         self.bytes.store(bytes, Ordering::Relaxed);
@@ -538,8 +578,17 @@ impl HttpCache {
     fn prune(&self) {
         let mut derived = self.derived();
         let entries = self.lock();
+        self.prune_locked(&mut derived, &entries);
+    }
+    fn prune_locked(&self, derived: &mut Derived, entries: &HashMap<Vec<u8>, Arc<Stored>>) {
         let held = |hops: &Hops| hops.iter().all(|(url, stored)| entries.get(url).is_some_and(|e| Arc::ptr_eq(e, stored)));
-        derived.sources.retain(|_, source| held(&source.hops));
+        derived.sources.retain(|_, source| {
+            let kept = held(&source.hops);
+            if !kept {
+                self.forget_source(entries, source);
+            }
+            kept
+        });
         derived.fonts.retain(|_, font| held(&font.hops));
     }
     // The entry stored for `url` dropped, where it is still `stored`.
@@ -547,7 +596,7 @@ impl HttpCache {
         let mut entries = self.lock();
         if entries.get(url).is_some_and(|e| Arc::ptr_eq(e, stored)) {
             entries.remove(url);
-            self.bytes.store(self.bytes.load(Ordering::Relaxed) - stored.size, Ordering::Relaxed);
+            self.bytes.store(self.bytes.load(Ordering::Relaxed) - stored.size(), Ordering::Relaxed);
         }
     }
     // #refresh(url, entry, headers): RFC 9111 §4.3.4 — a 304 that revalidates the response stored for `url`
@@ -560,7 +609,7 @@ impl HttpCache {
     fn refresh(&self, url: RString, entry: &Entry, headers: RHash) -> Result<(), Error> {
         let url = crate::fetch_rules::ruby_bytes(url);
         let fresh_fields = header_fields(headers)?;
-        let dropped = {
+        let (dropped, grown) = {
             let mut kept = entry.0.kept.write().unwrap_or_else(PoisonError::into_inner);
             let mut merged = kept.headers.clone();
             for (name, value) in fresh_fields {
@@ -576,11 +625,14 @@ impl HttpCache {
             let policy = Kept::policy_of(&merged, |f| refreshed(entry.0.status, f, stored_at));
             let dropped = policy.is_none();
             let policy = policy.unwrap_or(Policy { max_age: None, no_cache: false });
+            let grown = fields_size(&merged) as isize - fields_size(&kept.headers) as isize;
             *kept = Arc::new(Kept { headers: merged, stored_at, policy });
-            dropped
+            (dropped, grown)
         };
         if dropped {
             self.drop_entry(&url, &entry.0);
+        } else {
+            self.resize(&self.lock(), &url, &entry.0, grown);
         }
         Ok(())
     }

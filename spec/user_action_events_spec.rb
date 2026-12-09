@@ -296,6 +296,18 @@ RSpec.describe 'User action events', engine_global: true do
     expect(session.evaluate_script('__later')).to eq([0, 1])
   end
 
+  # (…a path there is no file at refused before anything is dragged, as `attach_file` refuses it)
+  it 'refuses to drop a file that does not exist, before any event' do
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.__seen = [];
+      for (const type of ['pointermove', 'dragenter', 'dragover', 'drop', 'dragleave']) document.addEventListener(type, () => __seen.push(type));
+    JS
+    expect { session.find('#z').drop('/nonexistent/csim-drop.txt') }.to raise_error(Capybara::FileNotFound, %r{/nonexistent/csim-drop\.txt})
+    expect { session.find('#z').drop(Pathname.new('/nonexistent/csim-drop.txt'), File.expand_path(__FILE__)) }.to raise_error(Capybara::FileNotFound)
+    expect(session.evaluate_script('__seen')).to eq([])
+  end
+
   # An in-page drag's dropEffect per event: "none" at dragstart, "copy" over the target, and at dragend the operation
   # the drop left — its own dropEffect where it was canceled.
   it "reports an in-page drag's dropEffect, the drop's at dragend" do
