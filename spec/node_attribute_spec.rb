@@ -80,11 +80,62 @@ RSpec.describe 'node[name]' do
     expect(values).to eq(['v', '2', %w[p q], 'text', 'out', 'dv'])
   end
 
-  # A custom element's own `value`, its class's — its interface its author's, which any driver of a browser reads.
-  it "reads a custom element's own value" do
-    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><x-field id="x"></x-field>']] })
+  # What a custom element's author defines — on its class chain above the interface it is made with, or on the element
+  # itself — read off the element, as any driver of a browser reads it, `node.value` too: an autonomous one's, a
+  # form-associated one's and a customized built-in's; a method, and what the platform's interface defines, are not.
+  it "reads what a custom element's author defines off the element" do
+    page = <<~HTML
+      <!doctype html><meta charset="utf-8">
+      <x-field id="x" value="xv" href="/h"></x-field><x-face id="f" value="fv"></x-face><x-plain id="p" value="pv"></x-plain>
+      <a is="x-a" id="a" href="/q">q</a><input is="x-in" id="i" value="iv">
+      <script>
+        customElements.define('x-field', class extends HTMLElement {
+          get value() { return 'own:' + this.getAttribute('value'); }
+          get checked() { return 1; }
+          get href() { return 'own:' + this.getAttribute('href'); }
+          method() {}
+        });
+        customElements.define('x-face', class extends HTMLElement {
+          static formAssociated = true;
+          get value() { return 'own:' + this.getAttribute('value'); }
+        });
+        customElements.define('x-plain', class extends HTMLElement { method() {} });
+        customElements.define('x-a', class extends HTMLAnchorElement { get href() { return 'mine'; } }, {extends: 'a'});
+        customElements.define('x-in', class extends HTMLInputElement {}, {extends: 'input'});
+        document.getElementById('p').own = 'set';
+      </script>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
     session.visit '/'
-    session.execute_script("customElements.define('x-field', class extends HTMLElement { get value() { return 'own'; } get checked() { return true; } })")
-    expect([session.find('#x')[:value], session.find('#x')[:checked]]).to eq(['own', true])
+    got = [
+      session.find('#x')[:value], session.find('#x')[:checked], session.find('#x')[:href], session.find('#x')[:method],
+      session.find('#x').value, session.find('#f').value, session.find('#f')[:value],
+      session.find('#p')[:method], session.find('#p')[:own], session.find('#p').value,
+      session.find('#a')[:href], session.find('#i')[:value], session.find('#i').value
+    ]
+    expect(got).to eq(['own:xv', true, 'own:/h', nil, 'own:xv', 'own:fv', 'own:fv', nil, 'set', 'pv', 'mine', 'iv', 'iv'])
+  end
+
+  # A reflection's content attribute is named as an attribute is — ASCII case-insensitively for an HTML element of an
+  # HTML document, exactly in an XML one — and its IDL attribute by its own name: an `<img>`'s `WIDTH` its rendered
+  # width, a textarea's `minlength` its number, an XHTML input's `MAXLENGTH` the attribute of that name.
+  it "names a reflection as an attribute's name matches" do
+    xhtml = <<~XML
+      <?xml version="1.0"?>
+      <html xmlns="http://www.w3.org/1999/xhtml"><body><input id="x" MAXLENGTH="4" maxlength="7"/></body></html>
+    XML
+    app = lambda do |env|
+      if env['PATH_INFO'] == '/x'
+        [200, {'content-type' => 'application/xhtml+xml'}, [xhtml]]
+      else
+        [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><img id="i" width="30"><textarea id="t" minlength="4"></textarea>']]
+      end
+    end
+    session = simulated_session(app)
+    session.visit '/'
+    got = [session.find('#i')['WIDTH'], session.find('#t')[:minlength], session.find('#t')['minLength'], session.find('#t')['MINLENGTH']]
+    expect(got).to eq([30, 4, 4, 4])
+    session.visit '/x'
+    expect([session.find('#x')['MAXLENGTH'], session.find('#x')[:maxlength], session.find('#x')['maxLength']]).to eq(['4', 7, 7])
   end
 end

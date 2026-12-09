@@ -4,10 +4,10 @@
 // `checked` its checkedness), else its content attribute. Never through a member of a prototype a page may replace — a
 // page that redefines `HTMLInputElement.prototype.value` changes what its own scripts read, not what the test sees.
 // What only the bindings hold is theirs (`undefined`): a ValidityState object, the rendered text, an image's rendered
-// size, a file input's files, a `<base>`'s own resolution, and the members a custom element's class defines — its
-// interface its author's, which is what any driver of a browser reads there too.
+// size, a file input's files, a `<base>`'s own resolution. (The members a custom element's author defines the bindings
+// read before asking: its interface its author's, which is what any driver of a browser reads there too.)
 
-use crate::dom::{realm_id, NodeData, NodeId, NodeKind, RealmArena, STATE_CUSTOM};
+use crate::dom::{realm_id, NodeData, NodeId, NodeKind, RealmArena, STATE_XML_DOCUMENT};
 use crate::reflect::{LONG, LONG_NON_NEGATIVE, UNSIGNED, UNSIGNED_POSITIVE, UNSIGNED_RANGE};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
@@ -24,23 +24,25 @@ const SRC: [&str; 10] = ["audio", "embed", "frame", "iframe", "img", "input", "s
 const DISABLED: [&str; 8] = ["button", "fieldset", "input", "link", "optgroup", "option", "select", "textarea"];
 const VALIDATED: [&str; 7] = ["button", "fieldset", "input", "object", "output", "select", "textarea"];
 // …and the numeric IDL attributes read as the number they reflect (Selenium's `getProperty`: `find('ol')['start']` is
-// 5, not "5") where their content attribute is there — each by its element, its content attribute's name (which names
-// it too, as its IDL attribute's does, ASCII case-insensitively) and how it reflects it: its kind, default, minimum and
-// maximum (reflect.rs). An `<img>`'s `width` and `height` are its rendered size, the bindings'.
-const NUMBERS: [(&str, &str, u32, f64, f64, f64); 13] = [
-    ("ol", "start", LONG, 1.0, 0.0, 0.0),
-    ("li", "value", LONG, 0.0, 0.0, 0.0),
-    ("td", "colspan", UNSIGNED_RANGE, 1.0, 1.0, 1000.0),
-    ("td", "rowspan", UNSIGNED_RANGE, 1.0, 0.0, 65534.0),
-    ("th", "colspan", UNSIGNED_RANGE, 1.0, 1.0, 1000.0),
-    ("th", "rowspan", UNSIGNED_RANGE, 1.0, 0.0, 65534.0),
-    ("input", "maxlength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
-    ("input", "minlength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
-    ("input", "size", UNSIGNED_POSITIVE, 20.0, 0.0, 0.0),
-    ("textarea", "cols", UNSIGNED_POSITIVE, 20.0, 0.0, 0.0),
-    ("textarea", "rows", UNSIGNED_POSITIVE, 2.0, 0.0, 0.0),
-    ("textarea", "maxlength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
-    ("select", "size", UNSIGNED, 0.0, 0.0, 0.0),
+// 5, not "5") where their content attribute is there — each by its element, its content attribute's name and its IDL
+// attribute's (either names it: the IDL attribute's as it is, the content attribute's as an attribute's name matches,
+// ASCII case-insensitively for an HTML element of an HTML document) and how it reflects it: its kind, default, minimum
+// and maximum (reflect.rs). An `<img>`'s `width` and `height` are its rendered size, the bindings'.
+const NUMBERS: [(&str, &str, &str, u32, f64, f64, f64); 14] = [
+    ("ol", "start", "start", LONG, 1.0, 0.0, 0.0),
+    ("li", "value", "value", LONG, 0.0, 0.0, 0.0),
+    ("td", "colspan", "colSpan", UNSIGNED_RANGE, 1.0, 1.0, 1000.0),
+    ("td", "rowspan", "rowSpan", UNSIGNED_RANGE, 1.0, 0.0, 65534.0),
+    ("th", "colspan", "colSpan", UNSIGNED_RANGE, 1.0, 1.0, 1000.0),
+    ("th", "rowspan", "rowSpan", UNSIGNED_RANGE, 1.0, 0.0, 65534.0),
+    ("input", "maxlength", "maxLength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
+    ("input", "minlength", "minLength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
+    ("input", "size", "size", UNSIGNED_POSITIVE, 20.0, 0.0, 0.0),
+    ("textarea", "cols", "cols", UNSIGNED_POSITIVE, 20.0, 0.0, 0.0),
+    ("textarea", "rows", "rows", UNSIGNED_POSITIVE, 2.0, 0.0, 0.0),
+    ("textarea", "maxlength", "maxLength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
+    ("textarea", "minlength", "minLength", LONG_NON_NEGATIVE, -1.0, 0.0, 0.0),
+    ("select", "size", "size", UNSIGNED, 0.0, 0.0, 0.0),
 ];
 const IMAGE_SIZES: [&str; 2] = ["width", "height"];
 
@@ -101,9 +103,7 @@ fn attribute(d: &mut crate::dom::Dom, cid: i32, id: NodeId, doc: Option<NodeId>,
     let arena: &mut RealmArena = d.arena.enter(cid);
     let Some(n) = arena.get(id) else { return Answer::Null };
     let html = |tags: &[&str]| n.is_html() && tags.contains(&&*n.local_name);
-    let custom = n.is_html() && n.state & STATE_CUSTOM != 0;
     match name {
-        "checked" | "disabled" | "value" | "validity" | "validationMessage" if custom => return Answer::Bindings,
         "innerText" => return Answer::Bindings,
         "innerHTML" | "outerHTML" => return if n.kind == NodeKind::Element { Answer::Bindings } else { Answer::Null },
         "validity" => return if html(&VALIDATED) { Answer::Bindings } else { Answer::Null },
@@ -127,14 +127,16 @@ fn attribute(d: &mut crate::dom::Dom, cid: i32, id: NodeId, doc: Option<NodeId>,
         }
         _ => {}
     }
-    let content = name.to_ascii_lowercase();
-    if n.plain_attr(&content).is_some() {
-        if n.is_html_named("img") && IMAGE_SIZES.contains(&content.as_str()) {
-            return Answer::Bindings;
-        }
-        let number = NUMBERS.iter().find(|&&(tag, attr, ..)| n.is_html_named(tag) && attr == content);
-        if let Some(&(_, attr, kind, default, min, max)) = number {
-            return Answer::Number(crate::reflect::reflected(n.plain_attr(attr), kind, default, min, max));
+    // (…the content attribute's name, which an HTML element of an HTML document matches ASCII case-insensitively)
+    let xml = doc.and_then(|d| arena.get(d)).is_some_and(|d| d.state & STATE_XML_DOCUMENT != 0);
+    let content = if n.is_html() && !xml { name.to_ascii_lowercase() } else { name.to_owned() };
+    if n.is_html_named("img") && IMAGE_SIZES.contains(&content.as_str()) && n.plain_attr(&content).is_some() {
+        return Answer::Bindings;
+    }
+    let number = NUMBERS.iter().find(|&&(tag, attr, idl, ..)| n.is_html_named(tag) && (attr == content || idl == name));
+    if let Some(&(_, attr, _, kind, default, min, max)) = number {
+        if let Some(value) = n.plain_attr(attr) {
+            return Answer::Number(crate::reflect::reflected(Some(value), kind, default, min, max));
         }
     }
     if n.kind != NodeKind::Element {
