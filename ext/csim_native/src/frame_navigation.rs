@@ -1574,10 +1574,13 @@ impl RealmArena {
         nav.loading_srcdoc = None;
         let kept = nav.reload.take();
         let reload_url = kept.filter(|_| reload).map(|url| String::from_utf16_lossy(&url));
-        // (…the fragment its URL has, where that matches about:srcdoc: what it was at, or a traversal's)
+        // (…the fragment its URL has, where that matches about:srcdoc: what it was at, or a traversal's — an empty one
+        // kept as `#`, which the URL API's `hash` reads as none)
         let going_to = reload_url.clone().or_else(|| nav.src.clone().flatten().map(|url| String::from_utf16_lossy(&url)));
         let srcdoc_at = going_to.and_then(|url| ada_url::Url::parse(&url, None).ok()).filter(crate::url_ops::matches_about_srcdoc);
-        nav.srcdoc_fragment = srcdoc_at.map(|url| url.hash().to_owned()).unwrap_or_default();
+        nav.srcdoc_fragment = srcdoc_at
+            .and_then(|url| url.href().find('#').map(|at| url.href()[at..].to_owned()))
+            .unwrap_or_default();
         // (…a reload of a document at about:srcdoc goes to no URL: it is its markup again, below)
         let reload_url = reload_url.filter(|url| !crate::url_ops::url_matches_about_srcdoc(url));
         if let Some(srcdoc) = nav.traversal_srcdoc.take() {

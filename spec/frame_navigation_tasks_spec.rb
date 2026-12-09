@@ -1040,6 +1040,33 @@ RSpec.describe 'a frame navigation as tasks' do
     expect(s.find('#out', visible: :all).text(:all)).to eq('about:srcdoc#z CSS1Compat SD')
   end
 
+  # …an empty fragment kept as one: `about:srcdoc#` (Chrome 157: `about:srcdoc# about:srcdoc# CSS1Compat`)
+  it 'reloads a srcdoc document at an empty fragment, keeping the #' do
+    s = session(
+      '/' => <<~HTML
+        <title>page</title><iframe id="f" srcdoc="<p>SD"></iframe><pre id="out"></pre><script>
+          const f = document.getElementById('f');
+          let loads = 0, mid;
+          f.onload = () => {
+            const w = f.contentWindow;
+            if (loads++ === 0) {
+              w.location.hash = 'x';
+              w.location.hash = '';
+              mid = w.location.href;
+              w.location.reload();
+              return;
+            }
+            document.getElementById('out').textContent = [mid, w.location.href, w.document.compatMode].join(' ');
+            document.title = 'done';
+          };
+        </script>
+      HTML
+    )
+    s.visit '/'
+    expect(s).to have_title('done', wait: 10)
+    expect(s.find('#out', visible: :all).text(:all)).to eq('about:srcdoc# about:srcdoc# CSS1Compat')
+  end
+
   # …and one the page's own `javascript:` URL, begun after it, lets go on: no navigation of the frame's (HTML "apply the
   # history step" sets the ongoing navigation of the navigables whose documents it changes alone).
   it "goes back in a frame past a javascript: URL the page began after the traversal" do
