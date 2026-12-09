@@ -305,7 +305,8 @@ fn header_fields(headers: RHash) -> Result<Vec<(String, Vec<u8>)>, Error> {
     Ok(out)
 }
 
-fn now() -> f64 {
+// The wall clock, in seconds since the epoch: what an HTTP-date is read against (`http_date`).
+pub(crate) fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 

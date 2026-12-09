@@ -11287,24 +11287,19 @@ module Capybara
       # its container's document's, whose policy container it clones (HTML).
       def inherited_referrer_policy(realm) = realm_referrer_initiator(realm.to_i)[1]
       # …what a frame's document at `url` is made of (`document_init`) in frame realm `realm`, its container's document realm
-      # `parent`'s: its response's fields as its build read them (`policy`, `refresh`, `origin_agent_cluster`, `csp` —
-      # frame_response.rs, by the same reader) — a local URL's policy container its initiator's (`source_policy`), else
-      # the one its navigation carried, else its container's document's — and the policy container its navigable's entry
-      # kept, a reload's or a traversal's, kept by it where it is a new one's (document_init.rs); where a service worker may control
-      # it, a fetch's matched in its top-level site, else (about:blank, srcdoc, a blob) its creator's, its container's
-      # document's (Service Workers §2.5.1).
-      # (…`source_policy` the policy container of the document that began its navigation where another than its
-      # container's did — a sibling frame's script, a link targeting it: frame_navigation.rs `take_frame_source`)
-      # (…`headers` the response's own where the host has them, read by the engine: its fields given otherwise)
-      def frame_document_init(url, parent, realm, headers: nil, policy: nil, csp: nil, source_policy: nil, refresh: nil, origin_agent_cluster: false, **made)
+      # `parent`'s: its response's fields as its build read them (`response`, frame_response.rs, by the same reader as
+      # `headers`, the response's own where the host has them) — a local URL's policy container its initiator's
+      # (`initiator`: the document that began its navigation where another than its container's did, frame_response.rs),
+      # else its container's document's — and the policy container its navigable's entry kept, a reload's or a
+      # traversal's, kept by it where it is a new one's (document_init.rs); where a service worker may control it, a
+      # fetch's matched in its top-level site, else (about:blank, srcdoc, a blob) its creator's, its container's document's
+      # (Service Workers §2.5.1).
+      def frame_document_init(url, parent, realm, headers: nil, **made)
         url = url.to_s
-        local = url.empty? || url.match?(/\A(?:about|blob|data):/i)
         if sw_registered?
           sw = http_url?(url) ? [@sw_partition, blob_partition_site(parent)] : [@sw_partition, nil, sw_client_id(parent), document_origin(parent)]
         end
-        response = headers ? {headers: headers} : {response: [nil, (csp unless local), (policy unless local), refresh, origin_agent_cluster == true, nil, nil]}
-        initiator = source_policy || ([policy, csp] if policy) if local
-        document_init(url.empty? ? 'about:blank' : url, parent_realm: parent.to_i, initiator: initiator, sw: sw, frame_entry: realm.to_i, **response, **made)
+        document_init(url.empty? ? 'about:blank' : url, headers: headers, parent_realm: parent.to_i, sw: sw, frame_entry: realm.to_i, **made)
       end
       # Frame realm `realm_id`'s document made, its referrer `referrer` (its navigation's request's Referer): kept in its
       # session history entry, where it has none yet — the document state's (HTML), which a reload or a traversal to the
@@ -12526,11 +12521,6 @@ module Capybara
           'init'               => init,
           'html'               => document_payload(html)
         }
-        # `document.lastModified` reflects the response Last-Modified header (parsed
-        # to local time); absent → the current time (handled JS-side).
-        lm = response_headers['Last-Modified']   # response_headers normalizes keys to Capitalized-Dash form
-        lm &&= header_text(lm)
-        opts['lastModified'] = lm if lm && !lm.empty?
         if @viewport_width && @viewport_height
           opts['viewportW'] = @viewport_width
           opts['viewportH'] = @viewport_height

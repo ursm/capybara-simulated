@@ -1222,16 +1222,12 @@ module Capybara
           frame_margins = nil,
           frame_sandbox = 0,
           referrer = nil,
-          policy_header = nil,
-          refresh = nil,
-          origin_agent_cluster = false,
-          csp = nil,
+          response = nil,
           source = nil
         ) {
           RuntimeShared.safe_call do
             create_frame_realm(c, url, body, content_type, parent_id, container, frame_doc_origin, frame_location_origin, js_url_source, frame_about_base, frame_viewport, client_id, frame_margins,
-                               frame_sandbox, referrer: referrer, referrer_policy: policy_header, refresh: refresh,
-                               origin_agent_cluster: origin_agent_cluster == true, csp: csp, source_policy: source)
+                               frame_sandbox, referrer: referrer, response: response, source_policy: source)
           end
         })
         # …and a frame's initial about:blank navigated to a document of its origin: loaded into the same realm, its Window
@@ -1251,10 +1247,7 @@ module Capybara
           frame_margins = nil,
           frame_sandbox = 0,
           referrer = nil,
-          policy_header = nil,
-          refresh = nil,
-          origin_agent_cluster = false,
-          csp = nil,
+          response = nil,
           source = nil
         ) {
           RuntimeShared.safe_call do
@@ -1269,10 +1262,7 @@ module Capybara
               margins:              frame_margins,
               sandbox:              frame_sandbox,
               referrer:             referrer,
-              referrer_policy:      policy_header,
-              refresh:              refresh,
-              origin_agent_cluster: origin_agent_cluster == true,
-              csp:                  csp,
+              response:             response,
               source_policy:        source
             )
           end
@@ -1387,10 +1377,7 @@ module Capybara
         frame_sandbox = 0,
         history_state: nil,
         referrer: nil,
-        referrer_policy: nil,
-        refresh: nil,
-        origin_agent_cluster: false,
-        csp: nil,
+        response: nil,
         source_policy: nil,
         headers: nil,
         inline: false
@@ -1423,10 +1410,7 @@ module Capybara
           sandbox:              frame_sandbox,
           history_state:        history_state,
           referrer:             referrer,
-          referrer_policy:      referrer_policy,
-          refresh:              refresh,
-          origin_agent_cluster: origin_agent_cluster,
-          csp:                  csp,
+          response:             response,
           source_policy:        source_policy,
           headers:              headers,
           inline:               inline
@@ -1497,10 +1481,7 @@ module Capybara
         sandbox: 0,
         history_state: nil,
         referrer: nil,
-        referrer_policy: nil,
-        refresh: nil,
-        origin_agent_cluster: false,
-        csp: nil,
+        response: nil,
         source_policy: nil,
         headers: nil,
         inline: false
@@ -1531,11 +1512,8 @@ module Capybara
           about_base:           (about_base unless about_base.to_s.empty?),
           frame_sandbox:        sandbox.to_i,
           referrer:             referrer,
-          policy:               referrer_policy,
-          csp:                  csp,
-          source_policy:        source_policy,
-          refresh:              refresh,
-          origin_agent_cluster: origin_agent_cluster,
+          initiator:            source_policy,
+          response:             response,
           headers:              headers,
           inline:               inline
         )

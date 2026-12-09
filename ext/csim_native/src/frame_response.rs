@@ -37,15 +37,14 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // — `host` the bindings' (subresource-host.js); `initial`, the build of its initial about:blank document, made as its
 // window is read before the navigation under way has its response, which this leaves to that navigation's build —
 // `[FRAME_DEFERRED]`, `[FRAME_KEPT]`, or `[FRAME_BUILD, url, locationHref,
-// body, contentType, javascriptSource, aboutBase, clientId, referrer, policy, refresh, documentOrigin, locationOrigin,
-// sandbox, originAgentCluster, csp, source]`: the document's URL, the one its location reports (about:srcdoc, about:blank), its body
-// (its bytes, a srcdoc's text), its type, the script a javascript: URL runs in it, the base URL an about: document
-// inherits from its creator, the client id its navigation reserved, the Referer its request sent and the Referrer-Policy
-// and Refresh its response set (null for none), its origins (`frame_origins`), its sandboxing flags and whether its
-// response asked for an origin-keyed agent cluster (structured_field.rs `is_true`), and its response's
-// Content-Security-Policy, its policy container's (null for none) — read as document_init.rs reads the host's — and the
-// policy container `[referrer policy, csp]` of the document that began its navigation where another than its container's
-// did (null: that one), which a document of a local URL clones.
+// body, contentType, javascriptSource, aboutBase, clientId, referrer, documentOrigin, locationOrigin, sandbox, response,
+// source]`: the document's URL, the one its location reports (about:srcdoc, about:blank), its body (its bytes, a
+// srcdoc's text), its type, the script a javascript: URL runs in it, the base URL an about: document inherits from its
+// creator, the client id its navigation reserved, the Referer its request sent (null for none), its origins
+// (`frame_origins`), its sandboxing flags, the fields of its response the document is made of — as the host's are read
+// (response_headers.rs `document_response`'s, its Content-Type the body's to say: `contentType`), document_init.rs
+// `documentInit`'s `response` — and, a document of a local URL's, the policy container `[referrer policy, csp]` of the
+// document that began its navigation where another than its container's did (null: that one), which it clones.
 fn frame_response_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     // (…a container of no node, or no host: no document made, as for a build parked)
     let deferred = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>| {
@@ -83,6 +82,7 @@ struct Response<'s> {
     refresh: Option<String>,
     csp: Option<String>,
     origin_agent_cluster: bool,
+    last_modified: Option<f64>,
     // (…a network error's: no response, its document an error document of a new opaque origin — HTML "create a document
     // for inline content", as a top-level one's is — and a PDF's, its viewer's document made by those steps too)
     error: bool,
@@ -104,7 +104,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     };
     let (source, reload) = if initial { (FrameSource::None, false) } else { realm(scope, cid).frame_source(container, doc) };
     let empty = v8::String::empty(scope).into();
-    let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, error: false, later: 0.0, failed: false };
+    let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, last_modified: None, error: false, later: 0.0, failed: false };
     let (carried, srcdoc) = (matches!(source, FrameSource::Navigation(_)), matches!(source, FrameSource::Srcdoc(_)));
     let mut error_document: Option<ErrorDocument> = None;
     match source {
@@ -241,6 +241,29 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         Some(doc) => arena.document_base_url(doc),
         None => String::new(),
     };
+    // (…a document of a local URL made of no response's policy container but the one of the document that initiated it —
+    // HTML "determine navigation params policy container": a carried one's that it carried, else this one's, its
+    // container's: document_init.rs `policy_container` — which a navigation of any other URL has no use for)
+    let local = ["about:", "blob:", "data:"].iter().any(|scheme| href.get(..scheme.len()).is_some_and(|p| p.eq_ignore_ascii_case(scheme)));
+    let source = if local {
+        let (policy, csp) = (r.policy.take(), r.csp.take());
+        source.or(policy.map(|policy| (policy, csp)))
+    } else {
+        None
+    };
+    let response = [
+        v8::null(scope).into(),
+        text_or_null(scope, r.csp.as_deref()),
+        text_or_null(scope, r.policy.as_deref()),
+        text_or_null(scope, r.refresh.as_deref()),
+        v8::Boolean::new(scope, r.origin_agent_cluster).into(),
+        v8::null(scope).into(),
+        v8::null(scope).into(),
+        match r.last_modified {
+            Some(time) => v8::Number::new(scope, time).into(),
+            None => v8::null(scope).into(),
+        },
+    ];
     let items = [
         v8::Integer::new_from_unsigned(scope, FRAME_BUILD).into(),
         text(scope, &r.url),
@@ -251,13 +274,10 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         text(scope, &base),
         text_or_null(scope, r.client_id.as_deref()),
         text_or_null(scope, r.referrer.as_deref()),
-        text_or_null(scope, r.policy.as_deref()),
-        text_or_null(scope, r.refresh.as_deref()),
         text_or_null(scope, created.document.as_deref()),
         text_or_null(scope, created.location),
         v8::Integer::new_from_unsigned(scope, created.sandbox).into(),
-        v8::Boolean::new(scope, r.origin_agent_cluster).into(),
-        text_or_null(scope, r.csp.as_deref()),
+        v8::Array::new_with_elements(scope, &response).into(),
         match source {
             Some((policy, csp)) => {
                 let policy = text(scope, &policy);
@@ -405,7 +425,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     if let Some(headers) = member(scope, resp, "headers").and_then(|h| v8::Local::<v8::Object>::try_from(h).ok()) {
         // (…read as the host's responses are: response_headers.rs `ResponseFields`, document_init.rs)
         let fields = crate::response_headers::ResponseFields::of_document(|name| crate::fetch_rules::response_header(scope, headers, name));
-        (r.csp, r.refresh, r.origin_agent_cluster) = (fields.csp, fields.refresh, fields.origin_agent_cluster);
+        (r.csp, r.refresh, r.origin_agent_cluster, r.last_modified) = (fields.csp, fields.refresh, fields.origin_agent_cluster, fields.last_modified);
         r.policy = fields.referrer_policy.map(str::to_owned);
         if let Some(content_type) = fields.content_type {
             r.content_type = content_type;
@@ -421,7 +441,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     if flag(scope, "inline") {
         r.body = crate::dom::u8_array(scope, Vec::new());
         r.content_type = "text/html".to_owned();
-        (r.csp, r.policy, r.refresh, r.origin_agent_cluster) = (None, None, None, false);
+        (r.csp, r.policy, r.refresh, r.origin_agent_cluster, r.last_modified) = (None, None, None, false, None);
         r.error = true;
     }
     if no_document {

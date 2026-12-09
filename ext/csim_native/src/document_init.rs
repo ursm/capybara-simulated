@@ -141,6 +141,7 @@ pub(crate) struct Init {
     pub(crate) referrer: Option<String>,
     pub(crate) refresh: Option<String>,
     pub(crate) origin_agent_cluster: bool,
+    pub(crate) last_modified: Option<f64>,
     pub(crate) origin: Option<String>,
     pub(crate) location_origin: Option<String>,
     pub(crate) about_base: Option<String>,
@@ -226,6 +227,9 @@ pub(crate) fn initialize(made: Made) -> Init {
         referrer: made.referrer.filter(|r| !r.is_empty() && !inline),
         refresh: if inline { None } else { fields.refresh },
         origin_agent_cluster: !inline && fields.origin_agent_cluster,
+        // (…its last modified time its response's — an inline content document's none of it: HTML "create a document for
+        // inline content that doesn't have a DOM" makes it of no response)
+        last_modified: if inline { None } else { fields.last_modified },
         origin: made.origin,
         location_origin: made.location_origin,
         about_base: made.about_base.filter(|b| !b.is_empty()),
@@ -265,7 +269,8 @@ fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> 
 // traversable, a window `window.open` made in this isolate, a frame — asked by the host as it commits, before the
 // document it replaces is unloaded (browser.rb `document_init`). `params` (`Made`'s, by name):
 // - `url`, `response` its response's fields (`[Content-Type, Content-Security-Policy, Referrer-Policy, Refresh,
-//   origin-keyed, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy]`, response_headers.rs `document_response`),
+//   origin-keyed, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time]`, response_headers.rs
+//   `document_response`, frame_response.rs),
 //   `inline`, `content_type`, `loopback`, `referrer`, `coop`, `sw`; `origin`, `location_origin`, `about_base`; the
 //   policy containers `[referrer policy, csp]` `container`, `initiator`;
 // and what the isolate has of it, read here:
@@ -315,6 +320,7 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
             origin_agent_cluster: a.get_index(scope, 4).is_some_and(|v| v.is_true()),
             coop: field(scope, 5),
             coep: field(scope, 6),
+            last_modified: a.get_index(scope, 7).filter(|v| v.is_number()).and_then(|v| v.number_value(scope)),
             ..ResponseFields::default()
         }
     });
@@ -452,6 +458,10 @@ fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s,
     if init.origin_agent_cluster {
         let t = v8::Boolean::new(scope, true).into();
         put(scope, "originAgentCluster", t);
+    }
+    if let Some(time) = init.last_modified {
+        let t = v8::Number::new(scope, time).into();
+        put(scope, "lastModified", t);
     }
     if let Some(controller) = init.controller {
         let c = v8::Integer::new_from_unsigned(scope, controller).into();

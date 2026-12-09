@@ -30,6 +30,19 @@ pub(crate) struct ResponseFields {
     // Document object"): its fields, combined, a structured field Item whose value is the Boolean true, `?1`
     // (structured_field.rs `is_true`).
     pub(crate) origin_agent_cluster: bool,
+    // Its Last-Modified time, in milliseconds since the epoch (`last_modified`): none for no header, or one that is no
+    // HTTP-date.
+    pub(crate) last_modified: Option<f64>,
+}
+
+// A Last-Modified header's time (HTML "initialize the document object": the document's last modified time is the one
+// its response's header gives), in milliseconds since the epoch: its first field an HTTP-date (RFC 9110 §5.6.7,
+// http_cache.rs `http_date`) — the one Chrome and Firefox read of two, a date of its own holding a comma — none for
+// anything else, the document's time then the current one (`document.lastModified`).
+pub(crate) fn last_modified(value: &str) -> Option<f64> {
+    let now = crate::http_cache::now();
+    let ends = value.match_indices(',').map(|(i, _)| i).chain([value.len()]);
+    ends.filter_map(|end| crate::http_cache::http_date(&value[..end], now)).next().map(|secs| secs * 1000.0)
 }
 
 
@@ -127,7 +140,7 @@ impl ResponseFields {
         let Some(headers) = headers else { return Ok(out) };
         let headers = header_map(&Ruby::get_with(headers), headers)?;
         let (mut location, mut policy, mut disposition, mut coop, mut coep, mut content_type, mut refresh, mut cookie) = (false, false, false, false, false, false, false, false);
-        let mut origin_agent_cluster = false;
+        let (mut origin_agent_cluster, mut last_modified) = (false, false);
         let mut csp: Vec<String> = Vec::new();
         headers.foreach(|k: Value, v: Value| {
             let name = ruby_bytes(k.funcall("to_s", ())?);
@@ -167,6 +180,9 @@ impl ResponseFields {
             } else if is("origin-agent-cluster") && !origin_agent_cluster {
                 origin_agent_cluster = true;
                 out.origin_agent_cluster = text(v)?.is_some_and(|value| crate::structured_field::is_true(&value));
+            } else if is("last-modified") && !last_modified {
+                last_modified = true;
+                out.last_modified = text(v)?.as_deref().and_then(self::last_modified);
             } else if is("set-cookie") && !cookie {
                 cookie = true;
                 out.set_cookie = set_cookie_lines(v)?;
@@ -192,6 +208,7 @@ impl ResponseFields {
             refresh: header("refresh"),
             origin_agent_cluster: header("origin-agent-cluster").is_some_and(|v| crate::structured_field::is_true(&v)),
             content_type: header("content-type").filter(|s| !s.is_empty()),
+            last_modified: header("last-modified").as_deref().and_then(last_modified),
             ..ResponseFields::default()
         }
     }
@@ -237,14 +254,14 @@ impl ResponseFields {
 }
 
 // Native.document_response(headers) -> [Content-Type, Content-Security-Policy, referrer policy, Refresh, origin-keyed,
-// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy]: the fields of a response of header map `headers` (nil none)
+// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time]: the fields of a response of header map `headers` (nil none)
 // the document it makes is made of (HTML "create and initialize a Document object": its MIME type and charset, its policy
-// container's CSP list and referrer policy, its declarative refresh, whether it asks for an origin-keyed agent cluster;
-// "obtain an opener policy") — nil each it has none of — as the engine's decision of that reads them, in the isolate
+// container's CSP list and referrer policy, its declarative refresh, whether it asks for an origin-keyed agent cluster,
+// its last modified time; "obtain an opener policy") — nil each it has none of — as the engine's decision of that reads them, in the isolate
 // (document_init.rs `documentInit`'s `response`).
 pub(crate) fn document_response(ruby: &Ruby, headers: Option<Value>) -> Result<RArray, Error> {
     let fields = ResponseFields::read(headers)?;
-    let out = ruby.ary_new_capa(7);
+    let out = ruby.ary_new_capa(8);
     out.push(fields.content_type.filter(|t| !t.is_empty()))?;
     out.push(fields.csp)?;
     out.push(fields.referrer_policy)?;
@@ -252,6 +269,7 @@ pub(crate) fn document_response(ruby: &Ruby, headers: Option<Value>) -> Result<R
     out.push(fields.origin_agent_cluster)?;
     out.push(fields.coop)?;
     out.push(fields.coep)?;
+    out.push(fields.last_modified)?;
     Ok(out)
 }
 
@@ -280,4 +298,25 @@ pub(crate) fn redirect_locations_for_ruby(ruby: &Ruby, status: u32, headers: Opt
 // redirect is followed (Chrome: `/x\xFF` → `/x%FF`); a host that hands such a field to script decodes it first)
 pub(crate) fn field_text(ruby: &Ruby, field: &[u8]) -> RString {
     std::str::from_utf8(field).map_or_else(|_| ruby.str_from_slice(field), |s| ruby.str_new(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_last_modified_time_is_its_first_fields_http_date() {
+        let time = Some(784_111_777_000.0);
+        assert_eq!(last_modified("Sun, 06 Nov 1994 08:49:37 GMT"), time);
+        assert_eq!(last_modified("Sunday, 06-Nov-94 08:49:37 GMT"), time);
+        assert_eq!(last_modified("Sun Nov  6 08:49:37 1994"), time);
+        // (…of two combined, the first — whose own comma is no field's end)
+        assert_eq!(last_modified("Sun, 06 Nov 1994 08:49:37 GMT, Mon, 07 Nov 1994 08:49:37 GMT"), time);
+        assert_eq!(last_modified("Sun Nov  6 08:49:37 1994, garbage"), time);
+        // (…none for anything else: a first field no HTTP-date, a zone other than GMT, a time of no clock)
+        assert_eq!(last_modified("garbage, Sun, 06 Nov 1994 08:49:37 GMT"), None);
+        assert_eq!(last_modified("Sun, 06 Nov 1994 08:49:37 +0100"), None);
+        assert_eq!(last_modified("1994-11-06T08:49:37Z"), None);
+        assert_eq!(last_modified(""), None);
+    }
 }
