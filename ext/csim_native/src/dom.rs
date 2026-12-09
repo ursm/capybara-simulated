@@ -1057,6 +1057,8 @@ pub(crate) struct RealmArena {
     pub(crate) change_baselines: crate::change_on_blur::ChangeBaselines,
     // The elements set through an element reference's IDL attribute, by element and attribute (element_references.rs).
     pub(crate) explicit_elements: crate::element_references::ExplicitElements,
+    // Each custom element's internal content attribute map, what its ElementInternals reflect (element_references.rs).
+    pub(crate) internal_attributes: crate::element_references::InternalAttributes,
     // Each text control's selection, once it has one (text_selection.rs).
     pub(crate) text_selections: std::collections::HashMap<NodeId, crate::text_selection::TextSelection>,
     // The radio buttons that have been checked, by their name and form owner (element_state.rs `note_radio`) — kept so
@@ -1597,6 +1599,7 @@ impl RealmArena {
         self.text_selections.retain(|id, _| live(slots, id));
         self.change_baselines.retain(|id, _| live(slots, id));
         self.explicit_elements.retain(|(id, _), _| live(slots, id));
+        self.internal_attributes.retain(|id, _| live(slots, id));
         self.previously_focused.retain(|dialog, focused| live(slots, dialog) && live(slots, focused));
         self.nonces.retain(|id, _| live(slots, id));
         self.explicitly_enabled.retain(|id| live(slots, id));
@@ -1817,10 +1820,8 @@ impl RealmArena {
         if !self.link_timings.is_empty() {
             self.link_timings.remove(&id);
         }
-        // (…and the elements set as its references)
-        if !self.explicit_elements.is_empty() {
-            self.forget_all_explicit_elements(id);
-        }
+        // (…and the elements set as its references, and its internal content attribute map)
+        self.forget_all_explicit_elements(id);
         // (…and an open dialog's or a showing popover's close watcher)
         if !self.element_watchers.is_empty() {
             self.destroy_element_close_watcher(id);

@@ -25,8 +25,14 @@ const ATTRIBUTES: [&str; 10] = [
     "aria-owns",
 ];
 
-// The explicitly set attr-elements of each element that has any, by (element, attribute).
+// The explicitly set attr-elements of each reflected target that has any, by (element, attribute): an element's own,
+// or — the attribute's index with `INTERNALS` — its ElementInternals'.
 pub(crate) type ExplicitElements = HashMap<(NodeId, u8), Vec<NodeId>>;
+const INTERNALS: u8 = 0x80;
+// Each custom element's internal content attribute map (HTML §4.13.7.7): what its ElementInternals' ARIAMixin reflects —
+// the element's default ARIA semantics, which its own attributes override — by element, then content attribute name, as
+// the page wrote it (UTF-16): an element freed drops its own at once.
+pub(crate) type InternalAttributes = HashMap<NodeId, HashMap<String, Vec<u16>>>;
 
 fn attribute_index(name: &str) -> Option<u8> {
     ATTRIBUTES.iter().position(|&a| a == name).map(|i| i as u8)
@@ -43,11 +49,15 @@ impl RealmArena {
         }
     }
 
-    // …and every one of them, `id` freed.
+    // …and every one of them, its ElementInternals' too, and its internal content attribute map: `id` freed.
     pub(crate) fn forget_all_explicit_elements(&mut self, id: NodeId) {
-        for index in 0..ATTRIBUTES.len() as u8 {
-            self.explicit_elements.remove(&(id, index));
+        if !self.explicit_elements.is_empty() {
+            for index in 0..ATTRIBUTES.len() as u8 {
+                self.explicit_elements.remove(&(id, index));
+                self.explicit_elements.remove(&(id, index | INTERNALS));
+            }
         }
+        self.internal_attributes.remove(&id);
     }
 
     // Whether `candidate` is a valid explicitly set reference of `host`: an element whose tree is a shadow-including
@@ -71,17 +81,23 @@ impl RealmArena {
 
     // The one element the reference attribute `name` of `host` reflects as (`attr_associated`).
     pub(crate) fn referenced_element(&self, host: NodeId, name: &str) -> Option<NodeId> {
-        self.attr_associated(host, attribute_index(name)?, false)?.first().copied()
+        self.attr_associated(host, attribute_index(name)?, false, false)?.first().copied()
     }
     // The element(s) `host`'s reference attribute `attribute` reflects as: the explicitly set ones still valid, where
     // the content attribute is "" — the IDL setter's — else those its IDREFs (one, or a list split on ASCII white space)
     // name in `host`'s tree, any naming none left out; None where the content attribute is absent (or, one reference,
-    // empty).
-    fn attr_associated(&self, host: NodeId, attribute: u8, list: bool) -> Option<Vec<NodeId>> {
-        let node = self.get(host)?;
-        let raw = node.plain_attr_units(ATTRIBUTES[attribute as usize])?;
+    // empty). With `internals` the reflected target is `host`'s ElementInternals: its content attribute the internal
+    // content attribute map's, its explicitly set elements its own.
+    fn attr_associated(&self, host: NodeId, attribute: u8, list: bool, internals: bool) -> Option<Vec<NodeId>> {
+        let name = ATTRIBUTES[attribute as usize];
+        let raw = if internals {
+            self.internal_attributes.get(&host)?.get(name)?.clone()
+        } else {
+            self.get(host)?.plain_attr_units(name)?
+        };
         if raw.is_empty() {
-            if let Some(explicit) = self.explicit_elements.get(&(host, attribute)) {
+            let key = (host, if internals { attribute | INTERNALS } else { attribute });
+            if let Some(explicit) = self.explicit_elements.get(&key) {
                 let valid: Vec<NodeId> = explicit.iter().copied().filter(|&c| self.valid_reference(host, c)).collect();
                 return if list { Some(valid) } else { valid.first().map(|&e| vec![e]) };
             }
@@ -101,17 +117,21 @@ impl RealmArena {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "referencedElements", referenced_elements, context_id);
     crate::dom::register(scope, ns, "setReferencedElements", set_referenced_elements, context_id);
+    crate::dom::register(scope, ns, "internalAttribute", internal_attribute, context_id);
+    crate::dom::register(scope, ns, "setInternalAttribute", set_internal_attribute, context_id);
 }
 
-// __dom.referencedElements(nid, attribute, list) -> the element `attribute` reflects as (null for none), or with `list`
-// the elements (`nodes_value`; undefined for none) — `attr_associated`.
+// __dom.referencedElements(nid, attribute, list, internals) -> the element `attribute` reflects as (null for none), or
+// with `list` the elements (`nodes_value`; undefined for none) — `attr_associated`, of the element's ElementInternals
+// with `internals`.
 fn referenced_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(host) = nid_arg(scope, &args, 0) else { return rv.set_null() };
     let name = args.get(1).to_rust_string_lossy(scope);
     let list = args.get(2).is_true();
+    let internals = args.get(3).is_true();
     let Some(attribute) = attribute_index(&name) else { return rv.set_null() };
     let cid = realm_id(scope, &args);
-    match realm(scope, cid).attr_associated(host, attribute, list) {
+    match realm(scope, cid).attr_associated(host, attribute, list, internals) {
         Some(elements) if list => {
             let value = nodes_value(scope, cid, &elements);
             rv.set(value);
@@ -125,12 +145,14 @@ fn referenced_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     }
 }
 
-// __dom.setReferencedElements(nid, attribute, elements) — the elements set through the IDL attribute (an array of
-// element objects; null forgets them), after the bindings wrote its content attribute.
+// __dom.setReferencedElements(nid, attribute, elements, internals) — the elements set through the IDL attribute (an
+// array of element objects; null forgets them), the element's or with `internals` its ElementInternals', after the
+// bindings wrote its content attribute.
 fn set_referenced_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(host) = nid_arg(scope, &args, 0) else { return };
     let name = args.get(1).to_rust_string_lossy(scope);
     let Some(attribute) = attribute_index(&name) else { return };
+    let attribute = if args.get(3).is_true() { attribute | INTERNALS } else { attribute };
     let elements: Option<Vec<NodeId>> = v8::Local::<v8::Array>::try_from(args.get(2)).ok().map(|list| {
         let mut ids = Vec::with_capacity(list.length() as usize);
         for i in 0..list.length() {
@@ -145,4 +167,42 @@ fn set_referenced_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         Some(ids) => map.insert((host, attribute), ids),
         None => map.remove(&(host, attribute)),
     };
+}
+
+// __dom.internalAttribute(nid, name) -> the element's internal content attribute map[name], null where it has none.
+fn internal_attribute(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(host) = nid_arg(scope, &args, 0) else { return rv.set_null() };
+    let name = args.get(1).to_rust_string_lossy(scope);
+    let cid = realm_id(scope, &args);
+    match realm(scope, cid).internal_attributes.get(&host).and_then(|map| map.get(&name)).cloned() {
+        Some(units) => {
+            let value = crate::dom::utf16_value(scope, &units);
+            rv.set(value);
+        }
+        None => rv.set_null(),
+    }
+}
+
+// __dom.setInternalAttribute(nid, name, value) — the element's internal content attribute map[name] set to `value` (a
+// string), or removed (null).
+fn set_internal_attribute(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(host) = nid_arg(scope, &args, 0) else { return };
+    let name = args.get(1).to_rust_string_lossy(scope);
+    let value = args.get(2);
+    let units = (!value.is_null_or_undefined()).then(|| crate::dom::utf16_arg(scope, value));
+    let cid = realm_id(scope, &args);
+    let all = &mut realm(scope, cid).internal_attributes;
+    match units {
+        Some(units) => {
+            all.entry(host).or_default().insert(name, units);
+        }
+        None => {
+            if let Some(map) = all.get_mut(&host) {
+                map.remove(&name);
+                if map.is_empty() {
+                    all.remove(&host);
+                }
+            }
+        }
+    }
 }

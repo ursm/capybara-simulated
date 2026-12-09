@@ -519,6 +519,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "ceCreated", ce_created, context_id);
     register(scope, ns, "ceMarkConstructed", ce_mark_constructed, context_id);
     register(scope, ns, "ceMakeCustom", ce_make_custom, context_id);
+    register(scope, ns, "ceFormAssociated", ce_form_associated, context_id);
     register(scope, ns, "ceDefineCheck", ce_define_check, context_id);
     register(scope, ns, "ceDefineEnd", ce_define_end, context_id);
     register(scope, ns, "ceConstructorDefinition", ce_constructor_definition, context_id);
@@ -1400,6 +1401,15 @@ fn ce_upgrade_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     }
     let associated = reactions.definitions.get(def as usize).and_then(Option::as_ref).is_some_and(|d| d.flags & DEFINE_FORM_ASSOCIATED != 0);
     set_custom_state(scope, id, home, STATE_UPGRADED | STATE_CUSTOM | if associated { STATE_FORM_ASSOCIATED } else { 0 });
+}
+
+// __dom.ceFormAssociated(element) -> whether it is a form-associated custom element: one whose custom element definition —
+// set as its upgrade or its constructor began, taken back where the upgrade failed — is form-associated.
+fn ce_form_associated(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let associated = crate::node_handle::nid_of(scope, args.get(0))
+        .and_then(|id| dom(scope).arena.ce_reactions.definition_of(id))
+        .is_some_and(|d| d.flags & DEFINE_FORM_ASSOCIATED != 0);
+    rv.set_bool(associated);
 }
 
 // __dom.ceMakeCustom(element, id, definition) — an element its constructor makes custom (HTML's HTML element
