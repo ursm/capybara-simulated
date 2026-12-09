@@ -29,7 +29,8 @@ type Point = (f64, f64);
 
 // A drag under way: its source node (none for a drag from outside the page), the current target element, the
 // DataTransfer its events carry and that object's drag data store, whether the source is a link (its dropEffect's
-// default), and whether there is a drag operation — the store's, as the event last fired left it.
+// default), whether there is a drag operation — the store's, as the event last fired left it — and the DND event last
+// handed out to fire, which says how far its end has come.
 pub(crate) struct Drag {
     pub(crate) source: Option<NodeId>,
     pub(crate) current: Option<NodeId>,
@@ -37,6 +38,7 @@ pub(crate) struct Drag {
     pub(crate) store: v8::Global<v8::Value>,
     pub(crate) link: bool,
     pub(crate) operation: bool,
+    pub(crate) fired: Option<&'static str>,
     // The realm it was begun in and that realm's document then: the drag is over with them (pointer.rs
     // `end_stale_drag`).
     pub(crate) realm: i32,
@@ -139,7 +141,7 @@ fn outside_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let realm = crate::dom::realm_id(scope, &args);
     let d = crate::dom::dom(scope);
     let Some(document) = d.arena.realm_document(realm) else { return };
-    d.mouse.drag = Some(Drag { source: None, current: None, transfer, store, link: false, operation: false, realm, document });
+    d.mouse.drag = Some(Drag { source: None, current: None, transfer, store, link: false, operation: false, fired: None, realm, document });
 }
 
 // __dom.dragEntryPoint(fromX, fromY, x, y, width, height) -> [x, y, centreX, centreY]: where a pointer coming from the

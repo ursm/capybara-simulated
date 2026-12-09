@@ -125,6 +125,60 @@ RSpec.describe 'drag and drop' do
     expect(drags).to eq([true, true, false])
   end
 
+  # Where html/editing/dnd/interactiveelements and one browser agree (real input, 2026-12-09): a press on the text of a
+  # textarea or an editable element selects (Chrome; Firefox drags), one on a text control's border then moved into it
+  # is no drag (Firefox; Chrome drags). A text field pressed on its text, an editable element on its border, and either
+  # pressed off its text drag in both.
+  it "keeps a press on an editor's text, or on a text control's border, from dragging", engine_global: true do
+    session.visit('/')
+    session.execute_script(<<~JS)
+      const box = 'position:absolute;width:200px;border:1px solid;border-top-width:20px;padding:0;margin:0;font:16px monospace;';
+      document.body.insertAdjacentHTML('beforeend', `
+        <div id="wrap" draggable="true" style="position:absolute;left:0;top:200px;width:600px;height:200px">
+          <textarea id="area" style="${box}left:10px;top:10px;height:80px">Dummy</textarea>
+          <div id="editor" contenteditable style="${box}left:250px;top:10px;height:80px">Dummy</div>
+          <input id="field" value="Dummy" style="${box}left:10px;top:120px;height:40px">
+        </div>
+        <div id="host" draggable="true" contenteditable style="${box}left:250px;top:320px;height:40px">Dummy</div>`);
+    JS
+    drags = lambda {|(x, y), (dx, dy)|
+      session.evaluate_script(<<~JS)
+        (() => {
+          log.length = 0;
+          const act = (phase, x, y) => RustyRacer.steps.pointerAction(phase, document.elementFromPoint(x, y), x, y, 0, {});
+          act(1, #{x}, #{y}); act(2, #{x}, #{y}); act(1, #{x + dx}, #{y + dy}); act(4, #{x + dx}, #{y + dy});
+          return log.some((l) => l.startsWith('dragstart'));
+        })()
+      JS
+    }
+    across, into, away = [12, 0], [0, 20], [0, -40]
+    expect(
+      {
+        area_text:     drags.([14, 236], across),
+        area_off_text: drags.([150, 280], across),
+        area_border:   drags.([100, 220], into),
+        border_away:   drags.([100, 220], away),
+        editor_text:   drags.([254, 236], across),
+        editor_off:    drags.([400, 280], across),
+        editor_border: drags.([350, 220], into),
+        field_text:    drags.([14, 349], across),
+        field_border:  drags.([100, 330], into),
+        host_border:   drags.([350, 330], into)
+      }
+    ).to eq(
+      area_text:     false,
+      area_off_text: true,
+      area_border:   false,
+      border_away:   true,
+      editor_text:   false,
+      editor_off:    true,
+      editor_border: true,
+      field_text:    true,
+      field_border:  false,
+      host_border:   false
+    )
+  end
+
   # HTML leaves when a drag starts to the platform; Chrome begins one 4 pixels from the press, Firefox 5, and less is a
   # click in both — measured from the press, so out and back is a click too.
   it 'begins a drag 4 pixels from the press, and clicks short of that', engine_global: true do
@@ -147,6 +201,9 @@ RSpec.describe 'drag and drop' do
     expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst copy', 'dragover@dst copy', 'dragover@dst copy', 'drop@dst copy'])
     script = "hooks.dragover = (e) => e.preventDefault(); hooks.dragstart = () => { src.outerHTML = '<div id=placeholder></div>'; }"
     expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst copy', 'dragover@dst copy', 'dragover@dst copy', 'drop@dst copy'])
+    # (…the source it was over, gone, is no related target: Chrome's null)
+    script = "hooks.dragover = (e) => { e.preventDefault(); if (e.target.id === 'src') src.remove(); }"
+    expect(drag(script).grep(/^dragenter@dst/)).to eq(['dragenter@dst copy'])
   end
 
   it 'ends a drag its command abandoned — its frame removed under it — and holds no button after' do
@@ -164,6 +221,34 @@ RSpec.describe 'drag and drop' do
     framed.find('#c').hover
     framed.find('#c').click
     expect(framed.evaluate_script('log').uniq).to eq(['pointermove@c', 'click@c'])
+  end
+
+  # A listener that never returns, ended by the call watchdog: the command fails, and the drag ends from where its end had
+  # come — once — and leaves the pointer to the next command.
+  it 'ends a drag a listener stopped, from where its end had come, and holds no button after' do
+    stub_const('Capybara::Simulated::V8Runtime::CALL_TIMEOUT_MS', 1000)
+    ended = lambda {|script|
+      expect { drag("hooks.dragover = (e) => e.preventDefault(); #{script}") }.to raise_error(RustyRacer::ScriptTerminatedError)
+      ends = session.evaluate_script('log').grep(/^(drop|dragleave@dst|dragend)/).map { _1[/\S+/] }
+      session.execute_script('log.length = 0; hooks = {}')
+      session.find('#in').click
+      [ends, session.evaluate_script('log').grep(/^(click|drag)/)]
+    }
+    expect(ended.("hooks.drop = () => { if (!window.o) { window.o = 1; for (;;) {} } }")).to eq([['drop@dst', 'dragend@src'], ['click@in']])
+    expect(ended.("hooks.dragend = () => { if (!window.o) { window.o = 1; for (;;) {} } }")).to eq([['drop@dst', 'dragend@src'], ['click@in']])
+    expect(ended.("hooks.dragend = () => { for (;;) {} }")).to eq([['drop@dst', 'dragend@src'], ['click@in']])
+    script = "hooks.dragover = (e) => { e.preventDefault(); if (e.target.id === 'dst' && !window.o) { window.o = 1; for (;;) {} } }; hooks.dragleave = () => { for (;;) {} }"
+    expect(ended.(script)).to eq([['dragleave@dst'], ['click@in']])
+  end
+
+  it 'ends a drop from outside the page a listener stopped' do
+    stub_const('Capybara::Simulated::V8Runtime::CALL_TIMEOUT_MS', 1000)
+    session.visit('/')
+    session.execute_script('hooks.dragover = (e) => { for (;;) {} }')
+    expect { session.find('#dst').drop('text/plain' => 'outside') }.to raise_error(RustyRacer::ScriptTerminatedError)
+    session.execute_script('log.length = 0; hooks = {}')
+    session.find('#in').click
+    expect(session.evaluate_script('log').grep(/^(click|drag)/)).to eq(['click@in'])
   end
 
   it 'ends a drag with the document it began in: a navigation, a reset' do

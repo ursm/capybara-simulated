@@ -90,6 +90,27 @@ RSpec.describe 'pointer gestures' do
 
   # (…Pointer Events §10.5: a capturing element taken out of the document loses the capture at the document; and a press
   # whose element a listener re-rendered away releases over what is there, as a real pointer does)
+  # Chrome and Firefox, real input (2026-12-09): a disabled form control — and what a disabled button holds, and a control
+  # of a disabled fieldset — gets the pointer's press and release, no `mousedown` or `mouseup`, no `click` or `dblclick`;
+  # its moves and its boundary events, the mouse's too, as any element's. (A right press's `contextmenu` and its
+  # `auxclick` are Chrome's alone.)
+  it 'fires no mousedown or mouseup at a disabled form control, nor at what a disabled button holds' do
+    gesture {
+      <<~JS
+        document.body.insertAdjacentHTML('beforeend', `<button id=off disabled style="position:absolute;left:300px;top:200px;width:80px;height:30px"><span id=in>x</span></button>
+          <fieldset disabled style="position:absolute;left:300px;top:300px;margin:0"><input id=set></fieldset>`)
+      JS
+    }
+    events = %w[off in set].to_h {|id|
+      session.find("##{id}").hover
+      session.find("##{id}").double_click
+      [id, log.map { _1.split(' ').first }.uniq]
+    }
+    expect(events.values).to all(include('pointermove', 'mousemove', 'pointerdown', 'pointerup'))
+    expect(events.values).to all(satisfy { (_1 & %w[mousedown mouseup click dblclick]).empty? })
+    expect(events.values_at('off', 'set')).to all(include('pointerover', 'mouseover'))
+  end
+
   it 'loses a capture at the document when its element leaves, and releases where the pointer is' do
     gesture do
       capture_in('pointerdown:a1', 'a1') +

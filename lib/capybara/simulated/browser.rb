@@ -1737,7 +1737,13 @@ module Capybara
         @drops = (@drops || 0) + 1
         pick   = -@drops
         (@file_picks ||= {})[pick] = items.select {|i| i['kind'] == 'file' }.map {|i| i['path'] }
-        dom_call('dropOnto', handle, items, pick)
+        released = false
+        begin
+          dom_call('dropOnto', handle, items, pick)
+          released = true
+        ensure
+          abandon_drag unless released
+        end
       end
 
       # Element-to-element drag: Capybara's `Element#drag_to(target,
@@ -1783,10 +1789,10 @@ module Capybara
         drain_after_user_action
       end
 
-      # A `drag_to` that failed part-way holds no button from then on, and
-      # a drag it was making is canceled (pointer.rs `ABANDON`) — where its
-      # page can still be told: one that is gone ends its drag itself
-      # (`end_stale_drag`).
+      # A `drag_to` or a `drop` that failed part-way holds no button from
+      # then on, and a drag it was making is canceled (pointer.rs `ABANDON`)
+      # — where its page can still be told: one that is gone ends its drag
+      # itself (`end_stale_drag`).
       private def abandon_drag
         dom_call('dragAbandon')
       rescue StandardError
