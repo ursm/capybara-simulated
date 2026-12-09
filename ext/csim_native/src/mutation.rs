@@ -45,6 +45,9 @@ enum Refusal {
     MoveText = 11,
     // …an element where the Document has another.
     MoveElement = 12,
+    // Range `insertNode`: HierarchyRequestError — a ProcessingInstruction or Comment start node, a parentless Text one, or
+    // the node an inclusive ancestor of it.
+    RangeStart = 13,
 }
 
 // Whether `node` is a host-including inclusive ancestor of `of`: its inclusive ancestor, or one of the host of the
@@ -165,6 +168,15 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "moveChild", move_child_op, context_id);
 }
 
+// Why the insertion of `node` (None: an Attr) into `parent` before `child` (None: last) is refused, if it is.
+pub(crate) fn insertion_refusal_of(arena: &RealmArena, node: Option<NodeId>, parent: NodeId, child: Option<NodeId>) -> Option<u32> {
+    const ATTRIBUTE_NODE: u32 = 2;
+    let node_type = node.and_then(|n| arena.get(n)).map_or(ATTRIBUTE_NODE, |n| n.node_type());
+    let parent_type = arena.get(parent).map_or(0, |n| n.node_type());
+    refusal(arena, node, node_type, parent, parent_type, child.map(Some), false).map(|r| r as u32)
+}
+pub(crate) const RANGE_START_REFUSED: u32 = Refusal::RangeStart as u32;
+
 // __dom.insertionRefusal(node, parent, child, replace) -> 0 where the insertion of the node into the parent before
 // `child` (null for none) — or its replacing of `child`, `replace` — is valid, else why not (`Refusal`): each a node's
 // object, its slot and kind the arena's — a node with no slot an Attr, the one kind that has none.
@@ -233,6 +245,20 @@ fn step(scope: &mut v8::PinScope<'_, '_>, steps: v8::Local<'_, v8::Array>, which
     let f = v8::Local::<v8::Function>::try_from(steps.get_index(scope, which)?).ok()?;
     let undefined = v8::undefined(scope).into();
     f.call(scope, undefined, args).map(|_| ())
+}
+
+// Whether nodes about to go into `parent` are another document's than its node document — DOM "insert" step 7.1's
+// adoption with something to do (`adopt`).
+pub(crate) fn foreign(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeId, nodes: &[NodeId]) -> bool {
+    let destination = if realm(scope, cid).get(parent).is_some_and(|p| p.kind == NodeKind::Document) { Some(parent) } else { crate::dom::node_document(scope, parent) };
+    nodes.iter().any(|&n| crate::dom::node_document(scope, n) != destination)
+}
+// …each adopted into it — out of its parent first, the adoption's own removal — by the bindings' step
+// (`adopt(parent, nodes)`).
+pub(crate) fn adopt(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeId, nodes: &[NodeId], steps: v8::Local<'_, v8::Array>) -> Option<()> {
+    let parent_object = node_value(scope, Some(parent));
+    let list = nodes_value(scope, cid, nodes);
+    step(scope, steps, STEP_ADOPT, &[parent_object, list])
 }
 
 // A removed subtree's removing steps: its frames' browsing contexts discarded (the bindings'), then the engine's — a

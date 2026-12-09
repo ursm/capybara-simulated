@@ -394,6 +394,12 @@ pub(crate) fn set_points(
     }
     true
 }
+// …its end alone, which the caller keeps after its start in one tree (Range `insertNode`'s, of a collapsed range)…
+pub(crate) fn set_end(scope: &mut v8::PinScope<'_, '_>, range: v8::Local<'_, v8::Value>, end: (v8::Local<'_, v8::Object>, NodeId, u32)) {
+    if let Some(ptr) = handle_of(scope, range) {
+        place(scope, &ptr, END, end.0, Boundary { node: end.1, offset: end.2 });
+    }
+}
 // …and the engine's reading of one: its start and end as (node, offset), None for no range's object…
 pub(crate) fn points(scope: &mut v8::PinScope<'_, '_>, range: v8::Local<'_, v8::Value>) -> Option<[(NodeId, u32); 2]> {
     entry_points(scope, range).map(|p| p.map(|b| (b.node, b.offset)))

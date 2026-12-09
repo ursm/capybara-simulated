@@ -13,6 +13,7 @@ use crate::node_handle::NodeHandle;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "processRangeContents", process_range_contents, context_id);
+    crate::dom::register(scope, ns, "rangeInsertNode", range_insert_node, context_id);
 }
 
 // What is made of the contents: a copy (`CLONE`), the contents moved into a fragment (`EXTRACT`), or nothing (`DELETE`).
@@ -287,4 +288,82 @@ pub(crate) fn delete<'s>(
     run.process(scope, sc, so, ec, eo, None)?;
     let any = run.cut_any || !run.changes.is_empty();
     Some((run.changes, any))
+}
+
+// __dom.rangeInsertNode(range, node, steps) -> [changes…] — the changes made, as `[parent, added, removed, flags]`, for
+// the bindings to finish in order (mutation.rs `changes_value`) — or why the insertion is refused (mutation.rs
+// `Refusal`), nothing changed: Range `insertNode(node)` (DOM §5.5), the engine's whole. The node inserted at the range's
+// start — before the second half of a Text start node split at its offset, else before the start node's child at it —
+// out of its parent first, a fragment's children in its place, each adopted into the parent's node document; a
+// collapsed range's end after what went in. `steps` the bindings' steps of a change of children (mutation.rs
+// `change_children`).
+fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let range = args.get(0);
+    let Some([(sc, so), _]) = crate::ranges::points(scope, range) else { return };
+    let node = crate::node_handle::nid_of(scope, args.get(1));
+    let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
+    let cid = crate::dom::realm_id(scope, &args);
+    let arena = realm(scope, cid);
+    let Some(start) = arena.get(sc) else { return };
+    // (…a Text start node, for insertNode's purposes, a Text or a CDATASection node: both split at the offset)
+    let start_is_text = start.kind == NodeKind::Text;
+    if matches!(start.kind, NodeKind::Comment | NodeKind::ProcessingInstruction)
+        || (start_is_text && start.parent.is_none())
+        || node.is_some_and(|n| crate::ranges::contains(arena, n, sc))
+    {
+        return rv.set_uint32(crate::mutation::RANGE_START_REFUSED);
+    }
+    let mut reference = if start_is_text { Some(sc) } else { start.children.get(so as usize).copied() };
+    let Some(parent) = reference.map_or(Some(sc), |r| arena.parent_of(r)) else { return };
+    // (…the insertion validated before anything changes: an invalid node — a Document — refused without a split)
+    if let Some(refusal) = crate::mutation::insertion_refusal_of(arena, node, parent, reference) {
+        return rv.set_uint32(refusal);
+    }
+    let Some(node) = node else { return };
+    let mut changes = Vec::new();
+    if start_is_text {
+        let Some(start_object) = crate::ranges::container(scope, range, 0) else { return };
+        let Some((tail, split)) = crate::character_data::split_text(scope, cid, sc, start_object.into(), so as usize, steps) else { return };
+        changes.extend(split);
+        reference = Some(tail);
+    }
+    if reference == Some(node) {
+        reference = realm(scope, cid).sibling(node, 1);
+    }
+    // (…out of its parent — by its adoption, where it is another document's: its disconnection before its adoption, as
+    // their reactions are enqueued)
+    let foreign = crate::mutation::foreign(scope, cid, parent, &[node]);
+    if !foreign && realm(scope, cid).parent_of(node).is_some() {
+        let Some(removal) = crate::mutation::remove(scope, cid, cid, node, steps) else { return };
+        changes.push(removal);
+    }
+    let arena = realm(scope, cid);
+    let fragment = arena.get(node).is_some_and(|n| n.kind == NodeKind::Fragment);
+    let at = reference.map_or_else(|| node_length(arena, parent), |r| arena.child_index(r) as u32);
+    let end = at + if fragment { node_length(arena, node) } else { 1 };
+    let nodes = if fragment { arena.get(node).map_or_else(Vec::new, |n| n.children.clone()) } else { vec![node] };
+    if fragment && !nodes.is_empty() {
+        let Some(emptied) = crate::mutation::remove_all(scope, cid, cid, node, steps) else { return };
+        changes.push(emptied);
+    }
+    if !nodes.is_empty() {
+        if foreign && crate::mutation::adopt(scope, cid, parent, &nodes, steps).is_none() {
+            return;
+        }
+        let Some(insertion) = crate::mutation::insert(scope, cid, cid, parent, &nodes, reference, steps) else { return };
+        changes.push(insertion);
+    }
+    if crate::ranges::points(scope, range).is_some_and(|[a, b]| a == b) {
+        let parent_object = crate::dom::node_value(scope, Some(parent));
+        if crate::dom::factory_threw(scope) {
+            return;
+        }
+        let Ok(parent_object) = v8::Local::<v8::Object>::try_from(parent_object) else { return };
+        crate::ranges::set_end(scope, range, (parent_object, parent, end));
+    }
+    let out = crate::mutation::changes_value(scope, cid, &changes);
+    if crate::dom::factory_threw(scope) {
+        return;
+    }
+    rv.set(v8::Array::new_with_elements(scope, &out).into());
 }
