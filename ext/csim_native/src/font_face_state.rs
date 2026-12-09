@@ -17,10 +17,10 @@ const TAG: u16 = 19;
 static BRAND: u8 = 0;
 
 // Its status (FontFaceLoadStatus), by number: font-face.js names them.
-pub(crate) const UNLOADED: u32 = 0;
-pub(crate) const LOADING: u32 = 1;
-pub(crate) const LOADED: u32 = 2;
-pub(crate) const ERROR: u32 = 3;
+pub(crate) const UNLOADED: u32 = 0; // not IDL
+pub(crate) const LOADING: u32 = 1; // not IDL
+pub(crate) const LOADED: u32 = 2; // not IDL
+pub(crate) const ERROR: u32 = 3; // not IDL
 
 struct Face {
     // Its family as its descriptor serializes it, and each attribute's descriptor (`FACE_ATTRIBUTE_DESCRIPTORS`' order).

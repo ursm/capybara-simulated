@@ -507,7 +507,7 @@ pub(crate) fn text_point_of(arena: &RealmArena, (node, offset): (NodeId, u32)) -
 // (…a point between an element's children onto the Text node after it, at its start, else the one before it, at its
 // end; any other as it is)
 fn text_point(arena: &RealmArena, p: Boundary) -> Boundary {
-    let is_text = |id: NodeId| arena.get(id).is_some_and(|n| n.node_type() == 3);
+    let is_text = |id: NodeId| arena.get(id).is_some_and(|n| n.node_type() == crate::dom::TEXT_NODE);
     if is_text(p.node) {
         return p;
     }
@@ -725,7 +725,7 @@ fn contents(arena: &RealmArena, s: Boundary, e: Boundary) -> Contents {
     let to = last_partial.unwrap_or(e.offset as usize);
     let kids = arena.get(common).map_or(&[][..], |n| &n.children[..]);
     let contained = from.min(kids.len())..to.min(kids.len()).max(from.min(kids.len()));
-    let doctype = kids[contained.clone()].iter().any(|&c| arena.get(c).is_some_and(|n| n.node_type() == 10));
+    let doctype = kids[contained.clone()].iter().any(|&c| arena.get(c).is_some_and(|n| n.node_type() == crate::dom::DOCUMENT_TYPE_NODE));
     let partial_non_text = cs[shared..].iter().chain(&ce[shared..]).any(|&n| arena.get(n).is_some_and(|n| n.kind != NodeKind::Text));
     Contents { common_up: cs.len() - shared, first_partial, last_partial, contained, doctype, partial_non_text }
 }

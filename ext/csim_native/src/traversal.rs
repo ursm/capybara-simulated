@@ -77,9 +77,9 @@ enum Step {
     PreviousSibling,
 }
 
-const FILTER_ACCEPT: u32 = 1;
-const FILTER_REJECT: u32 = 2;
-const FILTER_SKIP: u32 = 3;
+const FILTER_ACCEPT: u32 = 1; // IDL: NodeFilter
+const FILTER_REJECT: u32 = 2; // IDL: NodeFilter
+const FILTER_SKIP: u32 = 3; // IDL: NodeFilter
 
 // …the node a step from `id` reaches: the tree's accessors' answer (`RealmArena::relative`), so a traversal sees the
 // tree they do.

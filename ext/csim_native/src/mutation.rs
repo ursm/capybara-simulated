@@ -7,15 +7,10 @@
 
 use crate::dom::{nid_arg, node_value, nodes_value, realm, realm_id, NodeId, NodeKind, RealmArena, GEN_DIRTY, GEN_NODES, GEN_SETTLE, GEN_SUBTREE_MARKS, GEN_TREE};
 
-// DOM node types, as the page side names them.
-const ELEMENT: u32 = 1;
-const TEXT: u32 = 3;
-const CDATA: u32 = 4;
-const PI: u32 = 7;
-const COMMENT: u32 = 8;
-const DOCUMENT: u32 = 9;
-const DOCTYPE: u32 = 10;
-const FRAGMENT: u32 = 11;
+use crate::dom::{
+    ATTRIBUTE_NODE, CDATA_SECTION_NODE as CDATA, COMMENT_NODE as COMMENT, DOCUMENT_FRAGMENT_NODE as FRAGMENT, DOCUMENT_NODE as DOCUMENT,
+    DOCUMENT_TYPE_NODE as DOCTYPE, ELEMENT_NODE as ELEMENT, PROCESSING_INSTRUCTION_NODE as PI, TEXT_NODE as TEXT,
+};
 
 // Why an insertion is refused — the page side's exception and message for each.
 #[repr(u32)]
@@ -170,7 +165,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 
 // Why the insertion of `node` (None: an Attr) into `parent` before `child` (None: last) is refused, if it is.
 pub(crate) fn insertion_refusal_of(arena: &RealmArena, node: Option<NodeId>, parent: NodeId, child: Option<NodeId>) -> Option<u32> {
-    const ATTRIBUTE_NODE: u32 = 2;
     let node_type = node.and_then(|n| arena.get(n)).map_or(ATTRIBUTE_NODE, |n| n.node_type());
     let parent_type = arena.get(parent).map_or(0, |n| n.node_type());
     refusal(arena, node, node_type, parent, parent_type, child.map(Some), false).map(|r| r as u32)
@@ -181,7 +175,6 @@ pub(crate) const RANGE_START_REFUSED: u32 = Refusal::RangeStart as u32;
 // `child` (null for none) — or its replacing of `child`, `replace` — is valid, else why not (`Refusal`): each a node's
 // object, its slot and kind the arena's — a node with no slot an Attr, the one kind that has none.
 fn insertion_refusal(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    const ATTRIBUTE_NODE: u32 = 2;
     let node = crate::node_handle::nid_of(scope, args.get(0));
     let Some(parent) = crate::node_handle::nid_of(scope, args.get(1)) else { return rv.set_uint32(Refusal::ParentKind as u32) };
     let child = (!args.get(2).is_null_or_undefined()).then(|| crate::node_handle::nid_of(scope, args.get(2)));

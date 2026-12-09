@@ -19,9 +19,9 @@ const TAG: u16 = 15;
 // What marks an object as a source's (its internal field 0).
 static BRAND: u8 = 0;
 
-const CONNECTING: u32 = 0;
-const OPEN: u32 = 1;
-const CLOSED: u32 = 2;
+const CONNECTING: u32 = 0; // IDL: EventSource
+const OPEN: u32 = 1; // IDL: EventSource
+const CLOSED: u32 = 2; // IDL: EventSource
 
 // What its connection waits on: nothing (constructed, or its connection never made), the host's connection (`id`), a
 // controlling service worker's answer, or its reconnection time.

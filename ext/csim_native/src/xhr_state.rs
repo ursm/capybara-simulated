@@ -20,11 +20,11 @@ const TAG: u16 = 9;
 // What marks an object as an XHR state's (its internal field 0).
 static BRAND: u8 = 0;
 
-const UNSENT: u32 = 0;
-const OPENED: u32 = 1;
-const HEADERS_RECEIVED: u32 = 2;
-const LOADING: u32 = 3;
-const DONE: u32 = 4;
+const UNSENT: u32 = 0; // IDL: XMLHttpRequest
+const OPENED: u32 = 1; // IDL: XMLHttpRequest
+const HEADERS_RECEIVED: u32 = 2; // IDL: XMLHttpRequest
+const LOADING: u32 = 3; // IDL: XMLHttpRequest
+const DONE: u32 = 4; // IDL: XMLHttpRequest
 
 // The response types, as the bindings and the IDL enum name them.
 const RESPONSE_TYPES: [&str; 6] = ["", "arraybuffer", "blob", "document", "json", "text"];

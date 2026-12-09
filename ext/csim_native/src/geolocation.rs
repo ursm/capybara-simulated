@@ -66,9 +66,9 @@ fn source(json: &str) -> Source {
 }
 
 // GeolocationPositionError's codes.
-const PERMISSION_DENIED: u32 = 1;
-const POSITION_UNAVAILABLE: u32 = 2;
-const TIMEOUT: u32 = 3;
+const PERMISSION_DENIED: u32 = 1; // IDL: GeolocationPositionError
+const POSITION_UNAVAILABLE: u32 = 2; // IDL: GeolocationPositionError
+const TIMEOUT: u32 = 3; // IDL: GeolocationPositionError
 
 impl Geolocation {
     // "Request a position" — `watch` its watch's id, 0 for none — at `now` (its acquisition time), with PositionOptions'

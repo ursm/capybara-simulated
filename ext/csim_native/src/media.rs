@@ -14,18 +14,18 @@
 use crate::dom::{NodeId, RealmArena};
 
 // The network states (HTMLMediaElement's constants).
-const NETWORK_EMPTY: u8 = 0;
-const NETWORK_IDLE: u8 = 1;
-const NETWORK_LOADING: u8 = 2;
-const NETWORK_NO_SOURCE: u8 = 3;
+const NETWORK_EMPTY: u8 = 0; // IDL: HTMLMediaElement
+const NETWORK_IDLE: u8 = 1; // IDL: HTMLMediaElement
+const NETWORK_LOADING: u8 = 2; // IDL: HTMLMediaElement
+const NETWORK_NO_SOURCE: u8 = 3; // IDL: HTMLMediaElement
 // The ready states that matter here: none, the metadata, and all the data there is (nothing streams: a resource is all
 // there as its metadata is).
-const HAVE_NOTHING: u8 = 0;
-const HAVE_METADATA: u8 = 1;
-const HAVE_CURRENT_DATA: u8 = 2;
-const HAVE_ENOUGH_DATA: u8 = 4;
+const HAVE_NOTHING: u8 = 0; // IDL: HTMLMediaElement
+const HAVE_METADATA: u8 = 1; // IDL: HTMLMediaElement
+const HAVE_CURRENT_DATA: u8 = 2; // IDL: HTMLMediaElement
+const HAVE_ENOUGH_DATA: u8 = 4; // IDL: HTMLMediaElement
 // MediaError's code for a source that could not be loaded or decoded.
-const MEDIA_ERR_SRC_NOT_SUPPORTED: u8 = 4;
+const MEDIA_ERR_SRC_NOT_SUPPORTED: u8 = 4; // IDL: MediaError
 
 #[derive(Clone)]
 pub(crate) struct Media {

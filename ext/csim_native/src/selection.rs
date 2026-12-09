@@ -24,7 +24,7 @@ const TAG: u16 = 6;
 static BRAND: u8 = 0;
 
 // The direction the range was selected in.
-const NONE: u8 = 0;
+const NONE: u8 = 0; // not IDL
 const FORWARD: u8 = 1;
 const BACKWARD: u8 = 2;
 
@@ -433,7 +433,7 @@ fn selection_select_children(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     let Some(nid) = nid_arg(scope, &args, 3) else { return };
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
-    if arena.get(nid).is_some_and(|n| n.node_type() == 10) {
+    if arena.get(nid).is_some_and(|n| n.node_type() == crate::dom::DOCUMENT_TYPE_NODE) {
         return rv.set_uint32(DOCTYPE);
     }
     if Some(arena.root_of(nid)) != sel.document.get() {

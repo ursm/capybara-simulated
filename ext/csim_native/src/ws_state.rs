@@ -18,10 +18,10 @@ const TAG: u16 = 14;
 // What marks an object as a socket's (its internal field 0).
 static BRAND: u8 = 0;
 
-const CONNECTING: u32 = 0;
-const OPEN: u32 = 1;
-const CLOSING: u32 = 2;
-const CLOSED: u32 = 3;
+const CONNECTING: u32 = 0; // IDL: WebSocket
+const OPEN: u32 = 1; // IDL: WebSocket
+const CLOSING: u32 = 2; // IDL: WebSocket
+const CLOSED: u32 = 3; // IDL: WebSocket
 
 const CONSTRUCT: &str = "Failed to construct 'WebSocket': ";
 

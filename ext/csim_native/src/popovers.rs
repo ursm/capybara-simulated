@@ -15,7 +15,7 @@ use crate::dom::{dom, NodeData, NodeId, RealmArena, STATE_MODAL, STATE_POPOVER_O
 // A `popover` attribute's state, of its value (none: no attribute): none, auto (empty, `auto`), hint, or manual (any other
 // value, `manual` an invalid one too) — ASCII case-insensitively. A showing popover's "opened in popover mode" is AUTO or
 // HINT, MANUAL standing for null.
-pub(crate) const NONE: u32 = 0;
+pub(crate) const NONE: u32 = 0; // not IDL
 pub(crate) const AUTO: u32 = 1;
 pub(crate) const HINT: u32 = 2;
 pub(crate) const MANUAL: u32 = 3;

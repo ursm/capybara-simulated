@@ -92,16 +92,27 @@ pub(crate) enum NodeKind {
     Other,
 }
 
+// The DOM's node types (`nodeType`), Node's constants.
+pub(crate) const ELEMENT_NODE: u32 = 1; // IDL: Node
+pub(crate) const ATTRIBUTE_NODE: u32 = 2; // IDL: Node
+pub(crate) const TEXT_NODE: u32 = 3; // IDL: Node
+pub(crate) const CDATA_SECTION_NODE: u32 = 4; // IDL: Node
+pub(crate) const PROCESSING_INSTRUCTION_NODE: u32 = 7; // IDL: Node
+pub(crate) const COMMENT_NODE: u32 = 8; // IDL: Node
+pub(crate) const DOCUMENT_NODE: u32 = 9; // IDL: Node
+pub(crate) const DOCUMENT_TYPE_NODE: u32 = 10; // IDL: Node
+pub(crate) const DOCUMENT_FRAGMENT_NODE: u32 = 11; // IDL: Node
+
 impl NodeKind {
     // From the DOM `nodeType`.
-    fn from_node_type(t: i64) -> NodeKind {
+    fn from_node_type(t: u32) -> NodeKind {
         match t {
-            1 => NodeKind::Element,
-            3 | 4 => NodeKind::Text,
-            7 => NodeKind::ProcessingInstruction,
-            8 => NodeKind::Comment,
-            9 => NodeKind::Document,
-            11 => NodeKind::Fragment,
+            ELEMENT_NODE => NodeKind::Element,
+            TEXT_NODE | CDATA_SECTION_NODE => NodeKind::Text,
+            PROCESSING_INSTRUCTION_NODE => NodeKind::ProcessingInstruction,
+            COMMENT_NODE => NodeKind::Comment,
+            DOCUMENT_NODE => NodeKind::Document,
+            DOCUMENT_FRAGMENT_NODE => NodeKind::Fragment,
             _ => NodeKind::Other,
         }
     }
@@ -502,15 +513,15 @@ impl NodeData {
     // is a doctype where it carries one's identifiers, else an Attr's slot).
     pub(crate) fn node_type(&self) -> u32 {
         match self.kind {
-            NodeKind::Element => 1,
-            NodeKind::Text if self.cdata => 4,
-            NodeKind::Text => 3,
-            NodeKind::ProcessingInstruction => 7,
-            NodeKind::Comment => 8,
-            NodeKind::Document => 9,
-            NodeKind::Fragment => 11,
-            NodeKind::Other if self.doctype_ids.is_some() => 10,
-            NodeKind::Other => 2,
+            NodeKind::Element => ELEMENT_NODE,
+            NodeKind::Text if self.cdata => CDATA_SECTION_NODE,
+            NodeKind::Text => TEXT_NODE,
+            NodeKind::ProcessingInstruction => PROCESSING_INSTRUCTION_NODE,
+            NodeKind::Comment => COMMENT_NODE,
+            NodeKind::Document => DOCUMENT_NODE,
+            NodeKind::Fragment => DOCUMENT_FRAGMENT_NODE,
+            NodeKind::Other if self.doctype_ids.is_some() => DOCUMENT_TYPE_NODE,
+            NodeKind::Other => ATTRIBUTE_NODE,
         }
     }
     pub(crate) fn get_attr(&self, name: &str) -> Option<&str> {
@@ -3953,10 +3964,10 @@ fn create_node(
     args: v8::FunctionCallbackArguments<'_>,
     mut rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let node_type = args.get(0).integer_value(scope).unwrap_or(0);
+    let node_type = args.get(0).uint32_value(scope).unwrap_or(0);
     let kind = NodeKind::from_node_type(node_type);
     let data = utf16_arg(scope, args.get(1));
-    let doctype_ids = (node_type == 10)
+    let doctype_ids = (node_type == DOCUMENT_TYPE_NODE)
         .then(|| Box::new((utf16_arg(scope, args.get(3)), utf16_arg(scope, args.get(4)))));
     let parent = nid_arg(scope, &args, 2);
     let local_name = if kind == NodeKind::ProcessingInstruction {
@@ -3967,7 +3978,7 @@ fn create_node(
     let cid = realm_id(scope, &args);
     crate::node_handle::reclaim(dom(scope));
     let (arena, engine) = arena_and_engine(scope, cid);
-    let id = arena.create(NodeData { local_name, cdata: node_type == 4, doctype_ids, ..NodeData::of_kind(kind, data) }, parent);
+    let id = arena.create(NodeData { local_name, cdata: node_type == CDATA_SECTION_NODE, doctype_ids, ..NodeData::of_kind(kind, data) }, parent);
     if let (Some(engine), Some(p)) = (engine, parent) {
         engine.children_changed(arena, p);
     }
@@ -4613,12 +4624,12 @@ fn inspect_node(
     let cid = realm_id(scope, &args);
     let Some((kind, local_name, data, parent, state, host, value, children)) = realm(scope, cid).get(id).map(|n| {
         let kind = match n.kind {
-            NodeKind::Element => 1,
-            NodeKind::Text => 3,
-            NodeKind::ProcessingInstruction => 7,
-            NodeKind::Comment => 8,
-            NodeKind::Document => 9,
-            NodeKind::Fragment => 11,
+            NodeKind::Element => ELEMENT_NODE,
+            NodeKind::Text => TEXT_NODE,
+            NodeKind::ProcessingInstruction => PROCESSING_INSTRUCTION_NODE,
+            NodeKind::Comment => COMMENT_NODE,
+            NodeKind::Document => DOCUMENT_NODE,
+            NodeKind::Fragment => DOCUMENT_FRAGMENT_NODE,
             NodeKind::Other => 0,
         };
         (kind, n.local_name.clone(), n.data.clone(), n.parent, n.state, n.host, n.value.clone(), n.children.clone())
@@ -4627,7 +4638,7 @@ fn inspect_node(
         return;
     };
     let mut vals: Vec<v8::Local<v8::Value>> = vec![
-        v8::Integer::new(scope, kind).into(),
+        v8::Integer::new_from_unsigned(scope, kind).into(),
         v8::String::new(scope, &local_name).map_or_else(|| v8::undefined(scope).into(), |s| s.into()),
         utf16_value(scope, &data),
         v8::Number::new(scope, parent.map_or(-1.0, |p| p.to_f64())).into(),

@@ -54,7 +54,7 @@ pub(crate) enum PointError {
     PastLength,
 }
 pub(crate) fn point_error(arena: &RealmArena, nid: NodeId, offset: u32) -> Option<PointError> {
-    if arena.get(nid).is_some_and(|n| n.node_type() == 10) {
+    if arena.get(nid).is_some_and(|n| n.node_type() == crate::dom::DOCUMENT_TYPE_NODE) {
         return Some(PointError::Doctype);
     }
     (offset > node_length(arena, nid)).then_some(PointError::PastLength)

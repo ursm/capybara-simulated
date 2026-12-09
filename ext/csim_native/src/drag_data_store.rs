@@ -57,7 +57,7 @@ struct Item {
 // dropEffect's values, and effectAllowed's — each the index of one.
 const DROP_EFFECTS: [&str; 4] = ["none", "copy", "link", "move"];
 const EFFECTS_ALLOWED: [&str; 9] = ["none", "copy", "copyLink", "copyMove", "link", "linkMove", "move", "all", "uninitialized"];
-const NONE: u8 = 0;
+const NONE: u8 = 0; // not IDL
 const COPY: u8 = 1;
 const LINK: u8 = 2;
 

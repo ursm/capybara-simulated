@@ -809,12 +809,10 @@ pub(crate) enum XNode {
     Attr(NodeId, u32),
 }
 
-const ELEMENT: u8 = 1;
-const ATTRIBUTE: u8 = 2;
-const TEXT: u8 = 3;
-const PI: u8 = 7;
-const COMMENT: u8 = 8;
-const DOCUMENT: u8 = 9;
+use crate::dom::{
+    ATTRIBUTE_NODE as ATTRIBUTE, COMMENT_NODE as COMMENT, DOCUMENT_FRAGMENT_NODE, DOCUMENT_NODE as DOCUMENT, DOCUMENT_TYPE_NODE,
+    ELEMENT_NODE as ELEMENT, PROCESSING_INSTRUCTION_NODE as PI, TEXT_NODE as TEXT,
+};
 
 enum Value {
     Nodes(NodeSet),
@@ -856,7 +854,7 @@ impl<'a> Eval<'a> {
         self.arena.get(id)
     }
 
-    fn node_type(&self, x: XNode) -> u8 {
+    fn node_type(&self, x: XNode) -> u32 {
         match x {
             XNode::Attr(..) => ATTRIBUTE,
             XNode::Node(id) => match self.data(id).map(|n| n.kind) {
@@ -865,8 +863,8 @@ impl<'a> Eval<'a> {
                 Some(NodeKind::Comment) => COMMENT,
                 Some(NodeKind::ProcessingInstruction) => PI,
                 Some(NodeKind::Document) => DOCUMENT,
-                Some(NodeKind::Fragment) => 11,
-                _ => 10,
+                Some(NodeKind::Fragment) => DOCUMENT_FRAGMENT_NODE,
+                _ => DOCUMENT_TYPE_NODE,
             },
         }
     }
@@ -1759,10 +1757,10 @@ pub(crate) enum Answer {
 }
 
 // XPathResult's type codes (DOM XPath): ANY_TYPE, then NUMBER / STRING / BOOLEAN; every other one wants a node-set.
-const ANY_TYPE: u8 = 0;
-const NUMBER_TYPE: u8 = 1;
-const STRING_TYPE: u8 = 2;
-const BOOLEAN_TYPE: u8 = 3;
+const ANY_TYPE: u8 = 0; // IDL: XPathResult
+const NUMBER_TYPE: u8 = 1; // IDL: XPathResult
+const STRING_TYPE: u8 = 2; // IDL: XPathResult
+const BOOLEAN_TYPE: u8 = 3; // IDL: XPathResult
 
 // Evaluate `text` with `context` as the context node, in an HTML document or not, the prefixes it names resolved in
 // `namespaces`; the value as `result_type` asks for it — a TypeError where a node-set is asked of another value.
