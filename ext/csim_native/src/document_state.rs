@@ -59,8 +59,10 @@ const INSERTIONS: u32 = 3;
 const DESTRUCTIVE_IGNORED: u32 = 4;
 // (…and the number of the document its load lifecycle is of: `Lifecycle::generation`)
 const GENERATION: u32 = 5;
-// …and the flag that says a document has no browsing context (`FLAGS`'s first).
+// …and the flags that say a document has no browsing context, and that a scoped registry initialized it (`FLAGS`'s
+// first two).
 const NO_BROWSING_CONTEXT: u32 = 1;
+const CE_INITIALIZED: u32 = 2;
 
 // …its texts, as the bindings number them (`DOC_TEXT_*`): none until set — a document's URL then its realm's, its
 // encoding UTF-8, its content type text/html, its referrer (HTML §3.1.2: the URL of the document that navigated to it,
@@ -155,6 +157,11 @@ impl DocumentStates {
     }
     pub(crate) fn has_browsing_context(&self, doc: NodeId) -> bool {
         self.0.get(&doc).is_none_or(|s| s.flags & NO_BROWSING_CONTEXT == 0)
+    }
+    // …and a scoped custom element registry's initialize() of it marked: what an element created in it is associated
+    // with from then on (dom-nodes.js `ceInitializedOf`).
+    pub(crate) fn mark_ce_initialized(&mut self, doc: NodeId) {
+        self.0.entry(doc).or_default().flags |= CE_INITIALIZED;
     }
     // `doc`'s load lifecycle — that of one made by a script, which no parse loads, for one it keeps none of — and it to
     // change (made where it was none).

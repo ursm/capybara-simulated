@@ -523,6 +523,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "ceDefineEnd", ce_define_end, context_id);
     register(scope, ns, "ceConstructorDefinition", ce_constructor_definition, context_id);
     register(scope, ns, "ceTryUpgrades", ce_try_upgrades, context_id);
+    register(scope, ns, "ceInitialize", ce_initialize, context_id);
     // (…and the stack's depth and deepest queue, and how many upgrades construct, a view on the isolate's one buffer)
     let store = {
         let reactions = &mut dom(scope).arena.ce_reactions;
@@ -833,17 +834,58 @@ const TRY_INITIALIZE: u32 = 2;
 
 // __dom.ceTryUpgrades(root, which, registry, upgrade) -> whether the backup element queue's microtask is to be queued:
 // HTML "try to upgrade an element" — an upgrade reaction enqueued where its registry has a definition for it (`upgrade`
-// the bindings' steps of one) — for each element `which` names under `root`, in their order; for `TRY_INITIALIZE`, after
-// each element of `root`'s inclusive descendants (tree order) whose registry is null is given registry `registry` (its
-// code; its document joining a scoped one's scoped document set), those whose registry it then is.
+// the bindings' steps of one) — for each element `which` names under `root`, in their order (`try_upgrades`).
 fn ce_try_upgrades(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_bool(false) };
     let which = args.get(1).uint32_value(scope).unwrap_or(TRY_MADE);
     let code = args.get(2).uint32_value(scope).unwrap_or(UNSET);
-    let step = args.get(3);
     let cid = realm_id(scope, &args);
+    let queue = try_upgrades(scope, cid, root, args.get(0), which, code, args.get(3));
+    rv.set_bool(queue);
+}
+// __dom.ceInitialize(root, registry, upgrade) -> HTML `CustomElementRegistry.initialize(root)` by registry `registry`
+// (its code), `upgrade` the bindings' steps of an upgrade: null where a registry that is not scoped is refused the root
+// (a NotSupportedError) — a document, or a node of another document than the one whose registry it is — else whether
+// the backup element queue's microtask is to be queued. A document or a shadow root of the null registry is given this
+// one (a document marked as initialized by it, whose creations it then is of), then each element of the root's inclusive
+// descendants (tree order, no shadow tree's) whose registry is null — its document joining a scoped one's scoped
+// document set — and each element whose registry it then is tried for an upgrade, those it was before the call too.
+fn ce_initialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some(handle) = crate::node_handle::handle_of(scope, args.get(0)) else { return };
+    // SAFETY: the handle lives while its object, an argument, does.
+    let handle = unsafe { handle.as_ref() };
+    let Some(root) = handle.nid() else { return };
+    let code = args.get(1).uint32_value(scope).unwrap_or(UNSET);
+    let cid = realm_id(scope, &args);
+    let Some((document, shadow_root)) = dom(scope).arena.get(root).map(|n| (n.kind == crate::dom::NodeKind::Document, n.host.is_some())) else { return };
+    if !dom(scope).arena.ce_reactions.is_scoped_registry(code) {
+        if document {
+            return;
+        }
+        // (…the root's own node document: one of a live tree keeps none, its realm's — not the caller's)
+        let Some(doc) = crate::editing::document_of(scope, root) else { return };
+        if registry_for(scope, cid, doc.into()) != Some(code) {
+            return;
+        }
+    }
+    // (…the null registry: none set and none to track — a document without a browsing context has no window registry)
+    if (document || shadow_root) && registry_for(scope, cid, args.get(0)).is_none_or(|c| c < FIRST_REGISTRY) {
+        let object = registry_value(scope, code);
+        handle.set_registry(scope, code, v8::Local::<v8::Object>::try_from(object).ok());
+        if document {
+            dom(scope).arena.document_states.mark_ce_initialized(root);
+        }
+    }
+    let queue = try_upgrades(scope, cid, root, args.get(0), TRY_INITIALIZE, code, args.get(2));
+    rv.set_bool(queue);
+}
+// "Try to upgrade" each element `which` names under `root` (`root_value` its object): for `TRY_INITIALIZE`, after each
+// element of `root`'s inclusive descendants (tree order) whose registry is null is given registry `code`, those whose
+// registry it then is. Whether the backup element queue's microtask is to be queued.
+fn try_upgrades(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, root_value: v8::Local<'_, v8::Value>, which: u32, code: u32, step: v8::Local<'_, v8::Value>) -> bool {
     // (…what a node of the root's tree with no registry set has: its node document's window registry)
-    let default = document_window_registry(scope, cid, args.get(0));
+    let default = document_window_registry(scope, cid, root_value);
     if which == TRY_INITIALIZE {
         initialize_registries(scope, root, code, default);
     }
@@ -865,7 +907,7 @@ fn ce_try_upgrades(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     for (id, def) in elements {
         queue |= enqueue_upgrade(scope, id, def, step);
     }
-    rv.set_bool(queue);
+    queue
 }
 // The window registry of the node document of the node `value` is (a document's own) — `NULL` for one without a
 // browsing context.
