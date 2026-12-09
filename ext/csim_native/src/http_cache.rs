@@ -286,19 +286,61 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
+// What the host made of a stored response and keeps beside it, for the next document that asks: a script's or a style
+// sheet's source — its text decoded, the facts of the response it came from, its bytes where the text is not them — by
+// the request it answers (its destination, mode and credentials, its URL and its client's origin: whether a response is
+// one its client may read is that origin's), for as long as the response and every redirect that led to it are fresh…
+struct Source {
+    text: Opaque<Value>,
+    meta: Opaque<Value>,
+    bytes: Opaque<Value>,
+    fresh_until: f64,
+}
+// …and a downloaded font's file — its bytes decoded to an SFNT, on disk, where the text engine reads a face by its path —
+// with the facts of the fetch that brought it, by its URL and the origin of the client it was fetched as, whose CORS
+// check it passed (CSS Fonts 4 §4.9.1: another origin's request of it is a fetch of its own); or by its content, for a
+// face made of bytes.
+struct FontFile {
+    path: Opaque<Value>,
+    meta: Opaque<Value>,
+}
+#[derive(Default)]
+struct Derived {
+    sources: HashMap<Vec<u8>, Source>,
+    fonts: HashMap<Vec<u8>, FontFile>,
+    // Every font file made, the host's handle of each (which unlinks it as it is collected): kept for the process,
+    // past a `clear` — a live document may still be shaping text with one.
+    files: Vec<Opaque<Value>>,
+}
+
 // The host's HTTP cache: the responses `rack_fetch` stored, by URL (its bytes) — process-wide, GET-only, shared by every
-// thread that fetches (an image load, a keepalive fetch, the page's own). No Ruby code runs while its lock is held, so the
-// GC that marks the bodies (which runs on the thread holding the GVL) never waits on it.
+// thread that fetches (an image load, a keepalive fetch, the page's own) — and what was made of them (`Derived`). No Ruby
+// code runs, and no Ruby object is made, while a lock of its is held, so the GC that marks what it holds (which runs on
+// the thread holding the GVL) never waits on one.
 #[derive(TypedData)]
 #[magnus(class = "Capybara::Simulated::Native::HttpCache", free_immediately, mark)]
 pub(crate) struct HttpCache {
     entries: Mutex<HashMap<Vec<u8>, Arc<Stored>>>,
+    derived: Mutex<Derived>,
 }
 
 impl DataTypeFunctions for HttpCache {
     fn mark(&self, marker: &gc::Marker) {
         for stored in self.lock().values() {
             marker.mark(stored.body);
+        }
+        let derived = self.derived();
+        for source in derived.sources.values() {
+            marker.mark(source.text);
+            marker.mark(source.meta);
+            marker.mark(source.bytes);
+        }
+        for font in derived.fonts.values() {
+            marker.mark(font.path);
+            marker.mark(font.meta);
+        }
+        for file in &derived.files {
+            marker.mark(*file);
         }
     }
 }
@@ -317,10 +359,13 @@ impl DataTypeFunctions for Entry {
 
 impl HttpCache {
     fn new() -> Self {
-        HttpCache { entries: Mutex::default() }
+        HttpCache { entries: Mutex::default(), derived: Mutex::default() }
     }
     fn lock(&self) -> MutexGuard<'_, HashMap<Vec<u8>, Arc<Stored>>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn derived(&self) -> MutexGuard<'_, Derived> {
+        self.derived.lock().unwrap_or_else(PoisonError::into_inner)
     }
     // #lookup(url) -> its stored response, or nil.
     fn lookup(&self, url: RString) -> Option<Entry> {
@@ -348,9 +393,58 @@ impl HttpCache {
         }
         Ok(until.is_finite().then_some(until))
     }
-    // #clear: every response gone.
+    // #clear: every response gone, and what was made of them — a font's file itself kept, for the documents that hold it.
     fn clear(&self) {
         self.lock().clear();
+        let mut derived = self.derived();
+        derived.sources.clear();
+        derived.fonts.clear();
+    }
+    // #source(key) -> [text, meta, bytes]: the source kept for the request `key` names, while it is fresh — nil for none,
+    // or one past its lifetime, which is dropped.
+    fn source(ruby: &Ruby, rb_self: &Self, key: RString) -> Option<(Value, Value, Value)> {
+        let key = crate::fetch_rules::ruby_bytes(key);
+        let mut derived = rb_self.derived();
+        let source = derived.sources.get(&key)?;
+        if now() < source.fresh_until {
+            return Some((ruby.get_inner(source.text), ruby.get_inner(source.meta), ruby.get_inner(source.bytes)));
+        }
+        derived.sources.remove(&key);
+        None
+    }
+    // #keep_source(key, text, meta, bytes, fresh_until): …kept, until the time `fresh_until` (`fresh_until`'s) — as many
+    // as the responses the store keeps (`MAX_ENTRIES`), a full table starting again empty.
+    fn keep_source(&self, key: RString, text: Value, meta: Value, bytes: Value, fresh_until: f64) {
+        let key = crate::fetch_rules::ruby_bytes(key);
+        let source = Source { text: text.into(), meta: meta.into(), bytes: bytes.into(), fresh_until };
+        let mut derived = self.derived();
+        if derived.sources.len() >= MAX_ENTRIES && !derived.sources.contains_key(&key) {
+            derived.sources.clear();
+        }
+        derived.sources.insert(key, source);
+    }
+    // #font(key) -> [path, meta]: the font file kept under `key`, with the facts of the fetch that brought it as one
+    // served from the cache reports them (Chrome files a cached font with a `transferSize` of 0) — nil for none.
+    fn font(ruby: &Ruby, rb_self: &Self, key: RString) -> Result<Option<(Value, Value)>, Error> {
+        let key = crate::fetch_rules::ruby_bytes(key);
+        let found = rb_self.derived().fonts.get(&key).map(|font| (ruby.get_inner(font.path), ruby.get_inner(font.meta)));
+        let Some((path, meta)) = found else { return Ok(None) };
+        if meta.is_nil() {
+            return Ok(Some((path, meta)));
+        }
+        let served = ruby.hash_new();
+        served.aset("cached", "cache")?;
+        Ok(Some((path, meta.funcall("merge", (served,))?)))
+    }
+    // #keep_font(key, file, meta) -> its path: `file` — the host's handle of a file it wrote, which answers `path` — kept
+    // under `key` with `meta`, the facts of its fetch (nil for a face made of bytes).
+    fn keep_font(&self, key: RString, file: Value, meta: Value) -> Result<Value, Error> {
+        let key = crate::fetch_rules::ruby_bytes(key);
+        let path: Value = RString::new_frozen(file.funcall("path", ())?).as_value();
+        let mut derived = self.derived();
+        derived.files.push(file.into());
+        derived.fonts.insert(key, FontFile { path: path.into(), meta: meta.into() });
+        Ok(path)
     }
     // #clear_volatile: a test's reset — the responses marked `immutable` kept (declared not to change for their
     // freshness lifetime, so a kept one cannot shadow a later test's response, as a browser keeps them across
@@ -474,6 +568,10 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     class.define_method("lookup", method!(HttpCache::lookup, 1))?;
     class.define_method("fresh_until", method!(HttpCache::fresh_until, 1))?;
     class.define_method("clear", method!(HttpCache::clear, 0))?;
+    class.define_method("source", method!(HttpCache::source, 1))?;
+    class.define_method("keep_source", method!(HttpCache::keep_source, 5))?;
+    class.define_method("font", method!(HttpCache::font, 1))?;
+    class.define_method("keep_font", method!(HttpCache::keep_font, 3))?;
     class.define_method("clear_volatile", method!(HttpCache::clear_volatile, 0))?;
     class.define_method("store", method!(HttpCache::store, 5))?;
     class.define_method("refresh", method!(HttpCache::refresh, 3))?;

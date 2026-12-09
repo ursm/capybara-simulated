@@ -13,6 +13,29 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     cache.store(url, 200, {'content-type' => 'application/javascript', 'cache-control' => cache_control}, 'body', nil)
   end
 
+  it "keeps a response's decoded source while it is fresh, and drops it with the responses" do
+    cache = described_class.new
+    cache.keep_source('script http://app/a.js http://app', 'text', {'status' => 200}, nil, Time.now.to_f + 60)
+    cache.keep_source('script http://app/old.js http://app', 'old', nil, nil, Time.now.to_f - 1)
+    expect(cache.source('script http://app/a.js http://app')).to eq(['text', {'status' => 200}, nil])
+    expect(cache.source('script http://app/old.js http://app')).to be_nil
+    expect(cache.source('script http://app/a.js http://other')).to be_nil
+    cache.clear
+    expect(cache.source('script http://app/a.js http://app')).to be_nil
+  end
+
+  it "keeps a font's file by its key, its facts those of one served from the cache" do
+    cache = described_class.new
+    file  = Struct.new(:path).new('/tmp/font.ttf')
+    expect(cache.keep_font('http://app http://app/f.ttf', file, {'status' => 200, 'cached' => nil})).to eq('/tmp/font.ttf')
+    expect(cache.font('http://app http://app/f.ttf')).to eq(['/tmp/font.ttf', {'status' => 200, 'cached' => 'cache'}])
+    cache.keep_font('bytes:0', file, nil)
+    expect(cache.font('bytes:0')).to eq(['/tmp/font.ttf', nil])
+    expect(cache.font('http://other http://app/f.ttf')).to be_nil
+    cache.clear
+    expect(cache.font('bytes:0')).to be_nil
+  end
+
   it 'keeps immutable entries across a reset and drops the rest' do
     cache = described_class.new
     store(cache, 'http://app/extra-locales/8143123bbd46f191e83f6e17b6d99ea092ebebc8/en/main.js', 'max-age=31556952, public, immutable')

@@ -3826,8 +3826,8 @@ module Capybara
         # the app on subsequent visits. Fingerprinted assets
         # (`Cache-Control: immutable`) survive, as in a persistent browser
         # profile: their URLs are content-addressable so a stale entry can't
-        # shadow a later test. (The still-fresh script / stylesheet source memo
-        # `@@asset_src` and the @font-face files survive too — see there.) A test
+        # shadow a later test. (The still-fresh script / stylesheet source the
+        # cache keeps and the @font-face files survive too — http_cache.rs `Derived`.) A test
         # that needs the cold cache a fresh Playwright / Cuprite context starts
         # with (its app reuses an immutable URL for new bytes) asks for it with
         # `Driver#clear_http_cache`.
@@ -4035,19 +4035,6 @@ module Capybara
         [body, @@asset_cache.fresh_until(Thread.current[:csim_asset_url_list] || [url])]
       end
 
-      # Cross-visit cache of external asset bodies (classic `<script src>` bundles
-      # AND linked `<link rel=stylesheet>` CSS), url → [body, fresh_until]. A
-      # fresh VM per visit (`rebuild_ctx`) would otherwise re-fetch the same
-      # fingerprinted app assets (avo.base.js, avo.base.css, …) on every visit — a
-      # real browser HTTP-caches them once. Safety: only responses the server marks
-      # durably cacheable (`fresh_until` from max-age) are stored, and these are
-      # content-stable assets at content-hashed URLs (a change yields a new URL =
-      # cache miss), so a stale body can't shadow a later test. Survives `reset!`
-      # (that is the point — see `clear_http_cache` for the opt-out); size-capped.
-      @@asset_src      = {}
-      @@asset_src_lock = Mutex.new
-      ASSET_SRC_MAX    = 4096
-
       # Decoded-image cache: SHA-256 of the encoded bytes => {'width'=>, 'height'=>,
       # 'bytes'=> packed RGBA String}. Decoding an image is the expensive
       # step, so — like the V8 bytecode cache and the parsed-stylesheet cache — we keep
@@ -4062,29 +4049,18 @@ module Capybara
       @@image_cache_lock = Mutex.new
       IMAGE_CACHE_MAX    = 512
 
-      # Cross-visit cache of @font-face font files, resolved-url → on-disk path (or nil
-      # when the fetch failed). The bytes are written to a process-lifetime temp file so
-      # native text (font.rs, text.rs) reads them by path. Font URLs are content-stable app
-      # assets, so caching across the per-visit VM rebuild avoids re-fetching CanvasTest.ttf
-      # & friends on every visit.
-      @@font_file_cache      = {}
-      @@font_file_lock       = Mutex.new
-      @@font_files           = []   # pins the Tempfiles for the PROCESS (the cache is cross-visit)
-
-      # Empty the process-wide HTTP cache: the RFC 9111 store behind `rack_fetch` plus
-      # the URL-keyed memos layered on it — script / stylesheet source, @font-face
-      # files, source maps. What a test gets by starting with a fresh Playwright /
+      # Empty the process-wide HTTP cache: the RFC 9111 store behind `rack_fetch` with
+      # what it keeps of its responses (http_cache.rs: script / stylesheet source,
+      # @font-face files), and the source maps. What a test gets by starting with a fresh Playwright /
       # Cuprite browser context — for an app that serves NEW bytes at a URL it marked
       # `immutable` (Discourse's colour-palette stylesheet is digested from a DB row's
       # id + version, both reused across rolled-back examples). Content-addressed caches
       # (bytecode, parsed sheets, decoded images) stay: they can't go stale. Documents
       # already loaded keep their in-memory subresources, as a browser's per-document
-      # memory cache does — the next fetch is what hits the network. The font Tempfiles
-      # stay pinned (`@@font_files`): a live document may still be shaping text with them.
+      # memory cache does — the next fetch is what hits the network; a font's file on disk
+      # stays, as a live document may still be shaping text with it.
       def self.clear_http_cache
         @@asset_cache.clear
-        @@asset_src_lock.synchronize { @@asset_src.clear }
-        @@font_file_lock.synchronize { @@font_file_cache.clear }
         StackResolver.clear
         nil
       end
@@ -4187,16 +4163,13 @@ module Capybara
         end
         client     = client_for(realm.to_i, policy, referrer: referrer)
         shared_key = "#{memo_key} #{client_origin_of(client)}"
-        @@asset_src_lock.synchronize do
-          # (…none for a request the session refuses: a memo of the network's response, which another session — one that
-          # allows it — kept)
-          if !network_refused?(key) && (e = @@asset_src[shared_key])
-            if e[1].nil? || Time.now.to_f < e[1]
-              Thread.current[:csim_asset_meta] = e[2]
-              return [e[0], e[2], e[3]]
-            end
-            @@asset_src.delete(shared_key)
-          end
+        # A fresh VM per visit would otherwise fetch — and decode — the same fingerprinted app assets on every visit,
+        # where a browser's HTTP cache answers: the source the cache keeps of a response still fresh (http_cache.rs
+        # `source`), across visits and `reset!`. (…none for a request the session refuses: a memo of the network's
+        # response, which another session — one that allows it — kept)
+        if !network_refused?(key) && (kept = @@asset_cache.source(shared_key))
+          Thread.current[:csim_asset_meta] = kept[1]
+          return kept
         end
         AssetRequest.new(key, memo, memo_key, shared_key, client, realm.to_i, policy, referrer, dest, mode, credentials)
       end
@@ -4223,12 +4196,8 @@ module Capybara
         text  = RuntimeShared.utf8_text(body)
         bytes = fetched[:bytes] || (body.b if text.b != body.b)
         request.memo[request.memo_key] = [text, meta, bytes] if request.memo && !fetched[:no_store]
-        if fetched[:fresh_until]
-          @@asset_src_lock.synchronize do
-            @@asset_src.clear if @@asset_src.size >= ASSET_SRC_MAX
-            @@asset_src[request.shared_key] = [text, fetched[:fresh_until], meta, bytes]
-          end
-        end
+        # (…and by the cache, for as long as the server's own headers keep the response fresh: `durable_source`)
+        @@asset_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:fresh_until]) if fetched[:fresh_until]
         [text, meta, bytes]
       end
 
@@ -9106,8 +9075,9 @@ module Capybara
       end
 
       # Resolve an @font-face src URL to an on-disk font file native text reads, fetching
-      # the bytes through the Rack app (binary-safe) once and caching the temp path for
-      # the process. Returns nil when the fetch fails.
+      # the bytes through the Rack app (binary-safe) once — the cache keeps the file for the
+      # process (http_cache.rs `keep_font`): font URLs are content-stable app assets, and a
+      # fresh VM per visit would fetch them again. Returns nil when the fetch fails.
       def font_file_for(url)
         font_file_and_meta_for(url).first
       end
@@ -9128,14 +9098,12 @@ module Capybara
         return known if known
 
         Thread.current[:csim_font_meta] = nil
-        path = build_font_file(key, client)
+        file = build_font_file(key, client)
         meta = Thread.current[:csim_font_meta]
-        if path
-          @@font_file_lock.synchronize { @@font_file_cache[cached] = [path, meta] }
-        else
-          @font_file_failed[cached] = meta          # remembered for THIS session only
-        end
-        [path, meta]
+        return [@@asset_cache.keep_font(cached, file, meta), meta] if file
+
+        @font_file_failed[cached] = meta          # remembered for THIS session only
+        [nil, meta]
       end
 
       # …what the font cache has of it, `[path, meta]` — nil where it has nothing: a file another visit fetched, or none this
@@ -9149,15 +9117,13 @@ module Capybara
       # (…its file kept by the origin of the client it was fetched as, whose CORS check it passed or failed: another origin's
       # request of it is a fetch of its own — CSS Fonts 4 §4.9.1)
       private def font_cache_key(client, key)
-        [client_origin_of(client).to_s, key]
+        "#{client_origin_of(client)} #{key}"
       end
+      # (…none of the cache's for a request the session refuses, as an asset's source: `asset_request`)
       private def font_file_cached(key, cached)
-        @@font_file_lock.synchronize do
-          if !network_refused?(key) && @@font_file_cache.key?(cached)
-            path, meta = @@font_file_cache[cached]
-            return [path, meta && meta.merge('cached' => 'cache')]
-          end
-        end
+        kept = @@asset_cache.font(cached) unless network_refused?(key)
+        return kept if kept
+
         failed = (@font_file_failed ||= {})[cached]
         failed && [nil, failed]
       end
@@ -9166,19 +9132,18 @@ module Capybara
         bytes = font_source_bytes(key, client)
         return nil unless bytes && !bytes.empty?
         bytes = Native.font_sfnt(bytes)
-        return nil unless bytes
+        bytes && font_tempfile(bytes, File.extname(key)[0, 5])
+      end
+      # A font's decoded bytes written to a file the text engine reads by its path: the Tempfile, which the cache that
+      # is handed it keeps for the process (http_cache.rs `keep_font`) — collected, it would unlink the file under a
+      # document still shaping text with it.
+      private def font_tempfile(sfnt, extension)
         require 'tempfile'
-        # Keep the Tempfile object alive for the process so its file isn't reaped while
-        # fontconfig may still read it; the cache holds the path.
-        file = Tempfile.new(['csim-font', File.extname(key)[0, 5]])
+        file = Tempfile.new(['csim-font', extension])
         file.binmode
-        file.write(bytes)
+        file.write(sfnt)
         file.flush
-        # Pin the handle for the whole process: the path is cached in the CLASS-level
-        # @@font_file_cache and outlives the per-visit Browser that first built it, so
-        # the Tempfile must not be finalized (and its file unlinked) with that instance.
-        @@font_file_lock.synchronize { @@font_files << file }
-        file.path
+        file
       end
 
       # Raw font bytes for a URL: `data:` inline, http(s) via a binary-safe Rack fetch
@@ -9228,16 +9193,7 @@ module Capybara
         sfnt = Native.font_sfnt(bytes)
         return {'path' => nil, 'ok' => true} if sfnt.nil? || sfnt.bytesize < 12
         key  = "bytes:#{Digest::SHA256.hexdigest(sfnt)}"
-        path = @@font_file_lock.synchronize { @@font_file_cache[key]&.first }
-        unless path
-          require 'tempfile'
-          file = Tempfile.new(['csim-font', '.bin'])
-          file.binmode
-          file.write(sfnt)
-          file.flush
-          @@font_file_lock.synchronize { @@font_files << file; @@font_file_cache[key] = [file.path, nil] }
-          path = file.path
-        end
+        path = @@asset_cache.font(key)&.first || @@asset_cache.keep_font(key, font_tempfile(sfnt, '.bin'), nil)
         {'path' => path, 'ok' => true}
       end
 
