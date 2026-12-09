@@ -393,7 +393,7 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         let origin = created.document.unwrap_or_else(|| "null".to_owned());
         if origin.starts_with("null") {
             made.origin = Some("null".to_owned());
-        } else if crate::url_ops::about_blank_url_for_ruby(url.clone()) {
+        } else if crate::url_ops::url_matches_about_blank(&url) {
             made.about_base = realm_base_url(scope, realm);
             (made.origin, made.location_origin) = (Some(origin.clone()), Some(origin));
         }

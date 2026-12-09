@@ -7248,7 +7248,7 @@ module Capybara
       NavigationHop = Struct.new(:status, :headers, :rack_body, :document, :client_id, :document_type, :status_text)
       # What a navigation's host steps read of its navigable (`run_navigation`): its kind (:page, :window, :frame,
       # :container) and realm (0 the page), its session history, the initiating document's realm and the URL it referred
-      # by as it began (a local scheme's document's origins: `inherited_opener_policy`, `window_about_blank`), and what its
+      # by as it began (a local scheme's document's origins: `inherited_opener_policy`, document_init.rs `creator`), and what its
       # commit makes of it — a window's plan, a traversal's form state, a container's sandbox.
       NavigationHost = Struct.new(
         :kind,
@@ -11001,8 +11001,9 @@ module Capybara
       end
       # …its navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that says):
       # the document it makes replacing the one the window is at — of its last hop `hop`'s response (`document` its body),
-      # of a local scheme's (a `blob:` URL's `blob`, about:blank of what the block gives: its initiator's origins, its
-      # referrer — `window_about_blank` — none the user's) — or none, a download saved by the document of realm `source`.
+      # of a local scheme's (a `blob:` URL's `blob`, about:blank of its initiator's origins and its referrer — document_init.rs
+      # `creator`, `window_about_blank_referrer` — none the user's) — or none, a download saved by the document of realm
+      # `source`.
       # What the document is made of the engine's (document_init.rs, as the page's: `boot_response_into_ctx`): `made` what
       # the navigation makes of it besides its response — a local scheme's its initiator's policy container, an error
       # document's and a `data:` URL's a new opaque origin.
@@ -11034,7 +11035,9 @@ module Capybara
           body, made = '', {content_type: 'text/html', coop: payload, origin: 'null', initiator: initiator}
           unless host.by_user && kind != 'traverse'
             made[:creator] = [source, realm_id]
-            referrer = window_about_blank_referrer(realm_id, kind, source, host.source, host.plan[:policy], host.plan[:referred], url, made)
+            # (…a reload's referrer the document's it replaces, the engine's to read: document_init.rs `reload_referrer`)
+            made[:reload_referrer] = realm_id if kind == 'reload'
+            referrer = window_about_blank_referrer(kind, source, host.source, host.plan[:policy], host.plan[:referred], url) unless kind == 'reload'
           end
           # (…a replay's origin and base URL its entry's document state's — navigation_commit.rs `replayed_origin`, the step's
           # — whoever asked for it: document_init.rs `about_origin`)
@@ -11060,7 +11063,12 @@ module Capybara
         # (…decided before the document it replaces unloads, its policy committed after: `replace_window_document`)
         switch, = history.opener_policy_verdict(init['openerPolicy'], init['responseOrigin'], fetch.coop_switch?) { coop_leaving_facts(realm_id) }
         if switch && @driver.respond_to?(:move_window_to_new_group)
-          moved = {init: made_elsewhere(made, init), referrer: init['referrer'], client_id: client_id, blob: (blob.merge(type: init['contentType']) if step == 'blob_document')}
+          moved = {
+            init:      made_elsewhere(made, init),
+            referrer:  init['referrer'],
+            client_id: client_id,
+            blob:      (blob.merge(type: init['contentType']) if step == 'blob_document')
+          }
           return @driver.move_window_to_new_group(self, realm_id, url, response || [200, {'content-type' => init['contentType'] || 'text/html'}], body, moved)
         end
         # (…a replay's document made with its entry's classic history API state — `history.state` before its scripts run,
@@ -11138,21 +11146,14 @@ module Capybara
       # The session history of window realm `realm`'s document — its traversable's, a window `window.open` made in this
       # isolate (`traversable_history`).
       private def window_history(realm) = traversable_history(@runtime.frame_realm_tree(realm)[4])
-      # …the referrer of an about:blank document a navigation of window realm `realm_id` makes: a reload's the document's it
-      # replaces (`made`'s, the engine's to read: document_init.rs `reload_referrer`), a traversal's its entry's
+      # …the referrer of an about:blank document a window's navigation but a reload makes: a traversal's its entry's
       # (`referred`), else the initiator's under the policy it navigated under (`source`, `policy`).
-      private def window_about_blank_referrer(realm_id, kind, initiator, source, policy, referred, url, made)
-        case kind
-        when 'reload'
-          made[:reload_referrer] = realm_id
-          nil
-        when 'traverse'
-          referred
-        else
-          source, own = realm_referrer_initiator(initiator) if source.nil?
-          policy      = own if policy.to_s.empty?
-          source && Native.request_referrer(policy, source, url)
-        end
+      private def window_about_blank_referrer(kind, initiator, source, policy, referred, url)
+        return referred if kind == 'traverse'
+
+        source, own = realm_referrer_initiator(initiator) if source.nil?
+        policy      = own if policy.to_s.empty?
+        source && Native.request_referrer(policy, source, url)
       end
       # The page's reload its `location.reload()` planned (navigation_plan.rs `planReload`), taken after the call returns:
       # running it inside the V8 call would rebuild the Context under it, which V8 terminates with a

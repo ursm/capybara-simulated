@@ -320,9 +320,12 @@ pub(crate) fn matches_about_srcdoc(url: &ada_url::Url) -> bool {
 pub(crate) fn url_matches_about_srcdoc(url: &str) -> bool {
     ada_url::Url::parse(url, None).is_ok_and(|u| matches_about_srcdoc(&u))
 }
-// Native.about_blank_url(url) -> whether `url` (a URL string, parsed) matches about:blank.
+// Whether `url` (a URL string, parsed) matches about:blank — Native.about_blank_url(url) too.
+pub(crate) fn url_matches_about_blank(url: &str) -> bool {
+    ada_url::Url::parse(url, None).is_ok_and(|u| matches_about_blank(&u))
+}
 pub(crate) fn about_blank_url_for_ruby(url: String) -> bool {
-    ada_url::Url::parse(&url, None).is_ok_and(|u| matches_about_blank(&u))
+    url_matches_about_blank(&url)
 }
 pub(crate) fn policy_of_header_for_ruby(header: String) -> Option<&'static str> {
     policy_of_header(&header)

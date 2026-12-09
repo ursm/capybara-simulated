@@ -1581,12 +1581,13 @@ module Capybara
         load_document(realm, body, init)
         @browser.sw_document_loaded(realm.id)
       end
-      # …and either's — a frame's too — made of `init` in realm `realm`, its origins seeded by the block first: its base
-      # URL, what HTML "create and initialize a Document object" makes it of (bridge.entry.js `initializeDocument`), its
-      # parse.
+      # …and either's — a frame's too — made of `init` in realm `realm`: what HTML "create and initialize a Document object"
+      # makes it of first — its origins, its base URL, what it begins with: bridge.entry.js `initializeDocument`,
+      # document_init.rs `documentCreate` — then what the block seeds (a frame's viewport and margins, the WindowProxies
+      # of its navigable retargeted over a window whose origin is already its document's), then its parse.
       private def load_document(realm, body, init)
-        yield if block_given?
         V8Runtime.engine_call(realm, 'initializeDocument', init)
+        yield if block_given?
         # (…its response's `Refresh` header its declarative refresh: HTML "create and initialize a Document object")
         walks_guarded { V8Runtime.engine_call(realm, 'loadDocument', body.to_s, init['contentType'].to_s, init['refresh']) }
       end

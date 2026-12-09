@@ -340,10 +340,10 @@ fn frame_origins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let value = creation_value(scope, created);
     rv.set(value);
 }
-// The origins and sandboxing (`Creation`) of the about:blank document a navigation the document of realm `initiator` began makes in the navigable whose document is realm `navigable`'s (a
-// reload of an about:blank popup, its `location` set to about:blank — by itself or by its opener): its origin the
-// initiator's (HTML "navigate": a URL matching about:blank takes the initiator origin), its sandboxing the navigable's,
-// which its document has, whoever navigates it.
+// The origins and sandboxing (`Creation`) of the about:blank document a navigation the document of realm `initiator`
+// began makes in the navigable whose document is realm `navigable`'s (a reload of an about:blank popup, its `location`
+// set to about:blank — by itself or by its opener): its origin the initiator's (HTML "navigate": a URL matching
+// about:blank takes the initiator origin), its sandboxing the navigable's, which its document has, whoever navigates it.
 pub(crate) fn navigation_origins(scope: &mut v8::PinScope<'_, '_>, initiator: i32, navigable: i32) -> Creation {
     let flags = realm(scope, navigable).location.sandbox;
     creation(realm(scope, initiator), initiator, "", flags)

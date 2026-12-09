@@ -195,9 +195,8 @@ pub(crate) fn command(ruby: &Ruby, name: &str, payload: &[Value]) -> RArray {
 
 // `NavigationFetch::start`'s answer for a navigation to `url` by `method` — and, `refuses_data`, a document's navigation
 // of a top-level traversable, `refused` for a `data:` URL it would render, or none at all (`data_navigation`), before
-// anything of the navigation begins. Native.navigation_start(url, method, refuses_data) -> it, for a navigation the host
-// asks before it makes its NavigationFetch (a top-level traversable's: its document is asked whether it may be unloaded
-// only for one that goes on).
+// anything of the navigation begins (navigate.rs, a top-level traversable's: its document is asked whether it may be
+// unloaded only for one that goes on; `frame_route`, a frame's).
 pub(crate) fn start(url: &str, method: &str, refuses_data: bool) -> &'static str {
     let parsed = ada_url::Url::parse(url, None).ok();
     let protocol = parsed.as_ref().map_or("", |u| u.protocol());
@@ -213,19 +212,16 @@ pub(crate) fn start(url: &str, method: &str, refuses_data: bool) -> &'static str
         "fetch"
     }
 }
-// Native.navigation_hands_off(url) -> whether a navigation to `url` is handed to external software, its navigable staying at
-// the document it is at (HTML "navigate": a URL of no fetch scheme, `javascript:` apart, a `mailto:`'s). Chrome and Firefox.
-pub(crate) fn hands_off(url: String) -> bool {
-    ada_url::Url::parse(&url, None).is_ok_and(|u| !matches!(u.protocol(), "about:" | "blob:" | "data:" | "file:" | "http:" | "https:" | "javascript:"))
-}
-pub(crate) fn start_for_ruby(url: String, method: String, refuses_data: bool) -> &'static str {
-    start(&url, &method.to_ascii_uppercase(), refuses_data)
+// Whether a navigation to `url` is handed to external software, its navigable staying at the document it is at (HTML
+// "navigate": a URL of no fetch scheme, `javascript:` apart, a `mailto:`'s). Chrome and Firefox.
+fn hands_off(url: &str) -> bool {
+    ada_url::Url::parse(url, None).is_ok_and(|u| !matches!(u.protocol(), "about:" | "blob:" | "data:" | "file:" | "http:" | "https:" | "javascript:"))
 }
 
 // Native.frame_route(url, method) -> where a frame's navigation to `url` by `method` goes, of its URL's scheme (HTML
 // "navigate", Fetch "scheme fetch"): `none` — handed to external software (`hands_off`), the frame left at its document —
-// `fail` — a request but a GET no fetch here answers (`start`: a form's POST to a `data:` URL), the frame's error
-// document — `fetch` — an HTTP(S) URL, its request the host's to make — `blank` — one that matches about:blank, a
+// `fail` — a request but a GET no fetch here answers (`start`: a form's POST to a `blob:` or `javascript:` URL, or to
+// about:srcdoc; one to about:blank or a `data:` URL is answered as a GET is), the frame's error document — `fetch` — an HTTP(S) URL, its request the host's to make — `blank` — one that matches about:blank, a
 // document made of none — `blob` — a GET of a `blob:` URL, its blob's bytes — `local` — a `data:` URL or another
 // `about:` one (about:srcdoc), the frame's container's to make of its URL — `javascript` — a `javascript:` URL, run in
 // the document it is at, which unloads nothing — or `other`: no URL a navigation of the frame's container makes
@@ -233,7 +229,7 @@ pub(crate) fn start_for_ruby(url: String, method: String, refuses_data: bool) ->
 pub(crate) fn frame_route(url: String, method: String) -> &'static str {
     let method = method.to_ascii_uppercase();
     let protocol = ada_url::Url::parse(&url, None).map(|u| u.protocol().to_owned()).unwrap_or_default();
-    if hands_off(url.clone()) {
+    if hands_off(&url) {
         return "none";
     }
     match (start(&url, &method, false), protocol.as_str()) {

@@ -36,7 +36,7 @@ struct Entry {
 // (…`container_policy` / `container_csp` the referrer policy and CSP list of its document's policy container, kept for an
 // entry whose URL requires storing it — HTML's document state's "history policy container": document_init.rs)
 // (…`about_base` an about:blank document's about base URL, its document state's, which a traversal back to it makes it
-// with again as its origin: browser.rb `entry_about_base`)
+// with again as its origin: document_init.rs `documentInit`'s `replay`)
 const TEXT_FIELDS: [&str; 9] = ["origin", "referer", "referrer_policy", "referrer", "opener_policy", "document_origin", "container_policy", "container_csp", "about_base"];
 
 // What a replay of an entry sends and restores: how it was reached — a POST's body and content type, the origin, Referer

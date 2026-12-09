@@ -878,7 +878,7 @@ impl Navigation {
         self.0.borrow().superseded
     }
     // #replays? -> whether it makes an entry's document again, a reload's or a traversal's: what that one's document state
-    // keeps is its document's (browser.rb `entry_about_base`, navigation_commit.rs `replayed_origin`).
+    // keeps is its document's (document_init.rs `documentInit`'s `replay`, navigation_commit.rs `replayed_origin`).
     fn replays_entry(&self) -> bool {
         self.0.borrow().replays()
     }

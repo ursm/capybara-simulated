@@ -192,17 +192,17 @@ pub(crate) struct PendingDocument {
     last_modified: Option<f64>,
 }
 
-// __dom.documentPending(referrer, referrerPolicy, lastModified) — what the document about to load into the calling realm
-// begins with (`PendingDocument`), told as it is created (bridge.entry.js `initializeDocument`; a new window's initial
-// about:blank its creator's URL and policy: `setPendingReferrer`): null or '' none.
+// __dom.documentPending(referrer, referrerPolicy) — the referrer and referrer policy a new window's initial about:blank,
+// about to load into the calling realm, begins with (`PendingDocument`): its creator's URL and policy
+// (bridge.entry.js `setPendingReferrer`) — null or '' none.
 fn document_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| Some(args.get(i)).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope));
     let (referrer, policy) = (text(scope, 0), text(scope, 1));
-    let last_modified = Some(args.get(2)).filter(|v| v.is_number()).and_then(|v| v.number_value(scope));
     let cid = realm_id(scope, &args);
-    pend_document(crate::dom::realm(scope, cid), cid, referrer, policy, last_modified);
+    pend_document(crate::dom::realm(scope, cid), cid, referrer, policy, None);
 }
-// …realm `cid`'s, told so (an empty text none, a time that is no number none).
+// What the document about to load into realm `cid` begins with, told so as it is created (document_init.rs
+// `documentCreate`, `documentPending`) — an empty text none, a time that is no number none.
 pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referrer: Option<String>, policy: Option<String>, last_modified: Option<f64>) {
     let pending = PendingDocument {
         referrer: referrer.filter(|t| !t.is_empty()),
