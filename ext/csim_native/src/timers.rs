@@ -1360,12 +1360,13 @@ const RENDER_ORDER: [u8; 13] = [
 ];
 
 // A rendering update under way: the documents' realms it took as it began (`agentRealms`, in tree order) and where it
-// is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends. One begun in another's step (a
-// spin of the event loop a callback ran) is on top of it until it ends.
+// is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends — and whether its first step
+// has been named. One begun in another's step (a spin of the event loop a callback ran) is on top of it until it ends.
 pub(crate) struct RenderUpdate {
     realms: Vec<i32>,
     step: usize,
     realm: usize,
+    stepping: bool,
 }
 
 impl RenderUpdate {
@@ -1420,16 +1421,23 @@ fn set_in_update(scope: &mut v8::PinScope<'_, '_>, realms: &[i32], in_update: bo
 
 // __dom.renderBegins() — a rendering update of the event loop's runs now, for its documents as they are.
 fn render_begins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let arena = &mut dom(scope).arena;
-    arena.event_loop.rendered = Some(arena.event_loop.clock);
-    let realms = arena.agent_realms();
-    set_in_update(scope, &realms, true);
-    dom(scope).arena.event_loop.renders.push(RenderUpdate { realms, step: 0, realm: 0 });
+    let event_loop = &mut dom(scope).arena.event_loop;
+    event_loop.rendered = Some(event_loop.clock);
+    let realms = dom(scope).arena.agent_realms();
+    dom(scope).arena.event_loop.renders.push(RenderUpdate { realms, step: 0, realm: 0, stepping: false });
 }
 
 // __dom.renderNext() -> the next step of the rendering update begun last, packed as `realm * 16 + step`, or -1 once it
-// is over — a step with nothing to do passed by.
+// is over — a step with nothing to do passed by. Its documents' style engines are in it from its first step on: the
+// microtask checkpoint before that is the last task's, whose style flushes make what a task makes (css.rs `fresh`).
 fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let begins = dom(scope).arena.event_loop.renders.last_mut().filter(|u| !u.stepping).map(|u| {
+        u.stepping = true;
+        u.realms.clone()
+    });
+    if let Some(realms) = begins {
+        set_in_update(scope, &realms, true);
+    }
     loop {
         let Some((realm, step)) = dom(scope).arena.event_loop.renders.last_mut().and_then(RenderUpdate::advance) else {
             return rv.set_int32(-1);
@@ -1441,13 +1449,12 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
 }
 
 // __dom.renderEnds() — the rendering update begun last is over, however it ended: its documents' style engines out of
-// it, unless an update it was begun under goes on.
+// it, but those an update it was begun under holds, which goes on.
 fn render_ends(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let renders = &mut dom(scope).arena.event_loop.renders;
     let Some(update) = renders.pop() else { return };
-    if renders.is_empty() {
-        set_in_update(scope, &update.realms, false);
-    }
+    let done: Vec<i32> = update.realms.into_iter().filter(|r| !renders.iter().any(|u| u.stepping && u.realms.contains(r))).collect();
+    set_in_update(scope, &done, false);
 }
 
 // __dom.stepRenderOwed(limit, animations) -> whether a rendering update is owed ahead of the next task, which falls due
