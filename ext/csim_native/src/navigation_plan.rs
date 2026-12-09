@@ -308,6 +308,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "takeSubmission", take_submission, context_id);
     register(scope, ns, "submissionPlanned", submission_planned, context_id);
     register(scope, ns, "takeDownload", take_download, context_id);
+    register(scope, ns, "takeClickIntent", take_click_intent, context_id);
     register(scope, ns, "planLocation", plan_location, context_id);
     register(scope, ns, "planReload", plan_reload, context_id);
     register(scope, ns, "planJavascript", plan_javascript, context_id);
@@ -408,11 +409,15 @@ fn navigation_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // more — or null.
 fn take_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let Some(n) = plan(scope, &args).navigation.take() else { return };
+    if let Some(values) = navigation_taken(scope, &args) {
+        rv.set(v8::Array::new_with_elements(scope, &values).into());
+    }
+}
+fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<[v8::Local<'s, v8::Value>; 4]> {
+    let n = plan(scope, args).navigation.take()?;
     let blob = n.blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
-    let (Some(url), Some(policy)) = (v8::String::new(scope, &n.url), v8::String::new(scope, &n.referrer_policy)) else { return };
-    let activated = v8::Boolean::new(scope, n.activated).into();
-    rv.set(v8::Array::new_with_elements(scope, &[url.into(), policy.into(), blob, activated]).into());
+    let (url, policy) = (v8::String::new(scope, &n.url)?, v8::String::new(scope, &n.referrer_policy)?);
+    Some([url.into(), policy.into(), blob, v8::Boolean::new(scope, n.activated).into()])
 }
 
 // __dom.submissionPlanned() -> whether a submission of the calling realm's page is planned (`planSubmission`'s, the page's
@@ -435,7 +440,12 @@ fn take_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // initiator — which it plans no more, or null.
 fn take_download(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let own = realm_id(scope, &args);
+    if let Some(values) = download_taken(scope, &args) {
+        rv.set(v8::Array::new_with_elements(scope, &values).into());
+    }
+}
+fn download_taken<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<[v8::Local<'s, v8::Value>; 4]> {
+    let own = realm_id(scope, args);
     let arena = &crate::dom::dom(scope).arena;
     let others: Vec<i32> = arena.linked_frame_realms().into_iter().chain(arena.stepped_windows()).filter(|&r| r != own).collect();
     let mut found = None;
@@ -445,12 +455,30 @@ fn take_download(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
             break;
         }
     }
-    let Some((cid, (url, filename, policy, _))) = found else { return };
-    let (Some(url), Some(filename), Some(policy)) = (v8::String::new(scope, &url), v8::String::new(scope, &filename), v8::String::new(scope, &policy)) else {
-        return;
-    };
-    let realm = v8::Integer::new(scope, cid);
-    rv.set(v8::Array::new_with_elements(scope, &[url.into(), filename.into(), realm.into(), policy.into()]).into());
+    let (cid, (url, filename, policy, _)) = found?;
+    let (url, filename, policy) = (v8::String::new(scope, &url)?, v8::String::new(scope, &filename)?, v8::String::new(scope, &policy)?);
+    Some([url.into(), filename.into(), v8::Integer::new(scope, cid).into(), policy.into()])
+}
+
+// __dom.takeClickIntent() -> what a click's release left for the host to make, the first of: the submission planned
+// (`[CLICK_SUBMIT]`, which the host takes as it makes it: `takeSubmission`), the navigation (`[CLICK_NAVIGATE, …]` as
+// `takeNavigation` answers it), a download (`[CLICK_DOWNLOAD, …]` as `takeDownload` does) — a navigation taking a download
+// planned with it — or null for none.
+const CLICK_SUBMIT: u32 = 0;
+const CLICK_NAVIGATE: u32 = 1;
+const CLICK_DOWNLOAD: u32 = 2;
+fn take_click_intent(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    if plan(scope, &args).submission.is_some() {
+        let kind = v8::Integer::new_from_unsigned(scope, CLICK_SUBMIT).into();
+        return rv.set(v8::Array::new_with_elements(scope, &[kind]).into());
+    }
+    let navigation = navigation_taken(scope, &args);
+    let download = download_taken(scope, &args);
+    let Some((kind, values)) = navigation.map(|n| (CLICK_NAVIGATE, n)).or(download.map(|d| (CLICK_DOWNLOAD, d))) else { return };
+    let kind = v8::Integer::new_from_unsigned(scope, kind).into();
+    let [a, b, c, d] = values;
+    rv.set(v8::Array::new_with_elements(scope, &[kind, a, b, c, d]).into());
 }
 
 // __dom.planLocation(url, replace, initiatorRealm, policy, activated, blob): the calling realm's document's own
