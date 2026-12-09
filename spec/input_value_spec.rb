@@ -32,6 +32,17 @@ RSpec.describe 'input value algorithms' do
     expect(got).to eq(['2020-W53', '00:00:00.001', '212684238611834.62'])     # Chrome
   end
 
+  # A Date set on a week field is written as HTML's valid week string, whose year is the ISO week-year: 2024-12-30 is in
+  # 2025's first week, 2021-01-01 in 2020's 53rd.
+  it 'sets a Date on a week field by its week-year' do
+    s = simulated_session(app)
+    s.visit '/'
+    s.execute_script("document.body.innerHTML = '<input type=week id=a><input type=week id=b>'")
+    s.find('#a').set(Date.new(2024, 12, 30))
+    s.find('#b').set(Date.new(2021, 1, 1))
+    expect(s.evaluate_script('[a.value, b.value]')).to eq(%w[2025-W01 2020-W53])
+  end
+
   it 'snaps a range onto its step, a tie away from zero' do
     got = run(<<~JS)
       var r = input('range'); r.min = 0; r.max = 1e15; r.step = 0.5; r.value = '100000000000000.5';

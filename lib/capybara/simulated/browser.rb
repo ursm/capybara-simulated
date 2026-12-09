@@ -1630,7 +1630,7 @@ module Capybara
         when 'time'           then v.respond_to?(:strftime) ? v.strftime('%H:%M') : v.to_s
         when 'datetime-local' then v.respond_to?(:strftime) ? v.strftime('%Y-%m-%dT%H:%M') : v.to_s
         when 'month'          then v.respond_to?(:strftime) ? v.strftime('%Y-%m')  : v.to_s
-        when 'week'           then v.respond_to?(:strftime) ? v.strftime('%Y-W%V') : v.to_s
+        when 'week'           then v.respond_to?(:strftime) ? v.strftime('%G-W%V') : v.to_s
         else
           v.is_a?(Date) ? v.strftime('%Y-%m-%d') : v.to_s
         end
