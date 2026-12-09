@@ -1043,8 +1043,8 @@ fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 
 // __dom.realmPending(realm, subtree) -> whether realm `realm` (the calling one, for null) has work its event loop is to
-// run — a timer, an animation frame or idle callback, an observation or the focus fixup owed at its next rendering
-// update (`GEN_OBSERVATIONS`, `Timers::focus_fixup_owed`), a CSS image owed its fetch there (rendered.rs `CssImages::owed`), an autofocus candidate a flush
+// run — a timer, an animation frame or idle callback, an observation, the focus fixup or a scroll event owed at its next
+// rendering update (`GEN_OBSERVATIONS`, `Timers::focus_fixup_owed`, scroll_events.rs), a CSS image owed its fetch there (rendered.rs `CssImages::owed`), an autofocus candidate a flush
 // is owed for, an animation that needs frames (`frames_due`) — and, with `subtree`, any realm of its child navigables
 // does, theirs too: what keeps the driver stepping the page.
 fn realm_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1066,7 +1066,8 @@ fn pending(scope: &mut v8::PinScope<'_, '_>, realm: i32, subtree: bool) -> bool 
             || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0
             || st.css_images.borrow().owed()
     });
-    if own || arena.autofocus.pending_in(arena, realm) || crate::animation_ops::frames_due(scope, realm) {
+    let scrolled = arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc));
+    if own || scrolled || arena.autofocus.pending_in(arena, realm) || crate::animation_ops::frames_due(scope, realm) {
         return true;
     }
     subtree && dom(scope).arena.stepped_realms(realm).into_iter().any(|child| pending(scope, child, true))
@@ -1306,7 +1307,8 @@ fn agent_ready(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
 }
 
 // __dom.agentFramesOwed(animations) -> whether a rendering update is owed to a document of the event loop's: an animation
-// frame callback requested — and, with `animations`, an animation its style engine runs waiting on a frame now.
+// frame callback requested, a scroll event pending its scroll steps — and, with `animations`, an animation its style
+// engine runs waiting on a frame now.
 fn agent_frames_owed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let animations = args.get(0).is_true();
     rv.set_bool(frames_owed(scope, animations));
@@ -1314,7 +1316,10 @@ fn agent_frames_owed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 fn frames_owed(scope: &mut v8::PinScope<'_, '_>, animations: bool) -> bool {
     let arena = &dom(scope).arena;
     let mut requested = false;
-    arena.each_event_loop_realm(|r| requested |= arena.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty()));
+    arena.each_event_loop_realm(|r| {
+        requested |= arena.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty())
+            || arena.realm_document(r).is_some_and(|doc| arena.has_scroll_events(doc));
+    });
     if requested || !animations {
         return requested;
     }
@@ -1351,11 +1356,13 @@ const RENDER_MUTATIONS: u8 = 12; // a backstop delivery of the mutation records 
 // …and what comes after them: a microtask checkpoint, once, then each document's update ended.
 const RENDER_CHECKPOINT: u8 = 13;
 const RENDER_END: u8 = 14;
-const RENDER_ORDER: [u8; 14] = [
+const RENDER_ORDER: [u8; 13] = [
     RENDER_AUTOFOCUS,
     RENDER_RESIZE,
     // (…before the animation frame callbacks and the intersection observations: Chrome, on a page that scrolls with an
-    // animation frame callback pending, fires `scroll`, `scrollend`, then the callback, then the IO callback)
+    // animation frame callback pending, fires `scroll`, `scrollend`, then the callback, then the IO callback — and what
+    // the callbacks of an update scrolled waits for the next one's: a scroll in an animation frame callback fires after
+    // that update's intersection observer callbacks, before the next frame's callbacks)
     RENDER_SCROLL,
     RENDER_MEDIA,
     RENDER_ANIMATIONS,
@@ -1367,14 +1374,12 @@ const RENDER_ORDER: [u8; 14] = [
     // (…before the intersection observations, which see the layout its listeners leave)
     RENDER_FOCUS_FIXUP,
     RENDER_INTERSECTION,
-    // (…again, for what the callbacks and the observations scrolled, which does not wait a frame)
-    RENDER_SCROLL,
     RENDER_MUTATIONS,
 ];
 
-// A rendering update under way: the documents' realms it took as it began (`agentRealms`, in tree order) and where it
-// is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends — and whether its first step
-// has been named. One begun in another's step (a spin of the event loop a callback ran) is on top of it until it ends.
+// A rendering update under way: the documents' realms it took as its steps began (`agentRealms`, in tree order) and
+// where it is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends — and whether its
+// first step has been named. One begun in another's step (a spin of the event loop a callback ran) is on top of it until it ends.
 pub(crate) struct RenderUpdate {
     realms: Vec<i32>,
     step: usize,
@@ -1437,24 +1442,25 @@ fn set_in_update(scope: &mut v8::PinScope<'_, '_>, realms: &[i32], in_update: bo
     }
 }
 
-// __dom.renderBegins() — a rendering update of the event loop's runs now, for its documents as they are.
+// __dom.renderBegins() — a rendering update of the event loop's runs now.
 fn render_begins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let event_loop = &mut dom(scope).arena.event_loop;
     event_loop.rendered = Some(event_loop.clock);
-    let realms = dom(scope).arena.agent_realms();
-    dom(scope).arena.event_loop.renders.push(RenderUpdate { realms, step: 0, realm: 0, stepping: false });
+    event_loop.renders.push(RenderUpdate { realms: Vec::new(), step: 0, realm: 0, stepping: false });
 }
 
 // __dom.renderNext() -> the next step of the rendering update begun last, packed as `realm * 16 + step`, or -1 once it
-// is over — a step with nothing to do passed by. Its documents' style engines are in it from its first step on: the
-// microtask checkpoint before that is the last task's, whose style flushes make what a task makes (css.rs `fresh`).
+// is over — a step with nothing to do passed by. Its documents are taken, and their style engines are in it, from its
+// first step on: the microtask checkpoint before that is the last task's (HTML computes "docs" after it), whose style
+// flushes make what a task makes (css.rs `fresh`), and a frame it inserts is one of them.
 fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let begins = dom(scope).arena.event_loop.renders.last_mut().filter(|u| !u.stepping).map(|u| {
-        u.stepping = true;
-        u.realms.clone()
-    });
-    if let Some(realms) = begins {
+    if dom(scope).arena.event_loop.renders.last().is_some_and(|u| !u.stepping) {
+        let realms = dom(scope).arena.agent_realms();
         set_in_update(scope, &realms, true);
+        if let Some(update) = dom(scope).arena.event_loop.renders.last_mut() {
+            update.realms = realms;
+            update.stepping = true;
+        }
     }
     loop {
         let Some((realm, step)) = dom(scope).arena.event_loop.renders.last_mut().and_then(RenderUpdate::advance) else {
