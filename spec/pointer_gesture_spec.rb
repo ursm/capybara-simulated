@@ -253,6 +253,44 @@ RSpec.describe 'pointer gestures' do
   end
 
   # (…Chrome's: Firefox counts the clicks of a WebDriver BiDi action itself, and the probe's two made no double click)
+  # (…the listbox's input, once the click's dispatch is over: an option has no activation behavior, so a script's click
+  # picks nothing, and a canceled one none either — Chrome and Firefox)
+  it 'picks an option a click lands on, unless the click was canceled; a script click picks none' do
+    gesture {
+      <<~JS
+        document.body.insertAdjacentHTML('beforeend', `<select id=lb multiple size=3 style="position:absolute;left:300px;top:200px"><option id=o1>one<option id=o2>two<option id=o3>three</select>`);
+        for (const type of ['input', 'change']) document.getElementById('lb').addEventListener(type, () => log.push(type));
+        hooks['click:o3'] = (e) => e.preventDefault();
+      JS
+    }
+    picked = -> { session.evaluate_script("[...document.getElementById('lb').selectedOptions].map((o) => o.id).join()") }
+    session.find('#o2').click
+    expect([picked.call, log.grep(/^(input|change)/)]).to eq(['o2', %w[input change]])
+    session.find('#o3').click
+    session.execute_script("document.getElementById('o1').click()")
+    expect([picked.call, log.grep(/^(input|change)/)]).to eq(['o2', []])
+  end
+
+  # (…mousedown's default action: the caret where the press is, as ProseMirror / Tiptap take a click — none on an atom a
+  # caret is placed beside, whose click selects it, nor where the press's default action was prevented)
+  it 'places the caret where a press in an editing host is, none on an image or after a canceled mousedown' do
+    gesture {
+      <<~JS
+        const ed = document.getElementById('ed');
+        ed.innerHTML = 'hello <img id=pic width=20 height=20> world';
+        document.addEventListener('selectionchange', () => log.push('sc'));
+      JS
+    }
+    caret = -> { session.evaluate_script("(() => { const s = getSelection(); return [document.activeElement.id, s.anchorNode?.nodeName, s.anchorOffset, s.isCollapsed, log.splice(0).filter((e) => e === 'sc').length]; })()") }
+    session.find('#ed').click(x: 30, y: 5)
+    expect(caret.call).to eq(['ed', '#text', 3, true, 1])
+    session.find('#pic').click
+    expect(caret.call).to eq(['ed', '#text', 3, true, 0])
+    session.execute_script("hooks['mousedown:ed'] = (e) => e.preventDefault()")
+    session.find('#ed').click(x: 2, y: 5)
+    expect(caret.call).to eq(['ed', '#text', 3, true, 0])
+  end
+
   it "selects the word at a double click's second press, before its mouseup and dblclick" do
     gesture { "for (const t of ['mousedown', 'mouseup', 'dblclick']) document.getElementById('ed').addEventListener(t, (e) => log.push(t + e.detail + ':' + getSelection())); ''" }
     session.find('#ed').double_click

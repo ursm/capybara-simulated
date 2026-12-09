@@ -560,24 +560,14 @@ fn word_unit(u: u16) -> bool {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "caretWord", caret_word, context_id);
     crate::dom::register(scope, ns, "caretEdge", caret_edge, context_id);
-    crate::dom::register(scope, ns, "caretAtom", caret_atom, context_id);
 }
 
-// __dom.caretAtom(nid) -> whether the element is in an atom a caret is placed beside, never in (`CARET_VOID_TAGS`: it,
-// or an element holding it — a press on an `<svg>`'s `<rect>` is one on the `<svg>`): what a press on it sets no caret
-// inside.
-fn caret_atom(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let arena = crate::dom::realm(scope, cid);
-    let mut at = Some(id);
-    while let Some(n) = at.and_then(|a| arena.get(a)).filter(|n| n.kind == NodeKind::Element) {
-        if CARET_VOID_TAGS.contains(&&*n.local_name) {
-            return rv.set_bool(true);
-        }
-        at = n.parent;
-    }
-    rv.set_bool(false);
+// Whether the element is in an atom a caret is placed beside, never in (`CARET_VOID_TAGS`: it, or an element holding it —
+// a press on an `<svg>`'s `<rect>` is one on the `<svg>`): what a press on it sets no caret inside (pointer.rs).
+pub(crate) fn in_caret_atom(arena: &RealmArena, id: NodeId) -> bool {
+    std::iter::successors(arena.get(id), |n| n.parent.and_then(|p| arena.get(p)))
+        .take_while(|n| n.kind == NodeKind::Element)
+        .any(|n| CARET_VOID_TAGS.contains(&&*n.local_name))
 }
 
 // [nodes, offsets…] for points of `nodes` — the nodes as `nodes_value` answers them.

@@ -863,6 +863,12 @@ pub(crate) fn with_text<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl
     arena.with_text(prior, |g| ask(arena, g))
 }
 
+// The caret position at the viewport point (`x`, `y`) of realm `cid` (`caret_from_point`), in the element a hit there
+// lands on — none where it lands on none — or in `within`, wherever the point is.
+pub(crate) fn caret_at_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64, within: Option<NodeId>) -> Option<(NodeId, u32)> {
+    let hit = within.or_else(|| crate::hit_test::painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten())?;
+    Some(with_text(scope, cid, |arena, g| arena.caret_from_point(g, x, y, hit)).unwrap_or((hit, 0)))
+}
 // __dom.caretFromPoint(x, y, root) -> [[node], offset]: the caret position at the viewport point (`caret_from_point`),
 // in the element a hit there lands on — undefined where it lands on none — or, given `root`, in `root`, wherever the point
 // is: a line a scroller clipped away is no hit, and a caret moving a line in an editor goes to it all the same.
@@ -871,8 +877,7 @@ fn caret_from_point(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let y = args.get(1).number_value(scope).unwrap_or(f64::NAN);
     let cid = crate::dom::realm_id(scope, &args);
     let within = crate::dom::nid_arg(scope, &args, 2);
-    let Some(hit) = within.or_else(|| crate::hit_test::painting(scope, &args, |p| p.hit(x, y, false).first().copied()).flatten()) else { return };
-    let (node, offset) = with_text(scope, cid, |arena, g| arena.caret_from_point(g, x, y, hit)).unwrap_or((hit, 0));
+    let Some((node, offset)) = caret_at_point(scope, cid, x, y, within) else { return };
     let mut values = vec![crate::dom::nodes_value(scope, cid, &[node])];
     values.push(v8::Integer::new_from_unsigned(scope, offset).into());
     rv.set(v8::Array::new_with_elements(scope, &values).into());
