@@ -37,6 +37,8 @@ enum Action {
     LineBreak,
     Paragraph,
     Style(&'static str),
+    FontSize,
+    FormatBlock,
     Align(&'static str),
     RemoveFormat,
     Link,
@@ -52,7 +54,7 @@ enum Action {
 // the `inputType` of the `input` event it fires (Input Events §5.1, as Chrome names each; '' for none: `unlink`'s
 // `input` carries none, `copy` fires no `input`), and what the bindings do for it (`Action`). (…`paste` among them, which a
 // script is allowed only with the permission granted: `clipboard_allowed`.)
-const COMMANDS: [(&str, bool, &str, Action); 32] = [
+const COMMANDS: [(&str, bool, &str, Action); 34] = [
     ("bold", false, "formatBold", Action::Edit),
     ("italic", false, "formatItalic", Action::Edit),
     ("underline", false, "formatUnderline", Action::Edit),
@@ -63,6 +65,8 @@ const COMMANDS: [(&str, bool, &str, Action); 32] = [
     ("backcolor", false, "formatBackColor", Action::Style("background-color")),
     ("hilitecolor", false, "formatBackColor", Action::Style("background-color")),
     ("fontname", false, "formatFontName", Action::Style("font-family")),
+    ("fontsize", false, "", Action::FontSize),
+    ("formatblock", false, "", Action::FormatBlock),
     ("justifycenter", false, "formatJustifyCenter", Action::Align("center")),
     ("justifyfull", false, "formatJustifyFull", Action::Align("justify")),
     ("justifyright", false, "formatJustifyRight", Action::Align("right")),
@@ -892,6 +896,13 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
                         wrap(scope, &mut edit, range, "span", None, Some(("style", &units[..])))
                     }
                 }
+                Action::FontSize => {
+                    let Some(size) = legacy_font_size(&value_text).map(|s| s.to_string()) else { return };
+                    let units: Vec<u16> = size.encode_utf16().collect();
+                    data = Some(units.clone());
+                    wrap(scope, &mut edit, range, "font", None, Some(("size", &units[..])))
+                }
+                Action::FormatBlock => format_block(scope, &mut edit, range, &value_text),
                 Action::Align(alignment) => {
                     align = alignment;
                     justify(scope, &mut edit, range.0)
@@ -905,8 +916,8 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
                     wrap(scope, &mut edit, range, "a", None, Some(("href", &value[..])))
                 }
                 Action::Edit => match canonical {
-                    "insertorderedlist" => list(scope, &mut edit, range.0, "ol"),
-                    "insertunorderedlist" => list(scope, &mut edit, range.0, "ul"),
+                    "insertorderedlist" => list(scope, &mut edit, range, "ol"),
+                    "insertunorderedlist" => list(scope, &mut edit, range, "ul"),
                     "bold" => wrap(scope, &mut edit, range, "b", None, None),
                     "italic" => wrap(scope, &mut edit, range, "i", None, None),
                     "underline" => wrap(scope, &mut edit, range, "u", None, None),
@@ -1116,7 +1127,16 @@ fn selection_block(arena: &RealmArena, host: NodeId, (node, offset): (NodeId, u3
 // insertOrderedList / insertUnorderedList: in a list item of a list of `tag`, the list toggled off — each item's
 // children lifted out in its place; of the other kind, the list retagged; in none, the block holding the caret (the
 // host's inline content where it has none) wrapped in a list of one item, the caret at its end.
-fn list(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (node, offset): (NodeId, u32), tag: &str) -> Done {
+// The selection a block command leaves: the range it was asked with, kept — the nodes of its boundary points were moved,
+// not made again — a point in an element the command replaced (`from`) in the one that took its children (`to`). (The
+// execCommand draft's "record the values" / "restore the values" around a block's children; Chrome and Firefox keep
+// `[foo]` selected through `insertOrderedList`.)
+fn kept((start, end): ((NodeId, u32), (NodeId, u32)), from: NodeId, to: NodeId) -> Caret {
+    let at = |n: NodeId| if n == from { to } else { n };
+    Caret::Around(at(start.0), start.1, at(end.0), end.1)
+}
+fn list(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, range: ((NodeId, u32), (NodeId, u32)), tag: &str) -> Done {
+    let (node, offset) = range.0;
     let arena = realm(scope, edit.cid);
     let item = crate::editing::list_item_of(arena, edit.host, node, offset);
     if let Some(item) = item {
@@ -1124,19 +1144,21 @@ fn list(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (node, offset
         let parent = arena.parent_of(list)?;
         if tag_is(arena, list, tag) {
             let items = arena.get(list)?.children.clone();
+            // (…a point in an item or in the list itself has nowhere of its own to be kept)
+            let inside = |n: NodeId| n == list || items.contains(&n);
+            let caret = if inside(range.0 .0) || inside(range.1 .0) { Caret::Keep } else { kept(range, list, list) };
             for i in items {
                 let kids = realm(scope, edit.cid).get(i).map_or_else(Vec::new, |n| n.children.clone());
                 edit.move_before(scope, parent, &kids, Some(list))?;
             }
             edit.remove(scope, list)?;
-            return Some((true, Caret::Keep, Vec::new()));
+            return Some((true, caret, Vec::new()));
         }
         let kids = arena.get(list)?.children.clone();
         let retagged = edit.element(scope, list, tag);
         edit.move_into(scope, retagged, &kids)?;
         edit.replace(scope, list, retagged)?;
-        let first = realm(scope, edit.cid).get(retagged)?.children.first().copied().unwrap_or(retagged);
-        return Some((true, Caret::At(first, 0), Vec::new()));
+        return Some((true, kept(range, list, retagged), Vec::new()));
     }
     let block = selection_block(arena, edit.host, (node, offset), false).unwrap_or(edit.host);
     let (item, list) = (edit.element(scope, block, "li"), edit.element(scope, block, tag));
@@ -1148,8 +1170,52 @@ fn list(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (node, offset
     } else {
         edit.replace(scope, block, list)?;
     }
-    let end = realm(scope, edit.cid).get(item)?.children.len() as u32;
-    Some((true, Caret::At(item, end), Vec::new()))
+    Some((true, kept(range, block, item), Vec::new()))
+}
+// The `fontSize` command's value as the legacy font size it sets (execCommand draft, "The fontSize command"): a number,
+// its integer part taken, relative to 3 where it is signed, held to 1–7; none for what is no number.
+pub(crate) fn legacy_font_size(value: &str) -> Option<i64> {
+    let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
+    let (relative, digits) = match value.as_bytes().first()? {
+        b'+' => (1, &value[1..]),
+        b'-' => (-1, &value[1..]),
+        _ => (0, value),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') || digits.bytes().filter(|&b| b == b'.').count() > 1 || digits == "." {
+        return None;
+    }
+    let number: i64 = digits.split('.').next().filter(|d| !d.is_empty()).map_or(Some(0), |d| d.parse().ok())?;
+    Some(if relative == 0 { number } else { 3 + relative * number }.clamp(1, 7))
+}
+// A formattable block name (execCommand draft): what `formatBlock` makes, and reads.
+pub(crate) const FORMATTABLE_BLOCKS: [&str; 12] = ["address", "dd", "div", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "p", "pre"];
+// `formatBlock`: the block the selection begins in made one of `value` — "<h2>" or "h2", a formattable block name —
+// its children kept, and the selection in them; the editing host's own content, where no block
+// holds it, wrapped in one. Nothing for another value. (The block the selection BEGINS in alone, as the other block
+// commands here: `justify`, `list`.)
+fn format_block(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, range: ((NodeId, u32), (NodeId, u32)), value: &str) -> Done {
+    let name = value.strip_prefix('<').and_then(|v| v.strip_suffix('>')).unwrap_or(value).to_ascii_lowercase();
+    let tag = FORMATTABLE_BLOCKS.iter().copied().find(|&b| b == name)?;
+    let arena = realm(scope, edit.cid);
+    let block = selection_block(arena, edit.host, range.0, true).filter(|&b| b != edit.host);
+    if block.is_some_and(|b| tag_is(arena, b, tag)) {
+        return Some((false, Caret::Keep, Vec::new()));
+    }
+    let formatted = edit.element(scope, edit.host, tag);
+    match block {
+        Some(block) => {
+            let kids = realm(scope, edit.cid).get(block)?.children.clone();
+            edit.move_into(scope, formatted, &kids)?;
+            edit.replace(scope, block, formatted)?;
+            Some((true, kept(range, block, formatted), Vec::new()))
+        }
+        None => {
+            let kids = realm(scope, edit.cid).get(edit.host)?.children.clone();
+            edit.move_into(scope, formatted, &kids)?;
+            edit.insert(scope, edit.host, &[formatted], None)?;
+            Some((true, kept(range, edit.host, formatted), Vec::new()))
+        }
+    }
 }
 
 // The selected text wrapped innermost — each text node the range covers split at the slice's edges, the slice moved

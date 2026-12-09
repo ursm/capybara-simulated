@@ -1215,6 +1215,8 @@ pub(crate) struct RealmState {
     // What its reads of its elements' rendered-ness and text answered since its generations were last as they are now
     // (rendered.rs `Answered`).
     pub(crate) answered: crate::rendered::Answered,
+    // …and what the command queries of its selection found (command_state.rs `Kept`).
+    pub(crate) command_reads: crate::command_state::Kept,
     // The generations its document was last laid out as of (walk_ops.rs `layoutDue`), none where it is to be laid out
     // whatever they are.
     pub(crate) laid_out_at: Option<[u32; 3]>,

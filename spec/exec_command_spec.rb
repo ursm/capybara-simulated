@@ -51,10 +51,11 @@ RSpec.describe 'execCommand in an editing host' do
       ['a<b>bc</b>d', 'DIV@1-DIV@2', 'formatBold'],
       ['a<b><i>bc</i></b>d', 'B@0-B@1', 'formatBold,formatItalic'],
       ['ab<b><i>cd</i></b>ef', 'B@0-B@1', 'formatItalic'],
-      ['<ol><li>one</li></ol><p>two</p>', 'LI@1-LI@1', 'insertOrderedList'],
-      ['a', 'DIV@1-DIV@1', 'insertOrderedList'],
-      ['<ul><li>a</li></ul>', 'LI@0-LI@0', 'insertUnorderedList'],
-      ['<ul><li>abc</li></ul>', 'LI@1-LI@1', 'insertUnorderedList'],
+      # (…a list command keeps the selection where it was, in the text it moved: Chrome, Firefox)
+      ['<ol><li>one</li></ol><p>two</p>', '"one"@1-"one"@1', 'insertOrderedList'],
+      ['a', '"a"@0-"a"@0', 'insertOrderedList'],
+      ['<ul><li>a</li></ul>', '"a"@0-"a"@0', 'insertUnorderedList'],
+      ['<ul><li>abc</li></ul>', '"abc"@1-"abc"@1', 'insertUnorderedList'],
       ['<blockquote><p>x</p></blockquote>', 'DIV@1-DIV@1', 'formatIndent'],
       ['<p>x</p>', 'DIV@1-DIV@1', 'formatIndent,formatOutdent'],
       ['<blockquote>abc</blockquote>', 'DIV@0-DIV@0', 'formatIndent'],
@@ -133,7 +134,7 @@ RSpec.describe 'execCommand in an editing host' do
     session.driver.grant_permissions('clipboard-read', 'clipboard-write')
     got = session.evaluate_script(<<~JS)
       (() => {
-        const names = ['bold', 'BOLD', 'insertText', 'delete', 'copy', 'paste', 'fontSize', 'selectAll', 'undo', 'bogus'];
+        const names = ['bold', 'BOLD', 'insertText', 'delete', 'copy', 'paste', 'styleWithCSS', 'selectAll', 'undo', 'bogus'];
         const which = (f) => names.filter((n) => f(n)).join(',');
         const out = [which((n) => document.queryCommandSupported(n)), which((n) => document.queryCommandEnabled(n))];
         e.focus();

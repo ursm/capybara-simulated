@@ -30,7 +30,10 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
   end
 
   it 'answers false and the empty string with no selection, and for a command with no state' do
-    expect(query('getSelection().removeAllRanges()', 'bold', 'fontSize', 'justifyLeft')).to eq([[false, false, '']] * 3)
+    expect(query('getSelection().removeAllRanges()', 'bold', 'foreColor', 'justifyLeft')).to eq([[false, false, '']] * 3)
+    # (…nor for one `queryCommandSupported` says is not carried out)
+    expect(query("inside(t('b'))", 'styleWithCSS')).to eq([[false, false, '']])
+    expect(session.evaluate_script("document.queryCommandSupported('styleWithCSS')")).to be(false)
     expect(query("inside(t('b'))", 'insertText', 'nosuch')).to eq([[false, false, '']] * 2)
   end
 
@@ -50,11 +53,10 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
     expect(query("inside(t('p1').querySelector('sub'))", 'subscript', 'superscript')).to eq([[false, true, ''], [false, false, '']])
   end
 
-  it "answers a value command's resolved value, a font size as a legacy one" do
-    expect(query("inside(t('p1').querySelector('font'))", 'fontSize', 'foreColor', 'backColor')).to eq(
-      [[false, false, '5'], [false, false, 'rgb(255, 0, 0)'], [false, false, 'rgba(0, 0, 0, 0)']]
+  it "answers a value command's resolved value" do
+    expect(query("inside(t('p1').querySelector('font'))", 'foreColor', 'backColor')).to eq(
+      [[false, false, 'rgb(255, 0, 0)'], [false, false, 'rgba(0, 0, 0, 0)']]
     )
-    expect(query("inside(t('b'))", 'fontSize')).to eq([[false, false, '3']])
     expect(query("sel(t('b').firstChild, 0, t('p1').querySelector('font').firstChild, 1)", 'foreColor').dig(0, 0)).to be(true)
   end
 
@@ -74,6 +76,42 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
     expect(query("sel(t('p2').firstChild, 0, t('li').firstChild, 1)", 'insertUnorderedList', 'insertOrderedList')).to eq(
       [[true, false, ''], [false, false, '']]
     )
+  end
+
+  it "answers a font size as a legacy one, which fontSize sets" do
+    expect(query("inside(t('p1').querySelector('font'))", 'fontSize')).to eq([[false, false, '5']])
+    expect(query("inside(t('b'))", 'fontSize')).to eq([[false, false, '3']])
+    session.execute_script("inside(t('b')); document.execCommand('fontSize', false, '+3')")
+    expect(session.evaluate_script("[t('b').innerHTML, q('fontSize')[2], document.execCommand('fontSize', false, 'big')]")).to eq(['<font size="6">bold</font>', '6', false])
+  end
+
+  it 'answers the formattable block the selection is in, which formatBlock makes, the selection kept' do
+    expect(query("inside(t('b'))", 'formatBlock')).to eq([[false, false, 'p']])
+    expect(query("sel(t('p1').firstChild, 0, t('p2').firstChild, 2)", 'formatBlock')).to eq([[false, false, 'p']])
+    session.execute_script("inside(t('b')); document.execCommand('formatBlock', false, '<h2>')")
+    expect(session.evaluate_script("[t('b').parentNode.localName, q('formatBlock'), getSelection().toString(), document.execCommand('formatBlock', false, 'span')]")).to eq(
+      ['h2', [false, false, 'h2'], 'bold', false]
+    )
+    expect(session.evaluate_script("(sel(t('b').firstChild, 0, t('p2').firstChild, 2), q('formatBlock'))")).to eq([true, false, 'h2'])
+  end
+
+  # Chrome and Firefox keep `[foo]` selected through a list command (the draft's "restore the values").
+  it 'keeps the selection through a list command' do
+    session.visit('/')
+    session.execute_script("inside(t('b')); document.execCommand('insertOrderedList')")
+    expect(session.evaluate_script("[getSelection().toString(), t('b').closest('li') !== null, q('insertOrderedList'), q('insertUnorderedList')]")).to eq(
+      ['bold', true, [false, true, ''], [false, false, '']]
+    )
+    session.execute_script("document.execCommand('insertUnorderedList')")
+    expect(session.evaluate_script("[getSelection().toString(), t('b').closest('ul') !== null]")).to eq(['bold', true])
+    session.execute_script("document.execCommand('insertUnorderedList')")
+    expect(session.evaluate_script("[getSelection().toString(), t('b').closest('ul')]")).to eq(['bold', nil])
+  end
+
+  it 'answers nothing while a text control is focused' do
+    session.visit('/')
+    session.execute_script("inside(t('b')); const i = document.createElement('input'); document.body.append(i); i.focus()")
+    expect(session.evaluate_script("q('bold')")).to eq([false, false, ''])
   end
 
   it 'counts no node that is not editable' do

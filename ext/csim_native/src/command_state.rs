@@ -24,7 +24,7 @@ type Point = (NodeId, u32);
 type Range = (Point, Point);
 
 // How a command's three answers are worked out.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Reads {
     // An inline command with activated values: its property, and the values that are its state.
     Activated(&'static str, &'static [&'static str]),
@@ -36,8 +36,13 @@ enum Reads {
     Align(&'static str),
     // A list: "ol" or "ul".
     List(&'static str),
+    // `formatBlock`: the formattable block the selection is in.
+    Block,
 }
+// (…of the commands `execCommand` carries out alone — editing_commands.rs `command_support` — so that what
+// `queryCommandSupported` says of a command and whether it answers here are one table)
 fn reads(command: &str) -> Option<Reads> {
+    crate::editing_commands::command_support(command)?;
     Some(match command.to_ascii_lowercase().as_str() {
         "bold" => Reads::Activated("font-weight", &["bold", "600", "700", "800", "900"]),
         "italic" => Reads::Activated("font-style", &["italic", "oblique"]),
@@ -55,6 +60,7 @@ fn reads(command: &str) -> Option<Reads> {
         "justifyright" => Reads::Align("right"),
         "insertorderedlist" => Reads::List("ol"),
         "insertunorderedlist" => Reads::List("ul"),
+        "formatblock" => Reads::Block,
         _ => return None,
     })
 }
@@ -69,7 +75,30 @@ struct Query<'a> {
     engine: &'a mut StyleEngine,
     arena: &'a RealmArena,
     now: f64,
+    kept: Kept,
+}
+// What the queries of one selection found, kept for as long as nothing they read can have moved — the realm's
+// generations (rendered.rs `Answered`'s) and the range asked of: each node's `display` and whether it is displayed at
+// all, the formattable nodes the range effectively contains, and every answer given. A toolbar asks a dozen commands
+// of the one selection, and asks them again at each `selectionchange`: over a document selected whole, each would walk
+// it all.
+#[derive(Default)]
+pub(crate) struct Kept {
+    key: Option<([u32; 5], Range)>,
     displays: HashMap<NodeId, String>,
+    hidden: HashMap<NodeId, bool>,
+    formattable: Option<Vec<NodeId>>,
+    answers: HashMap<(Reads, u32), Answer>,
+}
+impl Kept {
+    // …taken from the realm's arena for a query of `range`, emptied where the generations or the range moved, and
+    // given back after it (`command_query_op`).
+    fn take(arena: &mut RealmArena, range: Range) -> Kept {
+        let g = &arena.generations;
+        let key = ([crate::dom::GEN_SETTLE, crate::dom::GEN_CASCADE, crate::dom::GEN_STYLE_STATE, crate::dom::GEN_TREE, crate::dom::GEN_DIRTY].map(|w| g.get(w)), range);
+        let kept = std::mem::take(&mut arena.command_reads);
+        if kept.key == Some(key) { kept } else { Kept { key: Some(key), ..Kept::default() } }
+    }
 }
 
 impl Query<'_> {
@@ -80,11 +109,11 @@ impl Query<'_> {
         }
     }
     fn display(&mut self, id: NodeId) -> String {
-        if let Some(d) = self.displays.get(&id) {
+        if let Some(d) = self.kept.displays.get(&id) {
             return d.clone();
         }
         let d = self.css(id, "display");
-        self.displays.insert(id, d.clone());
+        self.kept.displays.insert(id, d.clone());
         d
     }
     fn kind(&self, id: NodeId) -> Option<NodeKind> {
@@ -205,9 +234,24 @@ impl Query<'_> {
         }
     }
     // Whether `id` or an ancestor of it is an Element whose `display` is "none".
+    // (…kept per node, an ancestor's answer its descendants' — each node of a deep chain asked once)
     fn undisplayed(&mut self, id: NodeId) -> bool {
-        let chain: Vec<NodeId> = std::iter::successors(Some(id), |&n| self.arena.parent_of(n)).filter(|&n| self.arena.is_element(n)).collect();
-        chain.into_iter().any(|n| self.display(n) == "none")
+        let mut chain = Vec::new();
+        let mut hidden = false;
+        let mut at = Some(id);
+        while let Some(n) = at {
+            if let Some(&known) = self.kept.hidden.get(&n) {
+                hidden = known;
+                break;
+            }
+            chain.push(n);
+            at = self.arena.parent_of(n);
+        }
+        for n in chain.into_iter().rev() {
+            hidden = hidden || (self.arena.is_element(n) && self.display(n) == "none");
+            self.kept.hidden.insert(n, hidden);
+        }
+        hidden
     }
     // "An extraneous line break is a br that has no visual effect, in that removing it from the DOM would not change
     // layout, except that a br that is the sole child of an li is not extraneous": one that ends its block's last line
@@ -254,18 +298,25 @@ impl Query<'_> {
     fn is_visible(&mut self, id: NodeId) -> bool {
         !self.undisplayed(id) && self.shows(id)
     }
+    // (…`id` or a descendant of it, none looked at beneath what is not displayed — a walk, not a recursion: a tree
+    // may be deeper than the stack)
     fn shows(&mut self, id: NodeId) -> bool {
-        if self.arena.is_element(id) && self.display(id) == "none" {
-            return false;
+        let stop = self.next_after(id);
+        let mut at = Some(id);
+        while let Some(n) = at.filter(|&n| Some(n) != stop) {
+            if self.arena.is_element(n) && self.display(n) == "none" {
+                at = self.next_after(n);
+                continue;
+            }
+            if self.is_block(n) || (self.is_text(n) && !self.is_collapsed_whitespace(n)) || self.is_html(n, &["img"]) {
+                return true;
+            }
+            if self.is_html(n, &["br"]) && !self.is_extraneous_line_break(n) {
+                return true;
+            }
+            at = self.next(n);
         }
-        if self.is_block(id) || (self.is_text(id) && !self.is_collapsed_whitespace(id)) || self.is_html(id, &["img"]) {
-            return true;
-        }
-        if self.is_html(id, &["br"]) && !self.is_extraneous_line_break(id) {
-            return true;
-        }
-        let children: Vec<NodeId> = self.children(id).to_vec();
-        children.into_iter().any(|c| self.shows(c))
+        false
     }
     // "A formattable node is an editable visible node that is either a Text node, an img, or a br."
     fn is_formattable(&mut self, id: NodeId) -> bool {
@@ -301,22 +352,34 @@ impl Query<'_> {
             && (!inside(start.0) || !self.is_text(start.0) || start.1 == 0)
             && (!inside(end.0) || !self.is_text(end.0) || end.1 == self.length(end.0))
     }
-    // The formattable nodes effectively contained in the range, in tree order.
+    // The first node at or after the range's start that it may contain — the child at an element's offset, a Text
+    // start itself — and the first after its end: none before the one or from the other on is contained, effectively
+    // or not, so a walk between the two looks at the range's own nodes and not at its containers' other children.
+    fn span(&self, (start, end): Range) -> (Option<NodeId>, Option<NodeId>) {
+        let from = |(node, offset): Point| self.children(node).get(offset as usize).copied().or_else(|| self.next_after(node));
+        let first = if self.is_text(start.0) { Some(start.0) } else { from(start) };
+        let stop = if self.is_text(end.0) { self.next_after(end.0) } else { from(end) };
+        (first, stop)
+    }
+    // The formattable nodes effectively contained in the range, in tree order (a formattable node has no children, so
+    // none is a container of the range's).
     fn formattable_in(&mut self, range: Range) -> Vec<NodeId> {
-        let (start, end) = range;
-        let mut node = start.0;
-        while let Some(parent) = self.arena.parent_of(node).filter(|&p| self.is_effectively_contained(p, range)) {
-            node = parent;
+        if range.0 == range.1 {
+            return Vec::new();
         }
-        let stop = self.next_after(end.0);
+        if let Some(found) = &self.kept.formattable {
+            return found.clone();
+        }
+        let (first, stop) = self.span(range);
         let mut found = Vec::new();
-        let mut at = Some(node);
+        let mut at = first;
         while let Some(n) = at.filter(|&n| Some(n) != stop) {
             if self.is_effectively_contained(n, range) && self.is_formattable(n) {
                 found.push(n);
             }
             at = self.next(n);
         }
+        self.kept.formattable = Some(found.clone());
         found
     }
 
@@ -451,9 +514,9 @@ impl Query<'_> {
     }
     // The nodes contained in the range that `keep` keeps — `outermost`: none of them a descendant of one before it.
     fn contained_in(&mut self, range: Range, mut keep: impl FnMut(&mut Self, NodeId) -> bool, outermost: bool) -> Vec<NodeId> {
-        let stop = self.next_after(range.1 .0);
+        let (first, stop) = self.span(range);
         let mut found = Vec::new();
-        let mut at = Some(range.0 .0);
+        let mut at = first;
         while let Some(n) = at.filter(|&n| Some(n) != stop) {
             if self.is_contained(n, range) && keep(self, n) {
                 found.push(n);
@@ -471,6 +534,36 @@ impl Query<'_> {
     fn aligned(&mut self, range: Range) -> Vec<NodeId> {
         let extended = self.block_extend(range);
         self.contained_in(extended, |q, n| q.children(n).is_empty() && q.is_editable(n) && q.is_visible(n), false)
+    }
+
+    // `formatBlock`'s reading of a node: "While node's parent is editable and in the same editing host as node, and node
+    // is not an HTML element whose local name is a formattable block name, set node to its parent. If node is an
+    // editable HTML element whose local name is a formattable block name, and node is not the ancestor of a prohibited
+    // paragraph child, return node's local name" — else the empty string.
+    fn block_name(&mut self, mut node: NodeId) -> &'static str {
+        let names = &crate::editing_commands::FORMATTABLE_BLOCKS;
+        while !self.is_html(node, names) {
+            match self.arena.parent_of(node).filter(|&p| self.is_editable(p)) {
+                Some(parent) => node = parent,
+                None => return "",
+            }
+        }
+        let name = names.iter().copied().find(|&b| self.is_html(node, &[b])).unwrap_or("");
+        let end = self.next_after(node);
+        let mut at = self.next(node);
+        while let Some(n) = at.filter(|&n| Some(n) != end) {
+            if self.is_html(n, &PROHIBITED_PARAGRAPH_CHILDREN) {
+                return "";
+            }
+            at = self.next(n);
+        }
+        if self.is_editable(node) { name } else { "" }
+    }
+    // The nodes `formatBlock` is read of: "all visible editable nodes that are contained in new range and have no
+    // children", the range block-extended.
+    fn block_names(&mut self, range: Range) -> (Range, Vec<NodeId>) {
+        let extended = self.block_extend(range);
+        (extended, self.contained_in(extended, |q, n| q.children(n).is_empty() && q.is_editable(n) && q.is_visible(n), false))
     }
 
     // "The selection's list state": of the block-extended range, the editable nodes that are lists, children of
@@ -534,13 +627,19 @@ impl Query<'_> {
 
 // "The legacy font size for an integer pixel size": the `<font size>` whose size it is nearest below — 1 to 7, of
 // x-small … xxx-large (10, 13, 16, 18, 24, 32, 48 pixels), each taking sizes up to halfway to the next.
+// "A prohibited paragraph child name" (execCommand draft).
+const PROHIBITED_PARAGRAPH_CHILDREN: [&str; 46] = [
+    "address", "article", "aside", "blockquote", "caption", "center", "col", "colgroup", "dd", "details", "dir", "div", "dl", "dt",
+    "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li", "listing",
+    "menu", "nav", "ol", "p", "plaintext", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"
+];
 fn legacy_font_size(pixels: f64) -> u32 {
     const SIZES: [f64; 7] = [10.0, 13.0, 16.0, 18.0, 24.0, 32.0, 48.0];
     (1..7).find(|&size| pixels < (SIZES[size - 1] + SIZES[size]) / 2.0).unwrap_or(7) as u32
 }
 
 // What a query answers: a boolean (indeterminate, state) or a value.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Answer {
     Flag(bool),
     Text(String),
@@ -556,6 +655,9 @@ fn query(q: &mut Query<'_>, reads: Reads, what: u32, range: Range) -> Answer {
             let mixed = matches!(property, "subscript" | "superscript") && nodes.iter().any(|&n| q.effective_value(n, property).as_deref() == Some("mixed"));
             match what {
                 INDETERM => Answer::Flag(mixed || (states.contains(&true) && states.contains(&false))),
+                // ("…or if there is no such node, the effective command value of the active range's start node is one of
+                // the given values": a selection outside every editing host holds no formattable node, so one in a `<b>`
+                // there is bold — the draft's words; Chrome and Firefox answer false where nothing is editable)
                 STATE => Answer::Flag(if states.is_empty() { on(q, range.0 .0) } else { !states.contains(&false) }),
                 _ => Answer::Text(String::new()),
             }
@@ -566,6 +668,10 @@ fn query(q: &mut Query<'_>, reads: Reads, what: u32, range: Range) -> Answer {
                 _ => "font-size",
             };
             let nodes = q.formattable_in(range);
+            // ("If a command is a standard inline value command, it is indeterminate if among formattable nodes that are
+            // effectively contained in the active range, there are two that have distinct effective command values" —
+            // `backColor`'s, a node's own background or the nearest ancestor's that has one, among them; Chrome and
+            // Firefox call no `backColor` indeterminate, Firefox a `fontSize`)
             if what == INDETERM {
                 let values: Vec<Option<String>> = nodes.iter().map(|&n| q.effective_value(n, property)).collect();
                 return Answer::Flag(values.windows(2).any(|pair| pair[0] != pair[1]));
@@ -583,8 +689,26 @@ fn query(q: &mut Query<'_>, reads: Reads, what: u32, range: Range) -> Answer {
             let values: Vec<&str> = nodes.iter().map(|&n| q.alignment(n)).collect();
             match what {
                 INDETERM => Answer::Flag(values.contains(&alignment) && values.iter().any(|&v| v != alignment)),
+                // ("Return true if there is at least one visible editable node that is contained in the result and has no
+                // children, and all such nodes have alignment value "left"": false, then, where nothing is editable —
+                // Chrome and Firefox answer `justifyLeft` true there)
                 STATE => Answer::Flag(!values.is_empty() && values.iter().all(|&v| v == alignment)),
                 _ => Answer::Text(values.first().copied().unwrap_or("left").to_owned()),
+            }
+        }
+        Reads::Block => {
+            let (extended, nodes) = q.block_names(range);
+            match what {
+                // ("If type is null, set type to current type. Otherwise, if type does not equal current type, return true.")
+                INDETERM => {
+                    let names: Vec<&str> = nodes.iter().map(|&n| q.block_name(n)).collect();
+                    Answer::Flag(names.windows(2).any(|pair| pair[0] != pair[1]))
+                }
+                STATE => Answer::Flag(false),
+                // ("Let node be the first visible editable node that is contained in new range and has no children. If
+                // there is no such node, return the empty string." — the range's own start node where the range holds
+                // none, a caret in an empty block: Chrome's and Firefox's "p" there)
+                _ => Answer::Text(q.block_name(nodes.first().copied().unwrap_or(extended.0 .0)).to_owned()),
             }
         }
         Reads::List(list) => {
@@ -597,7 +721,7 @@ fn query(q: &mut Query<'_>, reads: Reads, what: u32, range: Range) -> Answer {
         }
     }
 }
-// __dom.commandQuery(what, command, selection | null) -> `queryCommandIndeterm` (INDETERM), `queryCommandState` (STATE)
+// __dom.commandQuery(what, command, selection | null, focused | -1) -> `queryCommandIndeterm` (INDETERM), `queryCommandState` (STATE)
 // or `queryCommandValue` (VALUE) of `command`, by the document's selection: a boolean, or the value — false and the empty
 // string for a command with none, and with no active range.
 fn command_query_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -612,10 +736,25 @@ fn command_query_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let command = args.get(1).to_rust_string_lossy(scope);
     let cid = crate::dom::realm_id(scope, &args);
     let range = crate::selection::caret_points(scope, cid, args.get(2)).1.map(|[start, end]| (start, end));
-    let (Some(reads), Some(range)) = (reads(&command), range) else { return none(scope, &mut rv) };
-    let answer = crate::rendered::with_engine(scope, &args, |engine, arena, now| {
-        query(&mut Query { engine, arena, now, displays: HashMap::new() }, reads, what, range)
+    // (…none while a text control is focused: the document's selection is not what a command there acts on — its own
+    // is, which is no range of nodes; Firefox answers so, Chrome reads the control's own style)
+    let in_control = crate::dom::nid_arg(scope, &args, 3).is_some_and(|focused| {
+        let arena = crate::dom::realm(scope, cid);
+        arena.get(focused).is_some_and(|n| n.is_html_named("textarea") || (n.is_html_named("input") && arena.selection_applies(n, false)))
     });
+    let (Some(reads), Some(range), false) = (reads(&command), range, in_control) else { return none(scope, &mut rv) };
+    let mut kept = Kept::take(crate::dom::realm(scope, cid), range);
+    let answer = match kept.answers.get(&(reads, what)) {
+        Some(answer) => Some(answer.clone()),
+        None => crate::rendered::with_engine(scope, &args, |engine, arena, now| {
+            let mut q = Query { engine, arena, now, kept: std::mem::take(&mut kept) };
+            let answer = query(&mut q, reads, what, range);
+            kept = q.kept;
+            kept.answers.insert((reads, what), answer.clone());
+            answer
+        }),
+    };
+    crate::dom::realm(scope, cid).command_reads = kept;
     match answer {
         Some(Answer::Flag(flag)) => rv.set_bool(flag),
         Some(Answer::Text(text)) => rv.set(v8::String::new(scope, &text).map_or_else(|| v8::String::empty(scope).into(), Into::into)),
@@ -638,5 +777,7 @@ mod tests {
     fn commands_with_no_state_read_nothing() {
         assert!(reads("insertText").is_none() && reads("delete").is_none());
         assert!(reads("BOLD") == Some(Reads::Activated("font-weight", &["bold", "600", "700", "800", "900"])));
+        assert!(reads("fontSize") == Some(Reads::FontSize) && reads("FormatBlock") == Some(Reads::Block));
+        assert!(reads("styleWithCSS").is_none() && crate::editing_commands::command_support("styleWithCSS").is_none());
     }
 }
