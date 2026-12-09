@@ -2438,10 +2438,13 @@ module Capybara
         # style engine keeps the pre-resize media answers.
         @runtime.call('rebuildCascade') if @document_handle.to_i > 0
         # …and the resize steps, now rather than at the next rendering update, which a page with
-        # nothing scheduled never runs: the window's `resize`, its `matchMedia` listeners' `change`s
-        # (Discourse's viewport-based mobile/desktop class swap), then each frame's whose container
-        # the new size moved.
-        @runtime.call('resizeSteps') if @document_handle.to_i > 0
+        # nothing scheduled never runs: the window's `resize`, then each frame's whose container the
+        # new size moved — and after them the media queries' evaluation, the `matchMedia` listeners'
+        # `change`s (Discourse's viewport-based mobile/desktop class swap), the window's then its frames'.
+        if @document_handle.to_i > 0
+          @runtime.call('resizeSteps')
+          @runtime.call('mediaQuerySteps')
+        end
         nil
       end
       def viewport_width                  ; @viewport_width  || SCREEN_SIZE[0] ; end
@@ -8249,6 +8252,7 @@ module Capybara
         @runtime.realm_call(realm, 'setViewport', w.to_i, h.to_i)
         @runtime.realm_call(realm, 'rebuildCascade')
         @runtime.realm_call(realm, 'resizeSteps')
+        @runtime.realm_call(realm, 'mediaQuerySteps')
         nil
       end
       # …and its close by the user (Capybara's `Window#close`): its document unloaded and its browsing context discarded

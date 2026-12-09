@@ -100,4 +100,38 @@ RSpec.describe 'media queries' do
       ]
     )
   end
+
+  # …at the rendering update, after the resize steps, before the animation frame callbacks (HTML "update the
+  # rendering"): a frame whose container a script narrowed. Chrome 158 and Firefox both log `raf1 frame-resize
+  # change:true raf2` (Firefox an extra `frame-resize` first). (With a scroll of the parent in the same callback both
+  # put its `scroll` between the two; here a scroll's events are flushed by a microtask ahead of the update, dom-nodes.js
+  # `scheduleScrollFlush`.)
+  it 'reports a change after the resize steps, before the animation frame callbacks' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><body style="height: 3000px">
+      <iframe id="f" style="width: 300px; height: 100px" srcdoc="<p>x"></iframe>
+      <script>
+        window.log = [];
+        onload = () => {
+          const w = document.getElementById('f').contentWindow;
+          w.matchMedia('(max-width: 200px)').onchange = (e) => log.push('change:' + e.matches);
+          w.onresize = () => log.push('frame-resize');
+          setTimeout(() => {
+            requestAnimationFrame(() => {
+              log.push('raf1');
+              document.getElementById('f').style.width = '150px';
+              requestAnimationFrame(() => {
+                log.push('raf2');
+                document.title = 'done';
+              });
+            });
+          }, 100);
+        };
+      </script>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
+    s.visit '/'
+    s.assert_title('done')
+    expect(s.evaluate_script('log.join(" ")')).to eq('raf1 frame-resize change:true raf2')
+  end
 end

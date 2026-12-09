@@ -7,7 +7,7 @@
 // keeps one only through its listener still hears of a flip. What stays with the bindings (media-query.js) is the event
 // each flip is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::dom::{dom, realm_id, register};
 
@@ -28,12 +28,21 @@ pub(crate) struct MediaQueryLists {
     of: BTreeMap<u64, List>,
     // The size at which the next sweep lets go of the lists nothing holds: twice what the last one left.
     sweep_at: usize,
+    // Each realm's media generation (`GEN_MEDIA`) as its lists were last evaluated: none have flipped since where it
+    // has not moved, as what they ask of the screen has not.
+    evaluated: HashMap<i32, u32>,
 }
 
 impl MediaQueryLists {
     // A realm's lists, gone with it — its page left, the session reset, its frame removed.
     pub(crate) fn drop_realm(&mut self, cid: i32) {
         self.of.retain(|_, l| l.realm != cid);
+        self.evaluated.remove(&cid);
+    }
+    // Whether realm `realm`'s lists are owed an evaluation — "evaluate media queries and report changes" has something
+    // to report — at media generation `media`: it has lists, and the screen they ask of moved since their last.
+    pub(crate) fn due(&self, realm: i32, media: u32) -> bool {
+        self.evaluated.get(&realm) != Some(&media) && self.of.values().any(|l| l.realm == realm)
     }
     // The isolate's slots go after V8 has disposed it, and a handle's drop resets its node, freed memory by then: let go
     // of whole (as the Dom's other weak handles are).
@@ -104,7 +113,9 @@ fn listened_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 fn changes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = realm_id(scope, &args);
     let viewport = viewport_here(scope, &args);
+    let media = crate::dom::realm(scope, realm).generations.get(crate::dom::GEN_MEDIA);
     let mut lists = std::mem::take(&mut dom(scope).media_query_lists);
+    lists.evaluated.insert(realm, media);
     let mut flips = Vec::new();
     for l in lists.of.values_mut().filter(|l| l.realm == realm) {
         let Some(object) = l.object.to_local(scope) else { continue };

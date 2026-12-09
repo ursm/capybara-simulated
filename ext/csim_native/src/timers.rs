@@ -1325,26 +1325,28 @@ impl EventLoop {
 // realm (timers.js `renderSteps`), and the order it runs them in — each step for every document of the event loop, in
 // tree order, before the next (`RENDER_ORDER`; HTML §8.1.7.3 step 6 on: "For each doc of docs, …").
 const RENDER_AUTOFOCUS: u8 = 0; // "flush autofocus candidates", of a top-level document
-const RENDER_RESIZE: u8 = 1; // "run the resize steps" — and the media queries evaluated, their changes reported
+const RENDER_RESIZE: u8 = 1; // "run the resize steps"
 const RENDER_SCROLL: u8 = 2; // "run the scroll steps": the pending scroll and scrollend events
-const RENDER_ANIMATIONS: u8 = 3; // the font set's loads, then "update animations and send events"
-const RENDER_FRAMES: u8 = 4; // "run the animation frame callbacks"
-const RENDER_STYLE: u8 = 5; // the style update after them
-const RENDER_COMMIT: u8 = 6; // …the animations made since the timeline moved started at its time, their signals sent
-const RENDER_RESOURCES: u8 = 7; // …and the CSS images the styled content needs fetched
-const RENDER_RESIZE_OBSERVERS: u8 = 8; // the resize observations' loop
-const RENDER_FOCUS_FIXUP: u8 = 9; // the focus fixup
-const RENDER_INTERSECTION: u8 = 10; // the lazy loads, then "run the update intersection observations steps"
-const RENDER_MUTATIONS: u8 = 11; // a backstop delivery of the mutation records still queued
+const RENDER_MEDIA: u8 = 3; // "evaluate media queries and report changes"
+const RENDER_ANIMATIONS: u8 = 4; // the font set's loads, then "update animations and send events"
+const RENDER_FRAMES: u8 = 5; // "run the animation frame callbacks"
+const RENDER_STYLE: u8 = 6; // the style update after them
+const RENDER_COMMIT: u8 = 7; // …the animations made since the timeline moved started at its time, their signals sent
+const RENDER_RESOURCES: u8 = 8; // …and the CSS images the styled content needs fetched
+const RENDER_RESIZE_OBSERVERS: u8 = 9; // the resize observations' loop
+const RENDER_FOCUS_FIXUP: u8 = 10; // the focus fixup
+const RENDER_INTERSECTION: u8 = 11; // the lazy loads, then "run the update intersection observations steps"
+const RENDER_MUTATIONS: u8 = 12; // a backstop delivery of the mutation records still queued
 // …and what comes after them: a microtask checkpoint, once, then each document's update ended.
-const RENDER_CHECKPOINT: u8 = 12;
-const RENDER_END: u8 = 13;
-const RENDER_ORDER: [u8; 13] = [
+const RENDER_CHECKPOINT: u8 = 13;
+const RENDER_END: u8 = 14;
+const RENDER_ORDER: [u8; 14] = [
     RENDER_AUTOFOCUS,
     RENDER_RESIZE,
     // (…before the animation frame callbacks and the intersection observations: Chrome, on a page that scrolls with an
     // animation frame callback pending, fires `scroll`, `scrollend`, then the callback, then the IO callback)
     RENDER_SCROLL,
+    RENDER_MEDIA,
     RENDER_ANIMATIONS,
     RENDER_FRAMES,
     RENDER_STYLE,
@@ -1401,6 +1403,11 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
         // (…none where a frame is running already: an update begun under one of its callbacks)
         RENDER_FRAMES => arena.realm_state(realm).is_some_and(|s| !s.timers.frames.is_empty() && s.timers.running.is_empty()),
         RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
+        // (…none where the realm has no `matchMedia` list, or the screen they ask of has not moved since their last)
+        RENDER_MEDIA => {
+            let d = dom(scope);
+            d.arena.realm_state(realm).is_some_and(|s| d.media_query_lists.due(realm, s.generations.get(crate::dom::GEN_MEDIA)))
+        }
         // (…those made since the update moved the timeline: what its animation frame callbacks or its style update made,
         // pending until a frame starts them — animations.rs `commit_pending`)
         RENDER_COMMIT => dom(scope).styles.contains_key(&realm) && crate::animation_ops::next_frame_delay_of(scope, realm) == Some(0.0),
