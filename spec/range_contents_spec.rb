@@ -4,8 +4,8 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # What a range contains — its common ancestor, the partially contained children of that, the contained ones between —
-# is the engine's (ranges.rs `rangeContents`); cloning, extracting and deleting it act on that. Each expectation below
-# is Chrome's.
+# is the engine's (ranges.rs `contents`); cloning, extracting, deleting and surrounding it act on that. Each
+# expectation below is Chrome's.
 RSpec.describe 'range contents' do
   let(:session) { simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body><div id=r><p id=a>abc<b>def</b>ghi</p><p id=c>jkl<i>mno</i></p>pqr</div>']] }) }
 

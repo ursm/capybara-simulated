@@ -263,7 +263,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "rangeCommonAncestor", range_common_ancestor, context_id);
     register(scope, ns, "rangeIntersectsNode", range_intersects_node, context_id);
     register(scope, ns, "rangeText", range_text, context_id);
-    register(scope, ns, "rangeContents", range_contents, context_id);
     register(scope, ns, "rangeRects", range_rects, context_id);
     register(scope, ns, "rangeTextPoints", range_text_points, context_id);
 }
@@ -710,6 +709,10 @@ pub(crate) fn contents_plan(arena: &RealmArena, sc: NodeId, so: u32, ec: NodeId,
     }
     (common, c.first_partial, c.last_partial, c.contained, c.doctype)
 }
+// …and whether a node partially contained is no Text node, which surroundContents refuses.
+pub(crate) fn partial_non_text(arena: &RealmArena, sc: NodeId, so: u32, ec: NodeId, eo: u32) -> bool {
+    contents(arena, Boundary { node: sc, offset: so }, Boundary { node: ec, offset: eo }).partial_non_text
+}
 fn contents(arena: &RealmArena, s: Boundary, e: Boundary) -> Contents {
     let (cs, ce) = (arena.chain(s.node), arena.chain(e.node));
     let shared = cs.iter().zip(&ce).take_while(|(x, y)| x == y).count().max(1);
@@ -725,29 +728,6 @@ fn contents(arena: &RealmArena, s: Boundary, e: Boundary) -> Contents {
     let doctype = kids[contained.clone()].iter().any(|&c| arena.get(c).is_some_and(|n| n.node_type() == 10));
     let partial_non_text = cs[shared..].iter().chain(&ce[shared..]).any(|&n| arena.get(n).is_some_and(|n| n.kind != NodeKind::Text));
     Contents { common_up: cs.len() - shared, first_partial, last_partial, contained, doctype, partial_non_text }
-}
-
-// __dom.rangeContents(startNid, startOffset, endNid, endOffset) -> the contents of the range between those points, for
-// its cloning, extracting or deleting: [steps up from the start node to the common ancestor, the first and the last
-// partially contained child's index (-1 for none), the run of contained children (from, to), whether a doctype is
-// among them, and whether a partially contained node is no Text node].
-fn range_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(s), Some(e)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 2)) else { return };
-    let offset = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).uint32_value(scope).unwrap_or(0);
-    let (so, eo) = (offset(scope, 1), offset(scope, 3));
-    let cid = realm_id(scope, &args);
-    let c = contents(crate::dom::realm(scope, cid), Boundary { node: s, offset: so }, Boundary { node: e, offset: eo });
-    let index = |i: Option<usize>| i.map_or(-1.0, |i| i as f64);
-    let plan = [
-        c.common_up as f64,
-        index(c.first_partial),
-        index(c.last_partial),
-        c.contained.start as f64,
-        c.contained.end as f64,
-        c.doctype as u8 as f64,
-        c.partial_non_text as u8 as f64,
-    ];
-    rv.set(crate::dom::f64_array(scope, &plan).into());
 }
 
 // __dom.isRange(value) -> whether `value` is a live range's object, any realm's (WebIDL's check for a `Range` argument).
