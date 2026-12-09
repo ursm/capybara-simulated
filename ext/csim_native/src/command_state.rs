@@ -36,8 +36,6 @@ enum Reads {
     Align(&'static str),
     // A list: "ol" or "ul".
     List(&'static str),
-    // `formatBlock`: the formattable block the selection is in.
-    Block,
 }
 // (…of the commands `execCommand` carries out alone — editing_commands.rs `command_support` — so that what
 // `queryCommandSupported` says of a command and whether it answers here are one table)
@@ -60,7 +58,6 @@ fn reads(command: &str) -> Option<Reads> {
         "justifyright" => Reads::Align("right"),
         "insertorderedlist" => Reads::List("ol"),
         "insertunorderedlist" => Reads::List("ul"),
-        "formatblock" => Reads::Block,
         _ => return None,
     })
 }
@@ -536,36 +533,6 @@ impl Query<'_> {
         self.contained_in(extended, |q, n| q.children(n).is_empty() && q.is_editable(n) && q.is_visible(n), false)
     }
 
-    // `formatBlock`'s reading of a node: "While node's parent is editable and in the same editing host as node, and node
-    // is not an HTML element whose local name is a formattable block name, set node to its parent. If node is an
-    // editable HTML element whose local name is a formattable block name, and node is not the ancestor of a prohibited
-    // paragraph child, return node's local name" — else the empty string.
-    fn block_name(&mut self, mut node: NodeId) -> &'static str {
-        let names = &crate::editing_commands::FORMATTABLE_BLOCKS;
-        while !self.is_html(node, names) {
-            match self.arena.parent_of(node).filter(|&p| self.is_editable(p)) {
-                Some(parent) => node = parent,
-                None => return "",
-            }
-        }
-        let name = names.iter().copied().find(|&b| self.is_html(node, &[b])).unwrap_or("");
-        let end = self.next_after(node);
-        let mut at = self.next(node);
-        while let Some(n) = at.filter(|&n| Some(n) != end) {
-            if self.is_html(n, &PROHIBITED_PARAGRAPH_CHILDREN) {
-                return "";
-            }
-            at = self.next(n);
-        }
-        if self.is_editable(node) { name } else { "" }
-    }
-    // The nodes `formatBlock` is read of: "all visible editable nodes that are contained in new range and have no
-    // children", the range block-extended.
-    fn block_names(&mut self, range: Range) -> (Range, Vec<NodeId>) {
-        let extended = self.block_extend(range);
-        (extended, self.contained_in(extended, |q, n| q.children(n).is_empty() && q.is_editable(n) && q.is_visible(n), false))
-    }
-
     // "The selection's list state": of the block-extended range, the editable nodes that are lists, children of
     // lists, or what a list item may hold — "ol" or "ul" where all are of the one kind, "mixed" where both kinds are
     // there, "mixed ol" / "mixed ul" where one is among what is no list's, "none" otherwise.
@@ -627,12 +594,6 @@ impl Query<'_> {
 
 // "The legacy font size for an integer pixel size": the `<font size>` whose size it is nearest below — 1 to 7, of
 // x-small … xxx-large (10, 13, 16, 18, 24, 32, 48 pixels), each taking sizes up to halfway to the next.
-// "A prohibited paragraph child name" (execCommand draft).
-const PROHIBITED_PARAGRAPH_CHILDREN: [&str; 46] = [
-    "address", "article", "aside", "blockquote", "caption", "center", "col", "colgroup", "dd", "details", "dir", "div", "dl", "dt",
-    "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li", "listing",
-    "menu", "nav", "ol", "p", "plaintext", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"
-];
 fn legacy_font_size(pixels: f64) -> u32 {
     const SIZES: [f64; 7] = [10.0, 13.0, 16.0, 18.0, 24.0, 32.0, 48.0];
     (1..7).find(|&size| pixels < (SIZES[size - 1] + SIZES[size]) / 2.0).unwrap_or(7) as u32
@@ -696,21 +657,6 @@ fn query(q: &mut Query<'_>, reads: Reads, what: u32, range: Range) -> Answer {
                 _ => Answer::Text(values.first().copied().unwrap_or("left").to_owned()),
             }
         }
-        Reads::Block => {
-            let (extended, nodes) = q.block_names(range);
-            match what {
-                // ("If type is null, set type to current type. Otherwise, if type does not equal current type, return true.")
-                INDETERM => {
-                    let names: Vec<&str> = nodes.iter().map(|&n| q.block_name(n)).collect();
-                    Answer::Flag(names.windows(2).any(|pair| pair[0] != pair[1]))
-                }
-                STATE => Answer::Flag(false),
-                // ("Let node be the first visible editable node that is contained in new range and has no children. If
-                // there is no such node, return the empty string." — the range's own start node where the range holds
-                // none, a caret in an empty block: Chrome's and Firefox's "p" there)
-                _ => Answer::Text(q.block_name(nodes.first().copied().unwrap_or(extended.0 .0)).to_owned()),
-            }
-        }
         Reads::List(list) => {
             let state = q.list_state(range);
             match what {
@@ -721,6 +667,18 @@ fn query(q: &mut Query<'_>, reads: Reads, what: u32, range: Range) -> Answer {
         }
     }
 }
+// The legacy font size of everything `range` selects in realm `cid`, where it is all of one size: what `fontSize` has
+// nothing to do for.
+pub(crate) fn font_size_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, range: Range) -> Option<String> {
+    crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+        let mut q = Query { engine, arena, now, kept: Kept::default() };
+        match (query(&mut q, Reads::FontSize, INDETERM, range), query(&mut q, Reads::FontSize, VALUE, range)) {
+            (Answer::Flag(false), Answer::Text(size)) => Some(size),
+            _ => None,
+        }
+    })?
+}
+
 // __dom.commandQuery(what, command, selection | null, focused | -1) -> `queryCommandIndeterm` (INDETERM), `queryCommandState` (STATE)
 // or `queryCommandValue` (VALUE) of `command`, by the document's selection: a boolean, or the value — false and the empty
 // string for a command with none, and with no active range.
@@ -777,7 +735,7 @@ mod tests {
     fn commands_with_no_state_read_nothing() {
         assert!(reads("insertText").is_none() && reads("delete").is_none());
         assert!(reads("BOLD") == Some(Reads::Activated("font-weight", &["bold", "600", "700", "800", "900"])));
-        assert!(reads("fontSize") == Some(Reads::FontSize) && reads("FormatBlock") == Some(Reads::Block));
+        assert!(reads("fontSize") == Some(Reads::FontSize) && reads("formatBlock").is_none());
         assert!(reads("styleWithCSS").is_none() && crate::editing_commands::command_support("styleWithCSS").is_none());
     }
 }

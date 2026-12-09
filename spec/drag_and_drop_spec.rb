@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
 
 # HTML's drag-and-drop processing model as the mouse pointer runs it (pointer.rs, drag_and_drop.rs): a press on what can
 # be dragged and a move begin a drag — `dragstart`, the pointer canceled — every later move is an iteration (`drag` at the
@@ -110,14 +111,80 @@ RSpec.describe 'drag and drop' do
     expect(session.evaluate_script('log').grep(/:\d/)).to eq(['mousedown:0', 'dragstart:3', 'drop:6'])
   end
 
-  it 'drags nothing from a press in a text field of a draggable element, and a button of one' do
+  # What a press in a draggable element might be taken for drags all the same — a text field, a textarea, a checkbox, an
+  # editable element: Chrome (Firefox for the text field and the editable element; real input, 2026-12-09) — but a
+  # `<select>`, which both leave alone.
+  it 'drags a draggable element pressed in its text field or its button, and nothing pressed in its select' do
     session.visit('/')
-    session.execute_script('src.innerHTML = \'<input id="field" value="text"><button id="button">b</button>\'')
-    session.find('#field').drag_to(session.find('#dst'))
-    expect(session.evaluate_script('log')).not_to include('dragstart@src none')
-    session.execute_script('log.length = 0')
-    session.find('#button').drag_to(session.find('#dst'))
-    expect(session.evaluate_script('log')).to include('dragstart@src none')
+    session.execute_script('src.innerHTML = \'<input id="field" value="text"><button id="button">b</button><select id="choice"><option>one</option></select>\'')
+    drags = %w[field button choice].map {|id|
+      session.execute_script('log.length = 0')
+      session.find("##{id}").drag_to(session.find('#dst'))
+      session.evaluate_script('log').include?('dragstart@src none')
+    }
+    expect(drags).to eq([true, true, false])
+  end
+
+  # HTML leaves when a drag starts to the platform; Chrome begins one 4 pixels from the press, Firefox 5, and less is a
+  # click in both — measured from the press, so out and back is a click too.
+  it 'begins a drag 4 pixels from the press, and clicks short of that', engine_global: true do
+    session.visit('/')
+    moved = lambda {|*offsets|
+      session.evaluate_script(<<~JS)
+        (() => {
+          log.length = 0;
+          const act = (phase, dx) => RustyRacer.steps.pointerAction(phase, src, 70 + dx, 100, 0, {});
+          act(1, 0); act(2, 0); #{offsets.map {|dx| "act(1, #{dx});" }.join(' ')} act(4, #{offsets.last});
+          return log.filter((l) => /^dragstart|^click/.test(l)).map((l) => l.split(' ')[0]);
+        })()
+      JS
+    }
+    expect([moved.(3), moved.(2, 0, -2), moved.(4)]).to eq([['click@src'], ['click@src'], ['dragstart@src']])
+  end
+
+  it 'goes on with a drag whose source a listener took out of the document' do
+    script = "hooks.dragover = (e) => e.preventDefault(); hooks.dragstart = () => setTimeout(() => { src.outerHTML = '<div id=placeholder></div>'; })"
+    expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst copy', 'dragover@dst copy', 'dragover@dst copy', 'drop@dst copy'])
+    script = "hooks.dragover = (e) => e.preventDefault(); hooks.dragstart = () => { src.outerHTML = '<div id=placeholder></div>'; }"
+    expect(drag(script).grep(/^drag|^drop/)).to eq(['dragstart@src none', 'dragenter@dst copy', 'dragover@dst copy', 'dragover@dst copy', 'drop@dst copy'])
+  end
+
+  it 'ends a drag its command abandoned — its frame removed under it — and holds no button after' do
+    inner = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><div id="src" draggable="true" style="width:100px;height:40px">s</div><div id="dst" style="width:100px;height:40px">d</div>
+      <script>addEventListener('dragstart', () => setTimeout(() => parent.document.getElementById('frame').remove()));</script>
+    HTML
+    outer = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><iframe id="frame" src="/inner" width="300" height="150"></iframe><div id="c" style="width:100px;height:40px">c</div>
+      <script>window.log = []; for (const type of ['pointermove', 'dragenter', 'dragover', 'click']) addEventListener(type, (e) => log.push(type + '@' + e.target.id), true);</script>
+    HTML
+    framed = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [env['PATH_INFO'] == '/inner' ? inner : outer]] })
+    framed.visit('/')
+    expect { framed.within_frame('frame') { framed.find('#src').drag_to(framed.find('#dst')) } }.to raise_error(Capybara::Simulated::StaleElement)
+    framed.find('#c').hover
+    framed.find('#c').click
+    expect(framed.evaluate_script('log').uniq).to eq(['pointermove@c', 'click@c'])
+  end
+
+  it 'ends a drag with the document it began in: a navigation, a reset' do
+    session.visit('/')
+    session.execute_script("hooks.dragstart = () => { location.href = '/?next'; }")
+    session.find('#src').drag_to(session.find('#dst'))
+    expect(session).to have_current_path('/?next')
+    session.find('#in').hover
+    expect(session.evaluate_script('log')).to include('pointermove@in').and(satisfy {|log| log.grep(/^drag/).empty? })
+    session.find('#src').drag_to(session.find('#dst'))
+    expect(session.evaluate_script('log')).to include('dragstart@src none', 'dragend@src none')
+  end
+
+  it "seeds the drag of an image in a link with the link's URL" do
+    session.visit('/')
+    session.execute_script(<<~JS)
+      src.outerHTML = '<a href="/there" style="position:absolute;left:20px;top:50px"><img id="src" width="100" height="100" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="></a>';
+      hooks.dragstart = (e) => { window.seeded = [e.target.localName, e.dataTransfer.getData('text/uri-list')]; };
+    JS
+    session.find('#src').drag_to(session.find('#dst'))
+    expect(session.evaluate_script('seeded')).to eq(['img', 'http://www.example.com/there'])
   end
 
   it "reports the drop's dropEffect at dragend where the drop was canceled" do
@@ -154,7 +221,7 @@ RSpec.describe 'drag and drop' do
     session.visit('/')
     session.execute_script('hooks.pointercancel = (e) => { window.cancel = [e.bubbles, e.cancelable, e.composed, e.button, e.buttons, e.pressure, e.clientX, e.pointerId, e.pointerType]; }')
     session.find('#src').drag_to(session.find('#dst'))
-    expect(session.evaluate_script('cancel')).to eq([true, false, true, -1, 1, 0.5, 71, 1, 'mouse'])
+    expect(session.evaluate_script('cancel')).to eq([true, false, true, -1, 1, 0.5, 75, 1, 'mouse'])
   end
 
   it 'fires drag events that are composed, dragleave and dragend not cancelable, at the point of the pointer' do
@@ -166,7 +233,7 @@ RSpec.describe 'drag and drop' do
     JS
     session.find('#src').drag_to(session.find('#dst'))
     expect(session.evaluate_script('seen')).to eq(
-      'dragstart' => [true, true, true, 71, 100, 1, true, true],
+      'dragstart' => [true, true, true, 75, 100, 1, true, true],
       'drag'      => [true, true, true, 550, 100, 0, true, true],
       'dragenter' => [true, true, true, 500, 100, 0, true, true],
       'dragover'  => [true, true, true, 550, 100, 0, true, true],

@@ -81,18 +81,28 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
   it "answers a font size as a legacy one, which fontSize sets" do
     expect(query("inside(t('p1').querySelector('font'))", 'fontSize')).to eq([[false, false, '5']])
     expect(query("inside(t('b'))", 'fontSize')).to eq([[false, false, '3']])
-    session.execute_script("inside(t('b')); document.execCommand('fontSize', false, '+3')")
-    expect(session.evaluate_script("[t('b').innerHTML, q('fontSize')[2], document.execCommand('fontSize', false, 'big')]")).to eq(['<font size="6">bold</font>', '6', false])
+    session.execute_script(<<~JS)
+      window.inputs = [];
+      t('e').addEventListener('input', (e) => inputs.push(e.data));
+      inside(t('b'));
+      document.execCommand('fontSize', false, '+3');
+    JS
+    expect(session.evaluate_script("[t('b').innerHTML, q('fontSize')[2], inputs, getSelection().anchorNode.parentNode.localName]")).to eq(
+      ['<font size="6">bold</font>', '6', [nil], 'font']
+    )
+    # (…the draft's "valid floating-point number", then its integer: "1." and "big" are none, "1e1" is 1; ".5" has no
+    # integer to take)
+    expect(session.evaluate_script("['big', '1.', '.5', '', '+'].map((v) => document.execCommand('fontSize', false, v))")).to eq([false] * 5)
+    expect(session.evaluate_script("[document.execCommand('fontSize', false, '1e1'), t('b').innerHTML]")).to eq([true, '<font size="6"><font size="1">bold</font></font>'])
   end
 
-  it 'answers the formattable block the selection is in, which formatBlock makes, the selection kept' do
-    expect(query("inside(t('b'))", 'formatBlock')).to eq([[false, false, 'p']])
-    expect(query("sel(t('p1').firstChild, 0, t('p2').firstChild, 2)", 'formatBlock')).to eq([[false, false, 'p']])
-    session.execute_script("inside(t('b')); document.execCommand('formatBlock', false, '<h2>')")
-    expect(session.evaluate_script("[t('b').parentNode.localName, q('formatBlock'), getSelection().toString(), document.execCommand('formatBlock', false, 'span')]")).to eq(
-      ['h2', [false, false, 'h2'], 'bold', false]
-    )
-    expect(session.evaluate_script("(sel(t('b').firstChild, 0, t('p2').firstChild, 2), q('formatBlock'))")).to eq([true, false, 'h2'])
+  it 'wraps nothing where the selection is the size already' do
+    session.visit('/')
+    untouched = session.evaluate_script("(inside(t('b')), t('p1').innerHTML)")
+    expect(session.evaluate_script("['3', '+0', '-0'].map((v) => document.execCommand('fontSize', false, v))")).to eq([true] * 3)
+    expect(session.evaluate_script("t('p1').innerHTML")).to eq(untouched)
+    session.execute_script("inside(t('p1').querySelector('font')); document.execCommand('fontSize', false, '5')")
+    expect(session.evaluate_script("t('p1').innerHTML")).to eq(untouched)
   end
 
   # Chrome and Firefox keep `[foo]` selected through a list command (the draft's "restore the values").

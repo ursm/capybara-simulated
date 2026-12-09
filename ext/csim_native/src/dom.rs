@@ -3236,6 +3236,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     global.set_private(scope, key, id.into());
     // A new context for a realm id the arena has seen (main's, at every warm reset): nothing of the old context is
     // reachable from it any more, so its nodes go now, as they would one by one as V8 collected them.
+    crate::pointer::realm_gone(scope, context_id);
     let d = dom(scope);
     d.arena.realm_begins(context_id);
     d.arenas.remove(&context_id);
@@ -6218,6 +6219,7 @@ fn forget_realm_objects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 }
 fn discard_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     if let Some(cid) = args.get(0).int32_value(scope) {
+        crate::pointer::realm_gone(scope, cid);
         dom(scope).arena.discard_realm(cid);
         // (…its channels and ports, which a document no longer fully active delivers nothing to — its signals stay: a
         // removed frame's script, which its parent may still call, aborts what it made as before)
@@ -6232,8 +6234,9 @@ fn drop_realm(
     _rv: v8::ReturnValue<'_, v8::Value>,
 ) {
     if let Some(id) = args.get(0).integer_value(scope) {
-        let d = dom(scope);
         let id = id as i32;
+        crate::pointer::realm_gone(scope, id);
+        let d = dom(scope);
         d.arena.drop_realm(id);
         d.styles.remove(&id);          // (…and its style engine)
         d.walk_reuse.remove(&id);      // (…and its Rust walk's last pass)

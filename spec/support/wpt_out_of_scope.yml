@@ -39401,6 +39401,11 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="password"> in contenteditable, execCommand("formatblock",
+    false, div), a[b]c): The command should be supported'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="password"> in contenteditable, execCommand("insertimage",
     false, no-image.png), a[b]c): The command should be supported'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -39546,6 +39551,11 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="password">, execCommand("formatblock", false, div), a[b]c):
+    The command should be supported'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="password">, execCommand("insertimage", false, no-image.png),
     a[b]c): The command should be supported'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -39663,6 +39673,11 @@ editing/other/exec-command-with-text-editor.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="text"> in contenteditable, execCommand("defaultParagraphSeparator",
     false, p), a[b]c): The command should be supported'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="text"> in contenteditable, execCommand("formatblock", false,
+    div), a[b]c): The command should be supported'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -39786,6 +39801,11 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="text">, execCommand("formatblock", false, div), a[b]c): The
+    command should be supported'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: 'In <input type="text">, execCommand("insertimage", false, no-image.png),
     a[b]c): The command should be supported'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -39906,6 +39926,11 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: 'In <textarea> in contenteditable, execCommand("formatblock", false, div),
+    a[b]c): The command should be supported'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: 'In <textarea> in contenteditable, execCommand("inserthtml", false, <b>inserted</b>),
     a[b]c): input.inputType should be insertText'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -40008,6 +40033,11 @@ editing/other/exec-command-with-text-editor.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: 'In <textarea>, execCommand("defaultParagraphSeparator", false, p), a[b]c):
     The command should be supported'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <textarea>, execCommand("formatblock", false, div), a[b]c): The command
+    should be supported'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -61666,28 +61696,34 @@ html/editing/dnd/js-file-fallback-text-only.html:
     disabled flag.'
 html/editing/dnd/target-origin/202.html:
 - name: allowTargetOrigin with fake dataTransfer should block events
-  reason: 'Calls `initDragEvent`, which HTML''s DragEvent interface has never had
-    (its IDL: a constructor and `dataTransfer` alone; the method was Gecko''s), for
-    `DataTransfer.allowTargetOrigin`, a 2011 proposal HTML never took. CLAUDE.md rule
-    1 clause 2.'
+  reason: 'CLAUDE.md rule 1 clause 3, a test of WITHDRAWN text. It calls `initDragEvent`,
+    which the W3C HTML5 Working Draft of 2011-05-25 gave DragEvent (§7.7.4: "void
+    initDragEvent(in DOMString typeArg, in boolean canBubbleArg, in boolean cancelableArg,
+    in any dummyArg, in long detailArg, … in DataTransfer dataTransferArg);") and
+    the HTML Standard has since taken away: §6.11.4 today reads "interface DragEvent
+    : MouseEvent { constructor(DOMString type, optional DragEventInit eventInitDict
+    = {}); readonly attribute DataTransfer? dataTransfer; };" and nothing more (read
+    2026-12-09). Firefox still ships the method. The test is of `DataTransfer.allowTargetOrigin`
+    besides, a proposal of that year the standard never took. Re-check if the test
+    is rewritten for the constructor.'
 html/editing/dnd/the-dropzone-attribute/dropzone_attribute.html:
 - name: div dropzone idl attribute must reflect the content attribute of the same
     name
-  reason: 'CLAUDE.md rule 1 clause 3, a test of WITHDRAWN text. It holds HTML 5.1''s
-    "The dropzone IDL attribute must reflect the content attribute of the same name"
-    (§5.7.7, The dropzone attribute). The HTML Standard withdrew the attribute whole
-    in 2017, no browser having shipped it: its drag-and-drop section today ends at
-    "The draggable attribute" and names no `dropzone`, and HTMLElement''s IDL has
-    no such member, so `div.dropzone` is undefined, as in Chrome and Firefox. Re-check
-    if the test is removed upstream.'
+  reason: 'CLAUDE.md rule 1 clause 3, a test of WITHDRAWN text. It holds "The dropzone
+    IDL attribute must reflect the content attribute of the same name" (W3C HTML5
+    Working Draft 2011-05-25, §7.7.8 The dropzone attribute). The HTML Standard has
+    no such attribute today: its drag-and-drop section runs "6.11.6 Events summary",
+    "6.11.7 The draggable attribute", "6.11.8 Security risks in the drag-and-drop
+    model" and names no `dropzone` anywhere (read 2026-12-09), so `div.dropzone` is
+    undefined. Re-check if the test is removed upstream.'
 - name: div.dropzone should not be null
-  reason: 'CLAUDE.md rule 1 clause 3, a test of WITHDRAWN text. It holds HTML 5.1''s
-    "The dropzone IDL attribute must reflect the content attribute of the same name"
-    (§5.7.7, The dropzone attribute). The HTML Standard withdrew the attribute whole
-    in 2017, no browser having shipped it: its drag-and-drop section today ends at
-    "The draggable attribute" and names no `dropzone`, and HTMLElement''s IDL has
-    no such member, so `div.dropzone` is undefined, as in Chrome and Firefox. Re-check
-    if the test is removed upstream.'
+  reason: 'CLAUDE.md rule 1 clause 3, a test of WITHDRAWN text. It holds "The dropzone
+    IDL attribute must reflect the content attribute of the same name" (W3C HTML5
+    Working Draft 2011-05-25, §7.7.8 The dropzone attribute). The HTML Standard has
+    no such attribute today: its drag-and-drop section runs "6.11.6 Events summary",
+    "6.11.7 The draggable attribute", "6.11.8 Security risks in the drag-and-drop
+    model" and names no `dropzone` anywhere (read 2026-12-09), so `div.dropzone` is
+    undefined. Re-check if the test is removed upstream.'
 html/interaction/focus/focusgroup/tentative/ax-role-inference-children.html:
 - name: Button child gets implied menuitem role in menu
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

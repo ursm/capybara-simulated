@@ -38,7 +38,6 @@ enum Action {
     Paragraph,
     Style(&'static str),
     FontSize,
-    FormatBlock,
     Align(&'static str),
     RemoveFormat,
     Link,
@@ -54,7 +53,7 @@ enum Action {
 // the `inputType` of the `input` event it fires (Input Events §5.1, as Chrome names each; '' for none: `unlink`'s
 // `input` carries none, `copy` fires no `input`), and what the bindings do for it (`Action`). (…`paste` among them, which a
 // script is allowed only with the permission granted: `clipboard_allowed`.)
-const COMMANDS: [(&str, bool, &str, Action); 34] = [
+const COMMANDS: [(&str, bool, &str, Action); 33] = [
     ("bold", false, "formatBold", Action::Edit),
     ("italic", false, "formatItalic", Action::Edit),
     ("underline", false, "formatUnderline", Action::Edit),
@@ -66,7 +65,6 @@ const COMMANDS: [(&str, bool, &str, Action); 34] = [
     ("hilitecolor", false, "formatBackColor", Action::Style("background-color")),
     ("fontname", false, "formatFontName", Action::Style("font-family")),
     ("fontsize", false, "", Action::FontSize),
-    ("formatblock", false, "", Action::FormatBlock),
     ("justifycenter", false, "formatJustifyCenter", Action::Align("center")),
     ("justifyfull", false, "formatJustifyFull", Action::Align("justify")),
     ("justifyright", false, "formatJustifyRight", Action::Align("right")),
@@ -893,16 +891,20 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
                         Some((range.0 != range.1, Caret::Keep, Vec::new()))
                     } else {
                         let units: Vec<u16> = style.encode_utf16().collect();
-                        wrap(scope, &mut edit, range, "span", None, Some(("style", &units[..])))
+                        wrap(scope, &mut edit, range, "span", None, Some(("style", &units[..])), false)
                     }
                 }
                 Action::FontSize => {
                     let Some(size) = legacy_font_size(&value_text).map(|s| s.to_string()) else { return };
-                    let units: Vec<u16> = size.encode_utf16().collect();
-                    data = Some(units.clone());
-                    wrap(scope, &mut edit, range, "font", None, Some(("size", &units[..])))
+                    // (…nothing to wrap where everything selected is that size already — `3` over plain text, `4` in a
+                    // `<font size=4>` — and the command is carried out all the same)
+                    if crate::command_state::font_size_of(scope, cid, range).as_deref() == Some(&size) {
+                        Some((false, Caret::Keep, Vec::new()))
+                    } else {
+                        let units: Vec<u16> = size.encode_utf16().collect();
+                        wrap(scope, &mut edit, range, "font", None, Some(("size", &units[..])), true)
+                    }
                 }
-                Action::FormatBlock => format_block(scope, &mut edit, range, &value_text),
                 Action::Align(alignment) => {
                     align = alignment;
                     justify(scope, &mut edit, range.0)
@@ -913,17 +915,17 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
                 }
                 Action::Link => {
                     data = Some(value.clone());
-                    wrap(scope, &mut edit, range, "a", None, Some(("href", &value[..])))
+                    wrap(scope, &mut edit, range, "a", None, Some(("href", &value[..])), false)
                 }
                 Action::Edit => match canonical {
                     "insertorderedlist" => list(scope, &mut edit, range, "ol"),
                     "insertunorderedlist" => list(scope, &mut edit, range, "ul"),
-                    "bold" => wrap(scope, &mut edit, range, "b", None, None),
-                    "italic" => wrap(scope, &mut edit, range, "i", None, None),
-                    "underline" => wrap(scope, &mut edit, range, "u", None, None),
-                    "strikethrough" => wrap(scope, &mut edit, range, "strike", None, None),
-                    "superscript" => wrap(scope, &mut edit, range, "sup", Some("sub"), None),
-                    "subscript" => wrap(scope, &mut edit, range, "sub", Some("sup"), None),
+                    "bold" => wrap(scope, &mut edit, range, "b", None, None, false),
+                    "italic" => wrap(scope, &mut edit, range, "i", None, None, false),
+                    "underline" => wrap(scope, &mut edit, range, "u", None, None, false),
+                    "strikethrough" => wrap(scope, &mut edit, range, "strike", None, None, false),
+                    "superscript" => wrap(scope, &mut edit, range, "sup", Some("sub"), None, false),
+                    "subscript" => wrap(scope, &mut edit, range, "sub", Some("sup"), None, false),
                     "indent" => indent(scope, &mut edit, range.0),
                     "outdent" => outdent(scope, &mut edit, range.0),
                     "unlink" => unlink(scope, &mut edit, range),
@@ -1172,49 +1174,47 @@ fn list(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, range: ((Node
     }
     Some((true, kept(range, block, item), Vec::new()))
 }
-// The `fontSize` command's value as the legacy font size it sets (execCommand draft, "The fontSize command"): a number,
-// its integer part taken, relative to 3 where it is signed, held to 1–7; none for what is no number.
+// The `fontSize` command's value as the legacy font size it sets (execCommand draft, "The fontSize command"): "If value
+// is not a valid floating point number, and would not be a valid floating point number if a single leading "+"
+// character were stripped, return false." — then its sign taken off as the mode, "the rules for parsing non-negative
+// integers" applied to the rest (none for ".5", which begins with no digit: Chrome and Firefox do nothing either),
+// relative to 3 where it was signed, held to 1–7.
 pub(crate) fn legacy_font_size(value: &str) -> Option<i64> {
     let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
-    let (relative, digits) = match value.as_bytes().first()? {
+    if !valid_float(value) && !value.strip_prefix('+').is_some_and(valid_float) {
+        return None;
+    }
+    let (relative, rest) = match value.as_bytes()[0] {
         b'+' => (1, &value[1..]),
         b'-' => (-1, &value[1..]),
         _ => (0, value),
     };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') || digits.bytes().filter(|&b| b == b'.').count() > 1 || digits == "." {
-        return None;
-    }
-    let number: i64 = digits.split('.').next().filter(|d| !d.is_empty()).map_or(Some(0), |d| d.parse().ok())?;
+    let digits = &rest[..rest.bytes().take_while(u8::is_ascii_digit).count()];
+    let number = if digits.is_empty() { return None } else { digits.parse::<i64>().unwrap_or(i64::from(i32::MAX)) };
     Some(if relative == 0 { number } else { 3 + relative * number }.clamp(1, 7))
 }
-// A formattable block name (execCommand draft): what `formatBlock` makes, and reads.
-pub(crate) const FORMATTABLE_BLOCKS: [&str; 12] = ["address", "dd", "div", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "p", "pre"];
-// `formatBlock`: the block the selection begins in made one of `value` — "<h2>" or "h2", a formattable block name —
-// its children kept, and the selection in them; the editing host's own content, where no block
-// holds it, wrapped in one. Nothing for another value. (The block the selection BEGINS in alone, as the other block
-// commands here: `justify`, `list`.)
-fn format_block(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, range: ((NodeId, u32), (NodeId, u32)), value: &str) -> Done {
-    let name = value.strip_prefix('<').and_then(|v| v.strip_suffix('>')).unwrap_or(value).to_ascii_lowercase();
-    let tag = FORMATTABLE_BLOCKS.iter().copied().find(|&b| b == name)?;
-    let arena = realm(scope, edit.cid);
-    let block = selection_block(arena, edit.host, range.0, true).filter(|&b| b != edit.host);
-    if block.is_some_and(|b| tag_is(arena, b, tag)) {
-        return Some((false, Caret::Keep, Vec::new()));
+// HTML's "valid floating-point number": an optional "-", digits with an optional fraction or a fraction alone, an
+// optional exponent.
+fn valid_float(s: &str) -> bool {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let s = s.strip_prefix('-').unwrap_or(s);
+    let whole = digits(s);
+    let mut rest = &s[whole..];
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let n = digits(fraction);
+        if n == 0 {
+            return false;
+        }
+        rest = &fraction[n..];
+    } else if whole == 0 {
+        return false;
     }
-    let formatted = edit.element(scope, edit.host, tag);
-    match block {
-        Some(block) => {
-            let kids = realm(scope, edit.cid).get(block)?.children.clone();
-            edit.move_into(scope, formatted, &kids)?;
-            edit.replace(scope, block, formatted)?;
-            Some((true, kept(range, block, formatted), Vec::new()))
+    match rest.strip_prefix(['e', 'E']) {
+        Some(exponent) => {
+            let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+            !exponent.is_empty() && digits(exponent) == exponent.len()
         }
-        None => {
-            let kids = realm(scope, edit.cid).get(edit.host)?.children.clone();
-            edit.move_into(scope, formatted, &kids)?;
-            edit.insert(scope, edit.host, &[formatted], None)?;
-            Some((true, kept(range, edit.host, formatted), Vec::new()))
-        }
+        None => rest.is_empty(),
     }
 }
 
@@ -1222,7 +1222,7 @@ fn format_block(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, range
 // into a new `tag` element (with `attribute` set: a link's `href`, a span's `style`) where it was, so chained commands nest — `exclusive` (superscript and
 // subscript) first unwrapping a conflicting element that wraps the selected text alone; the selection around a single
 // wrapped run. `input` only where it wrapped any, as Chrome.
-fn wrap(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (start, end): ((NodeId, u32), (NodeId, u32)), tag: &str, exclusive: Option<&str>, attribute: Option<(&str, &[u16])>) -> Done {
+fn wrap(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (start, end): ((NodeId, u32), (NodeId, u32)), tag: &str, exclusive: Option<&str>, attribute: Option<(&str, &[u16])>, in_text: bool) -> Done {
     if start == end {
         return Some((false, Caret::Keep, Vec::new()));
     }
@@ -1254,6 +1254,12 @@ fn wrap(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (start, end):
         wrappers.push(wrapper);
     }
     let caret = match wrappers.as_slice() {
+        // (…the selection in the text it wrapped, where the command leaves it there: `fontSize`, Chrome and Firefox)
+        [..] if in_text && !targets.is_empty() => {
+            let (first, last) = (targets[0], targets[targets.len() - 1]);
+            let end = realm(scope, edit.cid).get(last).map_or(0, |n| n.data.len() as u32);
+            Caret::Around(first, 0, last, end)
+        }
         [only] => {
             let arena = realm(scope, edit.cid);
             let parent = arena.parent_of(*only)?;

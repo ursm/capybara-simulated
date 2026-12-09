@@ -37,6 +37,10 @@ pub(crate) struct Drag {
     pub(crate) store: v8::Global<v8::Value>,
     pub(crate) link: bool,
     pub(crate) operation: bool,
+    // The realm it was begun in and that realm's document then: the drag is over with them (pointer.rs
+    // `end_stale_drag`).
+    pub(crate) realm: i32,
+    pub(crate) document: NodeId,
 }
 
 // HTML, of a `dragenter` fired at the immediate user selection that is NOT canceled: "If the immediate user selection
@@ -115,8 +119,11 @@ fn entry_point(pt: Point, rect: [f64; 4]) -> Point {
 // document — as written where that is no URL — and whether it is a link's.
 pub(crate) fn dragged_url(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: NodeId) -> Option<(String, bool)> {
     let arena = crate::dom::realm(scope, cid);
-    let n = arena.get(source)?;
-    let link = n.is_html_named("a");
+    // (…an image in a link drags the LINK's URL — Chrome and Firefox both; the source node is the image in Chrome, the
+    // link in Firefox, and Chrome's is taken)
+    let link_of = std::iter::successors(Some(source), |&n| arena.parent_of(n)).find(|&n| arena.get(n).is_some_and(|a| a.is_html_named("a") && a.plain_attr("href").is_some()));
+    let n = arena.get(link_of.unwrap_or(source))?;
+    let link = link_of.is_some();
     let value = n.plain_attr(if link { "href" } else if n.is_html_named("img") { "src" } else { return None })?.to_string();
     let parsed = crate::dom::node_document(scope, source).and_then(|doc| crate::dom::realm(scope, cid).parse_document_url(doc, &value));
     let url = parsed.map_or(value, |u| u.href().to_string());
@@ -129,7 +136,10 @@ pub(crate) fn dragged_url(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: No
 fn outside_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     crate::drag_data_store::begin_drag(scope, args.get(1));
     let (transfer, store) = (v8::Global::new(scope, args.get(0)), v8::Global::new(scope, args.get(1)));
-    crate::dom::dom(scope).mouse.drag = Some(Drag { source: None, current: None, transfer, store, link: false, operation: false });
+    let realm = crate::dom::realm_id(scope, &args);
+    let d = crate::dom::dom(scope);
+    let Some(document) = d.arena.realm_document(realm) else { return };
+    d.mouse.drag = Some(Drag { source: None, current: None, transfer, store, link: false, operation: false, realm, document });
 }
 
 // __dom.dragEntryPoint(fromX, fromY, x, y, width, height) -> [x, y, centreX, centreY]: where a pointer coming from the

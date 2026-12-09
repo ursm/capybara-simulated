@@ -106,6 +106,9 @@ pub(crate) struct MousePointer {
     drag_mode: u32,
     drag_begun: bool,
     begin_only: bool,
+    // Where the pointer is, in its viewport, and where the press held was made.
+    point: (f64, f64),
+    press_point: (f64, f64),
     // The elements the primary button's press was in as it was made, innermost first — in the flat tree: what is slotted
     // into a draggable element of a shadow tree is dragged with it.
     press_path: Vec<NodeId>,
@@ -130,6 +133,15 @@ pub(crate) const CANCEL: u32 = 8;
 // draggable or not, its default action prevented or not.
 pub(crate) const NO_DRAG: u32 = 16;
 pub(crate) const FORCE_DRAG: u32 = 32;
+// How far from where it was pressed the pointer is before a drag begins — the distance, not the path: out and back
+// within it is a click. HTML leaves when a drag starts to the platform's conventions; Chrome begins one at 4 CSS
+// pixels, Firefox at 5, and a press, a move of 0–3 pixels and a release is a click in both (real input, 2026-12-09).
+// Chrome's, the smaller.
+const DRAG_THRESHOLD: f64 = 4.0;
+// …and, of a gesture, that the press held is given up with no release: a command that failed part-way. A drag it was
+// making ends as one the user cancels does (HTML, "the drag-and-drop operation was canceled": `dragleave` at the current
+// target element, `dragend` at the source node), and no button is held from then on.
+pub(crate) const ABANDON: u32 = 128;
 // …and, of a move, that a drag it begins waits for the pointer's next move to iterate: the driver settles the page
 // between the two, as the time between a user's `dragstart` and the first `drag` does (what a page schedules at
 // `dragstart` — SortableJS's ghost class, from a timer — has run before anything is dragged over).
@@ -296,22 +308,27 @@ impl MousePointer {
     // the nearest draggable element (HTML §6.11.7, reflect.rs `draggable`) of those the press was in as it was made
     // (`press_path`), asked now: a listener of the press may have made one draggable (SortableJS sets the attribute at
     // `pointerdown`) or moved what was pressed out of it, and the drag is of what was under the pointer
-    // (html/editing/dnd/platform/mousedown-move-inner-when-dragging-1.html). None where the press is in what takes it
-    // for its own selection, draggable or in a draggable element: a text field — disabled or read-only too — a textarea,
-    // a select, and what is editable; a button drags (Chrome and Firefox, html/editing/dnd/interactiveelements). As the
-    // driver says where it says (`NO_DRAG`; `FORCE_DRAG`: what was pressed itself, where nothing of it is draggable). A
-    // move that is only a move pays one test.
+    // (html/editing/dnd/platform/mousedown-move-inner-when-dragging-1.html) — once the pointer is `DRAG_THRESHOLD` from
+    // where it was pressed. None for a press in a `<select>` of it. What else a press might be taken for drags all the
+    // same, as real input does (2026-12-09, a press at the middle of each and a move of 12 pixels): a text field in a
+    // draggable element, a disabled one, an editable element in one, a draggable text field and a range control drag
+    // in Chrome and Firefox both; a textarea or a checkbox in one, and a draggable editing host, in Chrome alone —
+    // Firefox clicks — and Chrome's is taken. (html/editing/dnd/interactiveelements holds that a text control, a
+    // textarea and an editing host drag nothing, pressed on their border or their text: neither browser's answer to
+    // these presses.) As the driver says where it says (`NO_DRAG`; `FORCE_DRAG`: what was pressed itself, where nothing
+    // of it is draggable). A move that is only a move pays one test.
     fn drag_source(&self, arena: &RealmArena) -> Option<NodeId> {
         if self.buttons & 1 == 0 || self.drag_begun || self.drag_mode == NO_DRAG {
             return None;
         }
+        let (dx, dy) = (self.point.0 - self.press_point.0, self.point.1 - self.press_point.1);
+        if dx.hypot(dy) < DRAG_THRESHOLD {
+            return None;
+        }
         let forced = self.drag_mode == FORCE_DRAG;
-        let selects = |n: NodeId| {
-            arena.get(n).is_some_and(|d| d.is_html_named("textarea") || d.is_html_named("select") || (d.is_html_named("input") && arena.selection_applies(d, false)))
-                || arena.is_editable(n)
-        };
         let at = self.press_path.iter().position(|&n| arena.is_connected(n) && crate::reflect::draggable(arena, n));
-        let dragged = at.filter(|&at| forced || !self.press_path[..=at].iter().any(|&n| selects(n))).map(|at| self.press_path[at]);
+        let in_select = |at: usize| self.press_path[..=at].iter().any(|&n| arena.get(n).is_some_and(|d| d.is_html_named("select")));
+        let dragged = at.filter(|&at| forced || !in_select(at)).map(|at| self.press_path[at]);
         let source = dragged.or(self.pressed.filter(|&p| forced && arena.is_connected(p)))?;
         (forced || !self.held_prevented).then_some(source)
     }
@@ -415,6 +432,7 @@ impl MousePointer {
         self.pressed = Some(target);
         self.press_prevented = false;
         (self.held_prevented, self.drag_begun, self.taken_by_drag) = (false, false, false);
+        self.press_point = self.point;
         self.press_path.clear();
         if self.button == 0 {
             self.press_path.extend(std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.is_element(n)));
@@ -507,6 +525,14 @@ impl MousePointer {
         self.taken_by_drag = true;
     }
 
+    // …and nothing of a drag left of it either: the next move is a move.
+    fn let_go(&mut self) {
+        self.abandon();
+        (self.drag_begun, self.taken_by_drag, self.begin_only) = (false, false, false);
+        self.press_path.clear();
+        self.beginning = None;
+        self.last_drag = None;
+    }
     // The gesture's press let go of with no release: no button held, no flag, no capture.
     fn abandon(&mut self) {
         self.buttons = 0;
@@ -572,9 +598,18 @@ impl MousePointer {
                     self.last = Some(f.ty);
                     return Some(step);
                 }
-                // (…a DND event at a node a listener of one before it took out of its document goes nowhere, but for
-                // `dragend`: the source node's, wherever it is — Chrome, Firefox)
-                Step::Drag(ty, target, _) if ty != "dragend" && !arena.is_connected(target) => {}
+                // (…a DND event at a node taken out of its document — a source node a page replaces with a placeholder as
+                // its drag begins, React's way — is fired nowhere, and the drag goes on as if it had been, not canceled:
+                // the next thing the model does is what follows it. But `dragend`, which is the source node's wherever
+                // it is. Chrome, and Firefox but for a source `dragstart` itself removes.)
+                // (…a `dragenter` that could not fire entered nothing: the current target element stays, and is dragged
+                // over)
+                Step::Drag("dragenter", target, _) if !arena.is_connected(target) => {
+                    if let Some(current) = self.drag.as_ref().and_then(|d| d.current) {
+                        self.steps.push_back(Step::Drag("dragover", current, None));
+                    }
+                }
+                Step::Drag(ty, target, _) if ty != "dragend" && !arena.is_connected(target) => self.drag_outcome(arena, ty, target, false),
                 _ => return Some(step),
             }
         }
@@ -720,20 +755,23 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
 }
 
 // __dom.pointerGesture(phases, nid, button, count) -> the first step of a gesture of the mouse pointer at the element
-// `nid` — where it is from now on — of `phases` (MOVE | PRESS | RELEASE | CANCEL; of a press NO_DRAG or FORCE_DRAG, of a
-// move BEGIN_ONLY),
+// `nid` — where it is from now on, the viewport point (`x`, `y`) — of `phases` (MOVE | PRESS | RELEASE | CANCEL; of a
+// press NO_DRAG or FORCE_DRAG, of a move BEGIN_ONLY; ABANDON alone),
 // its `button` pressed or released the `count`th time; its answer where it has none.
 fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     let phases = args.get(0).uint32_value(scope).unwrap_or(0);
     let at = crate::dom::nid_arg(scope, &args, 1);
     let button = args.get(2).uint32_value(scope).unwrap_or(0);
     let detail = args.get(3).uint32_value(scope).unwrap_or(1);
+    let point = (args.get(4).number_value(scope).unwrap_or(0.0), args.get(5).number_value(scope).unwrap_or(0.0));
     let cid = crate::dom::realm_id(scope, &args);
+    end_stale_drag(scope);
     let d = crate::dom::dom(scope);
     let mouse = &mut d.mouse;
     mouse.steps.clear();
     mouse.last = None;
     mouse.press_prevented = false;
+    mouse.point = point;
     // (…a press no release followed — a gesture the driver abandoned, a delayed click a navigation overtook — is over
     // before another begins, and with it a drag it was making: the driver presses one button at a time)
     if phases & PRESS != 0 {
@@ -754,7 +792,46 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     mouse.at = at.or(mouse.at);
     mouse.begin_only = phases & BEGIN_ONLY != 0;
     (mouse.phases, mouse.button, mouse.detail, mouse.cid) = (phases & (MOVE | PRESS | RELEASE | CANCEL), button, detail, cid);
+    if phases & ABANDON != 0 {
+        if let Some(drag) = &mut mouse.drag {
+            drag.operation = false;
+        }
+        mouse.plan_drag_end(false);
+        // (…its `dragend` alone: no move brings back a pointer nothing aims)
+        mouse.phases = 0;
+        mouse.let_go();
+        if let Some(arena) = crate::dom::dom(scope).arena.enter_known(cid) {
+            set_active(arena, None);
+        }
+    }
     answer_next(scope, rv);
+}
+
+// The pointer's drag is over where the document it was begun in is gone — navigated away from, reloaded, its frame
+// removed, the session reset: no document is left to fire `dragend` in (HTML ends a drag with its source's document),
+// its drag data store is let go of and no button is held. Asked as a realm goes (`realm_gone`) and before every gesture,
+// which finds a realm that began again under its own number.
+fn end_stale_drag(scope: &mut v8::PinScope<'_, '_>) {
+    let d = crate::dom::dom(scope);
+    if d.mouse.drag.as_ref().is_some_and(|drag| d.arena.get(drag.document).is_none()) {
+        end_drag_silently(scope);
+    }
+}
+fn end_drag_silently(scope: &mut v8::PinScope<'_, '_>) {
+    let mouse = &mut crate::dom::dom(scope).mouse;
+    let dropped = mouse.drag.take();
+    mouse.steps.clear();
+    mouse.let_go();
+    if let Some(drag) = dropped {
+        let store = v8::Local::new(scope, drag.store);
+        crate::drag_data_store::end_drag(scope, store);
+    }
+}
+// Realm `cid` is gone, or begins again: a drag begun in it is over (`end_stale_drag`).
+pub(crate) fn realm_gone(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    if crate::dom::dom(scope).mouse.drag.as_ref().is_some_and(|drag| drag.realm == cid) {
+        end_drag_silently(scope);
+    }
 }
 
 // __dom.pointerNext(canceled[, dataTransfer, store]) -> the gesture's next step, the event last handed out `canceled` or
@@ -783,8 +860,10 @@ fn begin_drag(scope: &mut v8::PinScope<'_, '_>, source: NodeId, transfer: v8::Lo
         crate::drag_data_store::seed_url(scope, store, &url);
     }
     let (transfer, store) = (v8::Global::new(scope, transfer), v8::Global::new(scope, store));
-    let mouse = &mut crate::dom::dom(scope).mouse;
-    mouse.drag = Some(Drag { source: Some(source), current: None, transfer, store, link, operation: false });
+    let d = crate::dom::dom(scope);
+    let document = d.arena.realm_document(cid).unwrap_or(source);
+    d.mouse.drag = Some(Drag { source: Some(source), current: None, transfer, store, link, operation: false, realm: cid, document });
+    let mouse = &mut d.mouse;
     mouse.steps.push_back(Step::Drag("dragstart", source, None));
 }
 

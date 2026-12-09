@@ -1767,14 +1767,30 @@ module Capybara
         end
         at = dom_call('dragPress', source_handle, html5)
         if at
-          pause.call
-          at = dom_call('dragNudge', source_handle, *at) || [*at, false]
-          settle
-          at = dom_call('dragOver', target_handle, *at, mods) || at
-          pause.call
-          dom_call('dragRelease', target_handle, *at.first(2), mods)
+          released = false
+          begin
+            pause.call
+            at = dom_call('dragNudge', source_handle, *at) || [*at, false]
+            settle
+            at = dom_call('dragOver', target_handle, *at, mods) || at
+            pause.call
+            dom_call('dragRelease', target_handle, *at.first(2), mods)
+            released = true
+          ensure
+            abandon_drag unless released
+          end
         end
         drain_after_user_action
+      end
+
+      # A `drag_to` that failed part-way holds no button from then on, and
+      # a drag it was making is canceled (pointer.rs `ABANDON`) — where its
+      # page can still be told: one that is gone ends its drag itself
+      # (`end_stale_drag`).
+      private def abandon_drag
+        dom_call('dragAbandon')
+      rescue StandardError
+        nil
       end
 
       def drop_items(arg)
