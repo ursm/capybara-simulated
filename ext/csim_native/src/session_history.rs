@@ -603,12 +603,11 @@ pub(crate) fn recordable(url: &str) -> bool {
     if scheme.eq_ignore_ascii_case("blob") || scheme.eq_ignore_ascii_case("data") {
         return true;
     }
-    let about = |name: &str| url.get(..name.len()).filter(|s| s.eq_ignore_ascii_case(name)).map(|_| &url[name.len()..]);
-    about("about:blank").or_else(|| about("about:srcdoc")).is_some_and(|rest| rest.is_empty() || rest.starts_with(['?', '#']))
+    ada_url::Url::parse(url, None).is_ok_and(|u| crate::url_ops::matches_about_blank(&u) || crate::url_ops::matches_about_srcdoc(&u))
 }
 // …and an entry of it: an about:srcdoc one's where it has the markup (the entry of a frame left before it kept any has none).
 fn traversable(url: &str, data: &Data) -> bool {
-    recordable(url) && (data.srcdoc.is_some() || url.get(..12).is_none_or(|s| !s.eq_ignore_ascii_case("about:srcdoc")))
+    recordable(url) && (data.srcdoc.is_some() || !crate::url_ops::url_matches_about_srcdoc(url))
 }
 
 // One navigable's change of active entry a traversal makes: its navigable, the entry, and whether that is of the same
@@ -2294,6 +2293,7 @@ mod tests {
         assert_eq!(h.lock().tokens, t2);
         assert!(recordable("about:blank#x") && recordable("HTTPS://a.test/") && !recordable("about:blanky") && recordable("data:,x"));
         assert!(recordable("about:srcdoc") && !recordable("about:srcdocs") && !recordable("about:other"));
+        assert!(recordable("about:srcdoc#x") && !recordable("about:srcdoc?x") && !recordable("about:SRCDOC") && recordable("ABOUT:blank?q"));
         assert!(recordable("blob:http://a.test/0d3c") && recordable("BLOB:null/x"));
     }
 

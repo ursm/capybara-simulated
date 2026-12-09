@@ -28,9 +28,6 @@ fn is_local(url: &str) -> bool {
     let scheme = url.split_once(':').map_or("", |(s, _)| s);
     ["about", "blob", "data"].iter().any(|l| scheme.eq_ignore_ascii_case(l))
 }
-fn is_srcdoc(url: &str) -> bool {
-    ada_url::Url::parse(url, None).is_ok_and(|u| u.protocol() == "about:" && u.pathname() == "srcdoc")
-}
 
 // HTML "determine navigation params policy container" (§7.1.7): the one its session history entry kept (`history`, a
 // reload's or a traversal's: `stores_policy_container`); about:srcdoc its parent's, cloned; a local URL its initiator's,
@@ -40,7 +37,7 @@ pub(crate) fn policy_container(url: &str, history: Option<&PolicyContainer>, ini
     if let Some(history) = history {
         return history.clone();
     }
-    if is_srcdoc(url) {
+    if crate::url_ops::url_matches_about_srcdoc(url) {
         if let Some(parent) = parent {
             return parent.clone();
         }

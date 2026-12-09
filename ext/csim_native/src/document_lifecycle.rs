@@ -315,7 +315,7 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
     let streaming = own && arena.document_states.has_browsing_context(doc);
     // (…an iframe srcdoc document's: its URL `about:srcdoc` — the realm's own document's its realm's where it carries none)
     let url = if own { Some(arena.document_url(doc, false)) } else { arena.document_states.text(doc, crate::document_state::TEXT_URL).map(str::to_owned) };
-    let srcdoc = url.as_deref() == Some("about:srcdoc");
+    let srcdoc = url.as_deref().is_some_and(crate::url_ops::url_matches_about_srcdoc);
     let parser = crate::html_parse::begin_script_created(scope, cid, doc, streaming, srcdoc);
     let states = &mut crate::dom::dom(scope).arena.document_states;
     let generation = states.next_generation();

@@ -229,7 +229,7 @@ fn referrer_source(arena: &mut RealmArena, r: i32) -> (String, &'static str) {
     if doc.opaque {
         return (doc.url, "no-referrer");
     }
-    if doc.realm != 0 && doc.url.eq_ignore_ascii_case("about:srcdoc") {
+    if doc.realm != 0 && crate::url_ops::url_matches_about_srcdoc(&doc.url) {
         let (url, policy) = referrer_source(arena, parent(arena, doc.realm));
         return (url, if doc.policy.is_empty() { policy } else { doc.policy });
     }
@@ -285,7 +285,7 @@ fn request_client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
             let (source, policy) = referrer_source(arena, doc.realm);
             (doc.opaque, source, policy)
         }
-        Some(opaque) if doc.realm != 0 && doc.url.eq_ignore_ascii_case("about:srcdoc") => {
+        Some(opaque) if doc.realm != 0 && crate::url_ops::url_matches_about_srcdoc(&doc.url) => {
             let (source, policy) = referrer_source(arena, parent(arena, doc.realm));
             (opaque, source, policy)
         }

@@ -294,6 +294,16 @@ pub(crate) fn policy_of_header(header: &str) -> Option<&'static str> {
 pub(crate) fn matches_about_blank(url: &ada_url::Url) -> bool {
     url.protocol() == "about:" && url.pathname() == "blank" && url.username().is_empty() && url.password().is_empty() && url.host().is_empty()
 }
+// …and "matches about:srcdoc" (HTML): its scheme `about`, its path the single string `srcdoc` — as it is, too — its
+// query null, its username and password empty, its host null; its fragment whatever it is. (The query is null for an
+// iframe srcdoc document always, so the URLs that match it differ only in their fragment.)
+pub(crate) fn matches_about_srcdoc(url: &ada_url::Url) -> bool {
+    url.protocol() == "about:" && url.pathname() == "srcdoc" && !url.has_search() && url.username().is_empty() && url.password().is_empty() && url.host().is_empty()
+}
+// …of a URL string, parsed: none that does not parse.
+pub(crate) fn url_matches_about_srcdoc(url: &str) -> bool {
+    ada_url::Url::parse(url, None).is_ok_and(|u| matches_about_srcdoc(&u))
+}
 // Native.about_blank_url(url) -> whether `url` (a URL string, parsed) matches about:blank.
 pub(crate) fn about_blank_url_for_ruby(url: String) -> bool {
     ada_url::Url::parse(&url, None).is_ok_and(|u| matches_about_blank(&u))
@@ -715,6 +725,12 @@ fn javascript_url_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn about_srcdoc_is_matched_with_any_fragment_and_no_query() {
+        assert!(["about:srcdoc", "about:srcdoc#x", "ABOUT:srcdoc#", "about:srcdoc#a?b"].iter().all(|u| url_matches_about_srcdoc(u)));
+        assert!(!["about:srcdoc?", "about:srcdoc?x#y", "about:SRCDOC", "about:srcdocs", "about:blank", "about://h/srcdoc"].iter().any(|u| url_matches_about_srcdoc(u)));
+    }
 
     #[test]
     fn a_trickle_pipe_delays_by_its_steps() {

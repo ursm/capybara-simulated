@@ -1573,13 +1573,13 @@ impl RealmArena {
         nav.flags &= !(RELOAD_NAV | URL_NAV);
         nav.loading_srcdoc = None;
         let kept = nav.reload.take();
-        let reload_url = kept.filter(|_| reload);
-        // (…the fragment its URL has, where that is about:srcdoc: what it was at, or a traversal's)
-        let going_to = reload_url.clone().or_else(|| nav.src.clone().flatten()).map(|url| String::from_utf16_lossy(&url)).unwrap_or_default();
-        nav.srcdoc_fragment = match going_to.split_once('#') {
-            Some((url, fragment)) if url.eq_ignore_ascii_case("about:srcdoc") => format!("#{fragment}"),
-            _ => String::new(),
-        };
+        let reload_url = kept.filter(|_| reload).map(|url| String::from_utf16_lossy(&url));
+        // (…the fragment its URL has, where that matches about:srcdoc: what it was at, or a traversal's)
+        let going_to = reload_url.clone().or_else(|| nav.src.clone().flatten().map(|url| String::from_utf16_lossy(&url)));
+        let srcdoc_at = going_to.and_then(|url| ada_url::Url::parse(&url, None).ok()).filter(crate::url_ops::matches_about_srcdoc);
+        nav.srcdoc_fragment = srcdoc_at.map(|url| url.hash().to_owned()).unwrap_or_default();
+        // (…a reload of a document at about:srcdoc goes to no URL: it is its markup again, below)
+        let reload_url = reload_url.filter(|url| !crate::url_ops::url_matches_about_srcdoc(url));
         if let Some(srcdoc) = nav.traversal_srcdoc.take() {
             nav.loading_srcdoc = Some(srcdoc.clone());
             return (FrameSource::Srcdoc(srcdoc), reload);
@@ -1590,13 +1590,8 @@ impl RealmArena {
         }
         let started = nav.src.clone();
         let refused = nav.flags & SRC_REFUSED != 0;
-        // (…its `srcdoc`, but for a reload of the document it went on to since: one of another URL than about:srcdoc, its
-        // fragment aside)
-        let went_on = reload_url.as_ref().is_some_and(|url| {
-            let url = String::from_utf16_lossy(url);
-            let url = url.split('#').next().unwrap_or_default();
-            !url.eq_ignore_ascii_case("about:srcdoc")
-        });
+        // (…its `srcdoc`, but for a reload of the document it went on to since: one of a URL that matches not about:srcdoc)
+        let went_on = reload_url.is_some();
         // (…a reload of a srcdoc document its own markup, its entry's, whatever the attribute says now)
         let own = self.frame_navigations.0.get(&container).and_then(|nav| nav.document_srcdoc.clone()).filter(|_| reload && !went_on);
         if let Some(srcdoc) = own {
@@ -1612,7 +1607,7 @@ impl RealmArena {
         // (…a reload's URL, else the one its navigation started with, else its `src` — that refused by its attributes'
         // processing none, but not a reload's nor that of a navigation under way, which a refused change leaves to go on)
         let src = match (&reload_url, &started) {
-            (Some(url), _) => Some(String::from_utf16_lossy(url)),
+            (Some(url), _) => Some(url.clone()),
             (None, Some(started)) => started.as_ref().map(|u| String::from_utf16_lossy(u)),
             (None, None) if refused => None,
             (None, None) => node.plain_attr("src").map(str::to_owned),

@@ -563,21 +563,21 @@ fn guarded<R>(scope: &mut v8::PinScope<'_, '_>, id: Option<u32>, op: impl FnOnce
     None
 }
 
-// __dom.htmlParse(html, wellFormed, scripting, srcdoc, declarative, docNid) -> [id]: a live document's parse, its active
-// parser from now on, whose batches `htmlRunBuilt` builds — of an iframe srcdoc document with `srcdoc`, which no missing
-// or legacy doctype puts in quirks mode; with `declarative`, one that attaches declarative shadow roots.
+// __dom.htmlParse(html, wellFormed, scripting, declarative, docNid) -> [id]: a live document's parse, its active parser
+// from now on, whose batches `htmlRunBuilt` builds — an iframe srcdoc document's, at a URL that matches about:srcdoc, one
+// no missing or legacy doctype puts in quirks mode; with `declarative`, one that attaches declarative shadow roots.
 fn html_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     // (…a parse that panicked starting is parse 0, which there is none of)
     parser_op(scope, None, &mut rv, &[0], |scope, rv| {
-        let Some(doc) = crate::dom::nid_arg(scope, &args, 5) else { return };
+        let Some(doc) = crate::dom::nid_arg(scope, &args, 4) else { return };
         let mut standins = StandIns::default();
         let well_formed = args.get(1).boolean_value(scope);
         let html = parser_text(scope, args.get(0), well_formed, &mut standins);
         let cid = crate::dom::realm_id(scope, &args);
         let start = ParseStart {
             scripting: args.get(2).boolean_value(scope),
-            iframe_srcdoc: args.get(3).boolean_value(scope),
-            declarative: args.get(4).boolean_value(scope),
+            iframe_srcdoc: crate::url_ops::url_matches_about_srcdoc(&crate::dom::realm(scope, cid).document_url(doc, false)),
+            declarative: args.get(3).boolean_value(scope),
             script_created: false,
             streaming: true,
         };
