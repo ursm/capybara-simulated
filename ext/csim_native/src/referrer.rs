@@ -428,26 +428,31 @@ fn ancestor_documents_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// The URL `document.cookie` reads and writes the cookies of, for a document of realm `r` at `url` (Chrome's cookie URL:
-// HTML's, the document's own URL, has no host for an about:blank or srcdoc one, whose origin is its creator's): its own,
-// an http(s) one — else its creator's, so on up: a frame's the document its container is in, a window's its opener's
-// (`window_creator`), whatever URL they have now. Where that comes to none — a top-level about:blank its own document
-// navigated to, a window's whose opener is gone — its origin's (a tuple one: an opaque one reads no cookies at all), none
-// where it is not known.
+// The URL `document.cookie` reads and writes the cookies of, for a document of realm `r` at `url`: its own, an http(s)
+// one — else, an about:blank or about:srcdoc one's, its creator's, so on up: a frame's the document its container is
+// in, a window's its opener's (`window_creator`), whatever URL they have now — none for anything else, a cookie-averse
+// document (HTML): one whose URL's scheme is no HTTP(S) one. (HTML makes an about: document cookie-averse too, its URL
+// no HTTP(S) one, where Chrome and Firefox both read its creator's cookies — measured 2026-12-10, Chrome 158 and Firefox
+// 159: an about:blank frame's, a srcdoc one's — as whatwg/html#332 and #2641, open, say they do; a top-level about:blank
+// no navigation's creator made, or a data: or blob: document, none, as HTML says: Firefox's "" for an opaque about:blank
+// and a data: one, Chrome's "" for an about:blank of its initiator's origin.)
 fn cookie_url(arena: &mut RealmArena, r: i32, own: String) -> Option<String> {
-    let http = |url: &str| url.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"));
+    let scheme = |url: &str, of: &[&str]| url.split_once(':').is_some_and(|(s, _)| of.iter().any(|o| s.eq_ignore_ascii_case(o)));
     let (mut at, mut url) = (r, own);
     // (…bounded, as the nesting of frames is)
     for _ in 0..32 {
-        if http(&url) {
+        if scheme(&url, &["http", "https"]) {
             return Some(url);
         }
-        let Some(creator) = arena.parent_realm(at).or_else(|| arena.window_creator(at)) else { break };
+        if !scheme(&url, &["about"]) {
+            return None;
+        }
+        let creator = arena.parent_realm(at).or_else(|| arena.window_creator(at))?;
         // (…its document's URL, as the first step reads its own)
-        let Some(creator_url) = arena.enter_known(creator).and_then(|a| Some(a.document_url(a.realm_document(creator)?, false))) else { break };
+        let creator_url = arena.enter_known(creator).and_then(|a| Some(a.document_url(a.realm_document(creator)?, false)))?;
         (at, url) = (creator, creator_url);
     }
-    known_document(arena, r).filter(|origin| http(origin))
+    None
 }
 // __dom.documentCookieURL(docNid) -> [url, context] of `document.cookie` of the document — its cookie URL (`cookie_url`)
 // and the context its cookies are read and written in (cookie_jar.rs): through no HTTP API, over a secure channel where

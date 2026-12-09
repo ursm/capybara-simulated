@@ -684,11 +684,12 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
     expect(seen.map {|_, path, _| path }).not_to include('/w.js')
   end
 
-  # (…a document of no http(s) URL its creator's — a pop-up's its opener's, a frame of that pop-up's too, disowned or not —
-  # and one of no creator of one its origin's: an about:blank the page navigated itself to; referrer.rs
-  # `documentCookieURL`. Chrome 157, measured 2026-12-09: `popup:a=1 frame:a=1 page:a=1; b=2`, and the pop-up's
-  # `a=1; b=2` after `w.opener = null`.)
-  it "reads a pop-up's about:blank's opener's cookies, and the page's own about:blank its origin's" do
+  # (…an about:blank document's its creator's — a pop-up's its opener's, a frame of that pop-up's too, disowned or not —
+  # and one of no creator none, cookie-averse as HTML makes every document of no HTTP(S) URL: an about:blank the page
+  # navigated itself to; referrer.rs `documentCookieURL`. Chrome 157, measured 2026-12-09: `popup:a=1 frame:a=1
+  # page:a=1; b=2`, and the pop-up's `a=1; b=2` after `w.opener = null`; Chrome 158, 2026-12-10: "" for the page's own
+  # about:blank, where Firefox 159 reads its origin's.)
+  it "reads a pop-up's about:blank's opener's cookies, and none of the page's own about:blank" do
     s = simulated_session(app)
     s.visit('http://a.test/set')
     read = s.evaluate_script(<<~JS)
@@ -703,6 +704,29 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
     expect(read).to eq(['here=2', 'here=2', 'here=2; framed=1', 'here=2; framed=1'])
     s.execute_script("location = 'about:blank'")
     expect(poll_until { s.evaluate_script('location.href').then {|h| h if h == 'about:blank' } }).to eq('about:blank')
-    expect(s.evaluate_script('document.cookie')).to eq('here=2; framed=1')
+    expect(s.evaluate_script('[document.cookie, (document.cookie = "blank=1", document.cookie)]')).to eq(['', ''])
+  end
+
+  # …and none of a document of an opaque origin no creator gave it — the session's page before its first visit, an
+  # about:blank or a `data:` URL visited — cookie-averse, its URL no HTTP(S) one, "" rather than a SecurityError (HTML
+  # `document.cookie`, which asks that before the origin; Firefox 159: "", Chrome 158 throws): but a srcdoc frame of a
+  # sandboxed document, of an opaque origin and its container's cookie URL, refused them (Chrome and Firefox).
+  it "reads none of an opaque about:blank's or data: URL's, and refuses a sandboxed srcdoc frame its container's" do
+    s = simulated_session(app)
+    expect(s.evaluate_script('document.cookie')).to eq('')
+    s.visit('http://a.test/set')
+    %w[about:blank data:text/html,x].each do |url|
+      s.visit(url)
+      expect(s.evaluate_script('[origin, document.cookie, (document.cookie = "x=1", document.cookie)]')).to eq(['null', '', ''])
+    end
+    s.visit('http://a.test/set')
+    s.execute_script(<<~JS)
+      addEventListener('message', (e) => { window.got = e.data; });
+      const f = document.createElement('iframe');
+      f.sandbox = 'allow-scripts';
+      f.srcdoc = '<script>try { parent.postMessage(document.cookie, "*") } catch (e) { parent.postMessage(e.name, "*") }<\/script>';
+      document.documentElement.appendChild(f);
+    JS
+    expect(poll_until { s.evaluate_script('window.got') }).to eq('SecurityError')
   end
 end

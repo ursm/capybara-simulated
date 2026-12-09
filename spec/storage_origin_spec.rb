@@ -93,7 +93,9 @@ RSpec.describe 'Web Storage origins' do
 
   # Chrome's words for why, measured in headless Chrome (a `data:` frame, sandboxed or not, and an about:blank frame
   # and popup each made): its sandboxing first, whatever its URL, then a `data:` URL, then an origin it inherited — a
-  # popup's as a frame's, same-origin to its opener.
+  # popup's as a frame's, same-origin to its opener. (…its cookies none to refuse: a document of a `data:` URL, and an
+  # about:blank one of its, is cookie-averse — HTML, Firefox 159; Chrome throws — `document.cookie` "" for it:
+  # cookie_store_spec.rb)
   let(:opaque) {
     child = <<~JS.gsub("\n", ' ')
       const r = [];
@@ -128,22 +130,19 @@ RSpec.describe 'Web Storage origins' do
     }
   }
 
-  it 'refuses a document of an opaque origin its cookies and storage, in words for why it is opaque' do
+  it 'refuses a document of an opaque origin its storage, in words for why it is opaque' do
     s = simulated_session(opaque)
     s.visit '/'
     got = poll_until { r = s.evaluate_script('R'); r if r.size == 2 }
-    cookie  = "Failed to read the 'cookie' property from 'Document': "
     storage = "Failed to read the 'localStorage' property from 'Window': "
     sandboxed = "The document is sandboxed and lacks the 'allow-same-origin' flag."
     data, sandboxed_frame = got.partition {|r| r.first.include?('data:') }
     expect(data.first).to eq([
-      "#{cookie}Cookies are disabled inside 'data:' URLs.",
       "#{storage}Storage is disabled inside 'data:' URLs.",
-      "#{cookie}Access is denied for this document.",
       "#{storage}Access is denied for this document.",
       "#{storage}Access is denied for this document.",
       'string'
     ])
-    expect(sandboxed_frame.first.first(2)).to eq(["#{cookie}#{sandboxed}", "#{storage}#{sandboxed}"])
+    expect(sandboxed_frame.first.first).to eq("#{storage}#{sandboxed}")
   end
 end
