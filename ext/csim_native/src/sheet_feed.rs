@@ -17,7 +17,6 @@ use crate::sheet_owners::MadeSheet;
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "ownerSheet", owner_sheet_op, context_id);
     register(scope, ns, "fetchedSheet", fetched_sheet_op, context_id);
-    register(scope, ns, "sheetImportsDue", imports_due_op, context_id);
     register(scope, ns, "styleBlocksScripts", style_blocks_scripts_op, context_id);
     register(scope, ns, "styleFresh", style_fresh_op, context_id);
     register(scope, ns, "cascadeStale", cascade_stale_op, context_id);
@@ -38,7 +37,7 @@ impl RealmArena {
         self.observers.note_observations(cid);
     }
     // …or its rule set moved by what its engine was handed already — an `@import` landed into a document sheet's tree
-    // (sheet_fetch.rs `sheetImportsLand`): its generation moves, what reads by it — the layout's gate, the `@font-face`
+    // (sheet_fetch.rs `imports_land`): its generation moves, what reads by it — the layout's gate, the `@font-face`
     // rules (cascade.js `currentFontFaces`) — reads again, and nothing is handed the engine again for it.
     pub(crate) fn rules_handed(&mut self, cid: i32) {
         let Some(state) = self.realm_state_mut(cid) else { return };
@@ -349,17 +348,13 @@ fn fetched_sheet_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     }
 }
 
-// __dom.sheetImportsDue(ownerNid, host) -> how many ms after now the `@import` tree of the sheet of a connected `<style>`
-// or `<link>` comes in — its load task's, its critical subresources' — its sheet made now where it was not (`style_sheet`,
-// `fetched_sheet`): the parse that makes it asks for its `@import`s, each fetched in parallel from then
-// (sheet_fetch.rs `resolve_imports`). -1 for a sheet that imports nothing, or none.
-fn imports_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_double(-1.0);
-    let (Some(owner), Some(host)) = (crate::dom::nid_arg(scope, &args, 0), host_arg(&args, 1)) else { return };
-    let cid = realm_id(scope, &args);
-    if let Ok(Some(made)) = owner_sheet(scope, cid, host, owner) {
-        rv.set_double(crate::sheet_fetch::imports_due(realm(scope, cid), cid, owner, made));
-    }
+// How many ms after now the `@import` tree of the sheet of a connected `<style>` or `<link>` comes in — its load task's,
+// its critical subresources' — its sheet made now where it was not (`style_sheet`, `fetched_sheet`): the parse that makes
+// it asks for its `@import`s, each fetched in parallel from then (sheet_fetch.rs `resolve_imports`). None for a sheet that
+// imports nothing, or none.
+pub(crate) fn imports_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, owner: NodeId) -> Result<Option<f64>, Terminated> {
+    let Some(made) = owner_sheet(scope, cid, host, owner)? else { return Ok(None) };
+    Ok(Some(crate::sheet_fetch::imports_due(realm(scope, cid), cid, owner, made)).filter(|&due| due >= 0.0))
 }
 // __dom.styleBlocksScripts(styleNid, host) -> whether the `<style>`, as the parser creates it, contributes a script-blocking
 // style sheet (HTML): a CSS one whose `media` matches the environment now, and whose sheet — made now, as the parser's

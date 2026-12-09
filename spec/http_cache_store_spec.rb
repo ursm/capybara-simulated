@@ -301,7 +301,7 @@ end
 # task asks for it again, a module graph fetches what a `modulepreload` link fetched — and a response with no cache
 # headers (every asset of a Rails app in test) crossed Rack twice per page, a failed one three times. A `no-store` one is
 # fetched every time it is fetched, and a new document fetches afresh — a `<link>`'s sheet once as it is connected, the
-# cascade and its load reading that fetch (sheet_fetch.rs `sheetFetchBegin`).
+# cascade and its load reading that fetch (sheet_fetch.rs `fetch_begin`).
 RSpec.describe 'one fetch per asset per document' do
   def app(hits, extra_headers = {})
     ->(env) {

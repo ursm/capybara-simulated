@@ -5,7 +5,7 @@ require_relative 'support/session_teardown'
 
 # A `<link rel=stylesheet>`'s fetch is begun as the link is connected, in parallel (HTML "fetch and process the linked
 # resource"), its server's time counted as the request is made — the cascade joining that fetch — and its load task
-# queued that much later on the virtual clock (sheet_fetch.rs `sheetFetchBegin`), which the document's load waits for;
+# queued that much later on the virtual clock (sheet_fetch.rs `fetch_begin`), which the document's load waits for;
 # its document's abort cancels it, a network error.
 RSpec.describe "a link's style sheet fetch" do
   def log_of(head, wait: 600)

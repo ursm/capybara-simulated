@@ -18,7 +18,7 @@ pub(crate) const EVER_CONNECTED: u16 = 1 << 1;
 // (form_entries.rs `formSubmitNext`).
 pub(crate) const FORM_CONSTRUCTING_ENTRY_LIST: u16 = 1 << 3;
 pub(crate) const FORM_FIRING_SUBMISSION_EVENTS: u16 = 1 << 4;
-// A `<style>`'s `load` queued for the sheet it has (element-flags.js `STYLE_LOAD_FIRED`): a new sheet owes another.
+// A `<style>`'s `load` queued for the sheet it has (link_loads.rs `styleLoadBegin`): a new sheet owes another.
 pub(crate) const STYLE_LOAD_FIRED: u16 = 1 << 6;
 // A classic script's Resource Timing entry filed (element-flags.js `SCRIPT_TIMING_FILED`): an element's once.
 pub(crate) const SCRIPT_TIMING_FILED: u16 = 1 << 9;

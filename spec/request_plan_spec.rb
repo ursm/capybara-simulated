@@ -8,7 +8,7 @@ require_relative 'support/every_host_local'
 # A subresource's request is the engine's plan of it (subresource_plan.rs `plan`): a module script's options carry its
 # own `referrerpolicy` alone, so a later `import()` takes its document's policy as it is then (Fetch "main fetch"); and a
 # link's sheet is fetched as the link is connected, under the `crossorigin` it has then — one set right after fetches it
-# again, as HTML's link processing has a `crossorigin` change do (sheet_fetch.rs `sheetFetchBegin`); a preload's request
+# again, as HTML's link processing has a `crossorigin` change do (sheet_fetch.rs `fetch_begin`); a preload's request
 # takes its `crossorigin` as its load task runs.
 RSpec.describe 'a subresource request plan' do
   include PollUntil

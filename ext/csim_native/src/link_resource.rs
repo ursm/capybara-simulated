@@ -1,20 +1,19 @@
 // What a `<link>` obtains, and whether what it fetched is what it asked for (HTML "fetch and process the linked
-// resource", by its link types): the engine's plan of a link's load, and its verdict on the response — the bindings
-// fetch (a service worker's answer, the asset cache, the network, a `data:` URL), file the timing and fire the event.
+// resource", by its link types): the engine's plan of a link's load, and its verdict on the response — its load's steps
+// link_loads.rs's, its fetch subresource_obtain.rs's.
 
 use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena, STATE_LINK_MEDIA_SKIPPED};
 use crate::token_list::{link_types, LINK_ALTERNATE, LINK_MANIFEST, LINK_MODULEPRELOAD, LINK_PREFETCH, LINK_PRELOAD, LINK_STYLESHEET};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "linkPlan", link_plan_op, context_id);
     crate::dom::register(scope, ns, "linkBlocksScripts", link_blocks_scripts_op, context_id);
     crate::dom::register(scope, ns, "linkMediaSkipped", link_media_skipped_op, context_id);
 }
 
 // What a link's load does (`link_plan`): nothing — no fetch, no event; fail at once — its `error`, no fetch; or fetch.
-const PLAN_NONE: u32 = 0;
-const PLAN_FAIL: u32 = 1;
-const PLAN_FETCH: u32 = 2;
+pub(crate) const PLAN_NONE: u32 = 0;
+pub(crate) const PLAN_FAIL: u32 = 1;
+pub(crate) const PLAN_FETCH: u32 = 2;
 // The resources a link obtains, by its link types (`link_plan`'s second answer): a style sheet, a prefetch, a module
 // preload, a preload — one that is none of the others — and a manifest.
 pub(crate) const OBTAINS_STYLESHEET: u32 = 1;
@@ -112,22 +111,15 @@ pub(crate) fn link_response_accepted(
     !(obtains & OBTAINS_PRELOAD != 0 && crate::fetch_rules::blocked_by_nosniff(preload_destination, content_type, nosniff))
 }
 
-// __dom.linkPlan(nid) -> [verdict, obtains, moduleDestination | null, preloadDestination | null] (`link_plan`, its media
-// matched on this realm's viewport; its request's destination its request plan's: subresource_plan.rs `destination_of`).
-fn link_plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
-    let viewport = crate::media_query_lists::viewport_here(scope, &args);
+// …realm `cid`'s link `id`'s, its media matched on the realm's viewport (its request's destination its request plan's:
+// subresource_plan.rs `destination_of`).
+pub(crate) fn link_plan_here(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Plan {
     let media = realm(scope, cid).get(id).and_then(|n| n.plain_attr("media").map(str::to_owned));
-    let matched = media.map(|m| crate::media_query_lists::matches(scope, cid, &m, viewport));
-    let plan = link_plan(crate::dom::dom(scope).arena.enter(cid), id, |_| matched.unwrap_or(true));
-    let items = [
-        v8::Integer::new_from_unsigned(scope, plan.verdict).into(),
-        v8::Integer::new_from_unsigned(scope, plan.obtains).into(),
-        text(scope, plan.module_destination),
-        text(scope, plan.preload_destination),
-    ];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    let matched = media.map(|m| {
+        let [w, h] = crate::viewport::of(scope, cid);
+        crate::media_query_lists::matches(scope, cid, &m, (w as f32, h as f32))
+    });
+    link_plan(crate::dom::dom(scope).arena.enter(cid), id, |_| matched.unwrap_or(true))
 }
 
 // __dom.linkBlocksScripts(nid) -> whether the link, as the parser creates it, contributes a script-blocking style sheet
@@ -149,11 +141,6 @@ fn link_blocks_scripts_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     }
     let viewport = crate::media_query_lists::viewport_here(scope, &args);
     rv.set_bool(media.is_none_or(|m| crate::media_query_lists::matches(scope, cid, &m, viewport)));
-}
-
-// (…a destination as a string, null for none)
-fn text<'s>(scope: &mut v8::PinScope<'s, '_>, d: Option<&str>) -> v8::Local<'s, v8::Value> {
-    d.and_then(|d| v8::String::new(scope, d)).map_or_else(|| v8::null(scope).into(), Into::into)
 }
 
 // __dom.linkMediaSkipped(nid) -> whether the link's last plan obtained nothing for its `media` (a change of that is

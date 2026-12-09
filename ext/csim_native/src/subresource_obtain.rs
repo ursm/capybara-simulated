@@ -43,17 +43,6 @@ const H_FONT_START: u32 = 31;
 pub(crate) const H_FONT_LAND: u32 = 32;
 const H_FONT_KNOWN: u32 = 33;
 
-// What a link's fetch came to (`linkObtain`, `linkPreloadRun`): its resource loads or not — or it has no preload planned
-// (`linkPreloadRun`), or it is a controlling service worker's to answer, the engine's then to fire its event
-// (constants.js `LINK_*`).
-const LINK_ERROR: u32 = 0;
-const LINK_LOAD: u32 = 1;
-const LINK_LEGACY: u32 = 2;
-const LINK_PENDING: u32 = 3;
-const fn link_done(ok: bool) -> u32 {
-    if ok { LINK_LOAD } else { LINK_ERROR }
-}
-
 // What processing a plugin element came to (`processPlugin`): it had a resource to process, an `<object>`'s that
 // failed, and its fallback content shown or no longer (constants.js `PLUGIN_*`).
 const PLUGIN_FOUND: u32 = 1;
@@ -119,10 +108,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "fetchTimedResources", fetch_timed_resources_op, context_id);
     register(scope, ns, "obtainResume", resume_op, context_id);
     register(scope, ns, "processPlugin", process_plugin_op, context_id);
-    register(scope, ns, "linkObtain", link_obtain_op, context_id);
-    register(scope, ns, "linkPreloadPlan", link_preload_plan_op, context_id);
-    register(scope, ns, "linkPreloadId", link_preload_id_op, context_id);
-    register(scope, ns, "linkPreloadRun", link_preload_run_op, context_id);
 }
 
 // `host(step, …args)` on the page side: what it answers, none for null or undefined, or where it throws — Terminated
@@ -613,60 +598,57 @@ pub(crate) fn text_of(scope: &mut v8::PinScope<'_, '_>, answer: Option<v8::Globa
     answer.map(|a| v8::Local::new(scope, a)).filter(|a| a.is_string()).map(|a| a.to_rust_string_lossy(scope))
 }
 
-// __dom.linkObtain(el, doc, url, kind, plan, integrity, moduleDestination, host) -> what the `<link>` `el`'s fetch of
-// `url` (of document `doc`) comes to, `LINK_*`: `kind` its consumer's (J_LINK, what it obtains in the high bits),
-// `plan` and `integrity` its request's as its fetch began (bridge.entry.js `requestAsItBegins`; a modulepreload's of
-// no `integrity` attribute its import map's), `moduleDestination` a modulepreload's `as` destination:
+// What the `<link>` `el`'s fetch of `url` (of document `doc`) comes to — whether its resource loads, none where a
+// controlling service worker is to answer it — `kind` its consumer's (J_LINK, what it obtains in the high bits), `plan`
+// and `integrity` its request's as its fetch began (link_loads.rs `as_it_begins`; a modulepreload's of no `integrity`
+// attribute its import map's), `module_destination` a modulepreload's `as` destination (empty for none):
 //   - a style sheet: the one its owner obtains, which the cascade and `.sheet` read too (`link_sheet`, sheet_fetch.rs);
 //   - a preload of no plan (its URL none the network answers): run as it is obtained, and committed (`run_preload`);
 //   - a modulepreload: a controlling service worker's answer, else the asset cache's that the module loader shares
 //     (HTML "fetch a modulepreload module script graph": a CORS request), else — a URL the cache does not take — the
 //     network's;
 //   - a prefetch: a controlling service worker's `fetch` event's, whose answer the engine takes later and fires the
-//     link's event for (`LINK_PENDING`), else the network's;
+//     link's event for (none), else the network's;
 //   - any other (a manifest's): the network's;
 // a `data:` or `blob:` URL carries its own body, judged by its MIME type — a style sheet's `text/css` — one that does not
 // parse, or names no blob, a network error (Fetch), the link's load an `error` whatever it obtains;
 // its verdict the engine's (`judge`: what the link obtains, its integrity) and its entry filed.
-fn link_obtain_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn link_obtain(
+    scope: &mut v8::PinScope<'_, '_>,
+    cid: i32,
+    host: v8::Local<'_, v8::Function>,
+    (el, doc): (NodeId, NodeId),
+    url: String,
+    kind: u32,
+    (plan, integrity): (u32, String),
+    module_destination: &str,
+) -> Result<Option<bool>, Terminated> {
     use crate::link_resource::{OBTAINS_PREFETCH, OBTAINS_PRELOAD, OBTAINS_STYLESHEET};
-    rv.set_uint32(LINK_ERROR);
-    let kind = args.get(3).uint32_value(scope).unwrap_or(0);
     let obtains = kind >> 8;
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(7)) else { return };
-    let (Some(el), Some(doc)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1)) else { return };
-    let url = args.get(2).to_rust_string_lossy(scope);
-    let plan = args.get(4).uint32_value(scope).unwrap_or(0);
-    let integrity = args.get(5).to_rust_string_lossy(scope);
-    let module_destination = if args.get(6).is_string() { args.get(6).to_rust_string_lossy(scope) } else { String::new() };
-    let cid = realm_id(scope, &args);
-    let Ok(started) = now(scope, host) else { return };
+    let started = now(scope, host)?;
     let client = realm(scope, cid).get(el).map(|n| n.realm);
     let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, holds: None, initiator: "link", started };
     let route = crate::fetch_rules::fetch_route(&r.url, 0, "");
-    let done = if matches!(route, crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) {
+    if matches!(route, crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) {
         let preload_destination = if obtains & OBTAINS_PRELOAD != 0 { crate::script::preload_destination(&preload_as(scope, el, cid)).unwrap_or("") } else { "" };
         let integrity = if obtains & OBTAINS_STYLESHEET != 0 { crate::sheet_fetch::owner_integrity(realm(scope, cid), el) } else { r.integrity.clone() };
-        link_scheme(scope, host, &Request { integrity, ..r }, (&module_destination, preload_destination)).map(link_done)
+        link_scheme(scope, host, &Request { integrity, ..r }, (module_destination, preload_destination)).map(Some)
     } else if obtains & OBTAINS_STYLESHEET != 0 {
         let integrity = crate::sheet_fetch::owner_integrity(realm(scope, cid), el);
-        link_sheet(scope, host, &Request { integrity, ..r }).map(link_done)
+        link_sheet(scope, host, &Request { integrity, ..r }).map(Some)
     } else if obtains & OBTAINS_PRELOAD != 0 {
         // (…a preload of no plan — its URL none the network answers — run as it is obtained, and committed)
         let destination = crate::script::preload_destination(&preload_as(scope, el, cid)).unwrap_or("");
         let r = Request { preload: Some((destination, 0)), ..r };
-        run_preload(scope, host, r).map(link_done)
+        run_preload(scope, host, r).map(Some)
     } else if obtains & OBTAINS_PREFETCH != 0 {
-        match dispatch(scope, host, r) {
-            Ok(None) => Ok(LINK_PENDING),
-            Ok(Some(r)) => prefetch_verdict(scope, host, &r, None, false).map(link_done),
-            Err(t) => Err(t),
+        match dispatch(scope, host, r)? {
+            None => Ok(None),
+            Some(r) => prefetch_verdict(scope, host, &r, None, false).map(Some),
         }
     } else {
-        link_from_network(scope, host, &r, "").map(link_done)
-    };
-    if let Ok(done) = done {
-        rv.set_uint32(done);
+        link_from_network(scope, host, &r, "").map(Some)
     }
 }
 
@@ -755,23 +737,24 @@ fn preload_as(scope: &mut v8::PinScope<'_, '_>, el: NodeId, cid: i32) -> String 
     realm(scope, cid).get(el).and_then(|n| n.plain_attr("as")).unwrap_or("").to_owned()
 }
 
-// __dom.linkPreloadPlan(el, doc, url, kind, plan, integrity, early, host) -> the number of the plan the
-// `<link rel=preload>` `el` (of document `doc`) has of its fetch of `url` — its request's `plan` and `integrity` as its
-// fetch begins, its destination its `as`'s — made now where it has none of this key, or its load task ran: the entry
+// The `<link rel=preload>` `el`'s (of document `doc`) plan of its fetch of `url` — its request's `plan` and `integrity`
+// as its fetch begins, its destination its `as`'s — made now where it has none of this key, or its load task ran: the entry
 // put in its document's map, pending (preload_map.rs), which a consumer that comes first runs. A later plan of another
 // key withdraws the one before it, which no consumer took — but the parser's (`early`) had begun, and runs (Chrome:
 // its first `href`'s fetched too). A URL the network does not answer (`data:`, `blob:`) is planned none — its task
 // obtains it as any link's — and lets the plan before it go.
-fn link_preload_plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(7)) else { return };
-    let (Some(el), Some(doc)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1)) else { return };
-    let url = args.get(2).to_rust_string_lossy(scope);
-    let kind = args.get(3).uint32_value(scope).unwrap_or(0);
-    let plan = args.get(4).uint32_value(scope).unwrap_or(0);
-    let integrity = args.get(5).to_rust_string_lossy(scope);
-    let early = args.get(6).is_true();
-    let cid = realm_id(scope, &args);
-    let Some(destination) = crate::script::preload_destination(&preload_as(scope, el, cid)) else { return };
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn link_preload_plan(
+    scope: &mut v8::PinScope<'_, '_>,
+    cid: i32,
+    host: v8::Local<'_, v8::Function>,
+    (el, doc): (NodeId, NodeId),
+    url: String,
+    kind: u32,
+    (plan, integrity): (u32, String),
+    early: bool,
+) -> Result<(), Terminated> {
+    let Some(destination) = crate::script::preload_destination(&preload_as(scope, el, cid)) else { return Ok(()) };
     let key = crate::preload_map::Key::new(doc, &url, destination, plan);
     let network = crate::fetch_rules::fetch_route(&url, 0, "") == crate::fetch_rules::ROUTE_NETWORK;
     if !network {
@@ -779,12 +762,12 @@ fn link_preload_plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
             let id = p.id;
             realm(scope, cid).preload_take_pending(&p.key, |r| r.preload.is_some_and(|(_, i)| i == id));
         }
-        return;
+        return Ok(());
     }
     let before = realm(scope, cid).link_preloads.get(&el).map(|p| (p.key == key && !p.loaded, p.id, p.got.is_none(), p.early, p.key.clone()));
     if let Some((same, id, unrun, was_early, before_key)) = before {
         if same {
-            return rv.set_uint32(id);
+            return Ok(());
         }
         if unrun {
             let pending = realm(scope, cid).preload_take_pending(&before_key, |r| r.preload.is_some_and(|(_, i)| i == id));
@@ -793,13 +776,11 @@ fn link_preload_plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
                     Some(r) => r,
                     None => realm(scope, cid).link_preloads[&el].request.clone(),
                 };
-                if run_preload(scope, host, request).is_err() {
-                    return;
-                }
+                run_preload(scope, host, request)?;
             }
         }
     }
-    let Ok(started) = now(scope, host) else { return };
+    let started = now(scope, host)?;
     let arena = realm(scope, cid);
     arena.obtain_tokens += 1;
     let id = arena.obtain_tokens;
@@ -807,45 +788,32 @@ fn link_preload_plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let request = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: integrity.clone(), preload: Some((destination, id)), load: 0, holds: None, initiator: "link", started };
     arena.preload_begin(key.clone(), integrity, request.clone());
     arena.link_preloads.insert(el, LinkPreload { key, request, id, got: None, loaded: false, early });
-    rv.set_uint32(id);
+    Ok(())
 }
 
-// __dom.linkPreloadId(el) -> the number of the link's latest plan of a preload, undefined for none: a load task of an
-// earlier one fires nothing.
-fn link_preload_id_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
-    if let Some(p) = realm(scope, cid).link_preloads.get(&el) {
-        rv.set_uint32(p.id);
-    }
+// The number of the link `el`'s latest plan of a preload, none for none: a load task of an earlier one fires nothing.
+pub(crate) fn link_preload_id(arena: &crate::dom::RealmArena, el: NodeId) -> Option<u32> {
+    arena.link_preloads.get(&el).map(|p| p.id)
 }
 
-// __dom.linkPreloadRun(el, host) -> what the link's planned preload came to (`LINK_LOAD` / `LINK_ERROR`) as its load task
-// runs: its fetch run now where no consumer ran it first — once, the plan's — or `LINK_LEGACY` where it planned none.
-fn link_preload_run_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_uint32(LINK_LEGACY);
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
-    let Some(p) = realm(scope, cid).link_preloads.get_mut(&el) else { return };
+// What the link's planned preload came to — whether it loads — as its load task runs: its fetch run now where no consumer
+// ran it first — once, the plan's — or none where it planned none.
+pub(crate) fn link_preload_run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<Option<bool>, Terminated> {
+    let Some(p) = realm(scope, cid).link_preloads.get_mut(&el) else { return Ok(None) };
     p.loaded = true;
     let (got, id, key) = (p.got, p.id, p.key.clone());
-    let ok = match got {
-        Some(ok) => ok,
-        None => {
-            let pending = realm(scope, cid).preload_take_pending(&key, |r| r.preload.is_some_and(|(_, i)| i == id));
-            let request = match pending {
-                Some(r) => r,
-                None => realm(scope, cid).link_preloads[&el].request.clone(),
-            };
-            let Ok(ok) = run_preload(scope, host, request) else { return };
-            ok
-        }
+    if let Some(ok) = got {
+        return Ok(Some(ok));
+    }
+    let pending = realm(scope, cid).preload_take_pending(&key, |r| r.preload.is_some_and(|(_, i)| i == id));
+    let request = match pending {
+        Some(r) => r,
+        None => realm(scope, cid).link_preloads[&el].request.clone(),
     };
-    rv.set_uint32(link_done(ok));
+    run_preload(scope, host, request).map(Some)
 }
 
-// A preload's fetch run (`linkPreloadRun`, or a consumer that came first: preload_map.rs `consume`): a controlling
+// A preload's fetch run (`link_preload_run`, or a consumer that came first: preload_map.rs `consume`): a controlling
 // service worker's answer (any destination's: Handle Fetch), else — a style sheet's or a classic script's, which their
 // consumers fetch through the asset cache — the asset cache's, else the network's; its verdict for the link
 // (`link_verdict`: its `nosniff`, its integrity), its entry filed, and the response committed to its document's map —
@@ -916,7 +884,7 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
     Ok(ok)
 }
 
-// …a style sheet's (`linkObtain`): the one its owner obtains — the preload its request takes, the controlling service
+// …a style sheet's (`link_obtain`): the one its owner obtains — the preload its request takes, the controlling service
 // worker's answer, the asset cache's (sheet_fetch.rs, the cascade's and `.sheet`'s readers sharing each), else the
 // network's — judged as the link's (`link_verdict`: a style sheet's type), its entry filed but a preload's (the
 // preload's alone).

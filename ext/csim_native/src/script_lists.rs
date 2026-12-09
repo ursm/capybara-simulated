@@ -42,7 +42,7 @@ struct BlockingSheet {
     seq: u32,
     queued: bool,
     // …and when, on the event loop's clock, its load task falls due: as late as its server took (sheet_fetch.rs
-    // `sheetFetchBegin`).
+    // `fetch_begin`).
     due: f64,
 }
 
@@ -154,7 +154,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "scriptLandingsWake", wake_op, context_id);
     register(scope, ns, "scriptsPending", pending_op, context_id);
     register(scope, ns, "sheetBlockBegin", sheet_begin_op, context_id);
-    register(scope, ns, "sheetBlockQueued", sheet_queued_op, context_id);
     register(scope, ns, "sheetBlockEnd", sheet_end_op, context_id);
     register(scope, ns, "sheetBlockSettle", sheet_settle_op, context_id);
     register(scope, ns, "sheetWaitersParsed", waiters_parsed_op, context_id);
@@ -545,22 +544,16 @@ fn sheet_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     lists.sheet_fetched = true;
 }
 
-// __dom.sheetBlockQueued(el, queued, delay) -> the number of the style sheet `el` blocks scripts with, 0 for none — its load
-// task queued (`queued`) `delay` ms on, which ends it.
-fn sheet_queued_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_uint32(0);
-    let Some(el) = nid_arg(scope, &args, 0) else { return };
-    let queued = args.get(1).is_true();
-    let delay = args.get(2).number_value(scope).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
+// The number of the style sheet `el` blocks scripts with, 0 for none — its load task queued (`queued`) `delay` ms on, which
+// ends it (link_loads.rs).
+pub(crate) fn sheet_queued(arena: &mut RealmArena, cid: i32, el: NodeId, queued: bool, delay: f64) -> u32 {
     let clock = arena.event_loop.clock;
-    let Some(sheet) = lists_of(arena, cid).and_then(|lists| lists.sheets.iter_mut().find(|s| s.el == el)) else { return };
+    let Some(sheet) = lists_of(arena, cid).and_then(|lists| lists.sheets.iter_mut().find(|s| s.el == el)) else { return 0 };
     if queued {
         sheet.queued = true;
         sheet.due = clock + delay;
     }
-    rv.set_uint32(sheet.seq);
+    sheet.seq
 }
 
 // __dom.sheetBlockEnd(el, seq) -> `[el, id, gated, …]`: the style sheet `seq` of the element `el` is in, and blocks scripts no
@@ -659,7 +652,7 @@ fn waiters_parsed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 
 // __dom.sheetsBlockingLate() -> how many ms after now the last style sheet whose load task is queued and that blocks the
 // calling realm's scripts still lands — 0 for one due now — -1 for none: what the parser's wait on its script spins the
-// event loop for (`WAIT_SHEETS`), a sheet's `@import`s told as its load task learns of them (`sheetBlockQueued`).
+// event loop for (`WAIT_SHEETS`), a sheet's `@import`s told as its load task learns of them (`sheet_queued`).
 fn sheets_blocking_late_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);

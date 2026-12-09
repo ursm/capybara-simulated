@@ -154,6 +154,7 @@ mod image_source;
 mod keyframes;
 mod layout;
 mod legacy;
+mod link_loads;
 mod link_resource;
 mod media;
 mod media_query_lists;

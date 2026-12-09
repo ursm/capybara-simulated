@@ -206,9 +206,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "noteReferringScript", note_referring_script_op, context_id);
     register(scope, ns, "moduleGraphBegin", module_graph_begin_op, context_id);
     register(scope, ns, "moduleGraphDue", module_graph_due_op, context_id);
-    register(scope, ns, "modulePreloadBegin", module_preload_begin_op, context_id);
-    register(scope, ns, "modulePreloadLoaded", module_preload_loaded_op, context_id);
-    register(scope, ns, "modulePreloadsAbort", module_preloads_abort_op, context_id);
 }
 
 fn map_of<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32) -> Option<&'s mut ModuleMap> {
@@ -803,38 +800,35 @@ pub(crate) fn drop_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, c
 
 // ── a modulepreload's entry ──
 
-// __dom.modulePreloadBegin(el, url, plan, integrity, destination, kind, host) -> the number of the graph of a
-// modulepreload of `url` (HTML "fetch a modulepreload module script graph"): its document's module map's entry of the
-// URL and the module type its `as` names (`destination`), fetched as the link is processed — in parallel, a slot of the
-// host's, landing as late as its server took — with its request plan `plan` and its `integrity` (none: the import
-// map's), its Resource Timing entry the link's (`kind`); one the map has, or is fetching, taken as it is. Its link's
-// event once it lands (`modulePreloadLoaded`): none of its descendants fetched, as HTML leaves them optional.
-fn module_preload_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_uint32(0);
-    let url = args.get(1).to_rust_string_lossy(scope);
-    let plan = args.get(2).uint32_value(scope).unwrap_or(0);
-    let integrity = string_arg(scope, args.get(3));
-    let destination = args.get(4).to_rust_string_lossy(scope);
-    let kind = args.get(5).uint32_value(scope).unwrap_or(0);
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(6)) else { return };
-    let cid = realm_id(scope, &args);
+// The number of the graph of a modulepreload of `url` (HTML "fetch a modulepreload module script graph"): its document's
+// module map's entry of the URL and the module type its `as` names (`destination`), fetched as the link is processed — in
+// parallel, a slot of the host's, landing as late as its server took — with its request plan `plan` and its `integrity`
+// (none: the import map's), its Resource Timing entry the link's (`kind`); one the map has, or is fetching, taken as it
+// is. Its link's event once it lands (`preload_loaded`): none of its descendants fetched, as HTML leaves them optional.
+// None where it could not begin.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn preload_begin(
+    scope: &mut v8::PinScope<'_, '_>,
+    cid: i32,
+    host: v8::Local<'_, v8::Function>,
+    url: String,
+    (plan, integrity): (u32, Option<String>),
+    destination: &str,
+    kind: u32,
+) -> Result<Option<u32>, Terminated> {
     keep_host(scope, cid, host);
-    let key = (url, ModuleType::of_destination(&destination));
+    let key = (url, ModuleType::of_destination(destination));
     let began = realm(scope, cid).event_loop.clock;
-    if ensure_fetch(scope, cid, &key, plan, None, integrity, began, kind).is_err() {
-        return;
-    }
-    let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]) else { return };
+    ensure_fetch(scope, cid, &key, plan, None, integrity, began, kind)?;
+    let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]) else { return Ok(None) };
     if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
         graph.single = true;
     }
-    rv.set_uint32(gid);
+    Ok(Some(gid))
 }
-// __dom.modulePreloadLoaded(gid) -> whether the modulepreload's module script was had (its link's `load`; else its
-// `error`) — its graph let go of, its entry the map's.
-fn module_preload_loaded_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let gid = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+// Whether the modulepreload `gid`'s module script was had (its link's `load`; else its `error`) — its graph let go of, its
+// entry the map's.
+pub(crate) fn preload_loaded(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32) -> bool {
     let _ = advance(scope, cid, gid, false);
     let loaded = map_of(scope, cid).and_then(|map| {
         let graph = map.graphs.iter().find(|g| g.id == gid)?;
@@ -842,20 +836,18 @@ fn module_preload_loaded_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
         Some(graph.waiting.is_empty() && matches!(map.entries.get(key), Some(Entry::Ready(..))))
     });
     drop_graph(scope, cid, gid, false);
-    rv.set_bool(loaded == Some(true));
+    loaded == Some(true)
 }
 
-// __dom.modulePreloadsAbort() -> the numbers of the realm's modulepreloads whose fetches its document's abort cancelled
-// (HTML "abort a document": a network error at once) — each graph let go of, its fetch with it where no other graph waits
-// on it; `modulePreloadLoaded` none of them.
-fn module_preloads_abort_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+// The numbers of the realm's modulepreloads whose fetches its document's abort cancelled (HTML "abort a document": a
+// network error at once) — each graph let go of, its fetch with it where no other graph waits on it; `preload_loaded`
+// none of them.
+pub(crate) fn preloads_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<u32> {
     let gids: Vec<u32> = map_of(scope, cid).map(|map| map.graphs.iter().filter(|g| g.single).map(|g| g.id).collect()).unwrap_or_default();
     for &gid in &gids {
         drop_graph(scope, cid, gid, true);
     }
-    let items: Vec<v8::Local<v8::Value>> = gids.iter().map(|&gid| v8::Integer::new_from_unsigned(scope, gid).into()).collect();
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    gids
 }
 
 // ── its result ──

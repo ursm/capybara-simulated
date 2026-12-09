@@ -1176,6 +1176,8 @@ pub(crate) struct RealmState {
     pub(crate) sw_chains: crate::sw_request::Chains,
     // …and its own of its sheets' fetches (sheet_fetch.rs).
     pub(crate) sheet_fetches: crate::sheet_fetch::RealmSheets,
+    // …and the loads of its `<link>`s and `<style>`s (link_loads.rs).
+    pub(crate) link_loads: crate::link_loads::LinkLoads,
     // Whether its document's load event is delayed — fired once nothing delays it — and, where it is, its container's
     // load owed to the parent after it (frame_navigation.rs `LOAD_DELAYED`, `CONTAINER_LOAD_OWED`).
     pub(crate) load_delay: u8,
@@ -3462,6 +3464,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::autofocus::install(scope, ns, context_id);
     crate::sheet_owners::install(scope, ns, context_id);
     crate::link_resource::install(scope, ns, context_id);
+    crate::link_loads::install(scope, ns, context_id);
     crate::blob_urls::install(scope, ns, context_id);
     crate::blob_rules::install(scope, ns, context_id);
     let edges = dom(scope).arena.edge_gen.store();
