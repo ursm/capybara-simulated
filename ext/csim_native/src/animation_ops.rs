@@ -125,10 +125,11 @@ fn number_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>)
 }
 
 // An array argument's items, read out as values: a number, a string, or nothing (null, undefined, anything else).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) enum Item {
     Number(f64),
     Text(String),
+    #[default]
     Nothing,
 }
 
@@ -150,10 +151,17 @@ impl Item {
     pub(crate) fn text(&self) -> Option<&str> {
         if let Item::Text(t) = self { Some(t) } else { None }
     }
+    fn value<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
+        match self {
+            Item::Number(n) => v8::Number::new(scope, *n).into(),
+            Item::Text(t) => string_value(scope, t),
+            Item::Nothing => v8::undefined(scope).into(),
+        }
+    }
 }
 
-// A timing as the bindings read it — EffectTiming's members, the page's over the defaults: [delay, endDelay, fill,
-// iterationStart, iterations, duration (a number, or `auto`), direction, easing] — checked as Web Animations checks what
+// A timing as the bindings read it — EffectTiming's members (`TIMING_MEMBERS`), the page's over the defaults: [delay,
+// endDelay, fill, iterationStart, iterations, duration (a number, or `auto`), direction, easing] — checked as Web Animations checks what
 // IDL leaves it (§6.5.4 "update the timing properties"): a negative iterationStart, a NaN or negative iteration count,
 // a duration neither a non-negative number nor `auto` (a numeric string is no duration), and an easing no
 // `<easing-function>` parses are TypeErrors, of the message answered; the easing kept canonical as it was written.
@@ -201,6 +209,41 @@ fn timing_arg(engine: &StyleEngine, items: &[Item]) -> Result<EffectTiming, Stri
         easing: engine.easing(&easing),
         written: Some(Box::new(crate::animations::WrittenTiming { auto_duration, easing })),
     })
+}
+
+const TIMING_MEMBERS: [&str; 8] = ["delay", "endDelay", "fill", "iterationStart", "iterations", "duration", "direction", "easing"];
+
+// …and the timing an effect has, read out so (`getTiming()`): a script's as it wrote it, a CSS animation's as style keeps
+// it.
+fn timing_items(t: &EffectTiming) -> [Item; 8] {
+    let fill = match t.fill {
+        FillMode::None => "none",
+        FillMode::Forwards => "forwards",
+        FillMode::Backwards => "backwards",
+        FillMode::Both => "both",
+        FillMode::Auto => "auto",
+    };
+    let direction = match t.direction {
+        PlaybackDirection::Normal => "normal",
+        PlaybackDirection::Reverse => "reverse",
+        PlaybackDirection::Alternate => "alternate",
+        PlaybackDirection::AlternateReverse => "alternate-reverse",
+    };
+    let easing = t.written.as_ref().map_or_else(|| style_traits::ToCss::to_css_string(&t.easing), |w| w.easing.clone());
+    let duration = match &t.written {
+        Some(w) if w.auto_duration => Item::Text("auto".into()),
+        _ => Item::Number(t.duration),
+    };
+    [
+        Item::Number(t.delay),
+        Item::Number(t.end_delay),
+        Item::Text(fill.into()),
+        Item::Number(t.iteration_start),
+        Item::Number(t.iterations),
+        duration,
+        Item::Text(direction.into()),
+        Item::Text(easing),
+    ]
 }
 
 fn composite_arg(text: Option<&str>) -> Option<CompositeOperation> {
@@ -297,18 +340,25 @@ fn anim_timing_check(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 }
 
 // __dom.animEffectSet(effect, what, a, b): what an effect's setters change — `timing` (a: timing as the bindings read
-// it — answered with the TypeError's message where it is refused, b: the members the page set), `target` (a: node | -1, b: pseudo), `keyframes` (a: keyframes as the bindings read them — answered with
+// it, b: the members the page set, which `updateTiming()` merges into the effect's — §6.5.4 — and the merged timing
+// answered with the TypeError's message where it is refused), `target` (a: node | -1, b: pseudo), `keyframes` (a: keyframes as the bindings read them — answered with
 // the TypeError's message where they are none), `composite` / `iterationComposite` (a: the operation). What a page sets of a CSS animation's effect, its style no longer does.
 fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine_marking(scope, &args, |scope, engine, _arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         match string_arg(scope, args.get(1)).as_deref() {
             Some("timing") => {
-                let timing = match timing_arg(engine, &array_arg(scope, args.get(2))) {
+                let Some(current) = engine.web_animations.effects.get(&id).map(|e| timing_items(&e.timing)) else { return };
+                let mut given = array_arg(scope, args.get(2));
+                let set = array_arg(scope, args.get(3));
+                let merged = current.into_iter().enumerate().map(|(i, item)| {
+                    let named = set.iter().any(|m| m.text() == Some(TIMING_MEMBERS[i]));
+                    if named { given.get_mut(i).map_or(Item::Nothing, std::mem::take) } else { item }
+                });
+                let timing = match timing_arg(engine, &merged.collect::<Vec<_>>()) {
                     Ok(timing) => timing,
                     Err(message) => return rv.set(string_value(scope, &message)),
                 };
-                let set = array_arg(scope, args.get(3));
                 let overridden = set.iter().filter_map(Item::text).fold(Overrides::empty(), |all, member| {
                     all | match member {
                         "duration" => Overrides::DURATION,
@@ -477,20 +527,28 @@ fn anim_drop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     });
 }
 
-// __dom.animCommitValues(animation[, width, height]) -> [property, value, …]: what `commitStyles()` writes
-// (§4.4.19). A transform interpolated as a MATRIX between two mismatched lists is no value a declaration can hold — it
-// is resolved against the reference box `width` × `height` where one is given, and comes back as written otherwise.
+// __dom.animCommitValues(animation, laidOut) -> [property, value, …]: what `commitStyles()` writes (§4.4.19). A
+// transform interpolated as a MATRIX between two mismatched lists is no value a declaration can hold until it is resolved
+// against the target's border box (csswg-drafts#2854 leaves the committed form open; Chrome commits the matrix) — so
+// where one is among them and the page is not `laidOut`, null: the bindings lay it out and ask again, as only then is
+// the box worth a layout. With no box, it comes back as written.
 fn anim_commit_values(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine(scope, &args, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
+        let laid_out = args.get(1).is_true();
         at_time(engine, arena);
-        let reference = number_arg(scope, args.get(1)).zip(number_arg(scope, args.get(2)));
+        let values = engine.committed_values(arena, id);
+        let as_matrix = values.iter().any(|v| matches!(v, AnimationValue::Transform(t) if mixed_as_matrix(t)));
+        if as_matrix && !laid_out {
+            return rv.set_null();
+        }
+        let reference = as_matrix.then(|| border_box_size(engine, arena, id)).flatten();
         let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
-        for value in engine.committed_values(arena, id) {
+        for value in values {
             let declaration = value.uncompute();
             let mut css = String::new();
             let resolved = match (&value, reference) {
-                (AnimationValue::Transform(transform), Some((w, h))) => resolved_matrix_css(transform, w as f32, h as f32),
+                (AnimationValue::Transform(transform), Some([w, h])) => resolved_matrix_css(transform, w as f32, h as f32),
                 _ => None,
             };
             match resolved {
@@ -511,7 +569,7 @@ fn resolved_matrix_css(transform: &style::values::computed::Transform, width: f3
     use style::values::computed::transform::{Matrix3D, TransformOperation};
     use style::values::computed::Length;
     use style_traits::ToCss;
-    if !transform.0.iter().any(|op| matches!(op, TransformOperation::InterpolateMatrix { .. } | TransformOperation::AccumulateMatrix { .. })) {
+    if !mixed_as_matrix(transform) {
         return None;
     }
     let reference = euclid::default::Rect::new(euclid::default::Point2D::origin(), euclid::default::Size2D::new(Length::new(width), Length::new(height)));
@@ -519,6 +577,20 @@ fn resolved_matrix_css(transform: &style::values::computed::Transform, width: f3
     let matrix = Matrix3D::from(matrix);
     let op = if is_3d { TransformOperation::Matrix3D(matrix) } else { TransformOperation::Matrix(matrix.into_2d().ok()?) };
     Some(style::values::generics::transform::Transform(vec![op].into()).to_css_string())
+}
+// …whether `transform` holds one.
+fn mixed_as_matrix(transform: &style::values::computed::Transform) -> bool {
+    use style::values::computed::transform::TransformOperation;
+    transform.0.iter().any(|op| matches!(op, TransformOperation::InterpolateMatrix { .. } | TransformOperation::AccumulateMatrix { .. }))
+}
+// …and the `[width, height]` of the border box the last layout gave the target of animation `id`'s effect, the
+// reference box a percentage in a transform resolves against: none where it has no box.
+fn border_box_size(engine: &StyleEngine, arena: &RealmArena, id: AnimationId) -> Option<[f64; 2]> {
+    let model = &engine.web_animations;
+    let effect = model.animations.get(&id)?.effect?;
+    let target = model.effects.get(&effect)?.target.as_ref()?.node;
+    let [_, _, w, h] = crate::rendered::has_own_box(arena, target).then(|| crate::geometry::laid_out_box(arena, target)).flatten()?;
+    Some([w, h])
 }
 
 // __dom.animNextFrameDelay() -> ms until an animation of the calling realm next needs a frame, or -1 (none runs).
@@ -740,36 +812,8 @@ fn pseudo_text(pseudo: &PseudoElement) -> Option<&'static str> {
 fn anim_effect_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine(scope, &args, |scope, engine, _arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
-        let Some(t) = engine.web_animations.effects.get(&id).map(|e| e.timing.clone()) else { return };
-        let fill = match t.fill {
-            FillMode::None => "none",
-            FillMode::Forwards => "forwards",
-            FillMode::Backwards => "backwards",
-            FillMode::Both => "both",
-            FillMode::Auto => "auto",
-        };
-        let direction = match t.direction {
-            PlaybackDirection::Normal => "normal",
-            PlaybackDirection::Reverse => "reverse",
-            PlaybackDirection::Alternate => "alternate",
-            PlaybackDirection::AlternateReverse => "alternate-reverse",
-        };
-        // (…a script's as it wrote it)
-        let easing = t.written.as_ref().map_or_else(|| style_traits::ToCss::to_css_string(&t.easing), |w| w.easing.clone());
-        let duration = match &t.written {
-            Some(w) if w.auto_duration => string_value(scope, "auto"),
-            _ => v8::Number::new(scope, t.duration).into(),
-        };
-        let items = [
-            v8::Number::new(scope, t.delay).into(),
-            v8::Number::new(scope, t.end_delay).into(),
-            string_value(scope, fill),
-            v8::Number::new(scope, t.iteration_start).into(),
-            v8::Number::new(scope, t.iterations).into(),
-            duration,
-            string_value(scope, direction),
-            string_value(scope, &easing),
-        ];
+        let Some(t) = engine.web_animations.effects.get(&id).map(|e| timing_items(&e.timing)) else { return };
+        let items = t.map(|item| item.value(scope));
         rv.set(v8::Array::new_with_elements(scope, &items).into());
     });
 }

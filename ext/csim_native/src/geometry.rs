@@ -520,7 +520,7 @@ fn positioned(arena: &RealmArena, id: NodeId) -> bool {
     box_style(arena, id).is_some_and(|s| s.get_box().clone_position() != style::computed_values::position::T::Static && !is_boxless(arena, id, &s))
 }
 
-// …and where the page's scrolling has carried it to (`laidOutBox`): in VIEWPORT coordinates, untransformed.
+// …and where the page's scrolling has carried it to: in VIEWPORT coordinates, untransformed.
 pub(crate) fn laid_out_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let [x, y, w, h] = placed_box(arena, id)?;
     let [sx, sy] = scroll_shift(arena, id);
@@ -1376,7 +1376,6 @@ fn inline_percentage_axis(
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     use crate::dom::register;
-    register(scope, ns, "laidOutBox", laid_out_box_op, context_id);
     register(scope, ns, "renderedBox", rendered_box_op, context_id);
     register(scope, ns, "scrollSize", scroll_size_op, context_id);
     register(scope, ns, "contentSize", content_size_op, context_id);
@@ -1391,12 +1390,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "layoutRootAlone", layout_root_alone, context_id);
 }
 
-// __dom.laidOutBox(nid, out) / renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box where the
-// page's scrolling carried it (`laid_out_box`), that box as the page measures it (`rendered_box`), and its scrollable
-// overflow region's size (`scroll_size`) — written to the Float64Array `out`.
-fn laid_out_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    answer_into(scope, &args, rv, laid_out_box);
-}
+// __dom.renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box as the page measures it
+// (`rendered_box`), and its scrollable overflow region's size (`scroll_size`) — written to the Float64Array `out`.
 fn rendered_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, rendered_box);
 }
