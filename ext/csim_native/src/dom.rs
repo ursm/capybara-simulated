@@ -3381,6 +3381,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "ruleRules", rule_rules, context_id);
     register(scope, ns, "ruleText", rule_text, context_id);
     register(scope, ns, "ruleGet", rule_get, context_id);
+    register(scope, ns, "ruleItems", rule_items, context_id);
     register(scope, ns, "ruleSet", rule_set, context_id);
     register(scope, ns, "ruleInsert", rule_insert, context_id);
     register(scope, ns, "ruleDelete", rule_delete, context_id);
@@ -5040,6 +5041,25 @@ fn rule_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         None => rv.set_null(),
     }
 }
+// __dom.ruleItems(handle, what) -> one of a rule's list attributes, flat (cssom_rule.rs `items`): each string a string,
+// each declaration's values an array of numbers; null for none.
+fn rule_items(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some(handle) = handle_arg(scope, &args, 0) else { return };
+    let what = args.get(1).to_rust_string_lossy(scope);
+    let Some(items) = with_sheets(scope, &args, |store, lock| crate::cssom_rule::items(store, lock, handle, &what)) else { return };
+    let values: Vec<v8::Local<v8::Value>> = items
+        .iter()
+        .map(|item| match item {
+            crate::cssom_rule::Item::Text(text) => v8::String::new(scope, text).map_or_else(|| v8::undefined(scope).into(), Into::into),
+            crate::cssom_rule::Item::Numbers(numbers) => {
+                let numbers: Vec<v8::Local<v8::Value>> = numbers.iter().map(|&n| v8::Number::new(scope, n).into()).collect();
+                v8::Array::new_with_elements(scope, &numbers).into()
+            }
+        })
+        .collect();
+    rv.set(v8::Array::new_with_elements(scope, &values).into());
+}
 // __dom.ruleSet(handle, what, value) -> whether the rule took it (cssom_rule.rs `set`).
 fn rule_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return rv.set_bool(false) };
@@ -5119,13 +5139,20 @@ fn import_sheet(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         None => rv.set_null(),
     }
 }
-// __dom.sheetMedia(sheetId, media, docNid): the sheet applies under `media` now (its rules kept).
+// __dom.sheetMedia(sheetId, media, docNid): the sheet's media list is `media` (serialized: its MediaList's text) and it
+// applies under it now (its rules kept).
 fn sheet_media(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sheet) = handle_arg(scope, &args, 0) else { return };
     own_sheet(scope, &args, sheet);
-    let media = args.get(1).to_rust_string_lossy(scope);
+    let text = utf16_arg(scope, args.get(1));
+    let media = String::from_utf16_lossy(&text);
     let quirks = quirks_arg(scope, &args, 2);
-    with_sheets(scope, &args, |store, lock| store.set_media(lock, sheet, &media, quirks));
+    with_sheets(scope, &args, |store, lock| {
+        if let Some(stored) = store.stored_mut(sheet) {
+            stored.media_text = text;
+        }
+        store.set_media(lock, sheet, &media, quirks);
+    });
     rules_moved(scope, &args, Some(sheet));
 }
 // __dom.sheetDisabled(handle[, disabled]) -> whether the sheet is disabled (sheets.rs `disabled`); with `disabled`, that

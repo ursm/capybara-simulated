@@ -134,13 +134,13 @@ pub(crate) fn css_text(store: &SheetStore, lock: &SharedRwLock, handle: u32) -> 
 }
 
 // One of a rule's attributes, as CSSOM reads it: `what` names it — `selector` (a style or page rule's), `media` (an
-// `@media`'s or an `@import`'s list), `condition` (an `@media` / `@supports` / `@container` condition), `name` (an
-// `@keyframes`, `@layer`, `@property`, `@counter-style`, `@position-try`, `@font-palette-values`), `key` (a keyframe's
-// selector), `href` (as written) / `url` (resolved) / `supports` / `layer` (an `@import`'s), `prefix` / `namespace` (an
-// `@namespace`'s), `family` / `values` (an `@font-feature-values`'s, and `family` an `@font-palette-values`'s),
-// `names` (an `@layer` statement's, comma-separated), `conditions` (an `@container`'s, a `name\tquery` line each),
-// `base-palette` / `override-colors` (an `@font-palette-values`'s), `start` / `end` (an `@scope`'s), `syntax` / `inherits` /
-// `initial` (an `@property`'s) and a counter style's descriptors by name. None where the rule has no such attribute.
+// `@media`'s or an `@import`'s list), `condition` (an `@media` / `@supports` / `@container` condition — an
+// `@container`'s its conditions joined as css-conditional-5 serializes them), `name` (an `@keyframes`, `@layer`,
+// `@property`, `@counter-style`, `@position-try`, `@font-palette-values`), `key` (a keyframe's selector), `href` (as
+// written) / `url` (resolved) / `supports` / `layer` (an `@import`'s), `prefix` / `namespace` (an `@namespace`'s),
+// `family` (an `@font-feature-values`'s and an `@font-palette-values`'s), `base-palette` / `override-colors` (an
+// `@font-palette-values`'s), `start` / `end` (an `@scope`'s), `syntax` / `inherits` / `initial` (an `@property`'s) and a
+// counter style's descriptors by name. None where the rule has no such attribute. (Its lists: `items`.)
 pub(crate) fn get(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &str) -> Option<String> {
     let r = store.rule(handle)?;
     let guard = lock.read();
@@ -159,14 +159,12 @@ pub(crate) fn get(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &s
             ImportLayer::Named(name) => css(name),
         },
         (Rule::Css(CssRule::Supports(s)), "condition") => css(&s.condition),
-        (Rule::Css(CssRule::Container(c)), "condition") => css(&c.conditions),
-        // (…a line per condition — its container name, its query — as CSSContainerRule's `conditions` reads them)
-        (Rule::Css(CssRule::Container(c)), "conditions") => c
-            .conditions
-            .0
+        // (…each condition its name and its query, a space between where it has both, joined by commas)
+        (Rule::Css(CssRule::Container(c)), "condition") => container_conditions(c)
             .iter()
-            .map(|c| format!("{}\t{}\n", css(c.name()), c.query_condition().map_or_else(String::new, |q| css(q))))
-            .collect(),
+            .map(|(name, query)| if name.is_empty() || query.is_empty() { format!("{name}{query}") } else { format!("{name} {query}") })
+            .collect::<Vec<_>>()
+            .join(", "),
         (Rule::Css(CssRule::Namespace(n)), "prefix") => n.prefix.as_ref().map_or_else(String::new, |p| p.to_string()),
         (Rule::Css(CssRule::Namespace(n)), "namespace") => n.url.to_string(),
         (Rule::Css(CssRule::Keyframes(k)), "name") => {
@@ -174,7 +172,6 @@ pub(crate) fn get(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &s
             k.name.as_atom().to_string()
         }
         (Rule::Css(CssRule::LayerBlock(l)), "name") => l.name.as_ref().map_or_else(String::new, |n| css(n)),
-        (Rule::Css(CssRule::LayerStatement(l)), "names") => l.names.iter().map(|n| css(n)).collect::<Vec<_>>().join(","),
         (Rule::Css(CssRule::Property(p)), "name") => format!("--{}", p.name.0),
         (Rule::Css(CssRule::Property(p)), "syntax") => p.descriptors.syntax.as_ref().map_or_else(String::new, |s| css(s)),
         (Rule::Css(CssRule::Property(p)), "inherits") => p.descriptors.inherits.as_ref().map_or_else(String::new, |i| css(i)),
@@ -188,12 +185,48 @@ pub(crate) fn get(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &s
         (Rule::Css(CssRule::FontPaletteValues(p)), "base-palette") => p.base_palette.as_ref().map_or_else(String::new, |b| css(b)),
         (Rule::Css(CssRule::FontPaletteValues(p)), "override-colors") => p.override_colors.iter().map(|c| css(c)).collect::<Vec<_>>().join(", "),
         (Rule::Css(CssRule::FontFeatureValues(f)), "family") => f.family_names.iter().map(|n| css(n)).collect::<Vec<_>>().join(", "),
-        // (…its feature values: a line per declaration — its block's at-rule name, the name it declares, its values)
-        (Rule::Css(CssRule::FontFeatureValues(f)), "values") => {
+        (Rule::Css(CssRule::Scope(s)), "start") => s.bounds.start.as_ref().map_or_else(String::new, |l| l.to_css_string()),
+        (Rule::Css(CssRule::Scope(s)), "end") => s.bounds.end.as_ref().map_or_else(String::new, |l| l.to_css_string()),
+        (Rule::Keyframe(k), "key") => css(&k.read_with(&guard).selector),
+        (Rule::Css(CssRule::CounterStyle(c)), descriptor) => {
             let mut out = String::new();
+            let _ = c.read_with(&guard).descriptors().get(counter_style_descriptor(descriptor)?, &mut out);
+            out
+        }
+        _ => return None,
+    })
+}
+
+// An `@container`'s conditions, in the order written: each its container name and its query, as CSS text — either empty
+// where it has none (an unnamed condition's name no `none`, which is what a `container-name` of none serializes to).
+fn container_conditions(c: &style::stylesheets::ContainerRule) -> Vec<(String, String)> {
+    let name = |c: &style::stylesheets::container_rule::ContainerCondition| if c.name().is_none() { String::new() } else { c.name().css() };
+    c.conditions.0.iter().map(|c| (name(c), c.query_condition().map_or_else(String::new, |q| q.css()))).collect()
+}
+
+// An item of a rule's list attribute: a string, or a declaration's integer values.
+pub(crate) enum Item {
+    Text(String),
+    Numbers(Vec<f64>),
+}
+// One of a rule's list attributes, flat: `conditions` (an `@container`'s, a name and a query each — CSSContainerRule's
+// `conditions`), `names` (an `@layer` statement's), `values` (an `@font-feature-values`'s declarations, each its block's
+// at-rule name, the feature name it declares and its integer values). None where the rule has no such list.
+pub(crate) fn items(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &str) -> Option<Vec<Item>> {
+    let r = store.rule(handle)?;
+    let css = |v: &dyn ToCssDyn| v.css();
+    Some(match (&r.rule, what) {
+        (Rule::Css(CssRule::Container(c)), "conditions") => {
+            container_conditions(c).into_iter().flat_map(|(name, query)| [Item::Text(name), Item::Text(query)]).collect()
+        }
+        (Rule::Css(CssRule::LayerStatement(l)), "names") => l.names.iter().map(|n| Item::Text(css(n))).collect(),
+        (Rule::Css(CssRule::FontFeatureValues(f)), "values") => {
+            let _guard = lock.read();
+            let mut out = Vec::new();
             let mut list = |block: &str, decls: &mut dyn Iterator<Item = (&style::Atom, String)>| {
                 for (name, value) in decls {
-                    out.push_str(&format!("{block}\t{name}\t{value}\n"));
+                    let numbers = value.split_ascii_whitespace().filter_map(|n| n.parse::<f64>().ok()).collect();
+                    out.extend([Item::Text(block.to_owned()), Item::Text(name.to_string()), Item::Numbers(numbers)]);
                 }
             };
             list("swash", &mut f.swash.iter().map(|d| (&d.name, css(&d.value))));
@@ -202,14 +235,6 @@ pub(crate) fn get(store: &SheetStore, lock: &SharedRwLock, handle: u32, what: &s
             list("annotation", &mut f.annotation.iter().map(|d| (&d.name, css(&d.value))));
             list("character-variant", &mut f.character_variant.iter().map(|d| (&d.name, css(&d.value))));
             list("styleset", &mut f.styleset.iter().map(|d| (&d.name, css(&d.value))));
-            out
-        }
-        (Rule::Css(CssRule::Scope(s)), "start") => s.bounds.start.as_ref().map_or_else(String::new, |l| l.to_css_string()),
-        (Rule::Css(CssRule::Scope(s)), "end") => s.bounds.end.as_ref().map_or_else(String::new, |l| l.to_css_string()),
-        (Rule::Keyframe(k), "key") => css(&k.read_with(&guard).selector),
-        (Rule::Css(CssRule::CounterStyle(c)), descriptor) => {
-            let mut out = String::new();
-            let _ = c.read_with(&guard).descriptors().get(counter_style_descriptor(descriptor)?, &mut out);
             out
         }
         _ => return None,
