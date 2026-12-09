@@ -94,4 +94,60 @@ RSpec.describe 'range contents' do
     JS
     expect(got).to eq(1)
   end
+
+  # surroundContents' reactions and records, in order: each moved custom element disconnected and connected ONCE, a
+  # connected new parent's old child disconnected, the records the extraction, the emptying, the insertion and the
+  # append make. Chrome's figures (2026-12-09) but one: Chrome records the end Text node's characterData before the
+  # removal of the contained children; DOM's extract steps (and Firefox) after it, as here.
+  it 'surrounds with each step finished in order' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const out = [], root = document.getElementById('r');
+        customElements.define('x-s', class extends HTMLElement {
+          connectedCallback() { out.push('connected ' + this.id); }
+          disconnectedCallback() { out.push('disconnected ' + this.id); }
+        });
+        const name = (n) => n.id || n.nodeName.toLowerCase() + (n.data === undefined ? '' : ':' + n.data);
+        const mo = new MutationObserver(() => {});
+        mo.observe(document.body, {childList: true, subtree: true, characterData: true});
+        const flush = () => {
+          for (const r of mo.takeRecords()) {
+            out.push(`${r.type} ${name(r.target)} +[${[...r.addedNodes].map(name)}] -[${[...r.removedNodes].map(name)}]`);
+          }
+        };
+        const other = document.createElement('div');
+        other.innerHTML = '<span id="np"><x-s id="old"></x-s></span>';
+        document.body.append(other);
+        root.innerHTML = 'ab<x-s id="c1"></x-s>cd';
+        flush();
+        out.length = 0;
+        let g = document.createRange();
+        g.setStart(root.firstChild, 1);
+        g.setEnd(root.lastChild, 1);
+        g.surroundContents(document.createElement('span'));
+        flush();
+        out.push([g.startContainer === root, g.startOffset, g.endOffset].join(), root.innerHTML);
+        const first = out.splice(0);
+        root.innerHTML = '<x-s id="c2"></x-s>';
+        flush();
+        out.length = 0;
+        g = document.createRange();
+        g.setStart(root, 0);
+        g.setEnd(root, 1);
+        g.surroundContents(document.getElementById('np'));
+        flush();
+        return [...first, ...out, root.innerHTML, other.innerHTML];
+      })()
+    JS
+    expect(got).to eq([
+      'disconnected c1', 'connected c1',
+      'characterData #text:a +[] -[]', 'childList r +[] -[c1]', 'characterData #text:d +[] -[]',
+      'childList r +[span] -[]', 'childList span +[#text:b,c1,#text:c] -[]',
+      'true,1,2', 'a<span>b<x-s id="c1"></x-s>c</span>d',
+      'disconnected c2', 'connected c2', 'disconnected old',
+      'childList r +[] -[c2]', 'childList np +[] -[old]', 'childList div +[] -[np]', 'childList r +[np] -[]',
+      'childList np +[c2] -[]',
+      '<span id="np"><x-s id="c2"></x-s></span>', ''
+    ])
+  end
 end

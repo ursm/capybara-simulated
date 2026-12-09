@@ -400,14 +400,16 @@ fn object_of<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) -> Result<v8::Loc
     v8::Local::<v8::Object>::try_from(value).map_err(|_| Stop::Threw)
 }
 
-// __dom.rangeSurroundContents(range, newParent, steps) -> [refusal, changes…, copies…], or why it is refused before
-// anything changes (`PARTIAL_NON_TEXT`, `NEW_PARENT_KIND`, `SURROUND_DOCTYPE`): Range `surroundContents(newParent)`
-// (DOM §5.5), the engine's whole — the contents extracted into a fragment (the range collapsing as an extraction
-// collapses it), the new parent's children removed, the new parent inserted where they were (`insertNode`), the
-// fragment appended to it, and the range selecting it. `refusal` 0, or why the insertion refused the new parent or the
-// append the fragment — after the extraction, whose changes stand: the bindings finish them, then throw. Then the
-// changes as `changes_value` gives them, then the copies whose cloning steps are the bindings' (`cloning::bindings_value`):
-// a partially contained Text node's.
+// __dom.rangeSurroundContents(range, newParent, steps) -> [refusal, fragment, changes…, copies…], or why it is refused
+// before anything changes (`PARTIAL_NON_TEXT`, `NEW_PARENT_KIND`, `SURROUND_DOCTYPE`): Range
+// `surroundContents(newParent)` (DOM §5.5) up to the append — the contents extracted into a fragment (the range
+// collapsing as an extraction collapses it), the new parent's children removed and the new parent inserted where they
+// were (`insertNode`). `refusal` 0, or why the insertion refused the new parent — after the extraction, whose changes
+// stand: the bindings finish them, then throw. Then the changes as `changes_value` gives them, then the copies whose
+// cloning steps are the bindings' (`cloning::bindings_value`): a partially contained Text node's. The fragment's append
+// and the selection are the bindings' next steps, after they finished these changes: a change's connected steps run
+// over its subtree as it is when they finish, so children appended to the new parent in the same answer would be
+// connected twice — with its insertion and with their own.
 fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let range = args.get(0);
     // (…an Attr, which has no slot, no such kind: refused as the insertion refuses it, after the extraction)
@@ -440,7 +442,8 @@ fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         Err(Stop::Refused(refusal)) => refusal,
         Err(Stop::Threw) => return,
     };
-    let mut out: Vec<v8::Local<'_, v8::Value>> = vec![v8::Integer::new_from_unsigned(scope, refusal).into()];
+    let frag_object = crate::dom::node_value(scope, Some(frag));
+    let mut out: Vec<v8::Local<'_, v8::Value>> = vec![v8::Integer::new_from_unsigned(scope, refusal).into(), frag_object];
     out.extend(crate::mutation::changes_value(scope, cid, &run.changes));
     if crate::dom::factory_threw(scope) {
         return;
@@ -451,7 +454,7 @@ fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     }
     rv.set(v8::Array::new_with_elements(scope, &out).into());
 }
-// …its steps past the refusals, `frag` the fragment the contents go into.
+// …its steps past the refusals up to the append, `frag` the fragment the contents go into.
 fn surround<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     run: &mut Run<'s>,
@@ -474,25 +477,5 @@ fn surround<'s>(
     if let Some(p) = new_parent.filter(|&p| realm(scope, cid).get(p).is_some_and(|n| !n.children.is_empty())) {
         run.changes.push(crate::mutation::remove_all(scope, cid, cid, p, run.steps).ok_or(Stop::Threw)?);
     }
-    insert_node(scope, cid, range, new_parent, run.steps, &mut run.changes)?;
-    let Some(new_parent) = new_parent else { return Ok(()) };
-    // (…the fragment appended — DOM "append", a pre-insertion: refused where the new parent holds no children, a Text node
-    // or a Comment, after it went in)
-    if let Some(refusal) = crate::mutation::insertion_refusal_of(realm(scope, cid), Some(frag), new_parent, None) {
-        return Err(Stop::Refused(refusal));
-    }
-    let kids = realm(scope, cid).get(frag).map_or_else(Vec::new, |n| n.children.clone());
-    if !kids.is_empty() {
-        run.changes.push(crate::mutation::remove_all(scope, cid, cid, frag, run.steps).ok_or(Stop::Threw)?);
-        if crate::mutation::foreign(scope, cid, new_parent, &kids) {
-            crate::mutation::adopt(scope, cid, new_parent, &kids, run.steps).ok_or(Stop::Threw)?;
-        }
-        run.changes.push(crate::mutation::insert(scope, cid, cid, new_parent, &kids, None, run.steps).ok_or(Stop::Threw)?);
-    }
-    let arena = realm(scope, cid);
-    let Some(parent) = arena.parent_of(new_parent) else { return Ok(()) };
-    let index = arena.child_index(new_parent) as u32;
-    let parent_object = object_of(scope, parent)?;
-    crate::ranges::set_points(scope, range, (parent_object, parent, index), Some((parent_object, parent, index + 1)));
-    Ok(())
+    insert_node(scope, cid, range, new_parent, run.steps, &mut run.changes)
 }
