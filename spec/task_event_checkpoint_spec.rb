@@ -177,27 +177,39 @@ RSpec.describe 'a task-fired event' do
     expect(got).to eq(%w[click1 click2 click-micro])
   end
 
-  # KNOWN GAP: both are fired from a microtask of the driver's (a frame's load after its build, the scroll events' flush
-  # after the script that scrolled), where a checkpoint does nothing. Fired by their task itself instead, the frame's
-  # teardown in its `load` handler (TreeWalker-acceptNode-filter-cross-realm-null-browsing-context, Blob-methods-from-
-  # detached-frame) and a scrollend after a scroll its handler's microtask made
-  # (scrollend-event-fired-after-instant-scroll-in-microtask) stop holding.
-  it "checkpoints between a frame's load's listeners, and a scroll's" do
-    pending "a frame's load and the scroll events are fired from a microtask of the driver's"
+  # KNOWN GAP: a frame's load is fired from a microtask of the driver's, after its build, where a checkpoint does
+  # nothing. Fired by its task itself instead, the frame's teardown in its `load` handler
+  # (TreeWalker-acceptNode-filter-cross-realm-null-browsing-context, Blob-methods-from-detached-frame) stops holding.
+  it "checkpoints between a frame's load's listeners" do
+    pending "a frame's load is fired from a microtask of the driver's"
     got = run(session_at_root, <<~JS)
-      document.body.style.height = '5000px';
       const f = document.createElement('iframe');
       watch(f, 'load', 'frame');
-      f.addEventListener('load', () => setTimeout(() => {
-        watch(window, 'scroll', 'scroll');
-        scrollTo(0, 100);
-        log.push('scrolled');
-        setTimeout(() => done(log), 50);
-      }, 10));
+      f.addEventListener('load', () => setTimeout(() => done(log), 10));
       f.src = '/child';
       document.body.append(f);
     JS
-    expect(got - %w[child]).to eq(%w[frame1 frame-micro frame2 scrolled scroll1 scroll-micro scroll2])
+    expect(got - %w[child]).to eq(%w[frame1 frame-micro frame2])
+  end
+
+  # A scroll's events are fired by the rendering update's scroll steps, a checkpoint after each listener; and the steps
+  # take the pending events before firing any, so a scroll a listener's microtask makes is the next update's, its
+  # `scrollend` too (WPT scrollend-event-fired-after-instant-scroll-in-microtask; Chrome 158: `scroll 100`, `after1`,
+  # `scrollend 200`, `scroll 200`, `after2`, `scrollend 200`).
+  it "checkpoints between a scroll's listeners, and keeps a scroll they make for the next update" do
+    got = run(session_at_root, <<~JS)
+      document.body.style.height = '5000px';
+      watch(window, 'scroll', 'scroll');
+      addEventListener('scrollend', () => log.push('end ' + scrollY));
+      new Promise((resolve) => addEventListener('scroll', resolve, { once: true })).then(() => {
+        log.push('after ' + scrollY);
+        scrollTo(0, 200);
+        setTimeout(() => done(log), 100);
+      });
+      scrollTo(0, 100);
+      log.push('scrolled');
+    JS
+    expect(got).to eq(['scrolled', 'scroll1', 'scroll-micro', 'scroll2', 'after 100', 'end 200', 'scroll1', 'scroll-micro', 'scroll2', 'end 200'])
   end
 
   it "checkpoints after a frame's script built under its parent's only once the parent's is done" do
