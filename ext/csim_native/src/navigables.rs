@@ -901,6 +901,35 @@ impl RealmArena {
     pub(crate) fn parent_realm(&self, realm: i32) -> Option<i32> {
         self.navigables.parents.get(&realm).copied()
     }
+    // Whether realm `realm`'s settings prohibit mixed security contexts (Mixed Content §4.3): its own document's origin
+    // is potentially trustworthy, or one of its ancestor navigables' documents' is — an https frame of an http page
+    // among them, and a loopback page's frames, whatever their scheme (Secure Contexts §3.1; Blink asks the
+    // origin's scheme alone — `MixedContentChecker::IsMixedContent`, `ShouldTreatURLSchemeAsRestrictingMixedContent`
+    // of its protocol: third_party/blink/renderer/core/loader/mixed_content_checker.cc, read 2026-12-09 — so an http
+    // loopback page's frames are none there). By the URL each has: the origin a session visits at by default is no loopback one here, as its requests
+    // and cookies are judged (`url_ops::secure_top_level`).
+    pub(crate) fn prohibits_mixed_security_contexts(&self, realm: i32) -> bool {
+        let mut at = Some(realm);
+        let mut steps = 0;
+        while let Some(r) = at.filter(|_| steps <= MAX_NESTING) {
+            if self.realm_state(r).is_some_and(|s| crate::url_ops::potentially_trustworthy(s.location.origin())) {
+                return true;
+            }
+            at = self.parent_realm(r);
+            steps += 1;
+        }
+        false
+    }
+    // Whether navigating realm `realm`'s navigable to `url` is blocked as mixed content (Mixed Content §4.4 "Should
+    // fetching request be blocked as mixed content?"): never a top-level one's — a navigation request whose target has
+    // no parent is let through — nor to a URL potentially trustworthy (a loopback host's is); a frame's to an http URL,
+    // where its settings prohibit mixed security contexts.
+    pub(crate) fn mixed_content_navigation(&self, realm: i32, url: &str) -> bool {
+        self.parent_realm(realm).is_some()
+            && url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("http:"))
+            && !crate::url_ops::potentially_trustworthy_url(url)
+            && self.prohibits_mixed_security_contexts(realm)
+    }
     // Where nested realm `realm` sits in the navigable tree as it was made: [the realm of the document its container was in
     // (`parent_realm`, 0 for a top-level one's), how deep that puts it — a top-level one's 0, its frames' 1, … (HTML
     // caps nesting: `MAX_FRAME_DEPTH`) — the navigable it was the active document of (0 for none), whether its document
@@ -1596,6 +1625,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "frameRealm", frame_realm, context_id);
     crate::dom::register(scope, ns, "realmNavigable", realm_navigable, context_id);
     crate::dom::register(scope, ns, "realmTree", realm_tree, context_id);
+    crate::dom::register(scope, ns, "mixedContentNavigation", mixed_content_navigation, context_id);
     crate::dom::register(scope, ns, "focusChain", focus_chain, context_id);
     crate::dom::register(scope, ns, "hasFocus", has_focus, context_id);
     crate::dom::register(scope, ns, "navigableRealms", navigable_realms, context_id);
@@ -1727,6 +1757,13 @@ fn realm_navigable(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set_uint32(crate::dom::realm(scope, cid).realm_navigable(realm));
 }
 
+// __dom.mixedContentNavigation(realm, url) -> `mixed_content_navigation`.
+fn mixed_content_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let realm = args.get(0).int32_value(scope).unwrap_or(0);
+    let url = args.get(1).to_rust_string_lossy(scope);
+    let cid = realm_id(scope, &args);
+    rv.set_bool(crate::dom::realm(scope, cid).mixed_content_navigation(realm, &url));
+}
 // __dom.realmTree(realm) -> [parent realm, depth, navigable, first] (`Navigables::realm_tree`), and the number of the
 // top-level traversable whose session history its navigable's entries are in, 0 for none (session_history.rs
 // `traversable_id_of`).

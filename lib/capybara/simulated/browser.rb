@@ -6895,7 +6895,7 @@ module Capybara
         return sw_navigate_reply(handle, nav_id, '', '', 'the client is not a navigable browsing context') if realm_id.nil?
 
         from = client_realm_url(realm_id)
-        return sw_navigate_reply(handle, nav_id, '', '', 'mixed content is not allowed') if mixed_content_navigation?(realm_id, url)
+        return sw_navigate_reply(handle, nav_id, '', '', 'mixed content is not allowed') if @runtime.mixed_content_navigation?(realm_id, url)
 
         # Identify the browsing CONTEXT before navigating — a frame navigation rebuilds its realm,
         # so the realm id is not stable across it, but its navigable is (navigables.rs).
@@ -6927,15 +6927,6 @@ module Capybara
 
       private def client_realm_url(realm_id)
         (realm_id.to_i.zero? ? page_url : frame_realm_url(realm_id)).to_s
-      end
-
-      # Whether navigating the client of realm `realm_id` to `url` is blocked as mixed content (Mixed Content §4.4 "Should
-      # fetching request be blocked as mixed content?"): a frame's, of a page that is https, to an http URL that is no
-      # potentially trustworthy one (a loopback host's is). A top-level client's never is — a navigation request whose
-      # target has no parent is let through — so an https page is navigated to an http one, another origin's, and
-      # `navigate()` resolves with null.
-      private def mixed_content_navigation?(realm_id, url)
-        !realm_id.zero? && page_url.to_s.downcase.start_with?('https://') && url.to_s.downcase.start_with?('http://') && !potentially_trustworthy_url?(url)
       end
 
       # Re-navigate the browsing context behind a client id — the main window or a frame realm — its request carrying
