@@ -58,6 +58,26 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(cache.font(key)).to be_nil
   end
 
+  # (…so many bytes of them, as a browser's disk cache keeps a size: 64 MB, the least recently used going first, down to
+  # three quarters of it, and what was made of each with it — and none of more than a quarter of it stored at all)
+  it 'keeps 64 MB of responses, the least recently used going first' do
+    cache = described_class.new
+    body  = 'x' * (1 << 20)
+    put   = ->(n) { cache.store("http://app/#{n}", 200, nil, {'cache-control' => 'max-age=60'}, body, nil) }
+    put.call(0)
+    put.call(1)
+    expect(cache.keep_source('k1', 'text', nil, nil, ['http://app/1'])).to be(true)
+    (2..59).each {|n| put.call(n) }
+    cache.lookup('http://app/0')
+    (60..64).each {|n| put.call(n) }
+    kept = (0..64).select {|n| cache.lookup("http://app/#{n}") }
+    expect(kept.size).to be_between(40, 48)
+    expect(kept).to include(0, 64)
+    expect(kept).not_to include(1)
+    expect(cache.source('k1')).to be_nil
+    expect(cache.store('http://app/huge', 200, nil, {'cache-control' => 'max-age=60'}, 'x' * (17 << 20), nil)).to be(false)
+  end
+
   # (…the file itself by the bytes it was made of, for the process: no cache's, nor a response's)
   it 'keeps one file for a font, by the digest of its bytes' do
     files = Capybara::Simulated::Native::FontFiles.new
