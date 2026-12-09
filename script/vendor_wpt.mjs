@@ -62,6 +62,8 @@ const LOCAL_FIXTURES = {
 // event-loop oracle — timers + microtask-queuing — and the forms semantics
 // surface that real app suites hammer). `resources` is fetched selectively
 // (just the harness) below — the rest of resources/ is large and unneeded.
+// (…THE list of the trees the gate scans: written to spec/wpt/WPT_VERSION below, which spec/support/wpt_runner.rb
+// reads its own from — `VENDORED_TREES` — so a tree added here is run with no second list to keep.)
 const TREES = [
   'dom', 'domparsing', 'url', 'encoding', 'shadow-dom',
   'domxpath',                          // document.evaluate / XPathResult / XPathExpression — the XPath 1.0
