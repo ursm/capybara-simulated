@@ -1207,6 +1207,9 @@ pub(crate) struct RealmState {
     // Its document's declarative refresh, `(delay ms, url)`, waiting for it to have completely loaded — a `Refresh` header's
     // told before the parse begins, let go of as its next document begins (declarative_refresh.rs).
     pub(crate) refresh_pending: Option<(f64, String)>,
+    // What the document about to load into it begins with, told before it loads and taken as it does
+    // (document_lifecycle.rs `documentPending`, `docLoadBegin`).
+    pub(crate) pending_document: crate::document_lifecycle::PendingDocument,
     pub(crate) speculative: Option<std::ops::Range<u64>>,
     // …and the event loop's clock as it began, which those fetches began at.
     pub(crate) parse_began_at: f64,
@@ -3489,7 +3492,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::canvas_text::install(scope, ns, context_id);
     crate::canvas_paint::install(scope, ns, context_id);
     crate::media::install(scope, ns, context_id);
-    crate::preload_map::install(scope, ns, context_id);
     crate::realm_identity::install(scope, ns, context_id);
     crate::select_options::install(scope, ns, context_id);
     crate::text_setters::install(scope, ns, context_id);

@@ -335,10 +335,13 @@ fn inherit_referrer_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Functi
     let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let policy = args.get(1).to_rust_string_lossy(scope);
     let cid = crate::dom::realm_id(scope, &args);
-    let policies = &mut crate::dom::realm(scope, cid).referrer_policies;
+    inherit_referrer_policy(crate::dom::realm(scope, cid), doc, &policy);
+}
+// …`policy` ('' none, or no policy: the default's) the referrer policy `doc` begins with.
+pub(crate) fn inherit_referrer_policy(arena: &mut crate::dom::RealmArena, doc: crate::dom::NodeId, policy: &str) {
     match POLICIES.iter().find(|&&p| !p.is_empty() && p == policy) {
-        Some(&p) => policies.insert(doc, p),
-        None => policies.remove(&doc),
+        Some(&p) => arena.referrer_policies.insert(doc, p),
+        None => arena.referrer_policies.remove(&doc),
     };
 }
 // __dom.noteRequestPolicy(nid): `note_request_policy`.

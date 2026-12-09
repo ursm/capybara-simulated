@@ -735,7 +735,7 @@ fn prefetch_verdict(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Fu
 // A `<link rel=preload>`'s plan of its fetch (HTML `preload`): its preload key — its document, URL, destination and
 // request — the request it made, a number of its own, whether its fetch ran and what it came to, whether its load task
 // ran, and whether the parser planned it as it inserted the link (`early`). Kept by the link (`RealmArena::link_preloads`)
-// until it plans another, its document loads anew (`preloadsForget`) or it goes.
+// until it plans another, its document loads anew (preload_map.rs `forget_preloads`) or it goes.
 pub(crate) struct LinkPreload {
     key: crate::preload_map::Key,
     request: Request,

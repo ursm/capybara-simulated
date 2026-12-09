@@ -97,8 +97,10 @@ impl RealmArena {
     pub(crate) fn preload_of(&self, url: &str) -> bool {
         self.preloads.keys().any(|key| key.url == url)
     }
+    // Every entry of `doc`'s map let go of, as it loads anew, and its links' plans of them (subresource_obtain.rs).
     pub(crate) fn forget_preloads(&mut self, doc: NodeId) {
         self.preloads.retain(|key, _| key.doc != doc);
+        self.link_preloads.retain(|_, plan| plan.doc() != doc);
     }
     // "Consume a preloaded resource": the entry of `key` taken out of the map — its response, None for a network
     // error, or its fetch yet to run — None where there is none, or where `integrity` names metadata other than the
@@ -153,10 +155,6 @@ fn integrity_matches(consumer: &str, preload: &str) -> bool {
     }
     let wanted = parsed(consumer);
     wanted.is_empty() || wanted == parsed(preload)
-}
-
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "preloadsForget", forget_op, context_id);
 }
 
 // The response a preload had as the host, a service worker or the asset cache gave it, `resp` — its `status`,
@@ -221,14 +219,6 @@ impl Response {
     }
 }
 
-// __dom.preloadsForget(doc): every entry of `doc`'s map let go of, as it loads anew (`forget_preloads`), and its links'
-// plans of them (subresource_obtain.rs).
-fn forget_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let arena = &mut crate::dom::dom(scope).arena;
-    arena.forget_preloads(doc);
-    arena.link_preloads.retain(|_, plan| plan.doc() != doc);
-}
 
 // What a `fetch()`'s or an XHR's request takes first (Fetch "fetch": "consume a preloaded resource"), `request` as the
 // engine describes it (fetch_request.rs) and `authored` whether it has a header of its author's (none an XHR's `open()`

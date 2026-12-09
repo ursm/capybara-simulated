@@ -1388,7 +1388,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "offsets", offsets_op, context_id);
     register(scope, ns, "firstBoxOrigin", first_box_origin_op, context_id);
     register(scope, ns, "scrollOffset", scroll_offset, context_id);
-    register(scope, ns, "setScrollOffset", set_scroll_offset, context_id);
     register(scope, ns, "layoutRootAlone", layout_root_alone, context_id);
 }
 
@@ -1523,22 +1522,12 @@ fn scroll_offset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     rv.set(v8::Number::new(scope, offset).into());
 }
 
-// __dom.setScrollOffset(nid, x, y): the scroll offset `nid` keeps, each axis given as a number (any other leaves it).
-fn set_scroll_offset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let to = [1, 2].map(|i| args.get(i).is_number().then(|| args.get(i).number_value(scope)).flatten());
-    // (…quietly: a scroll offset is no input to the layout — only to the geometry's)
-    let arena = crate::dom::realm(scope, cid);
+// The scroll offset `id` keeps back at the origin — quietly: a scroll offset is no input to the layout, only to the
+// geometry's.
+pub(crate) fn unscroll(arena: &mut crate::dom::RealmArena, id: crate::dom::NodeId) {
     arena.scrolled();
-    let Some(node) = arena.get_mut_quietly(id) else { return };
-    for (axis, v) in to.into_iter().enumerate() {
-        if let Some(v) = v {
-            node.scroll[axis] = v;
-        }
-    }
-    if node.scroll != [0.0; 2] && !arena.scrolled_nodes.contains(&id) {
-        arena.scrolled_nodes.push(id);
+    if let Some(node) = arena.get_mut_quietly(id) {
+        node.scroll = [0.0; 2];
     }
 }
 

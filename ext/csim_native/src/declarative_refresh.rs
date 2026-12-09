@@ -9,7 +9,6 @@ use crate::dom::{nid_arg, realm, realm_id, register, NodeId, RealmArena};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "declarativeRefresh", declarative_refresh_op, context_id);
-    register(scope, ns, "forgetDeclarativeRefresh", forget_declarative_refresh_op, context_id);
 }
 
 // The value's parts: its delay in seconds and the URL string it names, none for the document's own — None where it is
@@ -89,17 +88,6 @@ impl RealmArena {
     }
 }
 
-// __dom.forgetDeclarativeRefresh(docNid) — the document begins anew (a reused one's next load): it refreshes no more as
-// its last did, and may again.
-fn forget_declarative_refresh_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
-    arena.document_states.set_will_refresh(doc, false);
-    if let Some(state) = arena.realm_state_mut(cid) {
-        state.refresh_pending = None;
-    }
-}
 
 // __dom.declarativeRefresh(docNid, input, meta) -> `[delayMs, url]` (`declarative_refresh`) where its delay begins now — the
 // document completely loaded — or null: none, or one kept till it is.

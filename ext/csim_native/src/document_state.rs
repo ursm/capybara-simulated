@@ -83,7 +83,7 @@ const TEXTS: usize = 5;
 pub(crate) const TEXT_URL: usize = 0;
 const TEXT_ENCODING: usize = 1;
 pub(crate) const TEXT_ABOUT_BASE: usize = 3;
-const TEXT_REFERRER: usize = 4;
+pub(crate) const TEXT_REFERRER: usize = 4;
 
 // …its active parser, its throw-on-dynamic-markup-insertion and ignore-destructive-writes counters, and whether its
 // active parser was aborted.
@@ -320,6 +320,11 @@ fn set_doc_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     crate::dom::dom(scope).arena.document_states.set_text(doc, field, text);
 }
 impl DocumentStates {
+    // …a document loaded into `doc` anew: its throw-on-dynamic-markup-insertion counter 0, its Last-Modified time `time`.
+    pub(crate) fn load_anew(&mut self, doc: NodeId, time: Option<f64>) {
+        self.0.entry(doc).or_default().insertions = 0;
+        self.1.entry(doc).or_default().last_modified = time;
+    }
     // `doc`'s text `field`, none where none is set.
     pub(crate) fn text(&self, doc: NodeId, field: usize) -> Option<&str> {
         self.1.get(&doc).and_then(|t| t.texts.get(field)).and_then(|t| t.as_deref())
@@ -335,19 +340,11 @@ impl DocumentStates {
     }
 }
 
-// __dom.docLastModified(docNid[, time]) -> when the document was last modified (ms since the epoch), or null for none
-// known; with `time`, that set (null: none).
+// __dom.docLastModified(docNid) -> when the document was last modified (ms since the epoch), or null for none known (its
+// load's: `load_anew`).
 fn doc_last_modified(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_null() };
-    let set = (args.length() > 1).then(|| {
-        let time = args.get(1);
-        if time.is_number() { time.number_value(scope).filter(|t| t.is_finite()) } else { None }
-    });
-    let texts = &mut crate::dom::dom(scope).arena.document_states.1;
-    if let Some(time) = set {
-        texts.entry(doc).or_default().last_modified = time;
-    }
-    match texts.get(&doc).and_then(|t| t.last_modified) {
+    match crate::dom::dom(scope).arena.document_states.1.get(&doc).and_then(|t| t.last_modified) {
         Some(time) => rv.set_double(time),
         None => rv.set_null(),
     }

@@ -156,6 +156,7 @@ impl Lifecycle {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "docLoadBegin", load_begin, context_id);
+    crate::dom::register(scope, ns, "documentPending", document_pending, context_id);
     crate::dom::register(scope, ns, "docOpen", open, context_id);
     crate::dom::register(scope, ns, "docMarkupSteps", markup_steps_op, context_id);
     crate::dom::register(scope, ns, "docContentLoadedDue", content_loaded_due, context_id);
@@ -181,17 +182,63 @@ fn lifecycle_of<'s>(scope: &'s mut v8::PinScope<'_, '_>, doc: NodeId) -> &'s mut
     crate::dom::dom(scope).arena.document_states.lifecycle_mut(doc)
 }
 
+// What the document about to load into a realm begins with (HTML "create and initialize a Document object"): its referrer,
+// its navigation's — none for one no navigation that sent one made — the referrer policy of its policy container ('' none
+// set: the default's), and its Last-Modified time (epoch ms, its response's) — none for one no response gave one.
+#[derive(Default)]
+pub(crate) struct PendingDocument {
+    referrer: Option<String>,
+    referrer_policy: String,
+    last_modified: Option<f64>,
+}
+
+// __dom.documentPending(referrer, referrerPolicy, lastModified) — what the document about to load into the calling realm
+// begins with (`PendingDocument`), told as it is created (bridge.entry.js `initializeDocument`; a new window's initial
+// about:blank its creator's URL and policy: `setPendingReferrer`): null or '' none.
+fn document_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| Some(args.get(i)).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope)).filter(|t| !t.is_empty());
+    let pending = PendingDocument {
+        referrer: text(scope, 0),
+        referrer_policy: text(scope, 1).unwrap_or_default(),
+        last_modified: Some(args.get(2)).filter(|v| v.is_number()).and_then(|v| v.number_value(scope)).filter(|t| t.is_finite()),
+    };
+    let cid = realm_id(scope, &args);
+    if let Some(state) = crate::dom::realm(scope, cid).realm_state_mut(cid) {
+        state.pending_document = pending;
+    }
+}
+
 // __dom.docLoadBegin(docNid) -> the number of the document the calling realm's Document object begins to load (its
-// `Lifecycle::begin`) — and the realm's load delay none: what delayed the last document's load is that one's.
+// `Lifecycle::begin`): what the last document loaded into it had let go of — the realm's load delay, its load gates
+// (their elements belong to a document being replaced: left in, they would pile up one dead gate per navigation), its
+// preloads, its declarative refresh (it refreshes no more as its last did, and may again), its throw-on-dynamic-markup-
+// insertion counter (a write() that V8 termination aborted skips the finally that brings it down, and every later write()
+// of a reused document would throw), the scroll offset its root kept (a full document load resets it, as a new tab is) —
+// and what it begins with taken (`documentPending`), none where none was told: no part of it a previous document's.
 fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let cid = realm_id(scope, &args);
     let arena = crate::dom::realm(scope, cid);
-    if let Some(state) = arena.realm_state_mut(cid) {
-        state.load_delay = 0;
+    let pending = match arena.realm_state_mut(cid) {
+        Some(state) => {
+            state.load_delay = 0;
+            state.load_gates.forget();
+            state.refresh_pending = None;
+            std::mem::take(&mut state.pending_document)
+        }
+        None => PendingDocument::default(),
+    };
+    arena.forget_preloads(doc);
+    arena.document_states.set_will_refresh(doc, false);
+    if let Some(root) = crate::scroll_boxes::document_element(arena, doc) {
+        crate::geometry::unscroll(arena, root);
     }
-    let generation = arena.document_states.next_generation();
-    arena.document_states.lifecycle_mut(doc).begin(generation);
+    arena.document_states.set_text(doc, crate::document_state::TEXT_REFERRER, pending.referrer);
+    crate::url_ops::inherit_referrer_policy(arena, doc, &pending.referrer_policy);
+    let states = &mut arena.document_states;
+    states.load_anew(doc, pending.last_modified);
+    let generation = states.next_generation();
+    states.lifecycle_mut(doc).begin(generation);
     rv.set_uint32(generation);
 }
 

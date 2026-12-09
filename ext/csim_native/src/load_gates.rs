@@ -38,6 +38,11 @@ pub(crate) struct LoadGates {
 }
 
 impl LoadGates {
+    // None of them any more: the document they were of is being replaced.
+    pub(crate) fn forget(&mut self) {
+        self.gates.clear();
+        self.running.clear();
+    }
     // Whether a gate's work is still to run.
     pub(crate) fn pending(&self) -> bool {
         !self.gates.is_empty()
@@ -75,7 +80,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "loadGateTake", load_gate_take_op, context_id);
     crate::dom::register(scope, ns, "loadGateEnd", load_gate_end_op, context_id);
     crate::dom::register(scope, ns, "flushLoadGates", flush_load_gates_op, context_id);
-    crate::dom::register(scope, ns, "loadGatesForget", load_gates_forget_op, context_id);
 }
 
 // Gate `id` of realm `cid`'s let go of, still to run: the work it was for gone — an image request a later one aborted
@@ -176,16 +180,5 @@ pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32, run: v8::Local<'
                 return;
             }
         }
-    }
-}
-
-
-// __dom.loadGatesForget() — the calling realm's gates let go of: a new document begins in it, and the elements the old
-// one's were for belong to a document being replaced (left in, they would pile up one dead gate per navigation).
-fn load_gates_forget_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    if let Some(g) = gates_of(scope, cid) {
-        g.gates.clear();
-        g.running.clear();
     }
 }

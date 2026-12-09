@@ -13,7 +13,7 @@ use crate::style::{primary_style, StyleEngine};
 use crate::walk::{replaced_or_control, scrolls, WalkDisplay};
 
 // The document element of `doc`.
-fn document_element(arena: &RealmArena, doc: NodeId) -> Option<NodeId> {
+pub(crate) fn document_element(arena: &RealmArena, doc: NodeId) -> Option<NodeId> {
     arena.get(doc)?.children.iter().copied().find(|&c| arena.get(c).is_some_and(|n| n.kind == NodeKind::Element))
 }
 
