@@ -7,7 +7,7 @@
 // size, a file input's files, a `<base>`'s own resolution. (The members a custom element's author defines the bindings
 // read before asking: its interface its author's, which is what any driver of a browser reads there too.)
 
-use crate::dom::{realm_id, NodeData, NodeId, NodeKind, RealmArena, STATE_XML_DOCUMENT};
+use crate::dom::{realm_id, NodeData, NodeId, NodeKind, RealmArena, STATE_CUSTOM, STATE_XML_DOCUMENT};
 use crate::reflect::{LONG, LONG_NON_NEGATIVE, UNSIGNED, UNSIGNED_POSITIVE, UNSIGNED_RANGE};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
@@ -23,6 +23,9 @@ const HREF: [&str; 3] = ["a", "area", "link"];
 const SRC: [&str; 10] = ["audio", "embed", "frame", "iframe", "img", "input", "script", "source", "track", "video"];
 const DISABLED: [&str; 8] = ["button", "fieldset", "input", "link", "optgroup", "option", "select", "textarea"];
 const VALIDATED: [&str; 7] = ["button", "fieldset", "input", "object", "output", "select", "textarea"];
+// …and the `value` IDL attribute — any other element's `value` its content attribute, as Selenium's atom falls back to
+// it where the property is undefined.
+const VALUED: [&str; 11] = ["button", "data", "input", "li", "meter", "option", "output", "param", "progress", "select", "textarea"];
 // …and the numeric IDL attributes read as the number they reflect (Selenium's `getProperty`: `find('ol')['start']` is
 // 5, not "5") where their content attribute is there — each by its element, its content attribute's name and its IDL
 // attribute's (either names it: the IDL attribute's as it is, the content attribute's as an attribute's name matches,
@@ -84,11 +87,18 @@ fn element_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgum
     Some((id, if d.arena.enter_known(cid).is_some() { cid } else { caller }))
 }
 
-// __dom.hostAttribute(node, name) -> Capybara's `node[name]` (`attribute`), undefined where it is the bindings' to read.
+// __dom.hostAttribute(node, name, platform) -> Capybara's `node[name]` (`attribute`), undefined where it is the
+// bindings' to read — what the author of a custom element made of the member first (`author_member`, `platform` its
+// interface's prototype).
 fn host_attribute(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some((id, cid)) = element_of(scope, &args) else { return };
+    // (…`checked` and `disabled` booleans, as the engine answers them)
     let name = args.get(1).to_rust_string_lossy(scope);
+    let custom = custom(scope, cid, id);
+    if custom && author_member(scope, args.get(0), args.get(1), args.get(2), &mut rv, matches!(&*name, "checked" | "disabled")) {
+        return;
+    }
     // (…a URL resolved against the node document's base URL, which the node's handle names)
     let doc = crate::dom::node_document(scope, id);
     let answer = match attribute(crate::dom::dom(scope), cid, id, doc, &name) {
@@ -118,7 +128,7 @@ fn attribute(d: &mut crate::dom::Dom, cid: i32, id: NodeId, doc: Option<NodeId>,
         "checked" => return Answer::Bool(n.is_html_named("input") && arena.checkedness(n)),
         "disabled" if n.is_html_named("style") => return Answer::Bool(arena.owner_sheet_disabled(id)),
         "disabled" => return Answer::Bool(html(&DISABLED) && n.plain_attr("disabled").is_some()),
-        "value" => return idl_value(arena, engine, id, n).unwrap_or(Answer::Bindings),
+        "value" if html(&VALUED) => return idl_value(arena, engine, id, n).unwrap_or(Answer::Bindings),
         "href" if n.is_html_named("base") => return Answer::Bindings,
         "href" | "src" if html(if name == "href" { &HREF } else { &SRC }) => {
             let Some(value) = n.plain_attr(name).map(str::to_owned) else { return Answer::text("") };
@@ -173,12 +183,20 @@ fn idl_value(arena: &RealmArena, engine: Option<&crate::style::StyleEngine>, id:
     })
 }
 
-// __dom.hostValue(node) -> Capybara's `node.value`, as its Selenium driver reads it: a select's selected options' values
-// (a list for a multiple one, the first or '' else), an input's or a textarea's value (undefined for a file input's, the
-// bindings'), an output's text, any other element's `value` attribute or ''; null for no element.
+// __dom.hostValue(node, platform) -> Capybara's `node.value`, as its Selenium driver reads it — a custom element's
+// author's `value` first (`author_member`) — a select's selected options' values (a list for a multiple one, the first
+// or '' else), an input's or a textarea's value (undefined for a file input's, the bindings'), an output's text, any
+// other element's `value` attribute or ''; null for no element.
 fn host_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some((id, cid)) = element_of(scope, &args) else { return };
+    if custom(scope, cid, id) {
+        if let Some(name) = v8::String::new(scope, "value") {
+            if author_member(scope, args.get(0), name.into(), args.get(1), &mut rv, false) {
+                return;
+            }
+        }
+    }
     let answer = {
         let d = crate::dom::dom(scope);
         let engine = d.styles.get(&cid);
@@ -213,4 +231,83 @@ fn host_describe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let element_id = n.plain_attr("id").unwrap_or("").to_owned();
     let parts: Vec<v8::Local<'_, v8::Value>> = [element_id, class].iter().map(|s| v8::String::new(scope, s).map_or_else(|| v8::undefined(scope).into(), Into::into)).collect();
     rv.set(v8::Array::new_with_elements(scope, &parts).into());
+}
+
+// Whether element `id` is a custom element — an HTML element of an author's definition, autonomous or customized
+// built-in — whose author's members are read first.
+fn custom(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
+    crate::dom::dom(scope).arena.enter(cid).get(id).is_some_and(|n| n.is_html() && n.state & STATE_CUSTOM != 0)
+}
+// What a custom element's author made of its member `name`, read as Selenium's atom reads a property, set as `rv` — a
+// boolean where `boolean` — and whether there was one: none where the engine's answer stands instead — no such member
+// of the author's (on the element itself, or on its class chain below `platform`, the prototype of the interface it is
+// made with), a method, a member that reads null or undefined, or a getter that throws (its exception dropped: a read
+// of the test's, not the page's). Deciding runs no page code — the chain is walked without a trap, and a page's Proxy
+// on it ends the walk, as nothing of the author's that its traps would have to tell — only the author's getter runs.
+fn author_member(
+    scope: &mut v8::PinScope<'_, '_>,
+    element: v8::Local<'_, v8::Value>,
+    name: v8::Local<'_, v8::Value>,
+    platform: v8::Local<'_, v8::Value>,
+    rv: &mut v8::ReturnValue<'_, v8::Value>,
+    boolean: bool,
+) -> bool {
+    author_member_set(scope, element, name, platform, rv, boolean).is_some()
+}
+fn author_member_set(
+    scope: &mut v8::PinScope<'_, '_>,
+    element: v8::Local<'_, v8::Value>,
+    name: v8::Local<'_, v8::Value>,
+    platform: v8::Local<'_, v8::Value>,
+    rv: &mut v8::ReturnValue<'_, v8::Value>,
+    boolean: bool,
+) -> Option<()> {
+    let platform = v8::Local::new(scope, platform);
+    let element = v8::Local::<v8::Object>::try_from(v8::Local::new(scope, element)).ok()?;
+    let name = v8::Local::<v8::Name>::try_from(v8::Local::new(scope, name)).ok()?;
+    // (…the element's own properties its target's where it is the bindings' Proxy — a `<form>`, whose named properties
+    // are none of its author's)
+    let mut at = match v8::Local::<v8::Proxy>::try_from(element) {
+        Ok(proxy) => v8::Local::<v8::Object>::try_from(proxy.get_target(scope)).ok()?,
+        Err(_) => element,
+    };
+    let owner = loop {
+        if at.strict_equals(platform) || at.is_proxy() {
+            return None;
+        }
+        if at.has_real_named_property(scope, name)? {
+            break at;
+        }
+        at = at.get_prototype(scope).and_then(|p| v8::Local::<v8::Object>::try_from(p).ok())?;
+    };
+    let descriptor = v8::Local::<v8::Object>::try_from(owner.get_own_property_descriptor(scope, name)?).ok()?;
+    let caught = std::pin::pin!(v8::TryCatch::new(scope));
+    let caught = &mut caught.init();
+    let value = match own_field(caught, descriptor, "value") {
+        Some(value) if value.is_function() => return None,
+        Some(value) => value,
+        None => {
+            let getter = v8::Local::<v8::Function>::try_from(own_field(caught, descriptor, "get")?).ok()?;
+            let value = getter.call(caught, element.into(), &[]);
+            if caught.has_caught() {
+                return None;
+            }
+            value?
+        }
+    };
+    if value.is_null_or_undefined() {
+        return None;
+    }
+    if boolean {
+        rv.set_bool(value.boolean_value(caught));
+    } else {
+        rv.set(value);
+    }
+    Some(())
+}
+// …a property descriptor's field `key`, where it has one of its own (none read through a prototype a page may have
+// given a `get` or a `value`).
+fn own_field<'s>(scope: &mut v8::PinScope<'s, '_>, descriptor: v8::Local<'s, v8::Object>, key: &str) -> Option<v8::Local<'s, v8::Value>> {
+    let key = v8::String::new(scope, key)?;
+    if descriptor.has_own_property(scope, key.into())? { descriptor.get(scope, key.into()) } else { None }
 }

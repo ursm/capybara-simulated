@@ -74,7 +74,7 @@ RSpec.describe 'node[name]' do
     ]
     expect(got).to eq([
       'http://www.example.com/dir/x?y', 'true', 'http://www.example.com/dir/i.png', true, true, 'v', 3, '2', 'text',
-      'out', 4, 0.5, 3, 'bv', '', 'a', true, false, nil
+      'out', 4, 0.5, 3, 'bv', 'dv', 'a', true, false, nil
     ])
     values = %w[#t #s #m #ta #o #d].map {|id| session.find(id).value }
     expect(values).to eq(['v', '2', %w[p q], 'text', 'out', 'dv'])
@@ -103,7 +103,24 @@ RSpec.describe 'node[name]' do
         customElements.define('x-a', class extends HTMLAnchorElement { get href() { return 'mine'; } }, {extends: 'a'});
         customElements.define('x-in', class extends HTMLInputElement {}, {extends: 'input'});
         document.getElementById('p').own = 'set';
+        class Fallback extends HTMLElement {
+          get value() { return undefined; }
+          get href() { throw new Error('page getter'); }
+        }
+        Object.defineProperty(Fallback.prototype, 'title', {value: undefined});
+        customElements.define('x-fallback', Fallback);
+        window.trapped = 0;
+        class Trapped extends HTMLElement { get value() { return 'below'; } }
+        const base = Object.create(Trapped.prototype);
+        Object.setPrototypeOf(base, new Proxy(Object.getPrototypeOf(base), {
+          getOwnPropertyDescriptor(t, k) { window.trapped++; return Reflect.getOwnPropertyDescriptor(t, k); },
+          getPrototypeOf(t) { window.trapped++; return Reflect.getPrototypeOf(t); }
+        }));
+        class Behind extends HTMLElement {}
+        Object.setPrototypeOf(Behind.prototype, base);
+        customElements.define('x-behind', Behind);
       </script>
+      <x-fallback id="fb" value="uv" title="T" href="/h"></x-fallback><x-behind id="bh" value="bv"></x-behind>
     HTML
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
     session.visit '/'
@@ -114,6 +131,11 @@ RSpec.describe 'node[name]' do
       session.find('#a')[:href], session.find('#i')[:value], session.find('#i').value
     ]
     expect(got).to eq(['own:xv', true, 'own:/h', nil, 'own:xv', 'own:fv', 'own:fv', nil, 'set', 'pv', 'mine', 'iv', 'iv'])
+    # …but what reads null or undefined, or throws, is the engine's answer, as Selenium's atom falls back to it; and
+    # deciding runs no trap of a page's Proxy on the chain, nothing below it the author's
+    fallback = [session.find('#fb')[:title], session.find('#fb')[:value], session.find('#fb').value, session.find('#fb')[:href]]
+    expect(fallback).to eq(%w[T uv uv /h])
+    expect([session.find('#bh')[:value], session.evaluate_script('window.trapped')]).to eq(['bv', 0])
   end
 
   # A reflection's content attribute is named as an attribute is — ASCII case-insensitively for an HTML element of an
