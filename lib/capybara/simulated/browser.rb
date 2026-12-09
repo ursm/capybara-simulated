@@ -1255,11 +1255,13 @@ module Capybara
       # queued as they land (a pop-up's, whose opener's listeners wait on it); a navigation a service worker asked of a client of
       # its, or one deferred on its activation, due (`consume_pending_sw_client_nav`, `consume_sw_deferred_navigations`);
       # and the work its own channels have under way — a BroadcastChannel post or a `storage` event another window sent, a
-      # worker's answer, a socket's frame (`own_work_pending?`): every window's event loop runs, a background one's with no
+      # worker's answer, a socket's frame (`own_work_pending?`) — and its workers' timers, a service worker's among them,
+      # which fall due on this window's clock (a worker waiting `setTimeout(400)` to post to its clients never posted
+      # while the only polls were in a window that is not its host's): every window's event loop runs, a background one's with no
       # command sent to it, as a browser's does — but never on what is open-ended (a worker that only listens, a long poll),
       # which would keep every failing matcher of the active window waiting out its wait.
       def steps_pending?
-        @timers_active == true || !@sw_navigations_due.empty? || own_work_pending? ||
+        @timers_active == true || worker_timers_pending? || !@sw_navigations_due.empty? || own_work_pending? ||
           (sw_registered? && Native.sw_client_navs_queued(@sw_partition, @window_number))
       end
 
