@@ -49,6 +49,32 @@ RSpec.describe 'update the image data' do
     expect(s.evaluate_script('log')).to eq(['micro', 't0', 'a load', 'b error'])
   end
 
+  # A fragment parse's image elements are updated as their adoption into the context's document has them: an innerHTML
+  # `<img>`, one in a declarative shadow root setHTMLUnsafe attaches, and in an XHTML document an XML fragment's prefixed
+  # `<h:img>` — not one in template contents, nor an `<input>` of no image type.
+  it "updates a fragment parse's image elements" do
+    requests = []
+    app = lambda {|env|
+      requests << env['QUERY_STRING'] if env['PATH_INFO'] == '/a.png'
+      case env['PATH_INFO']
+      when '/' then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+      when '/x' then [200, {'content-type' => 'application/xhtml+xml'}, ['<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>']]
+      else [200, {'content-type' => 'image/png', 'cache-control' => 'no-store'}, [small]]
+      end
+    }
+    s = simulated_session(app)
+    s.visit '/'
+    s.execute_script(<<~JS)
+      document.body.innerHTML = '<p><img src="/a.png?1"></p><input src="/a.png?2"><template><img src="/a.png?3"></template><div></div>';
+      document.body.lastChild.setHTMLUnsafe('<div><template shadowrootmode=open><img src="/a.png?4"></template></div>');
+    JS
+    s.evaluate_script('1')
+    s.visit '/x'
+    s.execute_script(%q(document.body.innerHTML = '<h:img xmlns:h="http://www.w3.org/1999/xhtml" src="/a.png?5"/><input src="/a.png?6"/>'))
+    s.evaluate_script('1')
+    expect(requests.sort).to eq(%w[1 4 5])
+  end
+
   # A new request is pending while the current one is completely available: `complete` false at once, the current
   # image's natural size and URL read until the new one's `load` (Firefox, HTML; Chrome drops them at once), and an
   # empty `src` makes it complete with an `error` (both).

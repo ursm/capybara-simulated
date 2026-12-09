@@ -1123,11 +1123,13 @@ fn attribute_namespace(code: i32) -> &'static str {
 const FORM_ASSOCIATED: [&str; 7] = ["button", "fieldset", "input", "object", "output", "select", "textarea"];
 
 // What the bindings run for an element the build made, after it: its attributes' steps (`names`), and — `BUILT_*` —
-// a select's options set up, its insertion steps, and — a `<details>` its name group has another open one of before it
-// — its closing, which the build made (its `open` added, then removed: both its toggle's states, the bindings' task).
+// a select's options set up, its insertion steps, — a `<details>` its name group has another open one of before it —
+// its closing, which the build made (its `open` added, then removed: both its toggle's states, the bindings' task), and
+// an image element's "update the image data" (`Build::images`).
 const BUILT_SELECT: u32 = 1;
 const BUILT_INSERTED: u32 = 1 << 2;
 pub(crate) const BUILT_CLOSED: u32 = 1 << 3;
+const BUILT_IMAGE: u32 = 1 << 4;
 
 // One build — the HTML parser's, and the XML parser's (xml_parse.rs `xmlBuild`): the realm it is in and the one whose
 // code asked, the node document of what it makes and of what template contents hold (the inert one), the nodes by
@@ -1159,6 +1161,11 @@ pub(crate) struct Build<'s> {
     pub(crate) registry: Option<(u32, Option<v8::Local<'s, v8::Object>>)>,
     // …and where it paused, for the bindings to act before it goes on (`Pause`).
     paused: Option<Pause>,
+    // A fragment's: the image elements among its top-level nodes' shadow-including inclusive descendants updated
+    // (`BUILT_IMAGE`) — the spec's parse builds them in a document of its own, and their adoption into the context's,
+    // fully active or not, is a relevant mutation ("update the image data"): an innerHTML `<img src=x onerror=…>` fires
+    // its `error`.
+    pub(crate) images: bool,
     // The stand-ins of the parse's lone surrogates (`StandIns`): its text, comments, doctype and attribute values made the
     // page's UTF-16 again, as the bindings would have them.
     pub(crate) standins: StandIns,
@@ -1851,6 +1858,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let registry = args.get(6).uint32_value(scope).unwrap_or(0);
         let registry_object = v8::Local::<v8::Object>::try_from(args.get(7)).ok().map(|r| v8::Local::new(scope, r));
         build.registry = (registry != 0).then_some((registry, registry_object));
+        build.images = true;
         let ops = parsed(tokenizer, html);
         build.standins = standins;
         let root = build.make(scope, crate::dom::NodeData::of_kind(crate::dom::NodeKind::Fragment, Vec::new()));
@@ -1940,6 +1948,7 @@ impl<'s> Build<'s> {
             live: None,
             registry: None,
             paused: None,
+            images: false,
             standins: StandIns::default(),
         }
     }
@@ -1968,10 +1977,17 @@ impl<'s> Build<'s> {
     }
     // What the page is handed: the count of `tops` and their objects, then each element the bindings have steps for,
     // the names of its attributes whose steps are theirs and its flags — an element with an id, autofocus or an
-    // `open` given its insertion steps too (`BUILT_INSERTED`). None past a node factory that threw: its exception is what
-    // the op ends with.
+    // `open` given its insertion steps too (`BUILT_INSERTED`), a fragment's image elements their update (`BUILT_IMAGE`).
+    // None past a node factory that threw: its exception is what the op ends with.
     pub(crate) fn answer(&mut self, scope: &mut v8::PinScope<'s, '_>, tops: &[crate::dom::NodeId]) -> Option<Vec<v8::Local<'s, v8::Value>>> {
         self.built_tree(scope);
+        if self.images {
+            let arena = crate::dom::realm(scope, self.cid);
+            let images: Vec<crate::dom::NodeId> = tops.iter().flat_map(|&t| arena.shadow_including_elements(t, crate::image_requests::is_image_element)).collect();
+            for id in images {
+                self.flag(id, BUILT_IMAGE);
+            }
+        }
         for (_, names, flags) in self.steps.iter_mut() {
             if names.iter().any(|n| matches!(n.as_str(), "id" | "autofocus" | "open")) {
                 *flags |= BUILT_INSERTED;

@@ -723,6 +723,7 @@ fn xml_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         build.script = crate::script::SCRIPT_PARSER_INSERTED;
     } else {
         build.contents_script = crate::script::SCRIPT_ALREADY_STARTED;
+        build.images = true;
     }
     let mut tops = Vec::new();
     let values = if well_formed { steps.values } else { parser_error() };

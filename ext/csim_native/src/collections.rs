@@ -608,7 +608,7 @@ fn elements_by(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         SHADOW_INCLUDING_ELEMENTS | IMAGE_ELEMENTS => {
             let cid = realm_id(scope, &args);
             let pick = |n: &crate::dom::NodeData| match kind {
-                IMAGE_ELEMENTS => n.is_html_named("img") || n.is_html_named("input") || (n.ns == ns!(svg) && &*n.local_name == "image"),
+                IMAGE_ELEMENTS => crate::image_requests::is_image_element(n),
                 _ => true,
             };
             let ids = crate::dom::realm(scope, cid).shadow_including_elements(root, pick);

@@ -283,6 +283,10 @@ fn kind_of(n: &crate::dom::NodeData) -> Option<Kind> {
         None
     }
 }
+// Whether an element is one of the image elements.
+pub(crate) fn is_image_element(n: &crate::dom::NodeData) -> bool {
+    kind_of(n).is_some()
+}
 // Whether an `<img>` "uses srcset or picture": it has a `srcset`, or its parent is a `<picture>`.
 fn uses_srcset_or_picture(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| n.plain_attr("srcset").is_some())
