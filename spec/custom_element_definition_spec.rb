@@ -129,4 +129,40 @@ RSpec.describe 'a custom element definition' do
     JS
     expect(got).to eq(%w[x-global x-scoped NotSupportedError])
   end
+
+  # define() step 14.9-14.10: `observedAttributes` and `disabledFeatures` convert to sequence<DOMString> (Web IDL "create a
+  # sequence from an iterable"): a string is no object, an iterator result no object is a TypeError — not a loop — and
+  # `next` is read once; a Symbol value is a TypeError, not "Symbol()".
+  it 'converts observedAttributes as a Web IDL sequence<DOMString>' do
+    s = session_for('/' => '<!doctype html><meta charset=utf-8><body>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        let n = 0;
+        const attempt = (name, observed) => {
+          try {
+            customElements.define(name, class extends HTMLElement {
+              static get observedAttributes() { return observed; }
+              attributeChangedCallback() {}
+            });
+            return 'defined';
+          } catch (e) { return e.constructor.name; }
+        };
+        let nextReads = 0;
+        const once = {
+          [Symbol.iterator]() {
+            let i = 0;
+            return { get next() { nextReads++; return () => ({ done: i++ === 2, value: 'a' + i }); } };
+          }
+        };
+        return [
+          attempt('x-string', 'abc'),
+          attempt('x-primitive-step', { [Symbol.iterator]() { return { next() { return 1; } }; } }),
+          attempt('x-symbol', [Symbol('s')]),
+          attempt('x-once', once),
+          nextReads
+        ];
+      })()
+    JS
+    expect(got).to eq(['TypeError', 'TypeError', 'TypeError', 'defined', 1])
+  end
 end
