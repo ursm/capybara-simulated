@@ -123,20 +123,13 @@ fn autocorrection(arena: &crate::dom::RealmArena, id: crate::dom::NodeId) -> boo
 }
 // HTML §6.11.7 an HTML element's `draggable` state: true or false, ASCII case-insensitive — any other value, or none,
 // auto: true for an img and an `a` with an `href`, as the spec and Firefox have it (Chrome 155 adds an `area`).
-fn draggable(arena: &crate::dom::RealmArena, id: crate::dom::NodeId) -> bool {
+pub(crate) fn draggable(arena: &crate::dom::RealmArena, id: crate::dom::NodeId) -> bool {
     let Some(n) = arena.get(id).filter(|n| n.is_html()) else { return false };
     match n.plain_attr("draggable").map(str::to_ascii_lowercase).as_deref() {
         Some("true") => true,
         Some("false") => false,
         _ => &*n.local_name == "img" || (&*n.local_name == "a" && n.plain_attr("href").is_some()),
     }
-}
-// …and the element a drag from `id` drags: its nearest inclusive ancestor element that is `draggable` (an `<a href>`
-// drags itself).
-pub(crate) fn draggable_ancestor(arena: &crate::dom::RealmArena, id: crate::dom::NodeId) -> Option<crate::dom::NodeId> {
-    std::iter::successors(Some(id), |&c| arena.parent_of(c))
-        .take_while(|&c| arena.get(c).is_some_and(|n| n.kind == crate::dom::NodeKind::Element))
-        .find(|&c| draggable(arena, c))
 }
 // __dom.shadowIncludingInclusiveAncestor(ancestor, node) -> `shadow_including_inclusive_ancestor`.
 fn shadow_including_inclusive_ancestor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

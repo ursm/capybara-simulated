@@ -239,7 +239,10 @@ impl Store {
     // …and after it: a dragover canceled makes the current drag operation its dropEffect where its effectAllowed allows
     // that ("none" otherwise), one not canceled — or a dragleave — makes it "none": the operation a drop happens on; a
     // drop canceled makes it the drop's dropEffect as it stood after, one not canceled "none" (no editable target takes
-    // a default drop here) — what dragend reports. (A dragenter's cancellation picks the target, no operation.)
+    // a default drop here) — what dragend reports: HTML's "Otherwise, the event is not canceled; … reset the current
+    // drag operation to "none"". Chrome reports the operation of the last `dragover` there ("copy"), Firefox "move"
+    // (real input, 2026-12-09; whatwg/html#8188), which html/editing/dnd/drop/030.html holds. (A dragenter's
+    // cancellation picks the target, no operation.)
     fn end(&mut self, kind: &str, canceled: bool) {
         self.operation = match kind {
             "dragleave" => NONE,
@@ -503,7 +506,6 @@ fn files(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'
 // What `__dom.dragStoreEffect` / `dragStoreSetEffect` name: dropEffect, effectAllowed, the current drag operation.
 const DROP_EFFECT: u32 = 0;
 const EFFECT_ALLOWED: u32 = 1;
-const OPERATION: u32 = 2;
 // __dom.dragStoreEffect(store, which) -> its value.
 fn effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
@@ -512,7 +514,6 @@ fn effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let value = match which {
         DROP_EFFECT => DROP_EFFECTS[store.drop_effect as usize],
         EFFECT_ALLOWED => EFFECTS_ALLOWED[store.effect_allowed as usize],
-        OPERATION => DROP_EFFECTS[store.operation as usize],
         _ => return,
     };
     rv.set(string(scope, value));

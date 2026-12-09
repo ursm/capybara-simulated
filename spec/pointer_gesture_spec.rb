@@ -169,6 +169,8 @@ RSpec.describe 'pointer gestures' do
       'mousemove a1 b0 bs1 d0 act:out/a/a1',
       'pointermove a1 b-1 bs1 d0 act:out/a/a1',
       'mousemove a1 b0 bs1 d0 act:out/a/a1',
+      'pointermove a1 b-1 bs1 d0 act:out/a/a1',
+      'mousemove a1 b0 bs1 d0 act:out/a/a1',
       'pointerup a1 b0 bs0 d0 act:',
       'lostpointercapture a1 b0 bs0 d0 act:',
       'mouseup a1 b0 bs0 d1 act:',

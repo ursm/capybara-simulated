@@ -2838,7 +2838,6 @@ pub(crate) struct Dom {
     // The mouse pointer and the gesture it plays (pointer.rs), the driver's drag (drag_and_drop.rs), and the keyboard's
     // (keys.rs).
     pub(crate) mouse: crate::pointer::MousePointer,
-    pub(crate) drag: crate::drag_and_drop::Drag,
     // The commands being carried out (editing_commands.rs), innermost last: a document's own from a listener of
     // another's.
     pub(crate) commands: Vec<crate::editing_commands::Command>,

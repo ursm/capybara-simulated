@@ -61654,6 +61654,40 @@ html/dom/usvstring-reflection.https.html:
     pairing (createDataChannelPair) to round-trip the sent string; WebRTC is a deliberately
     unmodeled subsystem (CLAUDE.md rule 1). The USVString coercion itself is trivial,
     but there is no transport to observe the received value.
+html/editing/dnd/js-file-fallback-text-only.html:
+- name: JS File falls back to text/plain filename when DragAndDropJSFileObjects is
+    disabled
+  reason: 'Holds a state HTML does not have: Chromium with its `DragAndDropJSFileObjects`
+    runtime feature switched OFF, where a File a script adds at dragstart is dropped
+    as its name in text/plain and `files` is empty. HTML''s `DataTransferItemList.add(File)`
+    says "add an item to the drag data store item list whose kind is File, whose type
+    string is the type of the File … and whose data is the same as the File''s data",
+    which the drop then reads. CLAUDE.md rule 1 clause 2: no page depends on a browser''s
+    disabled flag.'
+html/editing/dnd/target-origin/202.html:
+- name: allowTargetOrigin with fake dataTransfer should block events
+  reason: 'Calls `initDragEvent`, which HTML''s DragEvent interface has never had
+    (its IDL: a constructor and `dataTransfer` alone; the method was Gecko''s), for
+    `DataTransfer.allowTargetOrigin`, a 2011 proposal HTML never took. CLAUDE.md rule
+    1 clause 2.'
+html/editing/dnd/the-dropzone-attribute/dropzone_attribute.html:
+- name: div dropzone idl attribute must reflect the content attribute of the same
+    name
+  reason: 'CLAUDE.md rule 1 clause 3, a test of WITHDRAWN text. It holds HTML 5.1''s
+    "The dropzone IDL attribute must reflect the content attribute of the same name"
+    (§5.7.7, The dropzone attribute). The HTML Standard withdrew the attribute whole
+    in 2017, no browser having shipped it: its drag-and-drop section today ends at
+    "The draggable attribute" and names no `dropzone`, and HTMLElement''s IDL has
+    no such member, so `div.dropzone` is undefined, as in Chrome and Firefox. Re-check
+    if the test is removed upstream.'
+- name: div.dropzone should not be null
+  reason: 'CLAUDE.md rule 1 clause 3, a test of WITHDRAWN text. It holds HTML 5.1''s
+    "The dropzone IDL attribute must reflect the content attribute of the same name"
+    (§5.7.7, The dropzone attribute). The HTML Standard withdrew the attribute whole
+    in 2017, no browser having shipped it: its drag-and-drop section today ends at
+    "The draggable attribute" and names no `dropzone`, and HTMLElement''s IDL has
+    no such member, so `div.dropzone` is undefined, as in Chrome and Firefox. Re-check
+    if the test is removed upstream.'
 html/interaction/focus/focusgroup/tentative/ax-role-inference-children.html:
 - name: Button child gets implied menuitem role in menu
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -70120,12 +70154,6 @@ shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadopteds
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-shadow-dom/dragleave-related-target.html:
-- name: dragleave relatedTarget should be retargeted to shadow host when entering
-    shadow DOM
-  reason: test_driver.Actions pointerMove over source/target/host requires a test_driver
-    pointer action sequence the runner does not drive (the visual hit-testing it aims
-    IS modelled).
 shadow-dom/focus-navigation/menu/tentative/focus-menu-elements.html:
 - name: Focus navigation should skip over other menuitems in menubars.
   reason: Tentative <menu>-element focus navigation via testdriver Tab keypresses;

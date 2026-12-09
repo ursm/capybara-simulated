@@ -1737,41 +1737,46 @@ module Capybara
         @drops = (@drops || 0) + 1
         pick   = -@drops
         (@file_picks ||= {})[pick] = items.select {|i| i['kind'] == 'file' }.map {|i| i['path'] }
-        play_drag(dom_call('dropOnto', handle, items, pick))
+        dom_call('dropOnto', handle, items, pick)
       end
 
       # Element-to-element drag: Capybara's `Element#drag_to(target,
-      # drop_modifiers:, html5:, delay:)`. The engine sequences it
-      # (drag_and_drop.rs: HTML's drag-and-drop processing model, or the
-      # pointer's moves alone where the page takes the pointer for itself —
-      # decided from the source's press); `drop_modifiers` are the keys held
-      # from the approach on, the way a user pressing a key mid-drag
-      # produces. `delay` is a real-browser pacing knob — the page is settled
-      # between the gesture's stages without it.
-      def drag_to(source_handle, target_handle, html5: nil, drop_modifiers: [], **_opts)
+      # drop_modifiers:, html5:, delay:)` — the mouse pointer's own gesture: a
+      # press on the source, a first small move, the pointer brought over the
+      # target, a release. Whether that is HTML's drag and drop or the page's
+      # own pointer handling is the engine's to tell from the press
+      # (pointer.rs, drag_and_drop.rs); `html5:` says where the caller knows
+      # better. The page is settled between the parts, as it is between a
+      # user's — a real drag spans several frames, and libraries use the gaps
+      # (SortableJS applies its ghost class from a `setTimeout` scheduled in
+      # `dragstart`, and never reaches its reorder logic if `dragover` lands in
+      # the same turn) — and `delay:` seconds of the page's time pass after the
+      # press, and again before the release, as Capybara's Selenium driver
+      # sleeps them (SortableJS's fallback polls the pointer on an interval).
+      # `drop_modifiers` are the keys held from the approach on.
+      def drag_to(source_handle, target_handle, html5: nil, drop_modifiers: [], delay: 0, **_opts)
         mark_action_baseline
         tick_real_time
         invalidate_find_cache
         ensure_alive_after_tick(source_handle)
         ensure_alive_after_tick(target_handle)
-        play_drag(
-          dom_call('dragBegin', source_handle, target_handle, {'html5' => html5, 'modifiers' => modifier_flags(drop_modifiers)})
-        )
+        mods  = modifier_flags(drop_modifiers)
+        pause = lambda do
+          settle
+          advance_virtual_clock_ms((delay.to_f * 1000).round) if delay.to_f.positive?
+        end
+        at = dom_call('dragPress', source_handle, html5)
+        if at
+          pause.call
+          at = dom_call('dragNudge', source_handle, *at) || [*at, false]
+          settle
+          at = dom_call('dragOver', target_handle, *at, mods) || at
+          pause.call
+          dom_call('dragRelease', target_handle, *at.first(2), mods)
+        end
         drain_after_user_action
       end
 
-      # A drag played to its end: the page settled wherever the gesture
-      # hands itself back — a real drag spans several frames, and libraries
-      # use the gaps (SortableJS applies its ghost class from a `setTimeout`
-      # scheduled in `dragstart` and never reaches its reorder logic if
-      # `dragover` lands in the same turn). What it answers.
-      def play_drag(step)
-        while step == 'settle'
-          settle
-          step = dom_call('dragResume')
-        end
-        step
-      end
       def drop_items(arg)
         case arg
         when Hash
