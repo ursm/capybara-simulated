@@ -1,7 +1,7 @@
-// The font metrics stylo asks for (`ex`, `ch`, and the ascent `font-size-adjust` and `cap` fall back on), read from the face
-// the realm's JS side resolved the family to (`walk::SharedFaces`): its x-height and the advance of its `0`. A face not
-// resolved yet is the defaults, noted for the next walk to name — and once it is told, the realm's styles are computed
-// again (`walk_face`).
+// The font metrics stylo asks for — `ex`, `ch`, `cap`, `ic`, and the ascent `font-size-adjust` and a `cap` with no cap
+// height fall back on — read from the face the realm's JS side resolved the family to (`walk::SharedFaces`): its
+// x-height, the advance of its `0`, its cap height and the advance of its `水`. A face not resolved yet is the defaults,
+// noted for the next walk to name — and once it is told, the realm's styles are computed again (`walk_face`).
 
 use style::device::servo::FontMetricsProvider;
 use style::font_metrics::FontMetrics;
@@ -24,11 +24,14 @@ impl FontMetricsProvider for Metrics {
         let key = crate::walk::face_key(font);
         let Some(face) = self.faces.with(|faces| faces.for_metrics(key)) else { return FontMetrics::default() };
         let size = size.px();
-        let zero = crate::font::with_font(face.handle, |m| m.zero_advance()).unwrap_or(0.5) as f32;
+        let (zero, cap, ic) = crate::font::with_font(face.handle, |m| (m.zero_advance(), m.cap_height(), m.ideographic_advance())).unwrap_or((0.5, None, None));
+        let em = |v: f64| Length::new(v as f32 * size);
         FontMetrics {
-            x_height: Some(Length::new(face.xh as f32 * size)),
-            zero_advance_measure: Some(Length::new(zero * size)),
-            ascent: Length::new(face.asc as f32 * size),
+            x_height: Some(em(face.xh)),
+            zero_advance_measure: Some(em(zero)),
+            cap_height: cap.map(em),
+            ic_width: ic.map(em),
+            ascent: em(face.asc),
             ..FontMetrics::default()
         }
     }

@@ -35,6 +35,10 @@ pub(crate) struct FontMetrics {
     // advances.
     vertical: Option<VerticalMetrics>,
     x_height: f64,
+    // …its cap height (OS/2's `sCapHeight`, 0 where the table is older than version 2) and the advance of its `水`
+    // (U+6C34, CSS Values' "ideographic advance measure"), None where it maps none: what a `cap` and an `ic` are.
+    cap_height: f64,
+    ideographic: Option<f64>,
     // Whether it maps any ASCII letter: a face with none (a colour emoji font maps the digits, `#` and `*` for its
     // keycaps, and no letter) sets no text, which falls back to the next family.
     letters: bool,
@@ -80,6 +84,14 @@ impl FontMetrics {
     // The advance of its `0`, in ems — what a `ch` is — else its mean advance, as a run's measure falls back (`unit_of`).
     pub(crate) fn zero_advance(&self) -> f64 {
         self.ascii[b'0' as usize].filter(|&a| a > 0.0).unwrap_or(self.avg)
+    }
+    // …its cap height in ems, None where its file gives none (what a `cap` then takes the ascent for).
+    pub(crate) fn cap_height(&self) -> Option<f64> {
+        (self.cap_height > 0.0).then_some(self.cap_height)
+    }
+    // …and its ideographic advance in ems, None where it maps no `水` (an `ic` then 1em).
+    pub(crate) fn ideographic_advance(&self) -> Option<f64> {
+        self.ideographic
     }
     // The face of a split that a character takes — the first member covering it — or None, where it takes this face's
     // own (no split, or no member covers it).
@@ -177,9 +189,23 @@ impl FontMetrics {
         let vertical = lines.and_then(|(asc, desc, gap)| {
             (asc > 0).then(|| VerticalMetrics { asc: f64::from(asc) / upem, desc: -f64::from(desc) / upem, gap: f64::from(gap) / upem })
         });
-        let x_height = font.os2().ok().filter(|os2| os2.version() >= 2).and_then(|os2| os2.sx_height()).map_or(0.0, |x| f64::from(x) / upem);
+        let os2 = font.os2().ok().filter(|os2| os2.version() >= 2);
+        let x_height = os2.as_ref().and_then(|os2| os2.sx_height()).map_or(0.0, |x| f64::from(x) / upem);
+        let cap_height = os2.as_ref().and_then(|os2| os2.s_cap_height()).map_or(0.0, |c| f64::from(c) / upem);
+        let ideographic = charmap.map('\u{6C34}').and_then(|gid| gm.advance_width(gid)).filter(|&a| a > 0.0).map(|a| f64::from(a) / upem);
         let letters = (b'A'..=b'Z').chain(b'a'..=b'z').any(|c| ascii[c as usize].is_some());
-        Some(FontMetrics { ascii, avg: total / count as f64, split: None, scale: 1.0, vertical, x_height, letters, path: "".into() })
+        Some(FontMetrics {
+            ascii,
+            avg: total / count as f64,
+            split: None,
+            scale: 1.0,
+            vertical,
+            x_height,
+            cap_height,
+            ideographic,
+            letters,
+            path: "".into(),
+        })
     }
 
     // The metrics a face's lines, its spaces and an `ex` of it are laid out by, per em: its vertical metrics — an
@@ -511,6 +537,8 @@ pub(crate) fn register_scaled(handle: i32, scale: f64) -> i32 {
             scale: fm.scale * scale,
             vertical: fm.vertical.map(|v| VerticalMetrics { asc: v.asc * scale, desc: v.desc * scale, gap: v.gap * scale }),
             x_height: fm.x_height * scale,
+            cap_height: fm.cap_height * scale,
+            ideographic: fm.ideographic.map(|a| a * scale),
             letters: fm.letters,
             path: fm.path.clone(),
         })
@@ -547,6 +575,8 @@ pub(crate) fn register_stack(primary: i32, members: Vec<StackMember>) -> i32 {
             scale: fm.scale,
             vertical: fm.vertical,
             x_height: fm.x_height,
+            cap_height: fm.cap_height,
+            ideographic: fm.ideographic,
             letters: fm.letters,
             path: fm.path.clone(),
         })

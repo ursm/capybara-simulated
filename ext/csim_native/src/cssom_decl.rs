@@ -524,7 +524,27 @@ pub(crate) struct CanvasFont {
     // The family stack, serialized: what a page's `font-family` resolves to a face by (font-metrics.js).
     pub(crate) family: String,
 }
-pub(crate) fn canvas_font(text: &str, em: f64, rem: f64, lh: f64, rlh: f64) -> Option<CanvasFont> {
+// What a canvas `font`'s relative units resolve against (HTML §4.12.5.1.4: "relative to the computed values of the font
+// properties of the canvas element … if the canvas element is not being rendered or … not associated with an element,
+// relative to the default font, 10px sans-serif"): a font's size, line height, x-height, `0` advance, cap height and
+// ideographic advance, in px — NaN where it has none to give, which refuses a size in that unit.
+#[derive(Clone, Copy)]
+pub(crate) struct FontBase {
+    pub(crate) size: f64,
+    pub(crate) line: f64,
+    pub(crate) ex: f64,
+    pub(crate) ch: f64,
+    pub(crate) cap: f64,
+    pub(crate) ic: f64,
+}
+// …the canvas element's (`em`, `ex`, `ch`, `cap`, `ic`, `lh`, a percentage) and its root element's (`rem`, `rex`, …).
+pub(crate) struct FontBases {
+    pub(crate) own: FontBase,
+    pub(crate) root: FontBase,
+}
+
+// A canvas's `font` of `text`, its size in a relative unit resolved against `bases` — asked only for such a size.
+pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Option<CanvasFont> {
     use style::values::specified::font::{AbsoluteFontWeight, FontSizeKeyword};
     use style::values::specified::length::LengthUnit;
     use style::values::specified::{FontSize, FontWeight, LengthPercentage};
@@ -572,13 +592,32 @@ pub(crate) fn canvas_font(text: &str, em: f64, rem: f64, lh: f64, rlh: f64) -> O
             FontSizeKeyword::XXXLarge => 48.0,
             _ => return None,
         },
-        FontSize::Length(LengthPercentage::Percentage(p)) => f64::from(p.get()) * em,
-        FontSize::Length(LengthPercentage::Length(l)) => match l.length_unit() {
-            LengthUnit::Em => f64::from(l.unitless_value()) * em,
-            LengthUnit::Rem => f64::from(l.unitless_value()) * rem,
-            LengthUnit::Lh => f64::from(l.unitless_value()) * lh,
-            LengthUnit::Rlh => f64::from(l.unitless_value()) * rlh,
-            _ => f64::from(l.to_px_if_absolute()?),
+        // (…the relative keywords a ratio of the canvas element's font size: 1.2, as the cascade scales them — Chrome's
+        // `larger` of a 13px canvas is 15.6px)
+        FontSize::Larger => bases().own.size * 1.2,
+        FontSize::Smaller => bases().own.size / 1.2,
+        FontSize::Length(LengthPercentage::Percentage(p)) => f64::from(p.get()) * bases().own.size,
+        FontSize::Length(LengthPercentage::Length(l)) => match l.to_px_if_absolute() {
+            Some(px) => f64::from(px),
+            None => {
+                let FontBases { own, root } = bases();
+                let base = match l.length_unit() {
+                    LengthUnit::Em => own.size,
+                    LengthUnit::Ex => own.ex,
+                    LengthUnit::Ch => own.ch,
+                    LengthUnit::Cap => own.cap,
+                    LengthUnit::Ic => own.ic,
+                    LengthUnit::Lh => own.line,
+                    LengthUnit::Rem => root.size,
+                    LengthUnit::Rex => root.ex,
+                    LengthUnit::Rch => root.ch,
+                    LengthUnit::Rcap => root.cap,
+                    LengthUnit::Ric => root.ic,
+                    LengthUnit::Rlh => root.line,
+                    _ => return None,
+                };
+                f64::from(l.unitless_value()) * base
+            }
         },
         _ => return None,
     };

@@ -2338,6 +2338,16 @@ impl StyleEngine {
             Err(longhand) => Some(self.longhand_value(arena, id, &style, longhand)),
         }
     }
+    // The metrics of the face `font` resolves to at `size`, as the engine computes `ex`, `ch`, `cap` and `ic` by
+    // (style_fonts.rs).
+    pub(crate) fn font_metrics(
+        &self,
+        font: &style::properties::style_structs::Font,
+        size: style::values::computed::CSSPixelLength,
+        flags: style::values::computed::font::QueryFontMetricsFlags,
+    ) -> style::font_metrics::FontMetrics {
+        self.stylist.device().query_font_metrics(false, font, size, flags, false)
+    }
     // The style `getComputedStyle` reads of `id` — or of its `pseudo`-element — brought up to date: one not rendered
     // has the style it would have (`undisplayed_style`); None for an element not in the document.
     pub(crate) fn computed_style(&mut self, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, now_ms: f64) -> Option<Arc<ComputedValues>> {

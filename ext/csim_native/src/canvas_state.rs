@@ -10,7 +10,10 @@ use std::cell::{Cell, RefCell, UnsafeCell};
 
 use crate::dom::NodeId;
 use style::properties::ComputedValues;
-use style::servo_arc::Arc;
+
+use crate::cssom_decl::{FontBase, FontBases};
+use crate::dom::RealmArena;
+use crate::style::StyleEngine;
 use v8::cppgc::{GarbageCollected, Visitor};
 
 // The wrapper tag `Object::wrap` / `unwrap` file the handle under (a node's is 1, a range's 2, an iterator's 3).
@@ -229,8 +232,7 @@ impl Default for State {
 }
 
 fn default_font() -> Font {
-    let f = crate::cssom_decl::canvas_font("10px sans-serif", f64::NAN, f64::NAN, f64::NAN, f64::NAN);
-    match f {
+    match crate::cssom_decl::canvas_font("10px sans-serif", || unreachable!("an absolute size asks no bases")) {
         Some(f) => Font { css: f.css, px: f.px, weight: f.weight, slant: f.slant, small_caps: f.small_caps, family: f.family },
         None => Font { css: "10px sans-serif".into(), px: 10.0, weight: 400.0, slant: 0, small_caps: false, family: "sans-serif".into() },
     }
@@ -621,10 +623,15 @@ fn canvas_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 
 // What a context's drawing state reads off its canvas element (HTML §4.12.5.1): the computed style of `canvas` — or,
-// `root`, of its node document's root element — "at the time" an attribute is set or a text drawn. None where it has
-// none: an OffscreenCanvas, which is no element, one not in a document, and a realm with no style engine (a worker's) —
-// the defaults stand for it there.
-fn canvas_style(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> Option<Arc<ComputedValues>> {
+// `root`, of its node document's root element — "at the time" an attribute is set or a text drawn, as `read` takes it
+// with the style engine that computed it and its realm's arena. None where it has none: an OffscreenCanvas, which is no
+// element, one not in a document, and a realm with no style engine (a worker's) — the defaults stand for it there.
+fn read_style<R>(
+    scope: &mut v8::PinScope<'_, '_>,
+    canvas: v8::Local<'_, v8::Value>,
+    root: bool,
+    read: impl FnOnce(&StyleEngine, &RealmArena, &ComputedValues) -> R,
+) -> Option<R> {
     let el = crate::node_handle::nid_of(scope, canvas)?;
     let el = if root {
         let doc = crate::dom::node_document(scope, el)?;
@@ -632,27 +639,87 @@ fn canvas_style(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Valu
     } else {
         el
     };
-    crate::rendered::ask_engine(scope, el, |engine, arena, now| engine.computed_style(arena, el, None, now)).flatten().flatten()
+    crate::rendered::ask_engine(scope, el, |engine, arena, now| {
+        let style = engine.computed_style(arena, el, None, now)?;
+        Some(read(engine, arena, &style))
+    })
+    .flatten()
+    .flatten()
 }
 // …its `color`, which `currentColor` resolves to: black where it has none ("as when the canvas element is not in a
 // document").
 fn current_color(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> String {
-    canvas_style(scope, canvas, false).map_or_else(|| "black".into(), |s| style_traits::ToCss::to_css_string(&s.get_inherited_text().color))
+    read_style(scope, canvas, false, |_, _, s| style_traits::ToCss::to_css_string(&s.get_inherited_text().color)).unwrap_or_else(|| "black".into())
 }
-// …its font size and line height in px, which the relative units of a `font` resolve against — a line height of
-// `normal` 1.2 of the size, as the shorthand's `lh` takes it — the canvas's default 10px, the root's 16px standing for
-// an element with none.
-fn font_base(style: Option<Arc<ComputedValues>>, default_size: f64) -> [f64; 2] {
+// …its font, which the relative units of a `font` resolve against (`FontBase`): its size, its line height — `normal`
+// the face's ascent, descent and line gap, each rounded at the size, as a line box of its text is laid out (walk.rs
+// `font_info`) — and the metrics of its face the style engine computes `ex`, `ch`, `cap` and `ic` by, with their
+// fallbacks (style_fonts.rs: `cap` the ascent, `ic` 1em). Where it has none — an element not rendered, an
+// OffscreenCanvas, and for that its root too — the default font, 10px sans-serif (HTML §4.12.5.1.4), measured the same
+// way by the face its text would be drawn in.
+fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> FontBase {
+    use style::values::computed::font::QueryFontMetricsFlags;
     use style::values::generics::font::GenericLineHeight as LineHeight;
-    let Some(style) = style else { return [default_size, default_size * 1.2] };
-    let f = style.get_font();
-    let size = f64::from(f.font_size.computed_size().px());
-    let line = match &f.line_height {
-        LineHeight::Normal => size * 1.2,
-        LineHeight::Number(n) => f64::from(n.0) * size,
-        LineHeight::Length(l) => f64::from(l.0.px()),
+    let read = |scope: &mut v8::PinScope<'_, '_>| {
+        read_style(scope, canvas, root, |engine, arena, style| {
+            let f = style.get_font();
+            let length = f.font_size.computed_size();
+            let size = f64::from(length.px());
+            // (…none where the face is not resolved yet, which style_fonts.rs then gives no x-height for either)
+            let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(f)))?;
+            let line = match &f.line_height {
+                LineHeight::Normal => normal_line(size, face.asc, face.desc, face.gap),
+                LineHeight::Number(n) => f64::from(n.0) * size,
+                LineHeight::Length(l) => f64::from(l.0.px()),
+            };
+            let metrics = engine.font_metrics(f, length, QueryFontMetricsFlags::NEEDS_CH | QueryFontMetricsFlags::NEEDS_IC);
+            let px = |l: style::values::computed::Length| f64::from(l.px());
+            Some(FontBase {
+                size,
+                line,
+                ex: px(metrics.x_height_or_default(length)),
+                ch: px(metrics.zero_advance_measure_or_default(length, false)),
+                cap: px(metrics.cap_height_or_default()),
+                ic: px(metrics.ic_width_or_default(length)),
+            })
+        })
     };
-    [size, line]
+    // (…a face the engine has not been told of resolved by the bindings, as a style flush has them do, and asked again)
+    let mut base = read(scope);
+    if matches!(base, Some(None)) {
+        crate::dom::call_host_step(scope, "teachStyleFacesOf", &[canvas]);
+        base = read(scope);
+    }
+    base.flatten().unwrap_or_else(|| default_font_base(scope))
+}
+// A line height of `normal`: a face's ascent, descent and line gap (in ems), each rounded at `size`.
+fn normal_line(size: f64, asc: f64, desc: f64, gap: f64) -> f64 {
+    use crate::walk::js_round;
+    js_round(asc * size) + js_round(desc * size) + js_round(gap * size)
+}
+// …and the default font's, 10px sans-serif in the face its family resolves to (font-metrics.js `fontHandleFor`): CSS
+// Values' assumptions where no face can be had (`ex` and `ch` 0.5em, `ic` 1em, a line 1.2em, no cap height).
+fn default_font_base(scope: &mut v8::PinScope<'_, '_>) -> FontBase {
+    const SIZE: f64 = 10.0;
+    let family = v8::String::new(scope, "sans-serif").map(Into::into);
+    let bucket = v8::String::new(scope, crate::font_faces::bucket(400.0, false)).map(Into::into);
+    let handle = match (family, bucket) {
+        (Some(family), Some(bucket)) => crate::dom::call_host_step(scope, "fontHandleFor", &[family, bucket]),
+        _ => None,
+    };
+    let handle = handle.and_then(|h| h.int32_value(scope)).unwrap_or(-1);
+    let measured = crate::font::with_font(handle, |m| {
+        let (vertical, _, xh) = m.face([None; 3])?;
+        Some(FontBase {
+            size: SIZE,
+            line: normal_line(SIZE, vertical.asc, vertical.desc, vertical.gap),
+            ex: if xh > 0.0 { xh * SIZE } else { SIZE * 0.5 },
+            ch: m.zero_advance() * SIZE,
+            cap: m.cap_height().unwrap_or(vertical.asc) * SIZE,
+            ic: m.ideographic_advance().unwrap_or(1.0) * SIZE,
+        })
+    });
+    measured.flatten().unwrap_or(FontBase { size: SIZE, line: SIZE * 1.2, ex: SIZE * 0.5, ch: SIZE * 0.5, cap: f64::NAN, ic: SIZE })
 }
 // …and whether its direction is right-to-left, which `direction: inherit` takes — read again only where the element's
 // realm, or its generations, have moved since (rendered.rs `ANSWER_KEY`), or its style engine is owed
@@ -678,14 +745,15 @@ pub(crate) fn inherited_rtl(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHan
     {
         return rtl;
     }
-    let rtl = canvas_style(scope, canvas, false).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl);
+    let rtl = read_style(scope, canvas, false, |_, _, s| s.get_inherited_box().direction == Direction::Rtl).unwrap_or(false);
     // (…the generations as they stand after the read, whose feed and style flush may move them)
     h.direction_read.set(key(scope).map(|read| (read, rtl)));
     rtl
 }
-// …and the root's font size, which a `rem` spacing is of.
+// …and the root's font size, which a `rem` spacing is of — the default font's 10px where there is none, as for an
+// OffscreenCanvas (`font_base`).
 pub(crate) fn root_font_size(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> f64 {
-    font_base(canvas_style(scope, canvas, true), 16.0)[0]
+    read_style(scope, canvas, true, |_, _, s| f64::from(s.get_font().font_size.computed_size().px())).unwrap_or(10.0)
 }
 
 // A colour of `text` as a canvas style takes it (style.rs `parse_color`), `currentColor` resolving to `current`; None
@@ -746,15 +814,11 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         FONT => {
             let text = text();
             let raw = text.trim();
-            let parsed = if SYSTEM_FONTS.iter().any(|k| k.eq_ignore_ascii_case(raw)) {
-                crate::cssom_decl::canvas_font("16px sans-serif", f64::NAN, f64::NAN, f64::NAN, f64::NAN)
-            } else if ["em", "%", "lh"].iter().any(|unit| raw.to_ascii_lowercase().contains(unit)) {
-                let [em, lh] = font_base(canvas_style(scope, canvas, false), 10.0);
-                let [rem, rlh] = font_base(canvas_style(scope, canvas, true), 16.0);
-                crate::cssom_decl::canvas_font(raw, em, rem, lh, rlh)
-            } else {
-                crate::cssom_decl::canvas_font(raw, f64::NAN, f64::NAN, f64::NAN, f64::NAN)
-            };
+            let raw = if SYSTEM_FONTS.iter().any(|k| k.eq_ignore_ascii_case(raw)) { "16px sans-serif" } else { raw };
+            let parsed = crate::cssom_decl::canvas_font(raw, || FontBases {
+                own: font_base(scope, canvas, false),
+                root: font_base(scope, canvas, true),
+            });
             if let Some(f) = parsed {
                 h.state.borrow_mut().font = Font { css: f.css, px: f.px, weight: f.weight, slant: f.slant, small_caps: f.small_caps, family: f.family };
             }
