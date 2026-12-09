@@ -219,13 +219,13 @@ fn hands_off(url: &str) -> bool {
 }
 
 // Native.frame_route(url, method) -> where a frame's navigation to `url` by `method` goes, of its URL's scheme (HTML
-// "navigate", Fetch "scheme fetch"): `none` — handed to external software (`hands_off`), the frame left at its document —
-// `fail` — a request but a GET no fetch here answers (`start`: a form's POST to a `blob:` or `javascript:` URL, or to
-// about:srcdoc; one to about:blank or a `data:` URL is answered as a GET is), the frame's error document — `fetch` — an HTTP(S) URL, its request the host's to make — `blank` — one that matches about:blank, a
-// document made of none — `blob` — a GET of a `blob:` URL, its blob's bytes — `local` — a `data:` URL or another
-// `about:` one (about:srcdoc), the frame's container's to make of its URL — `javascript` — a `javascript:` URL, run in
-// the document it is at, which unloads nothing — or `other`: no URL a navigation of the frame's container makes
-// anything of but a network error.
+// "navigate", Fetch "scheme fetch"): `none` — handed to external software (`hands_off`), the frame left at its document
+// — `fail` — a request but a GET no fetch here answers (`start`: a form's POST to a `blob:` or `javascript:` URL, or to
+// about:srcdoc; one to about:blank or a `data:` URL is answered as a GET is), the frame's error document — `fetch` — an
+// HTTP(S) URL, its request the host's to make — `blank` — one that matches about:blank, a document made of none —
+// `blob` — a GET of a `blob:` URL, its blob's bytes — `local` — a `data:` URL or another `about:` one (about:srcdoc),
+// the frame's container's to make of its URL — `javascript` — a `javascript:` URL, run in the document it is at, which
+// unloads nothing — or `other`: no URL a navigation of the frame's container makes anything of but a network error.
 pub(crate) fn frame_route(url: String, method: String) -> &'static str {
     let method = method.to_ascii_uppercase();
     let protocol = ada_url::Url::parse(&url, None).map(|u| u.protocol().to_owned()).unwrap_or_default();

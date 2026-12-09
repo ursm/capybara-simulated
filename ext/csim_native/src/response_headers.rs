@@ -1,7 +1,8 @@
-// The fields of a navigation's response a navigation reads (navigation_fetch.rs `response`) and the document it makes is
-// made with (`Native.document_response`, document_init.rs), read off the host's header map in one pass: a Rack app's — its names in any case
-// (a Rack 2 app's may be mixed-case), a value a String or, Rack 3's form, an Array of fields; several fields of a name a
-// Rack 2 app joins with newlines — or a service worker's response's, its fields combined already.
+// The fields of a navigation's response a navigation reads (navigation_fetch.rs `response`) and the document it makes
+// is made with (`Native.document_response`, document_init.rs), read off the host's header map in one pass: a Rack app's
+// — its names in any case (a Rack 2 app's may be mixed-case), a value a String or, Rack 3's form, an Array of fields;
+// several fields of a name a Rack 2 app joins with newlines — or a service worker's response's, its fields combined
+// already.
 
 use magnus::{prelude::*, r_hash::ForEach, Error, RArray, RHash, RString, Ruby, Value};
 
@@ -38,10 +39,10 @@ pub(crate) struct ResponseFields {
 // A Last-Modified header's time (HTML "initialize the document object": the document's last modified time is the one
 // its response's header gives), in milliseconds since the epoch: its first field a date — none for anything else, the
 // document's time then the current one (`document.lastModified`). HTML says nothing of how the header is read; Chrome
-// 158 and Firefox 162 agree (measured 2026-12-10) on reading it more widely than RFC 9110's HTTP-date
-// (http_cache.rs `http_date`, its three forms), as §5.6.7 asks a recipient to: the weekday optional and unread, the
-// day and the hour one digit or two, an hour past 23 the next day's, a zone `GMT` / `UT` / `UTC` / `Z`, a numeric one
-// (`+0100`) or a North American one (`PST`), none at all GMT — the first of two combined fields, a date of its own
+// 158 and Firefox 162 agree (measured 2026-12-10) on reading it more widely than RFC 9110's HTTP-date (http_cache.rs
+// `http_date`, its three forms), as §5.6.7 asks a recipient to: the weekday optional and unread, the day and the hour
+// one digit or two, an hour past 23 the next day's, a zone `GMT` / `UT` / `UTC` / `Z`, a numeric one (`+0100`,
+// `GMT+0100`) or a North American one (`PST`), none at all GMT — the first of two combined fields, a date of its own
 // holding a comma. (Chrome reads an ISO 8601 one too, Firefox doesn't: neither does this.)
 pub(crate) fn last_modified(value: &str) -> Option<f64> {
     let now = crate::http_cache::now();
@@ -85,10 +86,11 @@ fn lenient_date(value: &str, now: f64) -> Option<f64> {
             clock = Some(h * 3600 + m * 60 + s);
         } else if let Some((_, hours)) = ZONES.iter().find(|(z, _)| *z == lower) {
             zone = Some(hours * 3600);
-        } else if let Some(sign) = token.strip_prefix(['+', '-']).filter(|_| zone.is_none()) {
-            let hhmm = number(sign, 4..=4)?;
+        } else if let Some(at) = token.find(['+', '-']).filter(|&at| zone.is_none() && ["", "gmt", "ut", "utc"].contains(&&lower[..at])) {
+            // (…a numeric zone, a `GMT` / `UT` / `UTC` before it or none: `+0100`, `GMT+0100`)
+            let hhmm = number(&token[at + 1..], 4..=4)?;
             let offset = (hhmm / 100) * 3600 + (hhmm % 100) * 60;
-            zone = Some(if token.starts_with('-') { -offset } else { offset });
+            zone = Some(if token[at..].starts_with('-') { -offset } else { offset });
         } else if token.contains('-') {
             // (…RFC 850's day-month-year)
             let mut it = token.split('-');
@@ -332,10 +334,11 @@ impl ResponseFields {
 }
 
 // Native.document_response(headers) -> [Content-Type, Content-Security-Policy, referrer policy, Refresh, origin-keyed,
-// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time]: the fields of a response of header map `headers` (nil none)
-// the document it makes is made of (HTML "create and initialize a Document object": its MIME type and charset, its policy
-// container's CSP list and referrer policy, its declarative refresh, whether it asks for an origin-keyed agent cluster,
-// its last modified time; "obtain an opener policy") — nil each it has none of — as the engine's decision of that reads them, in the isolate
+// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time]: the fields of a response of header map
+// `headers` (nil none) the document it makes is made of (HTML "create and initialize a Document object": its MIME type
+// and charset, its policy container's CSP list and referrer policy, its declarative refresh, whether it asks for an
+// origin-keyed agent cluster, its last modified time; "obtain an opener policy") — nil each it has none of — as the
+// engine's decision of that reads them, in the isolate
 // (document_init.rs `documentInit`'s `response`).
 pub(crate) fn document_response(ruby: &Ruby, headers: Option<Value>) -> Result<RArray, Error> {
     let fields = ResponseFields::read(headers)?;
@@ -394,6 +397,8 @@ mod tests {
         // (…read as Chrome and Firefox read it: a numeric or a named zone, none at all, no weekday, one-digit fields, an
         // hour past 23)
         assert_eq!(last_modified("Sun, 06 Nov 1994 09:49:37 +0100"), time);
+        assert_eq!(last_modified("Sun, 06 Nov 1994 09:49:37 GMT+0100"), time);
+        assert_eq!(last_modified("Sun, 06 Nov 1994 07:49:37 UTC-0100"), time);
         assert_eq!(last_modified("Sun, 06 Nov 1994 00:49:37 PST"), time);
         assert_eq!(last_modified("06 Nov 1994 08:49:37"), time);
         assert_eq!(last_modified("sun, 6 nov 1994 8:49:37 gmt"), time);

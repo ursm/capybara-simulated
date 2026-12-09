@@ -7248,8 +7248,8 @@ module Capybara
       NavigationHop = Struct.new(:status, :headers, :rack_body, :document, :client_id, :document_type, :status_text)
       # What a navigation's host steps read of its navigable (`run_navigation`): its kind (:page, :window, :frame,
       # :container) and realm (0 the page), its session history, the initiating document's realm and the URL it referred
-      # by as it began (a local scheme's document's origins: `inherited_opener_policy`, document_init.rs `creator`), and what its
-      # commit makes of it — a window's plan, a traversal's form state, a container's sandbox.
+      # by as it began (a local scheme's document's origins: `inherited_opener_policy`, document_init.rs `creator`), and
+      # what its commit makes of it — a window's plan, a traversal's form state, a container's sandbox.
       NavigationHost = Struct.new(
         :kind,
         :realm,
@@ -10999,14 +10999,13 @@ module Capybara
         key = @runtime.window_realm_meta.dig(realm, :window_key) or return false
         @runtime.call('windowOpener', key.to_i).to_i >= 0
       end
-      # …its navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that says):
-      # the document it makes replacing the one the window is at — of its last hop `hop`'s response (`document` its body),
-      # of a local scheme's (a `blob:` URL's `blob`, about:blank of its initiator's origins and its referrer — document_init.rs
-      # `creator`, `window_about_blank_referrer` — none the user's) — or none, a download saved by the document of realm
-      # `source`.
-      # What the document is made of the engine's (document_init.rs, as the page's: `boot_response_into_ctx`): `made` what
-      # the navigation makes of it besides its response — a local scheme's its initiator's policy container, an error
-      # document's and a `data:` URL's a new opaque origin.
+      # …its navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that
+      # says): the document it makes replacing the one the window is at — of its last hop `hop`'s response (`document`
+      # its body), of a local scheme's (a `blob:` URL's `blob`, about:blank of its initiator's origins and its referrer
+      # — document_init.rs `creator`, `window_about_blank_referrer` — none the user's) — or none, a download saved by
+      # the document of realm `source`. What the document is made of the engine's (document_init.rs, as the page's:
+      # `boot_response_into_ctx`): `made` what the navigation makes of it besides its response — a local scheme's its
+      # initiator's policy container, an error document's and a `data:` URL's a new opaque origin.
       private def commit_window_navigation(fetch, host, (step, type, payload), hop, document, blob)
         realm_id, history, kind = host.realm, host.history, host.plan[:kind]
         source = host.initiator || realm_id
