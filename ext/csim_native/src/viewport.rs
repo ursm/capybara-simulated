@@ -9,6 +9,8 @@ use crate::dom::{realm_id, register};
 // The display (`screen.width` / `screen.height`): what a top-level window starts out filling, and what `maximize` /
 // `fullscreen` restore it to (the Ruby side's `Browser::SCREEN_SIZE`, `Native.screen_size`).
 pub(crate) const SCREEN: [f64; 2] = [1024.0, 768.0];
+// …and its colour depth, in bits per pixel (`screen.colorDepth` / `pixelDepth`): Chrome's and Firefox's on a desktop.
+const SCREEN_COLOR_DEPTH: f64 = 24.0;
 // The display's device pixel ratio (`window.devicePixelRatio`): one CSS pixel a device pixel, what a ResizeObserver's
 // device-pixel-content-box sizes are in.
 pub(crate) const DEVICE_PIXEL_RATIO: f64 = 1.0;
@@ -67,7 +69,7 @@ impl Viewport {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "viewport", viewport_op, context_id);
-    register(scope, ns, "screenSize", screen_size_op, context_id);
+    register(scope, ns, "screen", screen_op, context_id);
     register(scope, ns, "devicePixelRatio", device_pixel_ratio_op, context_id);
     register(scope, ns, "viewportSet", set_op, context_id);
     register(scope, ns, "frameViewportGive", give_op, context_id);
@@ -104,10 +106,13 @@ fn viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set_double(here(scope, &args)[axis]);
 }
 
-// __dom.screenSize(axis) -> the display's width (axis 0) or height (1).
-fn screen_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let axis = usize::from(args.get(0).uint32_value(scope) == Some(1));
-    rv.set_double(SCREEN[axis]);
+// __dom.screen(field) -> the display's width (field 0), height (1) or colour depth (2).
+fn screen_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_double(match args.get(0).uint32_value(scope) {
+        Some(2) => SCREEN_COLOR_DEPTH,
+        Some(1) => SCREEN[1],
+        _ => SCREEN[0],
+    });
 }
 
 // __dom.devicePixelRatio() -> the display's (`DEVICE_PIXEL_RATIO`).

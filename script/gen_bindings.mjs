@@ -680,6 +680,11 @@ const INTERFACES = [
   }],
   ['permissions', 'PermissionStatus', { shell: true, platform: 3, slots: ['state', 'name'] }],
   ['cssom-view', 'CaretPosition', { shell: true, platform: 2, slots: ['offsetNode', 'offset'] }],
+  ['cssom-view', 'Screen', {
+    shell: true, platform: 0, slots: ['orientation'],
+    omit: { 'window-management': 'isExtended / onchange: the Window Management API is not implemented (Firefox has none)' }
+  }],
+  ['cssom-view', 'VisualViewport', { shell: true }],
   ['dom', 'MutationRecord', { shell: true, slots: ['type', 'target', 'previousSibling', 'nextSibling', 'attributeName', 'attributeNamespace', 'oldValue'] }],
   ['dom', 'AbortController', { shell: true, slots: ['signal'] }],
   ['dom', 'AbortSignal', { shell: true, platform: 1 }],
