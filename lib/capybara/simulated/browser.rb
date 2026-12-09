@@ -1219,17 +1219,20 @@ module Capybara
       def runtime_agent_notices_pending? = @runtime.call('agentsPending') == true
 
       # The session's service workers' work, which their host's event loop runs (`sw_host`) — a job's run or a lifecycle
-      # step queued there, a worker's answer to deliver: stepped as this window settles, where it is another window's,
-      # as a page here waits on what it asked of them (a register()'s job, a fetch's response). (…none in a window of
-      # the host's, which its own settle runs, nor while the host is busy: `window_busy?`)
+      # step queued there, a worker's answer to deliver: stepped by each delivery of this window's
+      # (`ASYNC_CHANNEL_DELIVERIES`), where it is another window's, as a page here waits on what it asked of them (a
+      # register()'s job, a fetch's response). (…none in a window of the host's, whose own deliveries run it, nor while the
+      # host is busy: `window_busy?`)
       private def sw_host_work_pending? = !sw_host? && sw_registered? && sw_host.sw_work_pending?
       private def deliver_sw_host_work = sw_host_work_pending? ? sw_host.step_sw_work : 0
       private def sw_task_queued? = !Native.sw_queued_jobs(@sw_partition).empty? || !Native.sw_queued_steps(@sw_partition).empty?
       def sw_work_pending?
         worker_drive_pending? || sw_task_queued?
       end
+      # (…none while the host is busy, nor while it is mid-poll: that poll's own step runs its event loop, which a
+      # background window's drain reaching it from inside that poll would run again — `tick_real_time`)
       def step_sw_work
-        return 0 if window_busy?
+        return 0 if window_busy? || @ticking
 
         taking_window_tasks do
           delivered = deliver_worker_messages
@@ -2053,11 +2056,7 @@ module Capybara
         prev_gen  = start_gen
         worker_wait_deadline = nil
         SETTLE_MAX_ITER.times do
-          # (…with the service worker host's work and the navigations a worker asked of the session's other windows,
-          # which a poll reaches as it steps those windows — `step_background_windows` — and a settle only here)
           deliver_async_channels
-          deliver_sw_host_work
-          deliver_sw_client_navs
           break if @runtime.settle_gen > start_gen
           break unless @timers_active || async_io_pending?
           # ONE event-loop step replaces the old drain_microtasks(4)+drain_timers(32)
@@ -2069,8 +2068,6 @@ module Capybara
           # render for the work the deliveries above queued.
           @runtime.run_loop_step(@timers_active ? SETTLE_DRAIN_MS : 0, SETTLE_MAX_ITER_TASKS, yield_on_gen: true)
           deliver_async_channels
-          deliver_sw_host_work
-          deliver_sw_client_navs
           break if @runtime.settle_gen > start_gen
           # A background worker thread owes us a CONTRACTUAL reply (a swack / bcack /
           # fetch_response is posted under `ensure`, so it always comes) but hasn't posted it
@@ -3440,7 +3437,8 @@ module Capybara
       end
 
       # Every background async channel's deliveries (EventSource / Worker / hijacked fetch / postMessage / WebSocket /
-      # image / agent notices) taken into JS state: how many there were.
+      # image / agent notices), the service worker host's work and the navigations a worker asked of the session's other
+      # windows, taken into JS state — a settle's, a poll's, a background window's step's alike: how many there were.
       ASYNC_CHANNEL_DELIVERIES = %i[
         deliver_event_source_events
         deliver_worker_messages
@@ -3449,6 +3447,8 @@ module Capybara
         deliver_websocket_events
         deliver_image_fetches
         deliver_agent_notices
+        deliver_sw_host_work
+        deliver_sw_client_navs
       ].freeze
       private_constant :ASYNC_CHANNEL_DELIVERIES
 
@@ -6807,7 +6807,7 @@ module Capybara
       # node handle an in-flight find is holding. `drain_pending_navigation` is where every other
       # navigation intent lands, well clear of the V8 call we are inside.
       # (…queued in the registry for the window whose client it is — sw_registry.rs `queue_client_nav_for_ruby` — which
-      # takes it as it steps, whichever window's poll steps it: `steps_pending?`, the host's settle
+      # takes it as it steps, whichever window's poll steps it: `steps_pending?`, the host's deliveries
       # `deliver_sw_client_navs`)
       def consume_pending_sw_client_nav
         return unless sw_registered? && Native.sw_client_navs_queued(@sw_partition, @window_number)
@@ -6817,21 +6817,24 @@ module Capybara
         end
         nil
       end
-      # …the ones queued for the session's other windows, taken by each as the host settles: the worker that asked waits
-      # on it there, and another window's event loop runs only as one is stepped.
+      # …the ones queued for the session's other windows, taken by each as the host delivers what its workers did (its
+      # settle's, its poll's, its step in the background): the worker that asked waits on it there, and another window's
+      # event loop runs only as one is stepped.
       private def deliver_sw_client_navs
         return 0 unless sw_registered? && sw_host? && @driver.respond_to?(:several_windows?) && @driver.several_windows?
 
-        background_windows.each {|b| b.take_sw_client_navs }
-        1
+        background_windows.sum {|b| b.take_sw_client_navs }
       end
+      # …how many windows took one: 1 this one, or 0 — none in the middle of its own tick, whose realm the navigation would
+      # rebuild under it (the host stepped in the background by it: `step_background_windows`).
       def take_sw_client_navs
-        return if window_busy? || (@sw_navigations_due.empty? && !(sw_registered? && Native.sw_client_navs_queued(@sw_partition, @window_number)))
+        return 0 if window_busy? || @ticking || (@sw_navigations_due.empty? && !(sw_registered? && Native.sw_client_navs_queued(@sw_partition, @window_number)))
 
         taking_window_tasks do
           consume_pending_sw_client_nav
           consume_sw_deferred_navigations
         end
+        1
       end
 
       private def perform_sw_client_navigate(handle, client_id, url, nav_id)
