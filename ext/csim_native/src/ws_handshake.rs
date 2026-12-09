@@ -6,7 +6,14 @@
 // client offered (step 6); and that names one of them where the client offered any: Fetch §4.9, "This is different from
 // the check on this header defined by WebSocket Protocol. That only covers a subprotocol not requested by the client.
 // This covers a subprotocol requested by the client, but not acknowledged by the server." Anything else fails the
-// connection. The socket is the host's (browser.rb `run_websocket_reader`): it reads the response's head from it and
+// connection. Where §4.1 names the check its words are followed: its `Upgrade` is one that "contains a value that is
+// not an ASCII case-insensitive match for the value 'websocket'" where it lists another protocol beside it or comes
+// twice (Chrome fails it; Firefox opens), where `Connection` need only "contain a token" (both open). Where it names
+// none, the browsers': a status line of HTTP/1.1 or higher (both open `HTTP/1.2 101`; `HTTP/1.0 101` Chrome opens and
+// Firefox fails — §4.1 has the handshake "HTTP/1.1 or higher", and 1.0 has no Upgrade), and an extensions or subprotocol
+// field with no value, which is no `1#extension` / `1#token` (§9.1, §4.3) and names nothing the client asked for:
+// failed, as Chrome fails it and as both fail the empty subprotocol where the client offered some (Firefox opens the
+// other two). Measured 2026-12-09, Chrome 158 and Firefox 162. The socket is the host's (browser.rb `run_websocket_reader`): it reads the response's head from it and
 // hands it over.
 
 // §1.3: what a server appends to the key before it hashes it.
@@ -48,7 +55,7 @@ impl Handshake {
         let mut lines = head.split(|&b| b == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line));
         let status = lines.next()?;
         // (…HTTP/1.1 or higher, §4.2.2's status line — "HTTP/1.1 101 Switching Protocols" — whatever its reason)
-        if !(status.len() >= 12 && status[..9].eq_ignore_ascii_case(b"HTTP/1.1 ") && &status[9..12] == b"101" && status.get(12).is_none_or(|&b| b == b' ')) {
+        if !(status.len() >= 12 && upgradable(&status[..9]) && &status[9..12] == b"101" && status.get(12).is_none_or(|&b| b == b' ')) {
             return None;
         }
         let (mut upgrade, mut connection, mut accept, mut extensions, mut protocol): (Vec<&[u8]>, Vec<&[u8]>, Vec<&[u8]>, Vec<&[u8]>, Vec<&[u8]>) = Default::default();
@@ -67,22 +74,27 @@ impl Handshake {
         }
         // (…a field given on several lines its values in order, each line a list's worth)
         let tokens = |values: &[&[u8]]| -> Vec<Vec<u8>> { values.iter().flat_map(|v| v.split(|&b| b == b',')).map(|t| t.trim_ascii().to_vec()).filter(|t| !t.is_empty()).collect() };
-        let established = tokens(&upgrade).iter().any(|t| t.eq_ignore_ascii_case(b"websocket"))
+        let established = matches!(upgrade.as_slice(), [one] if one.eq_ignore_ascii_case(b"websocket"))
             && tokens(&connection).iter().any(|t| t.eq_ignore_ascii_case(b"upgrade"))
             && accept.len() == 1
             && accept[0] == self.accept().as_bytes()
-            && tokens(&extensions).is_empty();
+            && extensions.is_empty();
         if !established {
             return None;
         }
         let chosen = tokens(&protocol);
         let protocol = match chosen.as_slice() {
-            [] if self.offered.is_empty() => None,
+            [] if self.offered.is_empty() && protocol.is_empty() => None,
             [one] => Some(self.offered.iter().find(|offered| offered.as_bytes() == one.as_slice())?.clone()),
             _ => return None,
         };
         Some(Established { protocol, cookies })
     }
+}
+
+// Whether a status line's first nine bytes — its version and the space after it — are of HTTP/1.1 or a later 1.x.
+fn upgradable(version: &[u8]) -> bool {
+    version[..7].eq_ignore_ascii_case(b"HTTP/1.") && matches!(version[7], b'1'..=b'9') && version[8] == b' '
 }
 
 // Capybara::Simulated::Native::WsHandshake: a connection's `Handshake`, made as its client opens it.
@@ -166,5 +178,13 @@ mod tests {
         assert!(fails(&[], &with("Sec-WebSocket-Protocol: chat\r\n")) && fails(&["chat"], &with("Sec-WebSocket-Protocol: Chat\r\n")));
         assert!(fails(&["chat", "echo"], &with("Sec-WebSocket-Protocol: chat, echo\r\n")));
         assert!(fails(&["chat"], &with("")) && fails(&["chat"], &with("Sec-WebSocket-Protocol: \r\n")));
+        // (…a field with no value: no extension, no subprotocol, and none the client asked for)
+        assert!(fails(&[], &with("Sec-WebSocket-Protocol: \r\n")) && fails(&[], &with("Sec-WebSocket-Extensions: \r\n")));
+        // (…an `Upgrade` that is not `websocket` alone: a list, the field twice)
+        let upgrade = |fields: &str| format!("HTTP/1.1 101 OK\r\n{fields}Connection: Upgrade\r\nSec-WebSocket-Accept: {ACCEPT}\r\n\r\n");
+        assert!(fails(&[], &upgrade("Upgrade: websocket, foo\r\n")) && fails(&[], &upgrade("Upgrade: websocket\r\nUpgrade: websocket\r\n")));
+        assert!(!fails(&[], &upgrade("Upgrade: WebSocket\r\n")));
+        // (…and a status line of a later HTTP/1.x opens; of an earlier one, or of another protocol's, none)
+        assert!(!fails(&[], &format!("HTTP/1.2 101 OK\r\n{ok}")) && fails(&[], &format!("HTTP/2.0 101 OK\r\n{ok}")) && fails(&[], &format!("HTTP/1.x 101 OK\r\n{ok}")));
     }
 }
