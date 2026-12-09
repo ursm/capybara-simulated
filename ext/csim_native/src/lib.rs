@@ -40,6 +40,7 @@ mod close_watchers;
 mod connection_steps;
 mod collections;
 mod combobox;
+mod command_state;
 mod css;
 mod css_animations;
 mod css_transitions;

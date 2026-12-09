@@ -147,10 +147,17 @@ impl Store {
             return;
         }
         let kind_type = format.map(normalize_format);
+        let held = self.items.len();
         self.items.retain(|i| i.file || kind_type.as_ref().is_some_and(|t| *t != i.kind_type));
         self.clear_was_called = true;
         self.types_to_clear.extend(kind_type);
-        self.changed();
+        self.removed_from(held);
+    }
+    // …the list changed where an item left it: one that removed nothing leaves `types` the array it was.
+    fn removed_from(&mut self, held: usize) {
+        if self.items.len() != held {
+            self.changed();
+        }
     }
     // Clipboard API: an item of a type the page cleared set again takes that clear back — every clear, for one with no
     // type.
@@ -413,17 +420,18 @@ fn remove(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     if store.mode != Mode::ReadWrite {
         return rv.set_bool(false);
     }
+    let held = store.items.len();
     match index {
         None => {
             store.items.clear();
             store.clear_was_called = true;
         }
-        Some(i) if i < store.items.len() => {
+        Some(i) if i < held => {
             store.items.remove(i);
         }
-        Some(_) => return rv.set_bool(true),
+        Some(_) => {}
     }
-    store.changed();
+    store.removed_from(held);
     rv.set_bool(true);
 }
 // __dom.dragStoreSetData(store, format, data): `Store::set_data`.
