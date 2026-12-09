@@ -855,9 +855,18 @@ fn ce_initialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(handle) = crate::node_handle::handle_of(scope, args.get(0)) else { return };
     // SAFETY: the handle lives while its object, an argument, does.
     let handle = unsafe { handle.as_ref() };
-    let Some(root) = handle.nid() else { return };
     let code = args.get(1).uint32_value(scope).unwrap_or(UNSET);
     let cid = realm_id(scope, &args);
+    let Some(root) = handle.nid() else {
+        // (…an Attr, in no tree: step 1's check of its node document's registry, its handle's, and no element in it to
+        // initialize — Chrome and Firefox return undefined)
+        let scoped = dom(scope).arena.ce_reactions.is_scoped_registry(code);
+        let doc = handle.document(scope);
+        if scoped || doc.is_some_and(|d| registry_for(scope, cid, d.into()) == Some(code)) {
+            rv.set_bool(false);
+        }
+        return;
+    };
     let Some((document, shadow_root)) = dom(scope).arena.get(root).map(|n| (n.kind == crate::dom::NodeKind::Document, n.host.is_some())) else { return };
     if !dom(scope).arena.ce_reactions.is_scoped_registry(code) {
         if document {

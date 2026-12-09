@@ -49,9 +49,10 @@ RSpec.describe 'CustomElementRegistry bindings' do
 
   # HTML's steps: upgrade() upgrades only this registry's elements (Chrome: the same); whenDefined's promises are the
   # realm's own, whatever a page put in Promise's place (Chrome, Firefox: native); a scoped registry defines no
-  # customized built-in; the global one initializes only a tree of its own document; initialize reads a shadow root's
-  # registry as it is, not through a page's getter (Chrome: not run); and a frame's registry, called through this
-  # realm's interface, upgrades the frame's elements.
+  # customized built-in; the global one initializes only a tree of its own document, never a document (Firefox: the
+  # same; Chrome returns), and an Attr of it, in no tree, without a refusal (Chrome, Firefox); initialize reads a
+  # shadow root's registry as it is, not through a page's getter (Chrome: not run); and a frame's registry, called
+  # through this realm's interface, upgrades the frame's elements.
   it "follows HTML's registry steps" do
     got = session.evaluate_script(<<~JS)
       (() => {
@@ -84,11 +85,17 @@ RSpec.describe 'CustomElementRegistry bindings' do
           #{error("new CustomElementRegistry().define('x-s', class extends HTMLButtonElement {}, {extends: 'button'})")},
           #{error("customElements.initialize(document.implementation.createHTMLDocument('').createElement('div'))")},
           #{error('customElements.initialize(frames[0].document.body)')},
+          #{error('customElements.initialize(document)')},
+          #{error("customElements.initialize(document.createAttribute('a'))")},
+          #{error("customElements.initialize(document.implementation.createHTMLDocument('').createAttribute('a'))")},
           ran,
           el.constructor !== frame.HTMLElement
         ];
       })()
     JS
-    expect(got).to eq([false, true, [true, true, true], 'NotSupportedError', 'NotSupportedError', 'NotSupportedError', false, true])
+    expect(got).to eq([
+      false, true, [true, true, true], 'NotSupportedError', 'NotSupportedError', 'NotSupportedError',
+      'NotSupportedError', 'none', 'NotSupportedError', false, true
+    ])
   end
 end
