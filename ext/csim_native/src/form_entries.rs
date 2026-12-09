@@ -136,6 +136,140 @@ fn hard_wrap(text: &[u16], cols: usize) -> Vec<u16> {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "formEntries", form_entries, context_id);
     crate::dom::register(scope, ns, "formSubmission", form_submission, context_id);
+    crate::dom::register(scope, ns, "formSubmitNext", form_submit_next, context_id);
+}
+
+impl RealmArena {
+    // The method a submission of `form` by `submitter` takes: the submitter's `formmethod`, else the form's `method`, as
+    // its state (an invalid or missing one GET).
+    fn submission_method(&self, form: &NodeData, submitter: Option<&NodeData>) -> &'static str {
+        let value = submitter.and_then(|s| s.plain_attr("formmethod")).or_else(|| form.plain_attr("method"));
+        TABLES[FORM_METHOD].state(value).unwrap_or_default()
+    }
+    // …and the result a `dialog` method closes its dialog with: the submitter's `value`, an image button's selected
+    // coordinate ("x,y"); none for no submitter or one with no value.
+    fn dialog_result(&self, submitter: Option<NodeId>) -> Option<Vec<u16>> {
+        let id = submitter?;
+        let s = self.get(id)?;
+        if s.is_html_named("input") && s.input_type() == "image" {
+            let (x, y) = self.selected_coordinates.get(id);
+            return Some(units(&format!("{x},{y}")));
+        }
+        s.plain_attr_units("value")
+    }
+    // A form's flags of its submission (element_flags.rs `FORM_*`), `on` or off.
+    fn set_submission_flag(&mut self, form: NodeId, flag: u16, on: bool) {
+        if let Some(n) = self.get_mut_quietly(form) {
+            n.element_flags = if on { n.element_flags | flag } else { n.element_flags & !flag };
+        }
+    }
+}
+
+// HTML "submit" (§4.10.21.3), the engine's to sequence: the step a submission of `form` by `submitter` takes next, after
+// the one it took (`SUBMIT_BEGIN` to start) and what the bindings answered of it — the events, the entry list and the
+// navigation's planning theirs (dom-nodes.js `runFormSubmit`) — or, where it has none left, whether it submitted.
+// `SUBMIT_METHOD` where `submit()` asked it, which fires no events and validates nothing (steps 6.1-6.8 skipped).
+const SUBMIT_METHOD: u32 = 1;
+// The steps: begun, aborted (a step's exception, its firing flag let go); the form's sandbox refusing it (the bindings
+// log it); its constraints interactively validated (whether they were); its `submit` fired (whether no listener
+// canceled it); its entry list constructed (`formdata` fired); and the navigation planned with that list.
+const SUBMIT_BEGIN: u32 = 0;
+const SUBMIT_ABORT: u32 = 1;
+const SUBMIT_REFUSED: u32 = 2;
+const SUBMIT_VALIDATE: u32 = 3;
+const SUBMIT_EVENT: u32 = 4;
+const SUBMIT_ENTRY_LIST: u32 = 5;
+const SUBMIT_PLAN: u32 = 6;
+enum Submit {
+    Step(u32),
+    Done(bool),
+}
+
+// __dom.formSubmitNext(form, submitterNid, flags, taken, answer) -> the next step, or whether the form submitted.
+fn form_submit_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(form) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
+    let submitter = nid_arg(scope, &args, 1);
+    let by_method = args.get(2).uint32_value(scope).unwrap_or(0) & SUBMIT_METHOD != 0;
+    let taken = args.get(3).uint32_value(scope).unwrap_or(SUBMIT_ABORT);
+    let answer = args.get(4).boolean_value(scope);
+    match submit_next(scope, form, submitter, by_method, taken, answer) {
+        Submit::Step(step) => rv.set_uint32(step),
+        Submit::Done(submitted) => rv.set_bool(submitted),
+    }
+}
+fn submit_next(scope: &mut v8::PinScope<'_, '_>, form: NodeId, submitter: Option<NodeId>, by_method: bool, taken: u32, answer: bool) -> Submit {
+    use crate::element_flags::{FORM_CONSTRUCTING_ENTRY_LIST, FORM_FIRING_SUBMISSION_EVENTS};
+    // (…step 1, and again after its events and after its entry list: a listener may have taken the form out of its
+    // document, or navigated that document away — HTML "cannot navigate")
+    let cannot_navigate = |scope: &mut v8::PinScope<'_, '_>| {
+        let doc = crate::dom::node_document(scope, form);
+        let arena = &crate::dom::dom(scope).arena;
+        !arena.is_connected(form) || !doc.is_some_and(|d| arena.document_fully_active(d))
+    };
+    match taken {
+        SUBMIT_BEGIN => {
+            let arena = &crate::dom::dom(scope).arena;
+            let Some(f) = arena.get(form).filter(|f| f.is_html_named("form")) else { return Submit::Done(false) };
+            let (flags, realm) = (f.element_flags, f.realm);
+            if cannot_navigate(scope) || flags & FORM_CONSTRUCTING_ENTRY_LIST != 0 {
+                return Submit::Done(false);
+            }
+            let arena = &mut crate::dom::dom(scope).arena;
+            // (…step 3, its form's document sandboxed against forms)
+            if arena.sandboxed(realm, crate::sandbox::FORMS) {
+                return Submit::Step(SUBMIT_REFUSED);
+            }
+            if by_method {
+                return entry_list_next(cannot_navigate(scope));
+            }
+            // (…step 6: one re-entered from its own `invalid` or `submit` listener bails; its controls' user validity set —
+            // `:user-invalid` shows on the ones that stop it — and, unless the form or its submitter says `novalidate`, its
+            // constraints interactively validated)
+            if flags & FORM_FIRING_SUBMISSION_EVENTS != 0 {
+                return Submit::Done(false);
+            }
+            arena.set_submission_flag(form, FORM_FIRING_SUBMISSION_EVENTS, true);
+            for control in arena.form_listed(form) {
+                let state = arena.get(control).map_or(0, |n| n.state);
+                if state & crate::dom::STATE_USER_INTERACTED == 0 {
+                    arena.set_state(control, state | crate::dom::STATE_USER_INTERACTED);
+                }
+            }
+            let novalidate = arena.get(form).is_some_and(|f| f.plain_attr("novalidate").is_some())
+                || submitter.and_then(|s| arena.get(s)).is_some_and(|s| s.plain_attr("formnovalidate").is_some());
+            Submit::Step(if novalidate { SUBMIT_EVENT } else { SUBMIT_VALIDATE })
+        }
+        SUBMIT_VALIDATE if answer => Submit::Step(SUBMIT_EVENT),
+        SUBMIT_VALIDATE | SUBMIT_EVENT | SUBMIT_ABORT => {
+            crate::dom::dom(scope).arena.set_submission_flag(form, FORM_FIRING_SUBMISSION_EVENTS, false);
+            if taken == SUBMIT_EVENT && answer {
+                return entry_list_next(cannot_navigate(scope));
+            }
+            Submit::Done(false)
+        }
+        // (…a `dialog` method closing the form's nearest ancestor dialog, where it has one, rather than navigating)
+        SUBMIT_ENTRY_LIST => {
+            if cannot_navigate(scope) {
+                return Submit::Done(false);
+            }
+            let arena = &crate::dom::dom(scope).arena;
+            let Some(f) = arena.get(form) else { return Submit::Done(false) };
+            if arena.submission_method(f, submitter.and_then(|s| arena.get(s))) != "dialog" {
+                return Submit::Step(SUBMIT_PLAN);
+            }
+            if let Some(dialog) = arena.html_ancestor(form, "dialog", false) {
+                let result = arena.dialog_result(submitter);
+                crate::dialogs::close_the_dialog(scope, dialog, result, None);
+            }
+            Submit::Done(true)
+        }
+        SUBMIT_PLAN => Submit::Done(true),
+        _ => Submit::Done(false),
+    }
+}
+// (…the entry list its next step where it can still navigate)
+fn entry_list_next(cannot_navigate: bool) -> Submit {
+    if cannot_navigate { Submit::Done(false) } else { Submit::Step(SUBMIT_ENTRY_LIST) }
 }
 
 // __dom.formSubmission(formNid, submitterNid, documentEncoding) -> `[action, method, enctype, target, rel, encoding,
@@ -160,24 +294,16 @@ fn form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let arena = &crate::dom::dom(scope).arena;
     let Some(f) = arena.get(form) else { return };
     let s = submitter.and_then(|id| arena.get(id));
-    let own = |submitter_attr: &str, form_attr: &str| s.and_then(|s| s.plain_attr_units(submitter_attr)).or_else(|| f.plain_attr_units(form_attr));
-    let text = |units: Vec<u16>| String::from_utf16_lossy(&units);
-    let action = own("formaction", "action");
-    let state = |table: usize, value: Option<Vec<u16>>| TABLES[table].state(value.map(text).as_deref()).unwrap_or_default();
-    let method = state(FORM_METHOD, own("formmethod", "method"));
-    let enctype = state(FORM_ENCTYPE, own("formenctype", "enctype"));
+    let own = |submitter_attr: &str, form_attr: &str| s.and_then(|s| s.plain_attr(submitter_attr)).or_else(|| f.plain_attr(form_attr));
+    let action = s.and_then(|s| s.plain_attr_units("formaction")).or_else(|| f.plain_attr_units("action"));
+    let method = arena.submission_method(f, s);
+    let enctype = TABLES[FORM_ENCTYPE].state(own("formenctype", "enctype")).unwrap_or_default();
     let rel = f.plain_attr_units("rel").unwrap_or_default();
     let ascii_ws = |c: char| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ' | ',');
     let labelled = f.plain_attr("accept-charset").and_then(|ac| ac.split(ascii_ws).filter(|l| !l.is_empty()).find_map(|l| encoding_rs::Encoding::for_label(l.as_bytes())));
     let encoding = labelled.or_else(|| encoding_rs::Encoding::for_label(document_encoding.as_bytes())).map_or("UTF-8", |e| e.name());
     let encoding = if matches!(encoding, "replacement" | "UTF-16BE" | "UTF-16LE") { "UTF-8" } else { encoding };
-    let dialog_result = s.zip(submitter).and_then(|(s, id)| {
-        if s.is_html_named("input") && s.input_type() == "image" {
-            let (x, y) = arena.selected_coordinates.get(id);
-            return Some(format!("{x},{y}").encode_utf16().collect());
-        }
-        s.plain_attr_units("value")
-    });
+    let dialog_result = arena.dialog_result(submitter);
     let action = match action {
         Some(a) => crate::dom::utf16_value(scope, &a),
         None => v8::null(scope).into(),
