@@ -71,4 +71,22 @@ RSpec.describe "a link's style sheet fetch" do
            '<script>R.push("inl")</script><script>setTimeout(() => R.push("t50"), 50)</script>'
     expect(log_of(head)).to eq('inl dcl a t50 st load')
   end
+
+  # (…a parsed `<style>` blocks the scripts after it where its sheet, made as the parser builds it, has an `@import` — what
+  # the style engine's parse takes for one, an escaped one too, after `@charset` / `@layer` statements; and none in a
+  # comment, after a style rule (CSS Cascade §2) or with no URL, its own load the next task's. Firefox 157 has each of
+  # these orders; Chrome 154 runs the inline script before an importing `<style>`'s sheet — `inl st dcl load` — where HTML
+  # makes the script wait for a script-blocking style sheet, a `<style>` with critical subresources among them.)
+  {
+    '@\\69mport url(/i.css);'             => 'st inl dcl load',
+    '@layer a; @import url(/i.css);'      => 'st inl dcl load',
+    '/* @import url(/i.css); */ p { }'    => 'inl dcl st load',
+    'p { } @import url(/i.css);'          => 'inl dcl st load',
+    '@import;'                            => 'inl dcl st load'
+  }.each do |css, log|
+    it "blocks the parser's scripts behind <style>#{css}</style> as its sheet imports" do
+      head = "<style onload=\"R.push('st')\">#{css}</style><script>R.push('inl')</script>"
+      expect(log_of(head)).to eq(log)
+    end
+  end
 end
