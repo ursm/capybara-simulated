@@ -129,6 +129,7 @@ mod sw_router;
 mod system_clipboard;
 mod text_setters;
 mod ws_frame;
+mod ws_handshake;
 mod ws_state;
 mod url_pattern;
 mod storage_areas;
@@ -320,6 +321,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("event_stream_response_ok", magnus::function!(event_source_state::response_ok_for_ruby, 2))?;
     // A WebSocket connection's frames, written and read (ws_frame.rs).
     ws_frame::define(native, ruby)?;
+    // …and its opening handshake, asked and judged (ws_handshake.rs).
+    ws_handshake::define(native, ruby)?;
     // The page's joint session history, its frames' with it (session_history.rs).
     session_history::define(native, ruby)?;
     worker_host::define(native, ruby)?;

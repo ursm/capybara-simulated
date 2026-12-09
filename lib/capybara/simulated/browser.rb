@@ -4553,8 +4553,6 @@ module Capybara
       #   3. the app writes the 101 + frames to its end; we read/write ours.
       # The frame reader runs on a background thread (engine access stays on
       # the main thread — events drain into the VM at `settle`, like SSE).
-      WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-      private_constant :WS_GUID
       # The worker a WebSocket or an EventSource was opened in: its reader's events go to the worker's inbox as `kind`'s,
       # which the worker's own loop delivers into its isolate (`run_worker`) — the main thread's queues are the
       # window's alone — and a WebSocket's handshake comes from the worker's URL.
@@ -4579,7 +4577,6 @@ module Capybara
             end
           end
         }
-        key      = SecureRandom.base64(16)
         # The request's hop (fetch_plan.rs): its URL, its header list and what its cache mode adds to it (`no-store`'s
         # Pragma / Cache-Control), its cookies as its client's site for cookies judges them — a frame's by its
         # ancestors', a worker's by the site it was made with — its Origin (a `websocket` mode's wherever it goes, an
@@ -4602,11 +4599,11 @@ module Capybara
 
         target, cookie_context = facts[1], facts[5]
         csim_io, app_io = Socket.pair(:UNIX, :STREAM, 0)
+        # …and what its opening handshake adds to it — the upgrade it asks for, under a key of its own — the engine's
+        # (ws_handshake.rs), which judges the server's response by it.
+        handshake = Native::WsHandshake.new(r['headers']&.[]('Sec-WebSocket-Protocol'))
         env = hop_env(facts, nil, r['dest'])
-        env['HTTP_UPGRADE']               = 'websocket'
-        env['HTTP_CONNECTION']            = 'Upgrade'
-        env['HTTP_SEC_WEBSOCKET_KEY']     = key
-        env['HTTP_SEC_WEBSOCKET_VERSION'] = '13'
+        apply_request_headers(env, handshake.request_fields)
         env['rack.hijack?']  = true
         env['rack.hijack']   = -> { app_io }
         env['rack.hijack_io'] = app_io
@@ -4623,11 +4620,10 @@ module Capybara
           @driver&.app_raised(e) if app_exception?(e)
           raise
         end
-        accept = Digest::SHA1.base64digest(key + WS_GUID)
         @websocket_lock.synchronize do
           @websocket_sockets[id]     = connection = WsEnd.new(csim_io, Mutex.new, false)
           @websocket_app_sockets[id] = app_io
-          @websocket_threads[id]     = websocket_reader_thread(id, connection, accept, queue, target, cookie_context)
+          @websocket_threads[id]     = websocket_reader_thread(id, connection, handshake, queue, target, cookie_context)
         end
         id
       rescue StandardError => e
@@ -4796,8 +4792,8 @@ module Capybara
       end
       private_constant :WsHeard
 
-      # Background-thread frame reader: verify the 101 handshake, then loop
-      # decoding server→client frames into queue events until close / EOF.
+      # Background-thread frame reader: the server's answer to the opening handshake, which
+      # the engine judges, then its frames as queue events until close / EOF.
       # (…its thread made here, not in `ws_open`, whose block would keep the handshake's request — its env, its plan —
       # alive as long as the connection is: garbage the collector marks again at every run)
       private def websocket_reader_thread(*args)
@@ -4807,11 +4803,14 @@ module Capybara
         end
       end
 
-      private def run_websocket_reader(id, connection, expected_accept, client_queue, target, cookie_context)
+      private def run_websocket_reader(id, connection, handshake, client_queue, target, cookie_context)
         sock  = connection.io
         queue = WsHeard.new(client_queue, -> { @websocket_lock.synchronize { @websocket_sockets.key?(id) } })
-        ok, protocol, cookies = ws_read_handshake(sock, expected_accept)
-        unless ok
+        # (…the connection failed where the response establishes none: RFC 6455 §4.1 — no 101, no upgrade to the
+        # protocol, another key's answer, an extension or a subprotocol the client did not ask for, or, Fetch's "obtain
+        # a WebSocket connection", none of the subprotocols it did)
+        protocol, cookies = handshake.response(ws_response_head(sock))
+        unless cookies
           queue << {id: id, type: '__error', message: 'websocket handshake failed'}
           return
         end
@@ -4876,35 +4875,16 @@ module Capybara
         connection.close
       end
 
-      # Read + validate the 101 Switching Protocols response (status line +
-      # headers up to the blank line). Returns `[accept_ok, negotiated_protocol]`
-      # — the accept hash must match the handshake key, and the negotiated
-      # `Sec-WebSocket-Protocol` (nil if none) is surfaced so `webSocket.protocol`
-      # is set (Action Cable's client requires `actioncable-v1-json`).
-      private def ws_read_handshake(sock, expected_accept)
-        status = sock.gets
-        return [false, nil, []] unless status && status =~ %r{\AHTTP/1\.1 101}i
-        accept_ok = false
-        protocol  = nil
-        cookies   = []
+      # The head of the server's response to the opening handshake, as it came: its status line and its header fields,
+      # up to the blank line that ends them (or to the connection's end).
+      private def ws_response_head(sock)
+        head = +''
         while (line = sock.gets)
-          line = line.chomp
-          break if line.empty?
-          k, v = line.split(':', 2)
-          next unless k
-          key = k.strip.downcase
-          val = v.to_s.strip
-          accept_ok = true if key == 'sec-websocket-accept'   && val == expected_accept
-          # utf8_text: socket reads are BINARY, and a BINARY string marshals to a
-          # JS Uint8Array — the protocol must reach JS as a real string so
-          # `webSocket.protocol` compares equal to `actioncable-v1-json`.
-          protocol  = RuntimeShared.utf8_text(val) if key == 'sec-websocket-protocol' && !val.empty?
-          # Cookies the server sets on the handshake response are stored in the jar (the main thread
-          # does the actual store — see deliver_websocket_events), so document.cookie / the next
-          # request's Cookie header reflect them.
-          cookies << RuntimeShared.utf8_text(val) if key == 'set-cookie' && !val.empty?
+          break if line.chomp.empty?
+
+          head << line
         end
-        [accept_ok, protocol, cookies]
+        head
       end
 
       # csim's end of a WebSocket connection: its socket, the lock its writes take — the reader thread's Pong and Close

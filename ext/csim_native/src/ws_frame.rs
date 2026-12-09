@@ -11,8 +11,8 @@
 // the reserved codes cleanly) and hands the page a masked frame's message before it fails — measured 2026-11-26, with
 // the codes 0, 999, 1004, 1012-1016, 2999, 3000, 4999, 5000 and 65535 closing cleanly in both. The Close-frame cases
 // follow Chrome: WHATWG WebSockets says nothing of how a receiver treats them, and RFC 6455's rules there bind the sender.
-// Each failure names the status code and reason the client's own Close frame gives the server (§7.1.7). The socket
-// and the handshake are the host's (browser.rb `run_websocket_reader`), the events the engine's (ws_state.rs).
+// Each failure names the status code and reason the client's own Close frame gives the server (§7.1.7). The socket is
+// the host's (browser.rb `run_websocket_reader`), the opening handshake ws_handshake.rs', the events ws_state.rs'.
 
 use std::sync::Mutex;
 

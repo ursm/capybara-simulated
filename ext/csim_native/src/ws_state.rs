@@ -5,8 +5,8 @@
 // bindings' object wraps (`__dom.WebSocketStateBase`). The constructor's checks, `close()`'s, and what each event the
 // host delivers does to it — the events it fires, in order — are here, and the realm's sockets (connections.rs): which
 // one the host's events for a connection are for, and those its document's going closes. The request its opening
-// handshake makes is fetch_request.rs `webSocketRequest`'s, its frames ws_frame.rs'; the handshake and the socket are
-// the host's, and the events' objects and the messages' data the bindings'.
+// handshake makes is fetch_request.rs `webSocketRequest`'s, the handshake ws_handshake.rs', its frames ws_frame.rs'; the
+// socket is the host's, and the events' objects and the messages' data the bindings'.
 
 use std::cell::RefCell;
 
@@ -374,8 +374,8 @@ fn close_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 
 // __dom.wsDeliver(state, type, protocol, code, reason) -> the events one the host delivered fires, in order — each
 // `[type]`, a close's `[type, code, reason, wasClean]` — none where it does nothing to the socket:
-//   "__open": while connecting, opened — unless the server chose a subprotocol it did not offer (exact, case-sensitive:
-//     the connection failed, an error and an abnormal close, no open; none chosen is always one);
+//   "__open": while connecting, opened, its subprotocol the one the server chose (ws_handshake.rs: one of those it
+//     offered, where it offered any);
 //   "__close" / "__error": closed, its ready state CLOSED before any event (an `error` / `close` handler sees it); an
 //     error first for an error, or where `close()` failed it connecting; its close where it was not closed already — the
 //     server's code (1000 by default) for a clean close, 1006 and not clean for an abnormal drop (an `__error`, a
@@ -388,16 +388,9 @@ fn deliver_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         let mut s = socket.borrow_mut();
         match kind.as_str() {
             "__open" if s.ready_state == CONNECTING => {
-                let protocol = if args.get(2).is_null_or_undefined() { String::new() } else { args.get(2).to_rust_string_lossy(scope) };
-                if !protocol.is_empty() && !s.protocols.contains(&protocol) {
-                    s.ready_state = CLOSED;
-                    events.push(("error", None));
-                    events.push(("close", Some((1006, String::new(), false))));
-                } else {
-                    s.ready_state = OPEN;
-                    s.protocol = protocol;
-                    events.push(("open", None));
-                }
+                s.protocol = if args.get(2).is_null_or_undefined() { String::new() } else { args.get(2).to_rust_string_lossy(scope) };
+                s.ready_state = OPEN;
+                events.push(("open", None));
             }
             "__close" | "__error" => {
                 let fire_close = s.ready_state != CLOSED;
