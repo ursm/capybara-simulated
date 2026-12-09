@@ -67,7 +67,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "fontFaceFile", font_face_file, context_id);
     register(scope, ns, "fontFetchLand", font_fetch_land, context_id);
     register(scope, ns, "fontFacesWanted", font_faces_wanted, context_id);
-    register(scope, ns, "fontFaceStatus", font_face_status, context_id);
+    register(scope, ns, "fontsDeclared", fonts_declared, context_id);
     register(scope, ns, "fontFetchesForget", font_fetches_forget, context_id);
     register(scope, ns, "fontFetchesAbort", font_fetches_abort, context_id);
     register(scope, ns, "fontSetOfRealm", font_set_of_realm, context_id);
@@ -432,15 +432,10 @@ pub(crate) fn faces_wanted(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     there
 }
 
-// __dom.fontFaceStatus(rule) -> what the face of the document's `@font-face` rule `rule` (its identity) came to as text
-// or a script asked for it, as its FontFace's status: `unloaded` where nothing asked (a face naming the URL another face
-// downloaded included: Chrome and Firefox, csim-bench rv `sh1nob`), `loading` while its download is under way, else
-// `loaded` or `error` — what a CSS-connected face made after starts as (font_face_set.rs `fsConnect`).
-fn font_face_status(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let rule = args.get(0).uint32_value(scope);
-    rv.set_uint32(rule_status(scope, cid, rule));
-}
+// What the face of the document's `@font-face` rule `rule` (its identity) came to as text or a script asked for it, as
+// its FontFace's status: `unloaded` where nothing asked (a face naming the URL another face downloaded included: Chrome
+// and Firefox, csim-bench rv `sh1nob`), `loading` while its download is under way, else `loaded` or `error` — what a
+// CSS-connected face made after starts as (font_face_set.rs `fsConnect`).
 pub(crate) fn rule_status(scope: &mut v8::PinScope<'_, '_>, cid: i32, rule: Option<u32>) -> u32 {
     use crate::font_face_state::{ERROR, LOADED, LOADING, UNLOADED};
     let Some(index) = rule_index(scope, cid, rule) else { return UNLOADED };
@@ -468,6 +463,31 @@ fn font_fetches_abort(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let cid = realm_id(scope, &args);
     let Ok(ids) = crate::font_files::drop_flights(scope, cid, host, true) else { return };
     rv.set(crate::dom::f64_array(scope, &ids.into_iter().map(f64::from).collect::<Vec<_>>()).into());
+}
+
+// Whether realm `cid`'s document is one its style engine styles, its `@font-face` rules made current
+// (`dom::current_rule_faces`) — its sheets handed the engine first, as a style read has them (sheet_feed.rs `fresh`):
+// by this realm's host, another realm's by its own bindings (`feedStyleEngineSheetsOf` its document: a frame's script
+// reading its parent's `document.fonts`).
+pub(crate) fn declared_rules(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
+    if crate::dom::current_realm(scope) == Some(cid) {
+        if let Some(host) = page_host(scope) {
+            if crate::sheet_feed::fresh(scope, cid, host.subresources).is_err() {
+                return false;
+            }
+        }
+    } else if let Some(doc) = realm(scope, cid).realm_document(cid) {
+        let doc = crate::dom::node_value(scope, Some(doc));
+        crate::dom::call_host_step(scope, "feedStyleEngineSheetsOf", &[doc]);
+    }
+    crate::dom::current_rule_faces(scope, cid)
+}
+// __dom.fontsDeclared() -> whether the realm's document declares an `@font-face` that applies (`declared_rules`): a page
+// with none makes no FontFaceSet for the rendering update to load its faces by (font-face.js `loadUsedFonts`).
+fn fonts_declared(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let declared = declared_rules(scope, cid) && !realm(scope, cid).rule_rows.is_empty();
+    rv.set_bool(declared);
 }
 
 // __dom.fontSetOfRealm(set): the FontFaceSet whose state is `set` is the realm's (`realm_set`) — its document's, or a

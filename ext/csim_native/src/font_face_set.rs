@@ -105,6 +105,10 @@ pub(crate) struct SetHandle {
     // The faces script added.
     added: Pairs,
     generation: Cell<u32>,
+    // Whether the rendering update owes its document a layout, to load the faces its rendered text needs (`fsUsedFontsDue`):
+    // initially, and as script adds a face; and the generation of the rule list it last laid it out for.
+    used_fonts_due: Cell<bool>,
+    used_fonts_at: Cell<Option<u32>>,
     // Its loading cycle: [[LoadingFonts]], [[LoadedFonts]], [[FailedFonts]]; its `status` (`loading` or not); its
     // [[ReadyPromise]] — which one, by a number that moves as a fulfilled one is replaced, and whether it is fulfilled;
     // whether it is pending on the environment (§2.4: its document still loading — not yet completely loaded, Chrome
@@ -212,6 +216,8 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         connecting: Cell::new(false),
         added: Pairs::new(),
         generation: Cell::new(0),
+        used_fonts_due: Cell::new(true),
+        used_fonts_at: Cell::new(None),
         loading: Pairs::new(),
         loaded: List::new(),
         failed: List::new(),
@@ -268,6 +274,7 @@ fn add_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     }
     added.set(scope, face.into(), state.into());
     s.touch();
+    s.used_fonts_due.set(true);
     crate::font_face_state::link(scope, state.into(), me, true);
     // (…one `loading` already in its [[LoadingFonts]], the set switched to loading where it is the first)
     if crate::font_face_state::status(scope, state.into()) == Some(crate::font_face_state::LOADING) {
@@ -324,35 +331,43 @@ fn added_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     rv.set(v8::Array::new_with_elements(scope, &values(faces)).into());
 }
 
-// __dom.fsConnect(set, styled, make) -> [faces, made]: its CSS-connected faces, in their rules' order (CSS Font Loading
-// §2.2) — once per list of its realm's `@font-face` rules (`RealmArena::rule_rows`: the style engine's, where `styled`,
-// its document the one its realm's engine styles; else none) — and those this call made: a face per rule that is a face
-// at all (`RuleFace::is_face`), the one it had while its rule names the font it was made of (its identity: a rule whose
-// family or sources CSSOM rewrote is a face of its own), its attributes reflecting the rule's descriptors as they are
-// now (font_face_state.rs `connect`); a new one made by `make(family, src, descriptors)` -> `[face, state]`, the
-// bindings' FontFace. Asked again while one is made, it answers the faces it had: it is connecting them.
+// __dom.fsConnect(set, make, materialising) -> [faces, made, statuses]: its CSS-connected faces, in their rules' order
+// (CSS Font Loading §2.2) — once per list of its realm's `@font-face` rules (`RealmArena::rule_rows`, made current:
+// `font_resolve::declared_rules`; none for a set not its realm's, a document no engine styles: another document of the
+// realm's, `createHTMLDocument`'s, declares none — Firefox; Chrome lists the realm document's there) — and those this
+// call made: a face per rule that is a face at all (`RuleFace::is_face`), the one it had while its rule names the font
+// it was made of (its identity: a rule whose family or sources CSSOM rewrote is a face of its own), its attributes
+// reflecting the rule's descriptors as they are now (font_face_state.rs `connect`); a new one made by `make(family, src,
+// descriptors)` -> `[face, state]`, the bindings' FontFace — with the status each made one starts at: what its rule's
+// file came to (`font_resolve::rule_status`: text that needed it before script looked at the set loaded it, as a face
+// script constructs starts `unloaded` whatever the cache holds), but `unloaded` for the rule `materialising`, whose face
+// is made for a load of its own to begin. Asked again while one is made, it answers the faces it had: it is connecting
+// them.
 fn connect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(s) = set(scope, args.get(0)) else { return };
     let Ok(me) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
     let cid = crate::dom::realm_id(scope, &args);
-    let styled = args.get(1).is_true();
+    let materialising = args.get(2).uint32_value(scope).filter(|_| args.get(2).is_number());
+    let own = crate::font_resolve::realm_set(scope, cid).is_some_and(|r| r.strict_equals(me.into()));
+    let styled = own && crate::font_resolve::declared_rules(scope, cid);
     let arena = crate::dom::realm(scope, cid);
     let at = if styled { u64::from(arena.rule_rows_gen) } else { NO_RULES };
     let mut pairs = s.css.get(scope);
     if s.css_at.get() == Some(at) || s.connecting.get() {
-        let made = v8::Array::new(scope, 0);
         let faces = v8::Array::new_with_elements(scope, &values(faces_of(&pairs)));
-        return rv.set(v8::Array::new_with_elements(scope, &[faces.into(), made.into()]).into());
+        let (made, statuses) = (v8::Array::new(scope, 0), v8::Array::new(scope, 0));
+        return rv.set(v8::Array::new_with_elements(scope, &[faces.into(), made.into(), statuses.into()]).into());
     }
     let arena = crate::dom::realm(scope, cid);
     let rows: Vec<_> = if styled { arena.rule_rows.iter().filter(|(_, rule, _)| rule.is_face).cloned().collect() } else { Vec::new() };
     let rules = s.css_rules.borrow().clone();
-    let make = v8::Local::<v8::Function>::try_from(args.get(2)).ok();
+    let make = v8::Local::<v8::Function>::try_from(args.get(1)).ok();
     s.connecting.set(true);
     let mut complete = true;
     let mut connected: Vec<v8::Local<v8::Object>> = Vec::with_capacity(2 * rows.len());
     let mut connected_rules = Vec::with_capacity(rows.len());
     let mut made: Vec<v8::Local<v8::Value>> = Vec::new();
+    let mut made_rules = Vec::new();
     for (id, rule, referrer) in rows {
         let referrer = Some(referrer).filter(|r| !r.is_empty());
         // (…the face it had for the rule, where it still names the font it was made of)
@@ -368,6 +383,7 @@ fn connect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
                     break;
                 };
                 made.push(face.into());
+                made_rules.push(id);
                 crate::font_face_state::link(scope, state.into(), me, true);
                 (face, state, Some(rule.identity.clone()))
             }
@@ -385,9 +401,28 @@ fn connect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     s.css.set(scope, &connected);
     *s.css_rules.borrow_mut() = connected_rules;
     s.css_at.set(complete.then_some(at));
+    let statuses: Vec<f64> = made_rules
+        .into_iter()
+        .map(|id| if Some(id) == materialising { crate::font_face_state::UNLOADED } else { crate::font_resolve::rule_status(scope, cid, Some(id)) })
+        .map(f64::from)
+        .collect();
     let faces = v8::Array::new_with_elements(scope, &values(faces_of(&connected)));
     let made = v8::Array::new_with_elements(scope, &made);
-    rv.set(v8::Array::new_with_elements(scope, &[faces.into(), made.into()]).into());
+    let statuses = crate::dom::f64_array(scope, &statuses);
+    rv.set(v8::Array::new_with_elements(scope, &[faces.into(), made.into(), statuses.into()]).into());
+}
+
+// __dom.fsUsedFontsDue(set) -> whether the rendering update lays the set's document out, to load the faces its rendered
+// text needs (font-face.js `loadUsedFonts`): where a face was added since it last did, or once initially (the page's own
+// faces), or its realm's `@font-face` rules moved — a sheet declaring one inserted, not every rule-set change — so a page
+// whose faces have all settled pays nothing.
+fn used_fonts_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(s) = set(scope, args.get(0)) else { return rv.set_bool(false) };
+    let cid = crate::dom::realm_id(scope, &args);
+    crate::font_resolve::declared_rules(scope, cid);
+    let at = Some(crate::dom::realm(scope, cid).rule_rows_gen);
+    let due = s.used_fonts_due.replace(false) | (s.used_fonts_at.replace(at) != at);
+    rv.set_bool(due);
 }
 // …a face made for `rule` by the bindings' `make`, as `[face, state]`.
 fn make_face<'s>(scope: &mut v8::PinScope<'s, '_>, make: v8::Local<'_, v8::Function>, rule: &crate::font_faces::RuleFace) -> Option<(v8::Local<'s, v8::Object>, v8::Local<'s, v8::Object>)> {
@@ -525,6 +560,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "fsClear", clear_op, context_id);
     crate::dom::register(scope, ns, "fsAdded", added_op, context_id);
     crate::dom::register(scope, ns, "fsConnect", connect_op, context_id);
+    crate::dom::register(scope, ns, "fsUsedFontsDue", used_fonts_due_op, context_id);
     crate::dom::register(scope, ns, "fsCssFace", css_face_op, context_id);
     crate::dom::register(scope, ns, "fsFaceLoading", face_loading_op, context_id);
     crate::dom::register(scope, ns, "fsFaceSettled", face_settled_op, context_id);

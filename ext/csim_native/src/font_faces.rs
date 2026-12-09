@@ -460,7 +460,6 @@ fn weight_distance(want: f64, (lo, hi): (f64, f64)) -> f64 {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "fontRuleGeneration", font_rule_generation, context_id);
     crate::dom::register(scope, ns, "fontFacesMatching", font_faces_matching, context_id);
 }
 
@@ -536,13 +535,6 @@ pub(crate) fn hand(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     arena.own_tentative.clear();
     arena.own_refused.clear();
     arena.faces_handed = Some(key);
-}
-
-// __dom.fontRuleGeneration() -> the generation of the realm's `@font-face` rules (`RealmArena::rule_rows_gen`), which
-// moves as they change: what a FontFaceSet's rendering-update load compares.
-fn font_rule_generation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    rv.set_uint32(crate::dom::realm(scope, cid).rule_rows_gen);
 }
 
 // __dom.fontFacesMatching(font, text, states) -> the indices of the faces `font` and `text` match among a font face

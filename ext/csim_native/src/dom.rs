@@ -3392,7 +3392,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "nodePath", node_path_op, context_id);
     register(scope, ns, "resetArena", reset_arena, context_id);
     // The style engine (stylo): the `@font-face` rules of a document's sheets (which sheet_feed.rs hands it).
-    register(scope, ns, "styleFontFaces", style_font_faces, context_id);
     // …the realm's sheets they are made of (sheets.rs).
     register(scope, ns, "sheetMake", sheet_make, context_id);
     register(scope, ns, "sheetReplace", sheet_replace, context_id);
@@ -5612,25 +5611,6 @@ pub(crate) fn set_shadow_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, root
     engine.set_shadow_sheets(arena, root, &sheets);
 }
 
-// __dom.styleFontFaces() -> [faceId, isFace, family, src, identity, referrer, attribute × 11, …]: the `@font-face` rules
-// the document's sheets hold that apply (`current_rule_faces`), each by its identity and what the FontFaceSet makes of it
-// (`font_faces::rule_face`) — none for a document its engine does not style.
-fn style_font_faces(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    if !current_rule_faces(scope, cid) {
-        return;
-    }
-    let rows = realm(scope, cid).rule_rows.clone();
-    let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
-    for (id, rule, referrer) in &rows {
-        items.push(v8::Integer::new_from_unsigned(scope, *id).into());
-        items.push(v8::Boolean::new(scope, rule.is_face).into());
-        for value in [&rule.family, &rule.src, &rule.identity, referrer].into_iter().chain(&rule.attributes) {
-            items.push(v8::String::new(scope, value).map_or_else(|| v8::undefined(scope).into(), Into::into));
-        }
-    }
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
 // Whether realm `cid`'s document is one its style engine styles — a document element in it — its `@font-face` rules that
 // apply made current where it is (`StyleEngine::font_faces`: inside an `@media` / `@supports` that holds and through an
 // `@import`, in the order of their sheets): their faces kept for the document's face list (`RealmArena::rule_faces`,
