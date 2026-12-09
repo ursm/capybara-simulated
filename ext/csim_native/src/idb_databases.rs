@@ -763,13 +763,28 @@ fn tx_enter(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         t.state = ACTIVE;
     }
 }
-// __dom.idbTxLeave(tx) -> whether it was still active after them — inactive again now (where it was not, a listener
-// committed or aborted it).
+// What a transaction's leaving the listeners of an event fired at its request leaves to do (`idbTxLeave`): nothing, a
+// listener having committed or aborted it (`SETTLED`); nothing more than its being inactive again (`LEFT`); or, where it
+// was still active after them, abort it — with an AbortError, a listener having thrown ("fire a success event", "fire an
+// error event", an upgrade's `upgradeneeded`), or with the request's error, an error event no listener canceled.
+const SETTLED: u32 = 0;
+const LEFT: u32 = 1;
+const ABORT_THREW: u32 = 2;
+const ABORT_FAILED: u32 = 3;
+// __dom.idbTxLeave(tx, listenersThrew, errorNotCanceled) -> what is left to do (`SETTLED` / `LEFT` / `ABORT_*`): inactive
+// again, where it was still active — also as its creating task's microtasks have run (HTML "cleanup Indexed Database
+// transactions"), no listener of the kind.
 fn tx_leave(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let tx = u32_arg(scope, &args, 0);
+    let (threw, not_canceled) = (args.get(1).is_true(), args.get(2).is_true());
     let mut reg = lock();
     let active = reg.transactions.get_mut(&tx).filter(|t| t.state == ACTIVE).map(|t| t.state = INACTIVE).is_some();
-    rv.set_bool(active);
+    rv.set_uint32(match (active, threw, not_canceled) {
+        (false, ..) => SETTLED,
+        (true, true, _) => ABORT_THREW,
+        (true, false, true) => ABORT_FAILED,
+        (true, false, false) => LEFT,
+    });
 }
 // __dom.idbTxRequest(tx, request) -> `steps`: a request (the agent's number for it) to run after every earlier one.
 fn tx_request(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

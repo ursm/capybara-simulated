@@ -2,9 +2,8 @@
 // generator, an index's records sorted by key and then primary key, ranges of them, what a request retrieves and where a
 // cursor moves next — and what a transaction wrote, which an abort puts back; and each store's and index's schema, its
 // name and key path. The stores are their databases' (idb_databases.rs), in the one registry, each named by a number.
-// The bindings (idb.js) keep the transactions, requests and events and evaluate key paths (which read the page's
-// objects as a page's getters see them); a page's value is converted to a key here, and reaches here serialized
-// (clone.rs): its bytes.
+// The bindings (idb.js) keep the transactions, requests and events; a page's value is converted to a key here, a key path
+// evaluated on its clone and a generated key injected into it here, and it reaches here serialized (clone.rs): its bytes.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -222,7 +221,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "idbIndexRename", index_rename, context_id);
     register(scope, ns, "idbIndexId", index_id, context_id);
     register(scope, ns, "idbIndex", index_info, context_id);
-    register(scope, ns, "idbWriteIndexes", write_indexes, context_id);
+    register(scope, ns, "idbExtract", extract_op, context_id);
+    register(scope, ns, "idbCanInject", can_inject_op, context_id);
+    register(scope, ns, "idbInject", inject_op, context_id);
     register(scope, ns, "idbGenerator", generator, context_id);
     register(scope, ns, "idbKeyRefusal", key_refusal, context_id);
     register(scope, ns, "idbPut", put, context_id);
@@ -466,6 +467,171 @@ fn compare_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set_int32(a.cmp(&b) as i32);
 }
 
+// ── Key paths on values (§2.5) ─────────────────────────────────────────────────────────────────────────────────────
+// What "evaluate a key path on a value" reads off a Blob or a File (`size` / `type`, `name` / `lastModified`), which only
+// the bindings hold: their `blobMember(value, identifier)`, undefined for a value or a name of none.
+const BLOB_MEMBERS: [&str; 4] = ["size", "type", "name", "lastModified"];
+fn is(units: &[u16], name: &str) -> bool {
+    units.iter().copied().eq(name.encode_utf16())
+}
+fn dots(path: &[u16]) -> impl Iterator<Item = &[u16]> {
+    path.split(|&u| u == u16::from(b'.'))
+}
+// "Evaluate a key path on a value": a list's each item's (an Array of them), the value itself for an empty path, and
+// along a path's identifiers a string's or an Array's `length`, a Blob's or a File's member, an object's own property —
+// None (failure) where there is none.
+fn evaluate_key_path<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+    key_path: &KeyPath,
+    blob: v8::Local<'s, v8::Function>,
+) -> Result<Option<v8::Local<'s, v8::Value>>, Thrown> {
+    let path = match key_path {
+        KeyPath::None => return Ok(None),
+        KeyPath::Path(path) => path,
+        KeyPath::List(paths) => {
+            let mut items = Vec::with_capacity(paths.len());
+            for path in paths {
+                let Some(item) = evaluate_key_path(scope, value, &KeyPath::Path(path.clone()), blob)? else { return Ok(None) };
+                items.push(item);
+            }
+            return Ok(Some(v8::Array::new_with_elements(scope, &items).into()));
+        }
+    };
+    if path.is_empty() {
+        return Ok(Some(value));
+    }
+    let mut value = value;
+    for identifier in dots(path) {
+        if let Ok(s) = v8::Local::<v8::String>::try_from(value) {
+            if !is(identifier, "length") {
+                return Ok(None);
+            }
+            value = v8::Number::new(scope, s.length() as f64).into();
+            continue;
+        }
+        if let Some(array) = v8::Local::<v8::Array>::try_from(value).ok().filter(|_| is(identifier, "length")) {
+            value = v8::Number::new(scope, f64::from(array.length())).into();
+            continue;
+        }
+        let Ok(object) = v8::Local::<v8::Object>::try_from(value) else { return Ok(None) };
+        let name = v8::String::new_from_two_byte(scope, identifier, v8::NewStringType::Normal).ok_or(Thrown)?;
+        if BLOB_MEMBERS.iter().any(|m| is(identifier, m)) {
+            let receiver = v8::undefined(scope).into();
+            let member = blob.call(scope, receiver, &[value, name.into()]).ok_or(Thrown)?;
+            if !member.is_undefined() {
+                value = member;
+                continue;
+            }
+        }
+        if !object.has_own_property(scope, name.into()).ok_or(Thrown)? {
+            return Ok(None);
+        }
+        value = object.get(scope, name.into()).ok_or(Thrown)?;
+    }
+    Ok(Some(value))
+}
+// "Extract a key from a value using a key path" — a multiEntry index's, "… to a multiEntry key": None for failure (no
+// value), Some(None) for an invalid key.
+fn extract_key<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+    key_path: &KeyPath,
+    multi_entry: bool,
+    blob: v8::Local<'s, v8::Function>,
+) -> Result<Option<Option<Key>>, Thrown> {
+    let Some(found) = evaluate_key_path(scope, value, key_path, blob)? else { return Ok(None) };
+    let key = if multi_entry { multi_entry_key(scope, found)? } else { value_to_key(scope, found, &mut Vec::new())? };
+    Ok(Some(key))
+}
+// The keys a value is indexed under in an index: none (no key, or an invalid one), one, or a multiEntry index's several.
+fn index_keys<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+    key_path: &KeyPath,
+    multi_entry: bool,
+    blob: v8::Local<'s, v8::Function>,
+) -> Result<Vec<Key>, Thrown> {
+    Ok(match extract_key(scope, value, key_path, multi_entry, blob)? {
+        Some(Some(Key::Array(keys))) if multi_entry => keys,
+        Some(Some(key)) => vec![key],
+        _ => Vec::new(),
+    })
+}
+fn store_key_path(store: u32) -> KeyPath {
+    with(|s| s.stores.get(&store).map_or(KeyPath::None, |st| st.key_path.clone()))
+}
+fn blob_arg<'s>(args: &v8::FunctionCallbackArguments<'s>, i: i32) -> Option<v8::Local<'s, v8::Function>> {
+    v8::Local::<v8::Function>::try_from(args.get(i)).ok()
+}
+// __dom.idbExtract(store, value, blobMember) -> the key the store's key path extracts from a value (its clone): the key,
+// null for failure (no value there), undefined for an invalid key.
+fn extract_op<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let key_path = store_key_path(id_arg(scope, &args, 0));
+    let Some(blob) = blob_arg(&args, 2) else { return };
+    match extract_key(scope, args.get(1), &key_path, false, blob) {
+        Ok(Some(Some(key))) => rv.set(key_value(scope, &key)),
+        Ok(Some(None)) => rv.set_undefined(),
+        Ok(None) => rv.set_null(),
+        Err(Thrown) => {}
+    }
+}
+// __dom.idbCanInject(store, value) -> "check that a key could be injected into a value" along the store's key path:
+// every identifier but the last an object's own property, or missing (made as it is injected), down to an object.
+fn can_inject_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let KeyPath::Path(path) = store_key_path(id_arg(scope, &args, 0)) else { return rv.set_bool(false) };
+    let identifiers: Vec<&[u16]> = dots(&path).collect();
+    let mut value = args.get(1);
+    for identifier in &identifiers[..identifiers.len() - 1] {
+        let Some(object) = v8::Local::<v8::Object>::try_from(value).ok().filter(|_| !value.is_function()) else { return rv.set_bool(false) };
+        let Some(name) = v8::String::new_from_two_byte(scope, identifier, v8::NewStringType::Normal) else { return };
+        match object.has_own_property(scope, name.into()) {
+            Some(true) => {}
+            Some(false) => return rv.set_bool(true),
+            None => return,
+        }
+        let Some(next) = object.get(scope, name.into()) else { return };
+        value = next;
+    }
+    rv.set_bool(value.is_object() && !value.is_function());
+}
+// __dom.idbInject(store, value, key): "inject a key into a value" along the store's key path — each identifier but the
+// last made an object where the value has none, the last the key converted to a value, each a data property defined.
+fn inject_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let KeyPath::Path(path) = store_key_path(id_arg(scope, &args, 0)) else { return };
+    let Some(key) = key_arg(scope, args.get(2)) else { return };
+    let identifiers: Vec<&[u16]> = dots(&path).collect();
+    let Ok(mut object) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
+    for identifier in &identifiers[..identifiers.len() - 1] {
+        let Some(name) = v8::String::new_from_two_byte(scope, identifier, v8::NewStringType::Normal) else { return };
+        if object.has_own_property(scope, name.into()) != Some(true) {
+            let made = v8::Object::new(scope);
+            object.create_data_property(scope, name.into(), made.into());
+        }
+        let Some(next) = object.get(scope, name.into()).and_then(|v| v8::Local::<v8::Object>::try_from(v).ok()) else { return };
+        object = next;
+    }
+    let Some(name) = v8::String::new_from_two_byte(scope, identifiers[identifiers.len() - 1], v8::NewStringType::Normal) else { return };
+    let value = key_to_value(scope, &key);
+    object.create_data_property(scope, name.into(), value);
+}
+// "Convert a key to a value": a number or a string itself, a date a new Date, binary a new ArrayBuffer, an array a new
+// Array of its keys' values.
+fn key_to_value<'s>(scope: &mut v8::PinScope<'s, '_>, key: &Key) -> v8::Local<'s, v8::Value> {
+    match key {
+        Key::Date(ms) => v8::Date::new(scope, *ms).map_or_else(|| v8::undefined(scope).into(), Into::into),
+        Key::Binary(bytes) => {
+            let store = v8::ArrayBuffer::new_backing_store_from_vec(bytes.clone()).make_shared();
+            v8::ArrayBuffer::with_backing_store(scope, &store).into()
+        }
+        Key::Array(keys) => {
+            let items: Vec<v8::Local<v8::Value>> = keys.iter().map(|k| key_to_value(scope, k)).collect();
+            v8::Array::new_with_elements(scope, &items).into()
+        }
+        _ => key_value(scope, key),
+    }
+}
+
 // ── Stores and indexes ──────────────────────────────────────────────────────────────────────────────────────────────
 // __dom.idbStore(store) -> [name, keyPath, autoIncrement, index names]: a store's schema (undefined for none; a deleted
 // store has no index names).
@@ -577,22 +743,6 @@ impl Registry {
         self.store_live(store) && self.stores[&store].index_names.values().any(|&i| i == index)
     }
 }
-// __dom.idbWriteIndexes(store) -> [index, keyPath, multiEntry, …]: the indexes a record written into the store goes into —
-// those holding its records, a deleted one whose deletion has yet to run among them.
-fn write_indexes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let store = id_arg(scope, &args, 0);
-    let mut found: Vec<(u32, KeyPath, bool)> = with(|s| {
-        s.stores.get(&store).map(|st| st.indexes.iter().filter(|(_, i)| i.populated).map(|(id, i)| (*id, i.key_path.clone(), i.multi_entry)).collect()).unwrap_or_default()
-    });
-    found.sort_by_key(|f| f.0);
-    let mut items = Vec::with_capacity(found.len() * 3);
-    for (id, key_path, multi_entry) in found {
-        items.push(v8::Integer::new_from_unsigned(scope, id).into());
-        items.push(key_path_value(scope, &key_path));
-        items.push(v8::Boolean::new(scope, multi_entry).into());
-    }
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
 // __dom.idbGenerator(store) -> the key its key generator generates next ("generate a key"), its current number — or
 // `GENERATOR_EXHAUSTED`, a ConstraintError, once that is past 2^53 (its maximum: a double tells no larger number from
 // it); null without one.
@@ -679,32 +829,27 @@ impl Store {
     }
 }
 
-// __dom.idbPut(store, key, value, indexed, noOverwrite, generated) -> `STORED`, `KEY_EXISTS`, or [UNIQUE_TAKEN, index]:
-// "store a record into an object store" — the value a serialization's number (clone.rs), `indexed` [index, count,
-// key…, …] the keys it is indexed under in each index it goes into; refused for an existing key with `noOverwrite`, or a
-// unique index's key another record holds. Stored, the key generator moves past the key: a generated one, or a number
-// given (2^53 and past it infinite).
-fn put(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.idbPut(store, key, number, value, noOverwrite, generated, blobMember) -> `STORED`, `KEY_EXISTS`, or
+// [UNIQUE_TAKEN, index]: "store a record into an object store" — the value a serialization's number (clone.rs), indexed
+// under the keys its clone `value` has in each index it goes into (those holding the store's records, a deleted one
+// whose deletion has yet to run in the transaction's order among them — a write before the deletion still kept to a
+// unique one); refused for an existing key with `noOverwrite`, or a unique index's key another record holds. Stored, the
+// key generator moves past the key: a generated one, or a number given (2^53 and past it infinite).
+fn put<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let store = id_arg(scope, &args, 0);
     let Some(key) = key_arg(scope, args.get(1)) else { return };
     let number = args.get(2).uint32_value(scope).unwrap_or(0);
     let no_overwrite = args.get(4).is_true();
     let generated = args.get(5).is_true();
-    let mut indexed = Vec::new();
-    if let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(3)) {
-        let mut at = 0;
-        while at + 1 < list.length() {
-            let index = list.get_index(scope, at).and_then(|v| v.uint32_value(scope)).unwrap_or(0);
-            let n = list.get_index(scope, at + 1).and_then(|v| v.uint32_value(scope)).unwrap_or(0);
-            let mut keys = Vec::with_capacity(n as usize);
-            for i in 0..n {
-                if let Some(k) = list.get_index(scope, at + 2 + i).and_then(|v| key_arg(scope, v)) {
-                    keys.push(k);
-                }
-            }
-            indexed.push((index, keys));
-            at += 2 + n;
-        }
+    let Some(blob) = blob_arg(&args, 6) else { return };
+    let mut writes: Vec<(u32, KeyPath, bool)> = with(|s| {
+        s.stores.get(&store).map(|st| st.indexes.iter().filter(|(_, i)| i.populated).map(|(id, i)| (*id, i.key_path.clone(), i.multi_entry)).collect()).unwrap_or_default()
+    });
+    writes.sort_by_key(|w| w.0);
+    let mut indexed = Vec::with_capacity(writes.len());
+    for (index, key_path, multi_entry) in writes {
+        let Ok(keys) = index_keys(scope, args.get(3), &key_path, multi_entry, blob) else { return };
+        indexed.push((index, keys));
     }
     let refused = with(|s| {
         let st = s.stores.get(&store)?;
@@ -1146,24 +1291,20 @@ fn cursor_holds(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     rv.set_bool(with(|s| s.cursors.get(&id).is_some_and(|c| c.got_value && !c.key_only)));
 }
 
-// __dom.idbPopulate(store, index, [primaryKey, count, key…, …]) -> whether the index took them: its records, each the
-// keys a store record is indexed under — refused (a ConstraintError) where a unique index would hold a key twice.
-fn populate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.idbPopulate(store, index, [primaryKey, value, …], blobMember) -> whether the index took them: its records, each
+// the keys a store record's value (deserialized) is indexed under — refused (a ConstraintError) where a unique index
+// would hold a key twice.
+fn populate<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (store, index) = (id_arg(scope, &args, 0), id_arg(scope, &args, 1));
+    let Some(blob) = blob_arg(&args, 3) else { return };
+    let Some((key_path, multi_entry)) = with(|s| s.stores.get(&store)?.indexes.get(&index).map(|i| (i.key_path.clone(), i.multi_entry))) else { return };
     let mut entries = Vec::new();
     if let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(2)) {
-        let mut at = 0;
-        while at + 1 < list.length() {
+        for at in (0..list.length().saturating_sub(1)).step_by(2) {
             let Some(primary) = list.get_index(scope, at).and_then(|v| key_arg(scope, v)) else { break };
-            let n = list.get_index(scope, at + 1).and_then(|v| v.uint32_value(scope)).unwrap_or(0);
-            let mut keys = Vec::with_capacity(n as usize);
-            for i in 0..n {
-                if let Some(k) = list.get_index(scope, at + 2 + i).and_then(|v| key_arg(scope, v)) {
-                    keys.push(k);
-                }
-            }
+            let Some(value) = list.get_index(scope, at + 1) else { return };
+            let Ok(keys) = index_keys(scope, value, &key_path, multi_entry, blob) else { return };
             entries.push((primary, keys));
-            at += 2 + n;
         }
     }
     let took = with(|s| {
