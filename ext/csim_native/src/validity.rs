@@ -123,6 +123,112 @@ fn valid_email(s: &str) -> bool {
     local_ok && domain.split('.').all(label_ok)
 }
 
+// A numeric or temporal input's range and step, in its type's numbers: its `min` and `max` where they are valid, its
+// step base (`min`, else the `value` attribute, else the type's default) and its step (the type's default for none or
+// an invalid one) — none for a type without one, a step of 0 for `any`.
+struct StepRange {
+    min: Option<f64>,
+    max: Option<f64>,
+    base: f64,
+    step: f64,
+}
+fn step_range(n: &NodeData, ty: &str) -> Option<StepRange> {
+    let (scale, default_step) = step_scale(ty)?;
+    let min = n.plain_attr("min").and_then(|m| number_of(ty, m));
+    let max = n.plain_attr("max").and_then(|m| number_of(ty, m));
+    let base = min.or_else(|| n.plain_attr("value").and_then(|x| number_of(ty, x))).unwrap_or(if ty == "week" {
+        number_of("week", "1970-W01").unwrap_or(0.0)
+    } else {
+        0.0
+    });
+    let step = match n.plain_attr("step") {
+        Some(s) if s.eq_ignore_ascii_case("any") => 0.0,
+        s => s.and_then(parse_float).filter(|&x| x > 0.0).unwrap_or(default_step) * scale,
+    };
+    Some(StepRange { min, max, base, step })
+}
+
+// A value of `ty` as Chrome's validation messages write it, en-US: a number as JavaScript does (to 15 significant
+// digits, as a step's arithmetic leaves it), a date `01/05/2020`, a time `1:05:30.250 PM` (seconds and their fraction
+// where there are any), a local date and time the two with a comma between, a month `May 2020`, a week `Week 05, 2020`.
+fn localized_value(ty: &str, x: f64) -> String {
+    if matches!(ty, "number" | "range") {
+        return crate::numbers::to_js_string(crate::numbers::to_precision(x, 15));
+    }
+    let value = crate::input_value::value_of(ty, x);
+    let date = |d: &str| match d.splitn(3, '-').collect::<Vec<_>>()[..] {
+        [y, m, d] => format!("{m}/{d}/{y}"),
+        _ => d.to_owned(),
+    };
+    let clock = |t: &str| {
+        let (hm, sec) = t.split_at(t.len().min(5));
+        let (h, m) = hm.split_once(':').unwrap_or((hm, "00"));
+        let h: u32 = h.parse().unwrap_or(0);
+        let mut out = format!("{}:{m}", if h % 12 == 0 { 12 } else { h % 12 });
+        if let Some(sec) = sec.strip_prefix(':') {
+            let (whole, frac) = sec.split_once('.').unwrap_or((sec, ""));
+            out.push(':');
+            out.push_str(whole);
+            if !frac.is_empty() {
+                out.push_str(&format!(".{frac:0<3}"));
+            }
+        }
+        out + if h < 12 { " AM" } else { " PM" }
+    };
+    match ty {
+        "date" => date(&value),
+        "time" => clock(&value),
+        "datetime-local" => match value.split_once('T') {
+            Some((d, t)) => format!("{}, {}", date(d), clock(t)),
+            None => value,
+        },
+        "month" => match value.split_once('-') {
+            Some((y, m)) => {
+                const MONTHS: [&str; 12] = [
+                    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+                ];
+                let name = m.parse::<usize>().ok().and_then(|m| MONTHS.get(m.wrapping_sub(1))).copied().unwrap_or(m);
+                format!("{name} {y}")
+            }
+            None => value,
+        },
+        "week" => match value.split_once("-W") {
+            Some((y, w)) => format!("Week {w}, {y}"),
+            None => value,
+        },
+        _ => value,
+    }
+}
+
+// The typeMismatch message of an email input of value `val` (a list of addresses where `multiple`), as Chrome words it:
+// of the first address that is no valid e-mail address, what is wrong with it — no `@`, nothing before or after it, a
+// character neither part may hold (one of no ASCII the domain may: it stands for its IDNA conversion), a dot where a
+// label should be — or that it is none.
+fn email_mismatch(val: &str, multiple: bool) -> String {
+    let address = if multiple { val.split(',').map(trim_ascii_ws).find(|a| !valid_email(a)).unwrap_or("") } else { val };
+    if address.is_empty() {
+        return "Please enter a non-empty email address.".into();
+    }
+    let Some((local, domain)) = address.split_once('@') else {
+        return format!("Please include an '@' in the email address. '{address}' is missing an '@'.");
+    };
+    if local.is_empty() {
+        return format!("Please enter a part followed by '@'. '{address}' is incomplete.");
+    }
+    if domain.is_empty() {
+        return format!("Please enter a part following '@'. '{address}' is incomplete.");
+    }
+    if let Some(c) = local.chars().find(|&c| !c.is_ascii_alphanumeric() && !".!#$%&'*+/=?^_`{|}~-".contains(c)) {
+        return format!("A part followed by '@' should not contain the symbol '{c}'.");
+    }
+    if let Some(c) = domain.chars().find(|&c| c.is_ascii() && !c.is_ascii_alphanumeric() && c != '-' && c != '.') {
+        return format!("A part following '@' should not contain the symbol '{c}'.");
+    }
+    if domain.starts_with('.') || domain.ends_with('.') || domain.contains("..") {
+        return format!("'.' is used at a wrong position in '{domain}'.");
+    }
+    "Please enter an email address.".into()
+}
 
 impl RealmArena {
     // A control's value as its `value` getter reads it before sanitization: the live value once dirty, else the
@@ -178,15 +284,71 @@ impl RealmArena {
         if !custom.is_empty() {
             return custom.to_vec();
         }
-        let v = self.validity(id);
-        let message = if v & VALUE_MISSING != 0 {
-            "Please fill out this field."
-        } else if v & (TYPE_MISMATCH | PATTERN_MISMATCH) != 0 {
-            "Please match the requested format."
-        } else {
-            ""
-        };
-        message.encode_utf16().collect()
+        self.constraint_message(id, self.validity(id)).encode_utf16().collect()
+    }
+    // The user agent's message for a control suffering from the constraints `v`: the first of them, in Chrome's order —
+    // bad input, valueMissing, typeMismatch, patternMismatch, tooLong, tooShort, rangeUnderflow, rangeOverflow,
+    // stepMismatch — in Chrome's words, en-US, a value in it as Chrome's message writes it (`localized_value`). HTML asks
+    // for "a suitable message" wherever a candidate suffers from a constraint; Firefox's words are others.
+    fn constraint_message(&self, id: NodeId, v: u16) -> String {
+        let Some(n) = self.get(id) else { return String::new() };
+        let tag = &*n.local_name;
+        let ty = if tag == "input" { n.input_type() } else { "" };
+        if v & BAD_INPUT != 0 {
+            return "Please enter a number.".into();
+        }
+        if v & VALUE_MISSING != 0 {
+            let message = match (tag, ty) {
+                ("select", _) => "Please select an item in the list.",
+                (_, "checkbox") => "Please check this box if you want to proceed.",
+                (_, "radio") => "Please select one of these options.",
+                (_, "file") if n.plain_attr("multiple").is_some() => "Please select one or more files.",
+                (_, "file") => "Please select a file.",
+                _ => "Please fill out this field.",
+            };
+            return message.into();
+        }
+        let val = if tag == "textarea" { self.raw_value(n) } else { self.sanitized_value(n, ty) };
+        if v & TYPE_MISMATCH != 0 {
+            return if ty == "email" { email_mismatch(&val, n.plain_attr("multiple").is_some()) } else { "Please enter a URL.".into() };
+        }
+        if v & PATTERN_MISMATCH != 0 {
+            return "Please match the requested format.".into();
+        }
+        let len = val.encode_utf16().count();
+        if v & TOO_LONG != 0 {
+            let max = n.plain_attr("maxlength").and_then(parse_non_negative).unwrap_or_default();
+            return format!("Please shorten this text to {max} characters or less (you are currently using {len} characters).");
+        }
+        if v & TOO_SHORT != 0 {
+            let min = n.plain_attr("minlength").and_then(parse_non_negative).unwrap_or_default();
+            let unit = if len == 1 { "character" } else { "characters" };
+            return format!("Please lengthen this text to {min} characters or more (you are currently using {len} {unit}).");
+        }
+        let (Some(range), Some(num)) = (step_range(n, ty), number_of(ty, &val)) else { return String::new() };
+        let numeric = matches!(ty, "number" | "range");
+        if let Some(min) = range.min.filter(|_| v & RANGE_UNDERFLOW != 0) {
+            let min = localized_value(ty, min);
+            return if numeric { format!("Value must be greater than or equal to {min}.") } else { format!("Value must be {min} or later.") };
+        }
+        if let Some(max) = range.max.filter(|_| v & RANGE_OVERFLOW != 0) {
+            let max = localized_value(ty, max);
+            return if numeric { format!("Value must be less than or equal to {max}.") } else { format!("Value must be {max} or earlier.") };
+        }
+        if v & STEP_MISMATCH == 0 {
+            return String::new();
+        }
+        // (…the valid values nearest the value: the one it rounds to on the step grid within the range, and the one a
+        // step from that on its other side — or that one alone, the other past the range: Blink's StepRange)
+        let (lo, hi) = (range.min.unwrap_or(f64::NEG_INFINITY), range.max.unwrap_or(f64::INFINITY));
+        let rounded = range.base + ((num.clamp(lo, hi.max(lo)) - range.base) / range.step).round() * range.step;
+        let near = if rounded > hi { rounded - range.step } else if rounded < lo { rounded + range.step } else { rounded };
+        let other = if near < num { near + range.step } else { near - range.step };
+        if other < lo || other > hi {
+            return format!("Please enter a valid value. The nearest valid value is {}.", localized_value(ty, near));
+        }
+        let (a, b) = if near < other { (near, other) } else { (other, near) };
+        format!("Please enter a valid value. The two nearest valid values are {} and {}.", localized_value(ty, a), localized_value(ty, b))
     }
 
     // `willValidate`: a submittable control of a validating kind — an `<input>` but a hidden / reset / button one, a
@@ -302,11 +464,10 @@ impl RealmArena {
 
     // rangeUnderflow / rangeOverflow / stepMismatch of a numeric or temporal input with value `val`.
     fn range_and_step(&self, n: &NodeData, ty: &str, val: &str) -> u16 {
-        let Some((scale, default_step)) = step_scale(ty) else { return 0 };
+        let Some(range) = step_range(n, ty) else { return 0 };
         let Some(num) = number_of(ty, val) else { return 0 };
         let mut v = 0;
-        let min = n.plain_attr("min").and_then(|m| number_of(ty, m));
-        let max = n.plain_attr("max").and_then(|m| number_of(ty, m));
+        let (min, max) = (range.min, range.max);
         match (min, max) {
             // A reversed range accepts value <= max or >= min: a value between suffers both.
             (Some(lo), Some(hi)) if lo > hi => {
@@ -323,24 +484,13 @@ impl RealmArena {
                 }
             }
         }
-        let step_attr = n.plain_attr("step");
-        if step_attr.is_some_and(|s| s.eq_ignore_ascii_case("any")) {
+        if range.step <= 0.0 {
             return v;
         }
-        let explicit = step_attr.filter(|s| parse_float(s).is_some_and(|x| x > 0.0));
-        let step = explicit.and_then(parse_float).unwrap_or(default_step);
-        let step_value = step * scale;
-        // The step base: `min`, else the `value` attribute, else the type's default.
-        let base = min.or_else(|| n.plain_attr("value").and_then(|x| number_of(ty, x))).unwrap_or(if ty == "week" {
-            number_of("week", "1970-W01").unwrap_or(0.0)
-        } else {
-            0.0
-        });
-        if step_value <= 0.0 {
-            return v;
-        }
+        let (base, step_value) = (range.base, range.step);
+        let explicit = n.plain_attr("step").filter(|s| parse_float(s).is_some_and(|x| x > 0.0));
         let exact = if matches!(ty, "number" | "range") {
-            let step_str = explicit.map(str::to_string).unwrap_or_else(|| format!("{step}"));
+            let step_str = explicit.map(str::to_string).unwrap_or_else(|| format!("{step_value}"));
             let base_str = n
                 .plain_attr("min")
                 .filter(|m| parse_float(m).is_some())
