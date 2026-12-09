@@ -302,7 +302,6 @@ impl NavigationPlan {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "planNavigation", plan_navigation, context_id);
-    register(scope, ns, "planDownload", plan_download, context_id);
     register(scope, ns, "supersedePlanned", supersede_planned, context_id);
     register(scope, ns, "navigationPlanned", navigation_planned, context_id);
     register(scope, ns, "takeNavigation", take_navigation, context_id);
@@ -378,15 +377,6 @@ fn note_activation(scope: &mut v8::PinScope<'_, '_>, request: v8::Local<'_, v8::
         let value = v8::Boolean::new(scope, activated);
         request.set(scope, key.into(), value.into());
     }
-}
-
-// __dom.planDownload(url, filename, policy): a hyperlink's download planned, under the referrer policy the hyperlink sets
-// (url_ops.rs `hyperlinkReferrerPolicy`, '' none).
-fn plan_download(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let url = args.get(0).to_rust_string_lossy(scope);
-    let filename = args.get(1).to_rust_string_lossy(scope);
-    let policy = if args.get(2).is_null_or_undefined() { String::new() } else { args.get(2).to_rust_string_lossy(scope) };
-    plan(scope, &args).plan_download(url, filename, policy);
 }
 
 // __dom.supersedePlanned(): a navigation of the top-level document planned elsewhere (a traversal making its document again,

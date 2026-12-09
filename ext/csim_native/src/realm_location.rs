@@ -441,8 +441,9 @@ fn seed_top_level_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 // __dom.sandboxed(flag, nid) -> whether the document of the realm node `nid` is in — the calling realm's for null — is
 // sandboxed by `flag` (`SANDBOXED_*`, the bindings' names for sandbox.rs's flags): against scripts (scripting disabled —
 // no script of its runs, no event handler content attribute compiles, no javascript: URL is evaluated), forms (no form
-// submits: HTML "submit" step 4), modals (no simple dialog shows, nothing prints) or downloads (none is saved).
-const SANDBOXED_FLAGS: [u32; 4] = [crate::sandbox::SCRIPTS, crate::sandbox::FORMS, crate::sandbox::MODALS, crate::sandbox::DOWNLOADS];
+// submits: HTML "submit" step 4) or modals (no simple dialog shows, nothing prints). (Downloads the engine asks itself:
+// navigables.rs `followHyperlink`.)
+const SANDBOXED_FLAGS: [u32; 3] = [crate::sandbox::SCRIPTS, crate::sandbox::FORMS, crate::sandbox::MODALS];
 fn sandboxed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(&flag) = args.get(0).uint32_value(scope).and_then(|i| SANDBOXED_FLAGS.get(i as usize)) else { return rv.set_bool(false) };
     let id = nid_arg(scope, &args, 1);
