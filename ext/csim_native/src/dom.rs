@@ -821,7 +821,9 @@ pub(crate) struct Generations {
 // stepping (timers.rs `realmPending`); and the marks of what its style engine was handed (sheet_feed.rs `fresh`) —
 // whether its document's cascade is stale (1 until it is first handed one), the rule-set generation its document's
 // sheets were handed at, and the rule-set and tree generations its shadow roots' were — which the bindings compare with
-// no call before they ask the engine anything (cascade.js `feedStyleEngineSheets`).
+// no call before they ask the engine anything (cascade.js `feedStyleEngineSheets`). And last the media's: moved where
+// what a media query asks of the realm's screen did — its viewport's size, the session's pointer — which no other
+// generation sees until the cascade is fed again, and a `matchMedia` list never.
 pub(crate) const GEN_DIRTY: usize = 0;
 pub(crate) const GEN_SUBTREE_MARKS: usize = 1;
 pub(crate) const GEN_SETTLE: usize = 2;
@@ -835,7 +837,8 @@ pub(crate) const GEN_STYLE_STALE: usize = 9;
 pub(crate) const GEN_STYLE_FED: usize = 10;
 pub(crate) const GEN_SHADOWS_FED: usize = 11;
 pub(crate) const GEN_SHADOWS_TREE: usize = 12;
-const GENERATIONS: usize = 13;
+pub(crate) const GEN_MEDIA: usize = 13;
+const GENERATIONS: usize = 14;
 
 impl Generations {
     pub(crate) fn get(&self, which: usize) -> u32 {
@@ -5999,7 +6002,13 @@ fn canvas_spacing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // their next sheet update on.
 fn set_touch_input(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let touch = args.get(0).is_true();
-    dom(scope).touch_input = touch;
+    let d = dom(scope);
+    if d.touch_input != touch {
+        d.touch_input = touch;
+        for state in d.arena.realm_states_mut() {
+            state.generations.bump(GEN_MEDIA);
+        }
+    }
 }
 
 // __dom.setAutoplay(on): whether the session's media elements play with no user activation (media.rs `allowed_to_play`).

@@ -78,6 +78,25 @@ RSpec.describe 'canvas text' do
     expect(got).to eq([0, 26, 0, 26, 0, 26, 0])
   end
 
+  # …and as a viewport resize flips an `@media` rule that sets it, which moves nothing in the tree or the sheets.
+  it 'takes an inherited direction an `@media` rule flips as the window is resized' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8"><style>@media (max-width: 500px) { #p { direction: rtl } }</style>
+      <div id="p"><canvas id="c"></canvas></div>
+      <script>
+        const c = document.getElementById('c').getContext('2d');
+        c.font = '16px Arial';
+        window.measure = () => Math.round(c.measureText('abc').actualBoundingBoxLeft);
+      </script>
+    HTML
+    s.visit '/'
+    wide = s.evaluate_script('measure()')
+    s.current_window.resize_to(400, 600)
+    narrow = s.evaluate_script('measure()')
+    s.current_window.resize_to(1024, 768)
+    expect([wide, narrow, s.evaluate_script('measure()')]).to eq([0, 26, 0])
+  end
+
   # A face in a collection (`.ttc`, as the Noto CJK faces ship): read at the index fontconfig names, so each family is
   # its own member — 直 differs between the Japanese and the Simplified Chinese one — and a character the line's face
   # lacks falls back to one, not to a `.notdef` box. Chrome: 71.99977 wide, a 28 / 7 font box (22 / 5 for

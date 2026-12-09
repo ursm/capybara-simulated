@@ -267,7 +267,7 @@ pub(crate) struct CanvasStateHandle {
     origin_clean: Cell<bool>,
     // The canvas element's direction as last read (`inherited_rtl`), with the element, its realm and that realm's
     // generations it was read at: a text op of a state whose `direction` inherits — the default — asks it every time.
-    direction_read: Cell<Option<((NodeId, i32, [u32; 5]), bool)>>,
+    direction_read: Cell<Option<((NodeId, i32, [u32; 6]), bool)>>,
 }
 
 unsafe impl GarbageCollected for CanvasStateHandle {
@@ -655,11 +655,11 @@ fn font_base(style: Option<Arc<ComputedValues>>, default_size: f64) -> [f64; 2] 
     [size, line]
 }
 // …and whether its direction is right-to-left, which `direction: inherit` takes — read again only where the element's
-// realm, or its generations, have moved since (as rendered.rs `Answered` keys its answers), or its style engine is owed
+// realm, or its generations, have moved since (rendered.rs `ANSWER_KEY`), or its style engine is owed
 // the sheets the read would feed it first (cascade.js `styleFeedDue`: a sheet that loaded since moves no generation of
 // the key until it is fed). `direction` is not animatable, so no tick of the clock changes it.
 pub(crate) fn inherited_rtl(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, canvas: v8::Local<'_, v8::Value>) -> bool {
-    use crate::dom::{GEN_CASCADE, GEN_DIRTY, GEN_SETTLE, GEN_STYLE_FED, GEN_STYLE_STALE, GEN_STYLE_STATE, GEN_TREE};
+    use crate::dom::{GEN_CASCADE, GEN_STYLE_FED, GEN_STYLE_STALE};
     use style::computed_values::direction::T as Direction;
     let Some(el) = crate::node_handle::nid_of(scope, canvas) else { return false };
     // (…none where a feed is owed)
@@ -670,7 +670,7 @@ pub(crate) fn inherited_rtl(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHan
         if g.get(GEN_STYLE_STALE) != 0 || g.get(GEN_STYLE_FED) != g.get(GEN_CASCADE) {
             return None;
         }
-        Some((el, realm, [GEN_SETTLE, GEN_CASCADE, GEN_STYLE_STATE, GEN_TREE, GEN_DIRTY].map(|w| g.get(w))))
+        Some((el, realm, crate::rendered::ANSWER_KEY.map(|w| g.get(w))))
     };
     let asked = key(scope);
     if let Some((read, rtl)) = h.direction_read.get()

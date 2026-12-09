@@ -1081,15 +1081,26 @@ pub(crate) fn with_engine_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask:
     answer
 }
 
+// The generations of a realm that a style read's answer keys on (`Answered`, canvas_state.rs `inherited_rtl`): the
+// settle generation, the rule set's, the style state's, the tree's — the parser's changes too — the layout dirty
+// sequence, and the media's (a viewport resize that flips an `@media` rule moves none of the others).
+pub(crate) const ANSWER_KEY: [usize; 6] = [
+    crate::dom::GEN_SETTLE,
+    crate::dom::GEN_CASCADE,
+    crate::dom::GEN_STYLE_STATE,
+    crate::dom::GEN_TREE,
+    crate::dom::GEN_DIRTY,
+    crate::dom::GEN_MEDIA,
+];
+
 // What a realm's reads asked of its own nodes answered — whether each element is rendered, by the four ways of asking,
 // and each node's visible text and `innerText` — for as long as nothing they read can have moved: the realm's
-// generations (the settle generation, the rule set's, the style state's, the tree's — the parser's changes too — and
-// the layout dirty sequence), which a change to any of empties. Every used-value `getComputedStyle` read and every
+// generations (`ANSWER_KEY`), which a change to any of empties. Every used-value `getComputedStyle` read and every
 // geometry read asks whether an element is rendered, and Capybara's `has_text?` polls an unchanged node's text. A
 // node another realm's tree holds is not kept: its realm's generations, not these, say when its answer moves.
 #[derive(Default)]
 pub(crate) struct Answered {
-    key: Option<[u32; 5]>,
+    key: Option<[u32; 6]>,
     rendered: HashMap<NodeId, [Option<bool>; 4]>,
     texts: HashMap<(NodeId, bool), std::rc::Rc<[u16]>>,
 }
@@ -1100,7 +1111,7 @@ impl Answered {
             return None;
         }
         let g = &arena.generations;
-        let key = [crate::dom::GEN_SETTLE, crate::dom::GEN_CASCADE, crate::dom::GEN_STYLE_STATE, crate::dom::GEN_TREE, crate::dom::GEN_DIRTY].map(|w| g.get(w));
+        let key = ANSWER_KEY.map(|w| g.get(w));
         let answered = &mut arena.answered;
         if answered.key != Some(key) {
             answered.key = Some(key);

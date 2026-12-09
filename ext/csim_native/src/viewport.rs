@@ -121,7 +121,16 @@ fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let cid = realm_id(scope, &args);
     let Some(size) = size_arg(scope, &args, 0) else { return };
     let loading = args.get(2).is_true();
-    crate::dom::realm(scope, cid).window_viewport.set(size, loading);
+    let realm = crate::dom::realm(scope, cid);
+    let was = realm.window_viewport.size();
+    realm.window_viewport.set(size, loading);
+    media_moved(realm, was);
+}
+// (…what a media query asks of the realm's screen moved with it, where its size did: `GEN_MEDIA`)
+fn media_moved(realm: &mut crate::dom::RealmArena, was: [f64; 2]) {
+    if realm.window_viewport.size() != was {
+        realm.generations.bump(crate::dom::GEN_MEDIA);
+    }
 }
 
 // __dom.frameViewportGive(width, height) / (null): the realm's (a frame's) container handed it its content box, or
@@ -129,7 +138,10 @@ fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
 fn give_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let size = size_arg(scope, &args, 0);
-    crate::dom::realm(scope, cid).window_viewport.give(size);
+    let realm = crate::dom::realm(scope, cid);
+    let was = realm.window_viewport.size();
+    realm.window_viewport.give(size);
+    media_moved(realm, was);
 }
 
 // __dom.frameViewportMoved(frameRealm, width, height) / (frameRealm, null) -> whether the frame realm's container's
