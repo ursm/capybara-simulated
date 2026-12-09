@@ -257,7 +257,11 @@ const TREES = [
                                        // painter), so a transform that lands in the wrong place is visible
                                        // rather than merely un-asserted.
   'clipboard-apis',                    // The Clipboard API: the asynchronous clipboard, the cut / copy / paste
-                                       // events and actions (clipboard.js, editing_commands.rs `commandPlan`).
+                                       // events and actions (clipboard.js, editing_commands.rs `commandGesture`).
+  'html/editing/dnd',                  // HTML's drag and drop: the DataTransfer interfaces, the `draggable`
+                                       // attribute, and the processing model a pointer's drag runs
+                                       // (drag_and_drop.rs) — most of the directory is manual tests, which no
+                                       // gate runs; what testdriver's actions can drag is what counts here.
   'editing/plaintext-only',            // contenteditable=plaintext-only, execCommand's text commands in it.
   'editing/whitespaces',               // White space an edit brings together (editing.rs `rebalance_space`).
   'editing/other',                     // The editing commands' shapes outside the data-driven tables: an editor's
@@ -347,6 +351,7 @@ const SUPPORT_TREES = [
 // the vendored common/dispatcher framework; neither tree is in TREES.
 const SUPPORT_FILES = [
   'html/resources/common.js',
+  'html/semantics/interfaces.js',     // the element interfaces by name: html/editing/dnd's `draggable` reflection
   // The module script trees' handlers in their parent directory (whose classic script tests we don't vendor): a module
   // served with a given Content-Type, and one served as JSON then as JavaScript (json-module/repeated-imports).
   'html/semantics/scripting-1/the-script-element/serve-with-content-type.py',
