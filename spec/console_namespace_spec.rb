@@ -64,7 +64,7 @@ RSpec.describe 'the console and CSS namespaces' do
     expect(lines.first(8)).to eq([
       ['assert', 'Assertion failed: x is %d 1'], ['assert', 'Assertion failed'],
       ['count', 'default: 1'], ['count', 'a: 1'], ['count', 'default: 2'],
-      ['countReset', "Count for 'b' does not exist"], ['group', 'g'], ['table', '  [1]']
+      ['warn', "Count for 'b' does not exist"], ['group', 'g'], ['table', '  [1]']
     ])
     expect(lines[8]).to match(['timeEnd', /\At: \d+(\.\d+)? ms\z/])
     expect(lines[9]).to eq(['warn', "Timer 't' does not exist"])

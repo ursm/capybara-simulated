@@ -353,7 +353,7 @@ RSpec.describe 'CSSOM rules' do
 
   # A `@keyframes` rule's keyframes, never read before, changed by appendRule / deleteRule: the list the rule reads after
   # is the engine's — one keyframe appended, not two, and the one deleted the `from` keyframe it names.
-  it "appends and deletes a keyframe of a rule whose keyframes nothing read yet" do
+  it 'appends and deletes a keyframe of a rule whose keyframes nothing read yet' do
     got = page('@keyframes a { from { top: 0px } to { top: 1px } } @keyframes b { from { top: 0px } to { top: 1px } }').evaluate_script(<<~JS)
       (() => {
         const [a, b] = document.styleSheets[0].cssRules;

@@ -274,7 +274,7 @@ impl crate::dom::RealmArena {
             let Some(n) = self.get(id) else { continue };
             if n.is_html_named("meta") {
                 self.meta_referrer_steps(id);
-            } else if n.is_html_named("link") || n.is_html_named("img") || n.is_html_named("input") || &*n.local_name == "image" {
+            } else if n.is_html_named("link") || crate::image_requests::is_image_element(n) {
                 self.note_request_policy(id);
             }
         }

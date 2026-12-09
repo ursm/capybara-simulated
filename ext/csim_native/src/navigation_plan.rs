@@ -306,7 +306,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "navigationPlanned", navigation_planned, context_id);
     register(scope, ns, "takeNavigation", take_navigation, context_id);
     register(scope, ns, "takeSubmission", take_submission, context_id);
-    register(scope, ns, "submissionPlanned", submission_planned, context_id);
     register(scope, ns, "takeDownload", take_download, context_id);
     register(scope, ns, "takeClickIntent", take_click_intent, context_id);
     register(scope, ns, "planLocation", plan_location, context_id);
@@ -418,13 +417,6 @@ fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCal
     let blob = n.blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
     let (url, policy) = (v8::String::new(scope, &n.url)?, v8::String::new(scope, &n.referrer_policy)?);
     Some([url.into(), policy.into(), blob, v8::Boolean::new(scope, n.activated).into()])
-}
-
-// __dom.submissionPlanned() -> whether a submission of the calling realm's page is planned (`planSubmission`'s, the page's
-// own form's), which a navigation planned after it supersedes as any (`supersede`) — taken by the host as what was
-// planned is (`takeSubmission`).
-fn submission_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_bool(plan(scope, &args).submission.is_some());
 }
 
 // __dom.takeSubmission() -> the request of the submission planned, which the realm plans no more, or null.

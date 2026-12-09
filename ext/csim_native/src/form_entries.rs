@@ -214,7 +214,8 @@ fn submit_next(scope: &mut v8::PinScope<'_, '_>, form: NodeId, submitter: Option
             if cannot_navigate(scope) || flags & FORM_CONSTRUCTING_ENTRY_LIST != 0 {
                 return Submit::Done(false);
             }
-            let arena = &mut crate::dom::dom(scope).arena;
+            // (…its controls' states written in the realm whose tree they are in, as any write of them is)
+            let arena = crate::dom::realm(scope, realm);
             // (…step 3, its form's document sandboxed against forms)
             if arena.sandboxed(realm, crate::sandbox::FORMS) {
                 return Submit::Step(SUBMIT_REFUSED);

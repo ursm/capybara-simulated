@@ -858,7 +858,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         arena.note_parsed_request_policies(&live.inserted);
         let named = |e: &crate::dom::NodeId, names: &[&str]| arena.get(*e).is_some_and(|n| names.iter().any(|t| *t == &*n.local_name));
         let connect: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::connection_steps::has_connection_step)).collect();
-        let images: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|e| named(e, &["img", "image", "input"])).collect();
+        let images: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::image_requests::is_image_element)).collect();
         let sheets = live.inserted.iter().any(|e| named(e, &["style", "link"]));
         let quirks = build.quirks.unwrap_or(-1);
         let counts = [status, quirks, i32::from(sheets), connect.len() as i32, images.len() as i32, live.reused.len() as i32];
@@ -1984,8 +1984,16 @@ impl<'s> Build<'s> {
         if self.images {
             let arena = crate::dom::realm(scope, self.cid);
             let images: Vec<crate::dom::NodeId> = tops.iter().flat_map(|&t| arena.shadow_including_elements(t, crate::image_requests::is_image_element)).collect();
+            // (…each the last entry it has, as `flag` finds it — by an index, not a search per image)
+            let mut at: std::collections::HashMap<crate::dom::NodeId, usize> = self.steps.iter().enumerate().map(|(k, (id, ..))| (*id, k)).collect();
             for id in images {
-                self.flag(id, BUILT_IMAGE);
+                match at.get(&id) {
+                    Some(&k) => self.steps[k].2 |= BUILT_IMAGE,
+                    None => {
+                        at.insert(id, self.steps.len());
+                        self.steps.push((id, Vec::new(), BUILT_IMAGE));
+                    }
+                }
             }
         }
         for (_, names, flags) in self.steps.iter_mut() {

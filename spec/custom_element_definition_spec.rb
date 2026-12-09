@@ -137,7 +137,6 @@ RSpec.describe 'a custom element definition' do
     s = session_for('/' => '<!doctype html><meta charset=utf-8><body>')
     got = s.evaluate_script(<<~JS)
       (() => {
-        let n = 0;
         const attempt = (name, observed) => {
           try {
             customElements.define(name, class extends HTMLElement {
