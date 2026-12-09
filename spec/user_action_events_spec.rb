@@ -1,3 +1,4 @@
+require 'tempfile'
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/engine_global'
@@ -235,15 +236,14 @@ RSpec.describe 'User action events', engine_global: true do
 
   # A drop from outside the page: its effects "uninitialized" (HTML's start for any drag) and its dropEffect set per
   # event — "copy" over the page, the drag operation at the drop; getAsFile() a new File over the pick's data, read
-  # only when read; a format given twice the last one, as setData has it.
-  it "runs a drop's drag operation, and gives its files unread", :engine_global do
+  # only when read (one whose file is gone by then cannot be); a format given twice the last one, as setData has it.
+  it "runs a drop's drag operation, and gives its files unread" do
     session.visit '/'
-    file = File.expand_path(__FILE__)
+    file = Tempfile.new('dropped')
+    file.write('dropped')
+    file.flush
     session.execute_script(<<~JS)
       window.__drop = [];
-      window.__reads = 0;
-      const host = RustyRacer.host, read = host.readFilePick;
-      host.readFilePick = function () { __reads++; return read.apply(this, arguments); };
       const z = document.getElementById('z');
       for (const type of ['dragenter', 'dragover', 'drop']) {
         z.addEventListener(type, (e) => {
@@ -251,19 +251,21 @@ RSpec.describe 'User action events', engine_global: true do
           __drop.push([type, dt.effectAllowed, dt.dropEffect].join(' '));
           if (type === 'dragover') e.preventDefault();
           if (type === 'drop') {
-            const copy = dt.items[0].getAsFile();
-            __drop.push([copy === dt.files[0], copy.name === dt.files[0].name, copy.size === dt.files[0].size, __reads].join(' '));
+            const copy = window.__copy = dt.items[0].getAsFile();
+            __drop.push([copy === dt.files[0], copy.name === dt.files[0].name, copy.size === dt.files[0].size].join(' '));
           }
         });
       }
     JS
-    session.find('#z').drop(file)
+    session.find('#z').drop(file.path)
     expect(session.evaluate_script('__drop')).to eq([
       'dragenter uninitialized copy',
       'dragover uninitialized copy',
       'drop uninitialized copy',
-      'false true true 0'
+      'false true true'
     ])
+    file.close!
+    expect(session.evaluate_async_script('const done = arguments[0]; __copy.text().then(() => done("read"), (e) => done(e.name))')).to eq('NotReadableError')
   end
 
   it 'drops a format given twice as its last value' do

@@ -4,6 +4,7 @@
 // multibyte CJK decoders and their state machines.
 
 use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding};
+use std::os::unix::ffi::OsStringExt;
 
 use crate::dom::{realm_id, register};
 
@@ -381,7 +382,7 @@ pub(crate) enum Entry {
 // …a file entry's bytes: its own, or ones asked for only where they are sent — a file on disk, or the page side's.
 pub(crate) enum FileBytes {
     Own(Vec<u8>),
-    Path(String),
+    Path(std::path::PathBuf),
     Ask(usize),
 }
 
@@ -474,9 +475,10 @@ pub(crate) fn form_request_for_ruby(
         let entry = magnus::RArray::try_convert(entry)?;
         let name = String::try_convert(entry.entry(0)?)?;
         let value = if entry.len() >= 5 {
-            let path: Option<String> = entry.entry(3)?;
+            let path: Option<magnus::RString> = entry.entry(3)?;
             let bytes = match path {
-                Some(path) => FileBytes::Path(path),
+                // SAFETY: the bytes are copied out before anything can run Ruby code.
+                Some(path) => FileBytes::Path(std::ffi::OsString::from_vec(unsafe { path.as_slice() }.to_vec()).into()),
                 None => {
                     let own: Option<magnus::RString> = entry.entry(4)?;
                     // SAFETY: the bytes are copied out before anything can run Ruby code.
@@ -490,7 +492,7 @@ pub(crate) fn form_request_for_ruby(
         list.push((name, value));
     }
     let mut read = |bytes: &FileBytes| match bytes {
-        FileBytes::Path(path) => std::fs::read(path).map_err(|e| magnus::Error::new(ruby.exception_io_error(), format!("{path}: {e}"))),
+        FileBytes::Path(path) => std::fs::read(path).map_err(|e| magnus::Error::new(ruby.exception_io_error(), format!("{}: {e}", path.display()))),
         _ => Ok(Vec::new()),
     };
     let Some(request) = form_request(&action, &method, &enctype, Encoding::for_label(encoding.as_bytes()), &list, &mut read)? else { return Ok(None) };

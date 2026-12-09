@@ -1588,21 +1588,17 @@ module Capybara
         # already right via to_s, but `Time` needs the input-type-
         # specific format.
         coerced = format_temporal_value(value, handle) if value.is_a?(Date) || value.is_a?(Time)
-        @file_picks ||= {}
         # Capybara `attach_file` calls `Node#set` with a Pathname; some
         # callers pass a String path through directly. When the target
         # IS a file input, promote either form into the file-list path
-        # so `.files` / `@file_picks` reflect the chosen file.
+        # so `.files` reflects the chosen file.
         coerced = [coerced.to_s] if value.is_a?(Pathname)
         if !coerced.is_a?(Array) && coerced.is_a?(String) && file_input?(handle)
           coerced = [coerced]
         end
         if coerced.is_a?(Array)
           paths = coerced.reject(&:empty?)
-          # (…keyed by the handle as an Integer, as the reads look it up: a frame's handle arrives a Float, which
-          # a Hash keeps apart from the Integer it equals)
-          @file_picks[handle.to_i] = paths
-          # Expose File-list metadata to the JS side BEFORE setting the
+          # Hand the picked files to the JS side BEFORE setting the
           # value: setValue fires input + change synchronously,
           # and Redmine's onchange="addInputFiles(this)" reads
           # `inputEl.files` — if we set files after, the handler sees
@@ -1640,30 +1636,6 @@ module Capybara
         end
       end
 
-      def file_picks_for(handle)
-        (@file_picks && @file_picks[handle.to_i]) || []
-      end
-
-      # JS-side `__HostBackedFile.text()` / `arrayBuffer()` route through
-      # this to read attached file bytes on demand — ActiveStorage's
-      # `DirectUpload` MD5-chunks the file via FileReader before
-      # POSTing to `/rails/active_storage/direct_uploads`. Returns
-      # the requested byte range as a BINARY String, which reaches JS
-      # as a Uint8Array.
-      def read_file_pick(handle, index, start = nil, finish = nil)
-        paths = file_picks_for(handle)
-        path = paths && paths[index.to_i]
-        return nil unless path && File.exist?(path)
-        size = File.size(path)
-        s = [start.to_i, 0].max
-        e = finish.nil? ? size : [finish.to_i, size].min
-        return ''.b if e <= s
-        File.open(path, 'rb') do |f|
-          f.seek(s)
-          f.read(e - s) || ''.b
-        end
-      end
-
       # WebDriver's obscured-click refusal, shared by the click chains that don't
       # route through `clickResolve`. Raises the retryable error so
       # Capybara re-finds and re-clicks once the overlay is gone.
@@ -1690,10 +1662,14 @@ module Capybara
       end
 
       # A file the user picked from disk, as the JS side builds its File:
-      # name, size, type and modification time.
+      # name, size, type and modification time — and where it is, the
+      # path's own bytes (a file system's names are bytes, no text), which
+      # the engine reads its bytes from when a script or a submission asks
+      # for them (blob_data.rs `blobFile`).
       def picked_file(path)
         stat = (File.stat(path) rescue nil)
         {
+          'path'         => path.to_s.b,
           'name'         => picked_file_name(path),
           'size'         => stat ? stat.size : 0,
           # Real browsers tag the File with the MIME type they
@@ -1721,19 +1697,15 @@ module Capybara
 
       # Capybara routes `Element#drop` here with a flat list of paths /
       # Pathnames / Hashes: a drag from outside the page released over the
-      # element. Its files are a pick of their own, read like an
-      # `attach_file`'s — keyed below zero, where no element's handle is.
+      # element. Its files are the user's from disk, as an `attach_file`'s are.
       def drop(handle, args)
         tick_real_time
         invalidate_find_cache
         ensure_alive_after_tick(handle)
         items = args.flat_map {|arg| drop_items(arg) }
-        @drops = (@drops || 0) + 1
-        pick   = -@drops
-        (@file_picks ||= {})[pick] = items.select {|i| i['kind'] == 'file' }.map {|i| i['path'] }
         released = false
         begin
-          dom_call('dropOnto', handle, items, pick)
+          dom_call('dropOnto', handle, items)
           released = true
         ensure
           abandon_drag unless released
@@ -1798,9 +1770,9 @@ module Capybara
         when Hash
           arg.map {|type, value| {'kind' => 'string', 'type' => type.to_s, 'value' => value.to_s} }
         when ->(x) { x.respond_to?(:to_path) }
-          [{'kind' => 'file', 'path' => arg.to_path, 'file' => picked_file(arg.to_path)}]
+          [{'kind' => 'file', 'file' => picked_file(arg.to_path)}]
         when String
-          [{'kind' => 'file', 'path' => arg, 'file' => picked_file(arg)}]
+          [{'kind' => 'file', 'file' => picked_file(arg)}]
         else
           []
         end
@@ -3672,24 +3644,15 @@ module Capybara
       # A form's submission as its request — [method, url, body, content_type], the body and its type nil for a GET — or
       # nil where it submits nothing (its action no URL), the engine's (text_codec.rs `form_request`): `spec` the form's
       # (`formSerialize`), its action resolved as `action_url`. Each entry string {'name','value'} or file
-      # {'name','file'=>true,'filename','type', and 'handle'/'index' or 'bytes'}: a file's bytes read — only where its
-      # body carries them — through its `@file_picks` slot, else the VM's (an in-memory `new File([…])`).
+      # {'name','file'=>true,'filename','type', and 'path' or 'bytes'}: a file's bytes read — only where its body carries
+      # them — from the file a picked one names, else the VM's (an in-memory `new File([…])`).
       def form_request(spec, action_url)
         list = (spec['entries'] || []).map {|e|
           next [e['name'].to_s, e['value'].to_s] unless e['file']
 
-          [e['name'].to_s, e['filename'].to_s, e['type'].to_s, entry_file_path(e), e['bytes']&.to_s&.b]
+          [e['name'].to_s, e['filename'].to_s, e['type'].to_s, e['path']&.to_s&.b, e['bytes']&.to_s&.b]
         }
         Native.form_request(action_url.to_s, spec['method'].to_s, spec['enctype'].to_s, spec['encoding'] || 'UTF-8', list)
-      end
-
-      # A threaded file entry's on-disk path, through the `@file_picks` slot recorded at `attach_file` time
-      # (handle/index) — nil for an in-memory `new File([…])`, which has no slot (its bytes come from the VM).
-      def entry_file_path(entry)
-        handle = entry['handle']
-        return nil if handle.nil?
-        picks = @file_picks && @file_picks[handle.to_i]
-        picks && picks[entry['index'].to_i]
       end
 
       # A top-level navigation's POST of `body` (`navigate`'s: `navigate_top_level`): its origin the initiating
@@ -3827,7 +3790,6 @@ module Capybara
         @app_served_origins = nil      # (…the origins the app served the last test's documents at: `app_served`)
         @reaches_app_memo = nil
         Native.cors_preflight_cache_clear(@cors_preflight_cache)   # the window's CORS-preflight cache: a test's grants none of the next's
-        @file_picks      = {} if @file_picks
         # Hand the live trace off to `@pending_trace` so an after-hook
         # running after `reset_session!` (Capybara's per-test teardown
         # order) still finds it. Anything stuck in `@pending_trace`

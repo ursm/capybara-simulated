@@ -54,7 +54,6 @@ module Capybara
         'frameUnloaded'                => ->(b, *a) { b.frame_document_unloaded(a[0].to_i); nil },
         'setTimersActive'              => ->(b, *a) { b.timers_active = !!a[0]; nil },
         'navigationTurnQueued'         => ->(b, *_a) { b.navigation_turn_queued = true; nil },
-        'readFilePick'                 => ->(b, *a) { b.read_file_pick(a[0], a[1], a[2], a[3]) },
         'getDocumentCookie'            => ->(b, *a) { b.document_cookie(a[0], a[1], a[2]) },
         'setDocumentCookie'            => ->(b, *a) { b.write_document_cookie(a[0].to_s, a[1], a[2], a[3]); nil },
         'deleteAllCookies'             => ->(b, *_) { b.delete_all_cookies; nil },
