@@ -1985,7 +1985,6 @@ css/cssom/idlharness.html:
   the proper type'
 - 'CSSImportRule interface: sheet.cssRules[0] must inherit property "supportsText"
   with the proper type'
-- 'SVGStyleElement interface: attribute sheet'
 css/cssom/page-descriptors.html:
 - CSSPageDescriptors properties tests
 css/cssom/serialize-values.html:
@@ -55079,24 +55078,6 @@ html/dom/idlharness.https.html:
   @@unscopables property'
 - 'SVGElement interface: attribute onmouseenter'
 - 'SVGElement interface: attribute onmouseleave'
-- 'SVGSVGElement interface: attribute onafterprint'
-- 'SVGSVGElement interface: attribute onbeforeprint'
-- 'SVGSVGElement interface: attribute onbeforeunload'
-- 'SVGSVGElement interface: attribute onhashchange'
-- 'SVGSVGElement interface: attribute onlanguagechange'
-- 'SVGSVGElement interface: attribute onmessage'
-- 'SVGSVGElement interface: attribute onmessageerror'
-- 'SVGSVGElement interface: attribute onoffline'
-- 'SVGSVGElement interface: attribute ononline'
-- 'SVGSVGElement interface: attribute onpagehide'
-- 'SVGSVGElement interface: attribute onpagereveal'
-- 'SVGSVGElement interface: attribute onpageshow'
-- 'SVGSVGElement interface: attribute onpageswap'
-- 'SVGSVGElement interface: attribute onpopstate'
-- 'SVGSVGElement interface: attribute onrejectionhandled'
-- 'SVGSVGElement interface: attribute onstorage'
-- 'SVGSVGElement interface: attribute onunhandledrejection'
-- 'SVGSVGElement interface: attribute onunload'
 - Sanitizer interface object length
 - Sanitizer interface object name
 - 'Sanitizer interface: existence and properties of interface object'

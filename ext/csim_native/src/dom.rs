@@ -3196,6 +3196,32 @@ fn function_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let context = v8::Local::<v8::Function>::try_from(f).ok().and_then(|f| f.get_creation_context(scope)).unwrap_or_else(|| scope.get_current_context());
     rv.set(context.global(scope).into());
 }
+// __dom.defineLazyGlobals(names, make): each of `names` a property of this realm's global as an interface object is one
+// (writable, configurable, not enumerable), its value `make(name)`'s, asked the first time it is read — a data property
+// all along, as V8 makes it (`SetLazyDataProperty`): what a realm need not be made with until a page reads it.
+fn define_lazy_globals(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let (Ok(names), Ok(make)) = (v8::Local::<v8::Array>::try_from(args.get(0)), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
+    let global = scope.get_current_context().global(scope);
+    for i in 0..names.length() {
+        let Some(name) = names.get_index(scope, i).and_then(|n| v8::Local::<v8::Name>::try_from(n).ok()) else { continue };
+        global.set_lazy_data_property_with_data(
+            scope,
+            name,
+            lazy_global,
+            make.into(),
+            v8::PropertyAttribute::DONT_ENUM,
+            v8::SideEffectType::HasSideEffect,
+            v8::SideEffectType::HasSideEffect,
+        );
+    }
+}
+fn lazy_global<'s>(scope: &mut v8::PinScope<'s, '_>, name: v8::Local<'s, v8::Name>, args: v8::PropertyCallbackArguments<'s>, mut rv: v8::ReturnValue<v8::Value>) {
+    let Ok(make) = v8::Local::<v8::Function>::try_from(args.data()) else { return };
+    let undefined = v8::undefined(scope).into();
+    if let Some(value) = make.call(scope, undefined, &[name.into()]) {
+        rv.set(value);
+    }
+}
 // __dom.realmOfGlobal(global) -> the realm whose global `global` is, as `install` stamped it (`realm_of_global`), or
 // undefined — a JS Proxy of one, a WindowProxy, none.
 fn realm_of_global_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -3509,6 +3535,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::change_on_blur::install(scope, ns, context_id);
     crate::character_data::install(scope, ns, context_id);
     crate::element_references::install(scope, ns, context_id);
+    crate::svg_geometry::install(scope, ns, context_id);
     crate::cloning::install(scope, ns, context_id);
     crate::range_contents::install(scope, ns, context_id);
     crate::editing_commands::install(scope, ns, context_id);
@@ -3645,6 +3672,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "layoutMeasureCounts", layout_measure_counts, context_id);
     register(scope, ns, "engineOf", engine_of, context_id);
     register(scope, ns, "functionRealm", function_realm, context_id);
+    register(scope, ns, "defineLazyGlobals", define_lazy_globals, context_id);
     register(scope, ns, "realmOfGlobal", realm_of_global_op, context_id);
     register(scope, ns, "isProxy", is_proxy, context_id);
     register(scope, ns, "proxyTarget", proxy_target, context_id);

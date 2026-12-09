@@ -266,28 +266,100 @@ const INTERFACES = [
   ['SVG', 'SVGElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
   ['SVG', 'SVGGraphicsElement', {
     install: true,
-    omit: { SVGTests: 'requiredExtensions / systemLanguage: SVGStringList is not implemented' },
+    omit: { SVGTests: 'requiredExtensions / systemLanguage: SVGStringList is not implemented' }
+  }],
+  ['SVG', 'SVGGeometryElement', { install: true }],
+  ['SVG', 'SVGSVGElement', {
+    install: true,
+    omit: { 'svg-animations': 'pauseAnimations / setCurrentTime / …: SMIL animation is not implemented' },
     omitMembers: {
-      transform: 'SVGAnimatedTransformList is not implemented',
-      getBBox: 'not implemented yet',
-      getCTM: 'not implemented yet',
-      getScreenCTM: 'not implemented yet'
+      getIntersectionList: 'the hit test of a rectangle is not implemented',
+      getEnclosureList: 'the hit test of a rectangle is not implemented',
+      checkIntersection: 'the hit test of a rectangle is not implemented',
+      checkEnclosure: 'the hit test of a rectangle is not implemented'
     }
   }],
+  ['SVG', 'SVGGElement', { install: true }],
+  ['SVG', 'SVGDefsElement', { install: true }],
+  ['SVG', 'SVGDescElement', { install: true }],
+  ['SVG', 'SVGMetadataElement', { install: true }],
+  ['SVG', 'SVGTitleElement', { install: true }],
+  ['SVG', 'SVGSymbolElement', { install: true }],
+  ['SVG', 'SVGUseElement', { install: true }],
+  ['SVG', 'SVGSwitchElement', { install: true }],
+  ['SVG', 'SVGStyleElement', { install: true }],
+  ['SVG', 'SVGRectElement', { install: true }],
+  ['SVG', 'SVGCircleElement', { install: true }],
+  ['SVG', 'SVGEllipseElement', { install: true }],
+  ['SVG', 'SVGLineElement', { install: true }],
+  ['SVG', 'SVGPolylineElement', { install: true }],
+  ['SVG', 'SVGPolygonElement', { install: true }],
+  ['svg-paths', 'SVGPathElement', { install: true, omit: { SVGPathData: 'getPathData / setPathData: SVGPathSegment is not implemented' }, omitMembers: { getPathSegmentAtLength: 'SVGPathSegment is not implemented' } }],
+  ['SVG', 'SVGTextContentElement', {
+    install: true,
+    omitMembers: {
+      getSubStringLength: 'the positions of a text\'s characters are not exposed',
+      getStartPositionOfChar: 'the positions of a text\'s characters are not exposed',
+      getEndPositionOfChar: 'the positions of a text\'s characters are not exposed',
+      getExtentOfChar: 'the positions of a text\'s characters are not exposed',
+      getRotationOfChar: 'the positions of a text\'s characters are not exposed',
+      getCharNumAtPosition: 'the positions of a text\'s characters are not exposed',
+      selectSubString: 'the positions of a text\'s characters are not exposed'
+    }
+  }],
+  ['SVG', 'SVGTextPositioningElement', { install: true }],
+  ['SVG', 'SVGTextElement', { install: true }],
+  ['SVG', 'SVGTSpanElement', { install: true }],
+  ['SVG', 'SVGTextPathElement', { install: true }],
+  ['SVG', 'SVGImageElement', { install: true }],
+  ['SVG', 'SVGForeignObjectElement', { install: true }],
+  ['SVG', 'SVGMarkerElement', { install: true }],
+  ['SVG', 'SVGGradientElement', { install: true }],
+  ['SVG', 'SVGLinearGradientElement', { install: true }],
+  ['SVG', 'SVGRadialGradientElement', { install: true }],
+  ['SVG', 'SVGStopElement', { install: true }],
+  ['SVG', 'SVGPatternElement', { install: true }],
+  ['SVG', 'SVGScriptElement', { install: true }],
   // (…SVG's `<a>`: its link types, which no other SVG element has)
   ['SVG', 'SVGAElement', {
     install: true,
-    omit: {
-      SVGURIReference: 'href: SVGAnimatedString reflection of href / xlink:href is not modelled',
-      HyperlinkElementUtils: "the URL decomposition members are HTML's <a>'s alone here"
-    },
+    omit: { HyperlinkElementUtils: "the URL decomposition members are HTML's <a>'s alone here" },
     omitMembers: {
-      target: 'SVGAnimatedString reflection of target is not modelled',
       download: 'an SVG link follows no download',
       ping: 'an SVG link sends no hyperlink auditing',
       referrerPolicy: 'an SVG link follows with the document\'s policy'
     }
   }],
+  ['SVG', 'SVGViewElement', { install: true }],
+  ['css-masking', 'SVGClipPathElement', { install: true }],
+  ['css-masking', 'SVGMaskElement', { install: true }],
+  ['filter-effects', 'SVGFilterElement', { install: true }],
+  ['filter-effects', 'SVGFEBlendElement', { install: true }],
+  ['filter-effects', 'SVGFEColorMatrixElement', { install: true }],
+  ['filter-effects', 'SVGFEComponentTransferElement', { install: true }],
+  ['filter-effects', 'SVGComponentTransferFunctionElement', { install: true }],
+  ['filter-effects', 'SVGFEFuncRElement', { install: true }],
+  ['filter-effects', 'SVGFEFuncGElement', { install: true }],
+  ['filter-effects', 'SVGFEFuncBElement', { install: true }],
+  ['filter-effects', 'SVGFEFuncAElement', { install: true }],
+  ['filter-effects', 'SVGFECompositeElement', { install: true }],
+  ['filter-effects', 'SVGFEConvolveMatrixElement', { install: true }],
+  ['filter-effects', 'SVGFEDiffuseLightingElement', { install: true }],
+  ['filter-effects', 'SVGFEDistantLightElement', { install: true }],
+  ['filter-effects', 'SVGFEPointLightElement', { install: true }],
+  ['filter-effects', 'SVGFESpotLightElement', { install: true }],
+  ['filter-effects', 'SVGFEDisplacementMapElement', { install: true }],
+  ['filter-effects', 'SVGFEDropShadowElement', { install: true }],
+  ['filter-effects', 'SVGFEFloodElement', { install: true }],
+  ['filter-effects', 'SVGFEGaussianBlurElement', { install: true }],
+  ['filter-effects', 'SVGFEImageElement', { install: true }],
+  ['filter-effects', 'SVGFEMergeElement', { install: true }],
+  ['filter-effects', 'SVGFEMergeNodeElement', { install: true }],
+  ['filter-effects', 'SVGFEMorphologyElement', { install: true }],
+  ['filter-effects', 'SVGFEOffsetElement', { install: true }],
+  ['filter-effects', 'SVGFESpecularLightingElement', { install: true }],
+  ['filter-effects', 'SVGFETileElement', { install: true }],
+  ['filter-effects', 'SVGFETurbulenceElement', { install: true }],
   // (…the Console Standard's namespace object requirements: its [[Prototype]] an empty object, as if by
   // ObjectCreate(%Object.prototype%))
   ['console', 'console', {
@@ -452,6 +524,7 @@ const INTERFACES = [
   ['html', 'OffscreenCanvasRenderingContext2D', { shell: true, platform: 1 }],
   ['html', 'OffscreenCanvas', { shell: true }],
   ['SVG', 'SVGAnimatedString'],
+  ['SVG', 'SVGUnitTypes', { shell: true }],
   ['clipboard-apis', 'ClipboardItem', { install: true, slots: ['presentationStyle', 'types'] }],
   ['clipboard-apis', 'Clipboard', { shell: true }],
   ['screen-orientation', 'ScreenOrientation', { shell: true }],
@@ -988,6 +1061,9 @@ const REFLECT_ENUMS = {
   'HTMLImageElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'HTMLImageElement.crossOrigin': CORS_SETTINGS,
   'HTMLMediaElement.crossOrigin': CORS_SETTINGS,
+  'SVGImageElement.crossOrigin': CORS_SETTINGS,
+  'SVGScriptElement.crossOrigin': CORS_SETTINGS,
+  'SVGFEImageElement.crossOrigin': CORS_SETTINGS,
   // (…a media element's preload: its missing and invalid value default the UA's, Metadata the one the spec suggests)
   'HTMLMediaElement.preload': { keywords: ['none', 'metadata', 'auto'], aliases: { '': 'auto' }, missing: 'metadata', invalid: 'metadata' },
   'HTMLMediaElement.loading': LAZY_LOADING,
@@ -1476,6 +1552,22 @@ function interfaceOptions(name) {
   return (entry && entry[2]) || {};
 }
 
+// The types whose objects the bindings make none of — SVG's animated values and its value lists, its lengths, numbers,
+// angles, transforms and aspect ratios, which no attribute of an SVG element is reflected as here (only a string one is,
+// SVGAnimatedString) — each why. A member that takes or answers one is left out wherever it is, as the IDL coverage gap
+// it is (spec/support/idl_known_gaps.yml).
+const UNMODELLED_SVG_VALUES = 'SVG DOM values — animated values, lengths, numbers, angles, transforms and their lists — are not implemented';
+const UNMODELLED_TYPES = new Map([
+  'SVGAnimatedBoolean', 'SVGAnimatedEnumeration', 'SVGAnimatedInteger', 'SVGAnimatedNumber', 'SVGAnimatedLength',
+  'SVGAnimatedAngle', 'SVGAnimatedRect', 'SVGAnimatedNumberList', 'SVGAnimatedLengthList', 'SVGAnimatedTransformList',
+  'SVGAnimatedPreserveAspectRatio', 'SVGNumber', 'SVGLength', 'SVGAngle', 'SVGTransform', 'SVGPreserveAspectRatio',
+  'SVGNumberList', 'SVGLengthList', 'SVGStringList', 'SVGPointList', 'SVGTransformList'
+].map((t) => [t, UNMODELLED_SVG_VALUES]));
+// …every type a member names: an attribute's, an operation's return and arguments', a union's and a generic's members.
+const typeNames = (t) => (t == null ? [] : typeof t === 'string' ? [t] : Array.isArray(t) ? t.flatMap(typeNames) : typeNames(t.idlType));
+const memberTypes = (m) => [...typeNames(m.idlType), ...(m.arguments || []).flatMap((a) => typeNames(a.idlType))];
+const takesUnmodelled = (m) => memberTypes(m).some((t) => UNMODELLED_TYPES.has(t));
+
 function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
   const omitted = new Set();
   const gather = (d) => {
@@ -1506,9 +1598,11 @@ function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
       if (own.size !== 1 || !own.has('Window')) throw new Error(`${def.name}.${m.name}: a member exposed in fewer of its interface's globals is not generated yet`);
       (windowOnlyMembers[def.name] ||= []).push(m.special === 'stringifier' && !m.name ? 'toString' : m.name);
     }
-    if (!Object.hasOwn(omitMembers, m.name)) return true;
-    omitted.add(m.name);
-    return false;
+    if (Object.hasOwn(omitMembers, m.name)) {
+      omitted.add(m.name);
+      return false;
+    }
+    return !takesUnmodelled(m);
   });
   const unknown = [...Object.keys(omit), ...Object.keys(omitMembers)].filter((k) => !omitted.has(k));
   if (unknown.length) throw new Error(`${def.name}: omits ${unknown.join(', ')}, which nothing adds to it`);
@@ -2093,6 +2187,14 @@ function installInterface(def, { shell, body, statics, unforgeables, checks, uns
 // (`class extends Object` makes it none before its body): webidl.js `createObject`.
 // Whether `def` is an element interface — one that inherits Element — whose interface object the binding makes
 // (`elementClass`), every one of them in the order they inherit (`defineElementInterfaces`).
+// …of which SVGElement's descendants are made as a realm first needs one — an element of it made, its interface object
+// read — rather than into every realm: a realm's cost is the objects it is made with (the snapshot's context
+// deserialized, a function each its own), and seventy-odd interfaces a page with no SVG never reads, and their
+// functions, were three percent of a visit.
+function inheritsSVGElement(def) {
+  for (let p = definitions.get(def.inheritance); p; p = definitions.get(p.inheritance)) if (p.name === 'SVGElement') return true;
+  return false;
+}
 function isElementInterface(def) {
   for (let d = definitions.get(def.inheritance); d; d = definitions.get(d.inheritance)) if (d.name === 'Element') return true;
   return false;
@@ -2580,12 +2682,17 @@ function wrap(names) {
 }
 
 const parts = [];
+// (…an element interface made as a realm first needs it, its code within the function that makes it —
+// `defineLazyElementInterface` — so a realm that makes none is made with none of its functions either)
+const lazyParts = new Map();
 for (const [spec, name, options] of INTERFACES) {
   const def = (all[spec] || []).find((d) => (d.type === 'interface' || d.type === 'callback interface' || d.type === 'namespace') && d.name === name && !d.partial);
   if (!def) throw new Error(`${spec}: no interface ${name}`);
   if ((def.type === 'namespace') !== !!options?.namespace) throw new Error(`${spec}: ${name} is ${def.type === 'namespace' ? '' : 'no '}namespace — say so with \`namespace\``);
   def.spec = spec;
-  parts.push(def.type === 'namespace' ? generateNamespace(def, options) : def.type === 'interface' ? generateInterface(def, options) : generateCallbackInterface(def));
+  const code = def.type === 'namespace' ? generateNamespace(def, options) : def.type === 'interface' ? generateInterface(def, options) : generateCallbackInterface(def);
+  if (def.type === 'interface' && isElementInterface(def) && inheritsSVGElement(def)) lazyParts.set(name, code);
+  else parts.push(code);
 }
 // The interfaces, of every spec, exposed in a Window alone — whose interface objects a worker's global has none of,
 // whoever made them (worker-globals.js).
@@ -2620,6 +2727,12 @@ for (const [name, iface] of Object.entries(ELEMENT_INTERFACE_CORRECTIONS)) {
   elementInterfaces.set(name, iface);
 }
 const htmlElementInterfaces = [...elementInterfaces].filter(([, i]) => i !== 'HTMLUnknownElement').sort(([a], [b]) => (a < b ? -1 : 1));
+// …and of each SVG element (SVG 2's, CSS Masking's and Filter Effects') — but SVG Animations' (`<animate>`, `<set>`, …):
+// with no SMIL animation modelled, their interfaces would tell a page's feature test it has. Each the bindings must make.
+const svgElementInterfaces = new Map();
+for (const spec of ['SVG2', 'css-masking-1', 'filter-effects-1']) {
+  for (const e of elementSpecs[spec].elements) if (e.interface && !svgElementInterfaces.has(e.name)) svgElementInterfaces.set(e.name, e.interface);
+}
 // …and the event handlers of WindowEventHandlers (its own and its partials' — but those of specs the Window omits):
 // what `<body>` / `<frameset>` reflect to their Window (events.js).
 // …and every element interface the bindings make, each after the one it inherits.
@@ -2633,6 +2746,11 @@ while (pending.length) {
   ordered.add(d.name);
   elementInterfaceOrder.push(d);
 }
+for (const [name, iface] of svgElementInterfaces) {
+  if (!ordered.has(iface)) throw new Error(`<${name}>: its interface ${iface} is one the bindings do not make`);
+}
+const eagerElementInterfaces = elementInterfaceOrder.filter((d) => !inheritsSVGElement(d));
+const lazyElementInterfaces = elementInterfaceOrder.filter(inheritsSVGElement);
 const windowOptions = INTERFACES.find(([, n]) => n === 'Window')[2];
 const windowHandlers = [mixins.get('WindowEventHandlers'), ...(additions.get('WindowEventHandlers') || [])
   .filter((a) => !Object.hasOwn(windowOptions.omit, a.partial)).map((a) => a.def)]
@@ -2663,12 +2781,34 @@ export const HTML_ELEMENT_INTERFACES = {
 ${htmlElementInterfaces.map(([n, i]) => `  ${/^[a-z][a-z0-9]*$/.test(n) ? n : `'${n}'`}: '${i}'`).join(',\n')}
 };
 
-// The element interfaces, each its interface object made in the order they inherit — its parent's first — with
-// \`construct(active, newTarget)\` its [HTMLConstructor] constructor's steps and \`members[name]\` its members' (none
-// for an interface whose members are all reflections); by name.
+// The element interface of each SVG element whose interface is not SVGElement, by its local name (case and all).
+export const SVG_ELEMENT_INTERFACES = {
+${[...svgElementInterfaces].sort(([a], [b]) => (a < b ? -1 : 1)).map(([n, i]) => `  ${n}: '${i}'`).join(',\n')}
+};
+
+// The interface each element interface inherits, by name.
+export const ELEMENT_INTERFACE_PARENTS = {
+${elementInterfaceOrder.map((d) => `  ${d.name}: '${d.inheritance}'`).join(',\n')}
+};
+
+// The element interfaces every realm is made with, each its interface object made in the order they inherit — its
+// parent's first — with \`construct(active, newTarget)\` its [HTMLConstructor] constructor's steps and \`members[name]\`
+// its members' (none for an interface whose members are all reflections); by name.
 export function defineElementInterfaces(Element, construct, members) {
-${elementInterfaceOrder.map((d) => `  const ${d.name} = define${d.name}(${d.inheritance}, construct, members.${d.name} ?? NO_MEMBERS);`).join('\n')}
-  return { __proto__: null, ${elementInterfaceOrder.map((d) => d.name).join(', ')} };
+${eagerElementInterfaces.map((d) => `  const ${d.name} = define${d.name}(${d.inheritance}, construct, members.${d.name} ?? NO_MEMBERS);`).join('\n')}
+  return { __proto__: null, ${eagerElementInterfaces.map((d) => d.name).join(', ')} };
+}
+// …and those a realm makes as it first needs one (SVGElement's descendants): each made on its parent's interface object
+// \`Parent\`, as \`defineElementInterfaces\` makes the others.
+export const LAZY_ELEMENT_INTERFACES = ${JSON.stringify(lazyElementInterfaces.map((d) => d.name))};
+export function defineLazyElementInterface(name, Parent, construct, members) {
+  switch (name) {
+${lazyElementInterfaces.map((d) => `    case '${d.name}': {
+${lazyParts.get(d.name).replace(/^export /gm, '').replace(/^(?=.)/gm, '      ')}
+      return define${d.name}(Parent, construct, members.${d.name} ?? NO_MEMBERS);
+    }`).join('\n')}
+  }
+  throw new Error(name + ': no element interface made as it is needed');
 }
 const NO_MEMBERS = Object.freeze({ __proto__: null });
 ${crossOriginTables.map(([n, table]) => `

@@ -1805,7 +1805,7 @@ impl StyleEngine {
     // traversal styles — resolved on its own, its unstyled ancestors with it, and kept nowhere (Gecko's
     // `ResolveStyleLazily`): what `getComputedStyle` reports of it, and what a script reading a hidden element's
     // style (jQuery's `.css()` on a closed dialog) asks for.
-    fn undisplayed_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    pub(crate) fn undisplayed_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         if !arena.is_element(id) || !arena.is_connected(id) {
             return None;
         }

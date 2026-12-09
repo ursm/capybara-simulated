@@ -282,9 +282,10 @@ RSpec.describe 'IDL bindings' do
     ])
   end
 
-  # An element's interface chain is a browser's: its tag's interface, the one that inherits (HTMLMediaElement for audio
-  # and video), HTMLElement / SVGElement / MathMLElement by namespace, Element — each namespace interface's members its
-  # own (Chrome 154).
+  # An element's interface chain is a browser's: its tag's interface, the ones it inherits (HTMLMediaElement for audio
+  # and video, SVGGeometryElement and SVGGraphicsElement for a rect), HTMLElement / SVGElement / MathMLElement by
+  # namespace, Element — each namespace interface's members its own (Chrome 154). An SVG name is matched case and all
+  # (`lineargradient` is an SVGElement), and SVG Animations' have none of their own, as nothing animates them.
   it "chains an element's interfaces as IDL does, each with its own members" do
     got = outcome(<<~JS)
       (() => {
@@ -299,7 +300,10 @@ RSpec.describe 'IDL bindings' do
           is(document.createElement('section'), HTMLElement, Element),
           is(document.createElement('foo'), HTMLUnknownElement, HTMLElement, Element),
           is(document.createElementNS('http://www.w3.org/1999/xhtml', 'DIV'), HTMLUnknownElement, HTMLElement, Element),
-          is(svg, SVGElement, Element), is(math, MathMLElement, Element), is(none, Element),
+          is(svg, SVGRectElement, SVGGeometryElement, SVGGraphicsElement, SVGElement, Element), is(math, MathMLElement, Element), is(none, Element),
+          is(document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient'), SVGLinearGradientElement, SVGGradientElement, SVGElement, Element),
+          is(document.createElementNS('http://www.w3.org/2000/svg', 'lineargradient'), SVGElement, Element),
+          is(document.createElementNS('http://www.w3.org/2000/svg', 'animate'), SVGElement, Element),
           ['click', 'innerText', 'offsetWidth', 'focus', 'style', 'dataset'].map((k) => k in svg),
           ['focus', 'style', 'onclick'].map((k) => k in none),
           ['focus', 'click', 'innerText'].map((k) => Object.hasOwn(Element.prototype, k)),
@@ -308,9 +312,31 @@ RSpec.describe 'IDL bindings' do
       })()
     JS
     expect(got).to eq([
-      true, true, true, true, true, true, true, true,
+      true, true, true, true, true, true, true, true, true, true, true,
       [false, false, false, true, true, true], [false, false, false], [false, false, false], [true, true]
     ])
+  end
+
+  # SVG's element interfaces are made as a realm first needs one (gen_bindings.mjs `LAZY_ELEMENT_INTERFACES`), and are
+  # the global's data properties all along, as any interface object is: writable, configurable, not enumerable.
+  it "makes SVG's element interfaces as they are needed, the global's properties all along" do
+    got = outcome(<<~JS)
+      (() => {
+        const svg = 'http://www.w3.org/2000/svg';
+        const d = Object.getOwnPropertyDescriptor(window, 'SVGCircleElement');
+        const circle = document.createElementNS(svg, 'circle');
+        const born = Object.getPrototypeOf(document.createElementNS(svg, 'ellipse')) === SVGEllipseElement.prototype;
+        delete window.SVGPathElement;
+        const path = document.createElementNS(svg, 'path');
+        window.SVGLineElement = 5;
+        return [
+          typeof d.value, d.writable, d.enumerable, d.configurable, Object.keys(window).includes('SVGCircleElement'),
+          circle instanceof SVGCircleElement, born, d.value === SVGCircleElement,
+          'SVGPathElement' in window, path.constructor.name, path instanceof SVGGeometryElement, window.SVGLineElement
+        ];
+      })()
+    JS
+    expect(got).to eq(['function', true, false, true, false, true, true, true, false, 'SVGPathElement', true, 5])
   end
 
   # Link types are an `<a>`'s, `<area>`'s, `<link>`'s and `<form>`'s, and SVG's `<a>`'s (SVGAElement, extending
