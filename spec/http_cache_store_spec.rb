@@ -13,27 +13,66 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     cache.store(url, 200, {'content-type' => 'application/javascript', 'cache-control' => cache_control}, 'body', nil)
   end
 
-  it "keeps a response's decoded source while it is fresh, and drops it with the responses" do
+  # What is made of a response is kept WITH it (http_cache.rs `Derived`): answered while each response its fetch went
+  # through is the one the store has, fresh, and never after — a reset that drops the response, a later fetch that
+  # replaces it and a `clear` all take it along.
+  it "keeps a response's decoded source for as long as it keeps the response" do
     cache = described_class.new
-    cache.keep_source('script http://app/a.js http://app', 'text', {'status' => 200}, nil, Time.now.to_f + 60)
-    cache.keep_source('script http://app/old.js http://app', 'old', nil, nil, Time.now.to_f - 1)
-    expect(cache.source('script http://app/a.js http://app')).to eq(['text', {'status' => 200}, nil])
-    expect(cache.source('script http://app/old.js http://app')).to be_nil
+    key   = 'script http://app/a.js http://app'
+    store(cache, 'http://app/a.js', 'max-age=60')
+    expect(cache.keep_source(key, 'text', {'status' => 200}, nil, ['http://app/a.js'])).to be(true)
+    expect(cache.source(key)).to eq(['text', {'status' => 200}, nil])
     expect(cache.source('script http://app/a.js http://other')).to be_nil
+    # (…the same URL stored again is another response)
+    store(cache, 'http://app/a.js', 'max-age=60')
+    expect(cache.source(key)).to be_nil
+    cache.keep_source(key, 'text', nil, nil, ['http://app/a.js'])
+    cache.clear_volatile
+    expect(cache.source(key)).to be_nil
+
+    store(cache, 'http://app/a.js', 'max-age=60, immutable')
+    cache.keep_source(key, 'kept', nil, nil, ['http://app/a.js'])
+    cache.clear_volatile
+    expect(cache.source(key)).to eq(['kept', nil, nil])
     cache.clear
-    expect(cache.source('script http://app/a.js http://app')).to be_nil
+    expect(cache.source(key)).to be_nil
   end
 
-  it "keeps a font's file by its key, its facts those of one served from the cache" do
+  it 'keeps no source of a fetch one of whose responses it does not have fresh' do
     cache = described_class.new
-    file  = Struct.new(:path).new('/tmp/font.ttf')
-    expect(cache.keep_font('http://app http://app/f.ttf', file, {'status' => 200, 'cached' => nil})).to eq('/tmp/font.ttf')
-    expect(cache.font('http://app http://app/f.ttf')).to eq(['/tmp/font.ttf', {'status' => 200, 'cached' => 'cache'}])
-    cache.keep_font('bytes:0', file, nil)
-    expect(cache.font('bytes:0')).to eq(['/tmp/font.ttf', nil])
+    store(cache, 'http://app/a.js', 'max-age=60')
+    store(cache, 'http://app/stale.js', 'max-age=0')
+    expect(cache.keep_source('k', 'text', nil, nil, ['http://app/redirect', 'http://app/a.js'])).to be(false)
+    expect(cache.keep_source('k', 'text', nil, nil, ['http://app/stale.js'])).to be(false)
+    expect(cache.keep_source('k', 'text', nil, nil, [])).to be(false)
+    expect(cache.source('k')).to be_nil
+    # (…and one kept through a redirect goes with the redirect's response as with its own)
+    store(cache, 'http://app/redirect', 'max-age=60')
+    expect(cache.keep_source('k', 'text', nil, nil, ['http://app/redirect', 'http://app/a.js'])).to be(true)
+    store(cache, 'http://app/redirect', 'max-age=60')
+    expect(cache.source('k')).to be_nil
+  end
+
+  it "keeps a font's file with its response, its facts those of one served from the cache" do
+    cache = described_class.new
+    key   = 'http://app http://app/f.ttf'
+    expect(cache.keep_font(key, '/tmp/font.ttf', {'status' => 200, 'cached' => nil}, ['http://app/f.ttf'])).to be(false)
+    store(cache, 'http://app/f.ttf', 'max-age=60')
+    expect(cache.keep_font(key, '/tmp/font.ttf', {'status' => 200, 'cached' => nil}, ['http://app/f.ttf'])).to be(true)
+    expect(cache.font(key)).to eq(['/tmp/font.ttf', {'status' => 200, 'cached' => 'cache'}])
     expect(cache.font('http://other http://app/f.ttf')).to be_nil
+    cache.clear_volatile
+    expect(cache.font(key)).to be_nil
+  end
+
+  it 'keeps one file for a font, by the digest of its bytes, past a clear' do
+    cache = described_class.new
+    file  = Struct.new(:path)
+    expect(cache.font_file('digest')).to be_nil
+    expect(cache.keep_font_file('digest', file.new('/tmp/font.ttf'))).to eq('/tmp/font.ttf')
+    expect(cache.keep_font_file('digest', file.new('/tmp/again.ttf'))).to eq('/tmp/font.ttf')
     cache.clear
-    expect(cache.font('bytes:0')).to be_nil
+    expect(cache.font_file('digest')).to eq('/tmp/font.ttf')
   end
 
   it 'keeps immutable entries across a reset and drops the rest' do
@@ -97,53 +136,72 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(cache.lookup('http://app/twice').fresh?(now + 30)).to be(true)
     expect(cache.lookup('http://app/expired').fresh?(now)).to be(false)
   end
-
-  # (…and a chain of redirects answered from it as long as every hop is: the earliest hop's deadline, none where a hop
-  # has no fresh stored response — RFC 9111 §4.2, each hop's own freshness)
-  it 'keeps a chain fresh until its earliest hop goes stale' do
-    cache = described_class.new
-    cache.store('http://app/r', 302, {'cache-control' => 'max-age=3600', 'location' => '/a'}, '', nil)
-    cache.store('http://app/a', 200, {'cache-control' => 'max-age=60'}, 'body', nil)
-    cache.store('http://app/n', 200, {'cache-control' => 'no-cache'}, 'body', nil)
-    now = Time.now.to_f
-    expect(cache.fresh_until(['http://app/r', 'http://app/a'])).to be_within(5).of(now + 60)
-    expect(cache.fresh_until(['http://app/a'])).to be_within(5).of(now + 60)
-    expect(cache.fresh_until(['http://app/r', 'http://app/n'])).to be_nil
-    expect(cache.fresh_until(['http://app/gone', 'http://app/a'])).to be_nil
-  end
 end
 
 # …and the same contract seen from a session: a `reset!` between visits keeps an immutable
-# response out of the Rack app's way and sends a merely max-age'd one back to it. Through
-# `fetch()`, not `<script src>` — classic script / stylesheet bodies have their own cross-visit
-# cache and would survive either way.
+# response out of the Rack app's way and sends a merely max-age'd one back to it — by `fetch()`, and by a
+# `<script src>` or a `<link>`, whose decoded source the cache keeps with the response and no longer: after the reset
+# the page runs what the app serves NOW, as its `fetch()` reads it.
 RSpec.describe 'asset cache across reset!' do
   # The cache is process-wide: don't leave the planted immutable entry for later spec files.
   after do
     Capybara::Simulated.clear_http_cache
   end
 
-  it 'keeps an immutable response and drops a max-age one' do
-    hits = Hash.new(0)
-    app = lambda {|env|
+  let(:hits) { Hash.new(0) }
+  let(:served) { {version: 'v1', status: 200} }
+  let(:app) {
+    lambda {|env|
       path = env['PATH_INFO']
       hits[path] += 1 if env['REQUEST_METHOD'] == 'GET'
+      js = {'content-type' => 'application/javascript'}
       case path
-      when '/imm-reset.js'   then [200, {'content-type' => 'application/javascript', 'cache-control' => 'max-age=31536000, public, immutable'}, ['1']]
-      when '/plain-reset.js' then [200, {'content-type' => 'application/javascript', 'cache-control' => 'max-age=3600, public'}, ['1']]
+      when '/imm-reset.js'   then [200, js.merge('cache-control' => 'max-age=31536000, public, immutable'), ["window.imm = '#{served[:version]}';"]]
+      when '/plain-reset.js' then [served[:status], js.merge('cache-control' => 'max-age=3600, public'), ["window.plain = '#{served[:version]}';"]]
+      when '/plain-reset.css' then [200, {'content-type' => 'text/css', 'cache-control' => 'max-age=3600'}, ["body { --v: #{served[:version]} }"]]
+      when '/scripted'
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!doctype html><meta charset=utf-8><link rel=stylesheet href=/plain-reset.css>
+          <script src=/imm-reset.js></script><script src=/plain-reset.js></script><body>ok
+        HTML
       else [200, {'content-type' => 'text/html'}, ['<html><body>ok<script></script></body></html>']]
       end
     }
-    s = simulated_session(app)
+  }
+  let(:session) { simulated_session(app) }
+
+  it 'keeps an immutable response and drops a max-age one' do
     fetch_both = lambda {
-      s.visit '/'
-      s.evaluate_async_script("const done = arguments[0]; Promise.all([fetch('/imm-reset.js').then(r => r.text()), fetch('/plain-reset.js').then(r => r.text())]).then(() => done(true))")
+      session.visit '/'
+      session.evaluate_async_script("const done = arguments[0]; Promise.all([fetch('/imm-reset.js').then(r => r.text()), fetch('/plain-reset.js').then(r => r.text())]).then(() => done(true))")
     }
     fetch_both.call
-    s.reset!
+    session.reset!
     fetch_both.call
     expect(hits['/imm-reset.js']).to eq(1)
     expect(hits['/plain-reset.js']).to eq(2)
+  end
+
+  def scripted
+    session.visit '/scripted'
+    session.evaluate_script("[window.imm, window.plain, getComputedStyle(document.body).getPropertyValue('--v').trim()]")
+  end
+
+  it 'runs a max-age script and applies a max-age sheet as the app serves them after the reset, an immutable one as kept' do
+    expect(scripted).to eq(%w[v1 v1 v1])
+    served[:version] = 'v2'
+    # (…in the same session the stored responses answer, fresh)
+    expect(scripted).to eq(%w[v1 v1 v1])
+    session.reset!
+    expect(scripted).to eq(%w[v1 v2 v2])
+    expect(hits.values_at('/imm-reset.js', '/plain-reset.js', '/plain-reset.css')).to eq([1, 2, 2])
+  end
+
+  it 'runs no script of a URL that answers 404 after the reset' do
+    expect(scripted[1]).to eq('v1')
+    served[:status] = 404
+    session.reset!
+    expect(scripted[1]).to be_nil
   end
 end
 

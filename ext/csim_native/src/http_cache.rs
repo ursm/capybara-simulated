@@ -235,6 +235,11 @@ impl Stored {
         self.kept.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
+// Whether `stored` is served without revalidation at the time `at` (RFC 9111 §4.2).
+fn served_fresh(stored: &Stored, at: f64) -> bool {
+    let kept = stored.kept();
+    fresh(kept.stored_at, kept.policy.max_age, kept.policy.no_cache, at)
+}
 
 // A header value as one: each of its fields — a Rack 3 app may give an Array of them — without the HTTP whitespace
 // around it, as an HTTP stack reads a field (Chrome and Firefox: ` 5 ` is `5`), combined with ", " as an HTTP response's
@@ -286,37 +291,41 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
-// What the host made of a stored response and keeps beside it, for the next document that asks: a script's or a style
+// What the host made of stored responses and keeps beside them, for the next document that asks: a script's or a style
 // sheet's source — its text decoded, the facts of the response it came from, its bytes where the text is not them — by
 // the request it answers (its destination, mode and credentials, its URL and its client's origin: whether a response is
-// one its client may read is that origin's), for as long as the response and every redirect that led to it are fresh…
+// one its client may read is that origin's); and a downloaded font's file — its bytes decoded to an SFNT, on disk, where
+// the text engine reads a face by its path — with the facts of the fetch that brought it, by its URL and the origin of
+// the client it was fetched as, whose CORS check it passed (CSS Fonts 4 §4.9.1: another origin's request of it is a
+// fetch of its own). Each is of the responses it was derived FROM (`Hops`) and is answered only while they are the
+// store's: it has no lifetime of its own that could outlast theirs.
 struct Source {
     text: Opaque<Value>,
     meta: Opaque<Value>,
     bytes: Opaque<Value>,
-    fresh_until: f64,
+    hops: Hops,
 }
-// …and a downloaded font's file — its bytes decoded to an SFNT, on disk, where the text engine reads a face by its path —
-// with the facts of the fetch that brought it, by its URL and the origin of the client it was fetched as, whose CORS
-// check it passed (CSS Fonts 4 §4.9.1: another origin's request of it is a fetch of its own); or by its content, for a
-// face made of bytes.
 struct FontFile {
     path: Opaque<Value>,
     meta: Opaque<Value>,
+    hops: Hops,
 }
+// The stored responses a fetch was answered through: each redirect's and the last one's, by its URL.
+type Hops = Vec<(Vec<u8>, Arc<Stored>)>;
 #[derive(Default)]
 struct Derived {
     sources: HashMap<Vec<u8>, Source>,
     fonts: HashMap<Vec<u8>, FontFile>,
-    // Every font file made, the host's handle of each (which unlinks it as it is collected): kept for the process,
-    // past a `clear` — a live document may still be shaping text with one.
-    files: Vec<Opaque<Value>>,
+    // Every font file made, by the digest of the bytes it was decoded from — the host's handle of it (which unlinks
+    // it as it is collected) and its path: one file for one font however often it is fetched, kept for the process,
+    // past a `clear` — a live document may still be shaping text with it. As many as the fonts the process met.
+    files: HashMap<Vec<u8>, (Opaque<Value>, Opaque<Value>)>,
 }
 
 // The host's HTTP cache: the responses `rack_fetch` stored, by URL (its bytes) — process-wide, GET-only, shared by every
 // thread that fetches (an image load, a keepalive fetch, the page's own) — and what was made of them (`Derived`). No Ruby
 // code runs, and no Ruby object is made, while a lock of its is held, so the GC that marks what it holds (which runs on
-// the thread holding the GVL) never waits on one.
+// the thread holding the GVL) never waits on one. Where both locks are held, `derived` is taken first.
 #[derive(TypedData)]
 #[magnus(class = "Capybara::Simulated::Native::HttpCache", free_immediately, mark)]
 pub(crate) struct HttpCache {
@@ -339,8 +348,9 @@ impl DataTypeFunctions for HttpCache {
             marker.mark(font.path);
             marker.mark(font.meta);
         }
-        for file in &derived.files {
+        for (file, path) in derived.files.values() {
             marker.mark(*file);
+            marker.mark(*path);
         }
     }
 }
@@ -372,63 +382,69 @@ impl HttpCache {
         let url = crate::fetch_rules::ruby_bytes(url);
         self.lock().get(&url).cloned().map(Entry)
     }
-    // #fresh_until(url_list) -> the time (seconds since the epoch) a response fetched through `url_list` — a chain of
-    // redirects ending in its final URL, each hop's response stored for its URL — would be answered from the store until,
-    // every hop's served fresh (RFC 9111 §4.2): the earliest of their freshness deadlines. Nil where a hop has no stored
-    // response, or one with no lifetime, or a stale one — a redirect the store does not answer is fetched again, and what
-    // it leads to with it.
-    fn fresh_until(&self, url_list: RArray) -> Result<Option<f64>, Error> {
+    // The stored responses a fetch through `url_list` was answered by, where each is there and fresh — the hops what
+    // is derived from that fetch is kept with. None where one is not: an uncacheable redirect, a response with no
+    // lifetime.
+    fn hops(&self, url_list: RArray) -> Result<Option<Hops>, Error> {
         let urls = url_list.into_iter().map(|u| RString::try_convert(u).map(crate::fetch_rules::ruby_bytes)).collect::<Result<Vec<_>, _>>()?;
         let entries = self.lock();
         let at = now();
-        let mut until = f64::INFINITY;
-        for url in urls {
-            let Some(stored) = entries.get(&url) else { return Ok(None) };
-            let kept = stored.kept();
-            let Some(max_age) = kept.policy.max_age else { return Ok(None) };
-            if !fresh(kept.stored_at, Some(max_age), kept.policy.no_cache, at) {
-                return Ok(None);
-            }
-            until = until.min(kept.stored_at + max_age);
-        }
-        Ok(until.is_finite().then_some(until))
+        Ok(urls.into_iter().map(|url| entries.get(&url).filter(|stored| served_fresh(stored, at)).cloned().map(|stored| (url, stored))).collect())
+    }
+    // Whether what was derived from `hops` may still be answered: each is still the response the store has for its URL
+    // — none replaced by a later fetch, dropped by a reset or a `clear`, or refused by a revalidation — and fresh. None
+    // at all is no response to answer from.
+    fn live(entries: &HashMap<Vec<u8>, Arc<Stored>>, hops: &Hops, at: f64) -> bool {
+        !hops.is_empty() && hops.iter().all(|(url, stored)| entries.get(url).is_some_and(|e| Arc::ptr_eq(e, stored)) && served_fresh(stored, at))
     }
     // #clear: every response gone, and what was made of them — a font's file itself kept, for the documents that hold it.
     fn clear(&self) {
-        self.lock().clear();
         let mut derived = self.derived();
+        self.lock().clear();
         derived.sources.clear();
         derived.fonts.clear();
     }
-    // #source(key) -> [text, meta, bytes]: the source kept for the request `key` names, while it is fresh — nil for none,
-    // or one past its lifetime, which is dropped.
+    // #source(key) -> [text, meta, bytes]: the source kept for the request `key` names, while the responses it was
+    // derived from are the store's and fresh — nil for none, or one whose responses are not, which is dropped.
     fn source(ruby: &Ruby, rb_self: &Self, key: RString) -> Option<(Value, Value, Value)> {
         let key = crate::fetch_rules::ruby_bytes(key);
         let mut derived = rb_self.derived();
         let source = derived.sources.get(&key)?;
-        if now() < source.fresh_until {
+        if Self::live(&rb_self.lock(), &source.hops, now()) {
             return Some((ruby.get_inner(source.text), ruby.get_inner(source.meta), ruby.get_inner(source.bytes)));
         }
         derived.sources.remove(&key);
         None
     }
-    // #keep_source(key, text, meta, bytes, fresh_until): …kept, until the time `fresh_until` (`fresh_until`'s) — as many
-    // as the responses the store keeps (`MAX_ENTRIES`), a full table starting again empty.
-    fn keep_source(&self, key: RString, text: Value, meta: Value, bytes: Value, fresh_until: f64) {
+    // #keep_source(key, text, meta, bytes, url_list) -> whether it was kept: …kept with the responses stored for
+    // `url_list`, the URLs its fetch went through — not at all where one of them is not stored and fresh. As many as
+    // the responses the store keeps (`MAX_ENTRIES`), a full table starting again empty.
+    fn keep_source(&self, key: RString, text: Value, meta: Value, bytes: Value, url_list: RArray) -> Result<bool, Error> {
         let key = crate::fetch_rules::ruby_bytes(key);
-        let source = Source { text: text.into(), meta: meta.into(), bytes: bytes.into(), fresh_until };
+        let Some(hops) = self.hops(url_list)?.filter(|hops| !hops.is_empty()) else { return Ok(false) };
+        let source = Source { text: text.into(), meta: meta.into(), bytes: bytes.into(), hops };
         let mut derived = self.derived();
         if derived.sources.len() >= MAX_ENTRIES && !derived.sources.contains_key(&key) {
             derived.sources.clear();
         }
         derived.sources.insert(key, source);
+        Ok(true)
     }
-    // #font(key) -> [path, meta]: the font file kept under `key`, with the facts of the fetch that brought it as one
-    // served from the cache reports them (Chrome files a cached font with a `transferSize` of 0) — nil for none.
+    // #font(key) -> [path, meta]: the font file kept under `key`, as a source is kept, with the facts of the fetch that
+    // brought it as one served from the cache reports them (Chrome files a cached font with a `transferSize` of 0) — nil
+    // for none.
     fn font(ruby: &Ruby, rb_self: &Self, key: RString) -> Result<Option<(Value, Value)>, Error> {
         let key = crate::fetch_rules::ruby_bytes(key);
-        let found = rb_self.derived().fonts.get(&key).map(|font| (ruby.get_inner(font.path), ruby.get_inner(font.meta)));
-        let Some((path, meta)) = found else { return Ok(None) };
+        let found = {
+            let mut derived = rb_self.derived();
+            let Some(font) = derived.fonts.get(&key) else { return Ok(None) };
+            if !Self::live(&rb_self.lock(), &font.hops, now()) {
+                derived.fonts.remove(&key);
+                return Ok(None);
+            }
+            (ruby.get_inner(font.path), ruby.get_inner(font.meta))
+        };
+        let (path, meta) = found;
         if meta.is_nil() {
             return Ok(Some((path, meta)));
         }
@@ -436,21 +452,44 @@ impl HttpCache {
         served.aset("cached", "cache")?;
         Ok(Some((path, meta.funcall("merge", (served,))?)))
     }
-    // #keep_font(key, file, meta) -> its path: `file` — the host's handle of a file it wrote, which answers `path` — kept
-    // under `key` with `meta`, the facts of its fetch (nil for a face made of bytes).
-    fn keep_font(&self, key: RString, file: Value, meta: Value) -> Result<Value, Error> {
+    // #keep_font(key, path, meta, url_list) -> whether it was kept: the font file at `path` kept under `key` with
+    // `meta`, the facts of its fetch, and the responses stored for `url_list` — as `keep_source` keeps a source.
+    fn keep_font(&self, key: RString, path: RString, meta: Value, url_list: RArray) -> Result<bool, Error> {
         let key = crate::fetch_rules::ruby_bytes(key);
-        let path: Value = RString::new_frozen(file.funcall("path", ())?).as_value();
+        let Some(hops) = self.hops(url_list)?.filter(|hops| !hops.is_empty()) else { return Ok(false) };
+        let font = FontFile { path: path.as_value().into(), meta: meta.into(), hops };
         let mut derived = self.derived();
-        derived.files.push(file.into());
-        derived.fonts.insert(key, FontFile { path: path.into(), meta: meta.into() });
-        Ok(path)
+        if derived.fonts.len() >= MAX_ENTRIES && !derived.fonts.contains_key(&key) {
+            derived.fonts.clear();
+        }
+        derived.fonts.insert(key, font);
+        Ok(true)
+    }
+    // #font_file(digest) -> the path of the font file made of the bytes of that digest, or nil.
+    fn font_file(ruby: &Ruby, rb_self: &Self, digest: RString) -> Option<Value> {
+        let digest = crate::fetch_rules::ruby_bytes(digest);
+        rb_self.derived().files.get(&digest).map(|(_, path)| ruby.get_inner(*path))
+    }
+    // #keep_font_file(digest, file) -> its path: `file` — the host's handle of a file it wrote, which answers `path` —
+    // kept as the one made of the bytes of `digest`; the path of the one already kept for them, where there is one.
+    fn keep_font_file(ruby: &Ruby, rb_self: &Self, digest: RString, file: Value) -> Result<Value, Error> {
+        let digest = crate::fetch_rules::ruby_bytes(digest);
+        let path: Value = RString::new_frozen(file.funcall("path", ())?).as_value();
+        let mut derived = rb_self.derived();
+        let (_, kept) = derived.files.entry(digest).or_insert((file.into(), path.into()));
+        Ok(ruby.get_inner(*kept))
     }
     // #clear_volatile: a test's reset — the responses marked `immutable` kept (declared not to change for their
     // freshness lifetime, so a kept one cannot shadow a later test's response, as a browser keeps them across
-    // navigations), every other dropped, so test-local server state reaches the app on the next visit.
+    // navigations), every other dropped, so test-local server state reaches the app on the next visit — and with each,
+    // what was derived from it.
     fn clear_volatile(&self) {
-        self.lock().retain(|_, e| e.kept().policy.immutable);
+        let mut derived = self.derived();
+        let mut entries = self.lock();
+        entries.retain(|_, e| e.kept().policy.immutable);
+        let at = now();
+        derived.sources.retain(|_, source| Self::live(&entries, &source.hops, at));
+        derived.fonts.retain(|_, font| Self::live(&entries, &font.hops, at));
     }
     // #store(url, status, headers, body, encoded) -> whether it was stored: the response `rack_fetch` got for `url`, its
     // cookies not kept (they were set as it came, and a replay is no response that sets them), where its fields allow it
@@ -566,12 +605,13 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     let class = native.define_class("HttpCache", ruby.class_object())?;
     class.define_singleton_method("new", function!(HttpCache::new, 0))?;
     class.define_method("lookup", method!(HttpCache::lookup, 1))?;
-    class.define_method("fresh_until", method!(HttpCache::fresh_until, 1))?;
     class.define_method("clear", method!(HttpCache::clear, 0))?;
     class.define_method("source", method!(HttpCache::source, 1))?;
     class.define_method("keep_source", method!(HttpCache::keep_source, 5))?;
     class.define_method("font", method!(HttpCache::font, 1))?;
-    class.define_method("keep_font", method!(HttpCache::keep_font, 3))?;
+    class.define_method("keep_font", method!(HttpCache::keep_font, 4))?;
+    class.define_method("font_file", method!(HttpCache::font_file, 1))?;
+    class.define_method("keep_font_file", method!(HttpCache::keep_font_file, 2))?;
     class.define_method("clear_volatile", method!(HttpCache::clear_volatile, 0))?;
     class.define_method("store", method!(HttpCache::store, 5))?;
     class.define_method("refresh", method!(HttpCache::refresh, 3))?;

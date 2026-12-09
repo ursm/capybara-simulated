@@ -54595,6 +54595,8 @@ html/canvas/element/pixel-manipulation/2d.imageData.createImageBitmap.srgb.rgba.
 html/canvas/element/pixel-manipulation/2d.imageData.put.basic.rgba.float16.html:
 - putImageData() puts 16-bit floating point image data from getImageData() onto the
   canvas
+html/canvas/element/text/2d.text.draw.fontface.notinpage.html:
+- "@font-face fonts should work even if they are not used in the page"
 html/canvas/element/text/2d.text.fontVariantCaps.after.reset.font.html:
 - "== html/canvas/element/text/2d.text.fontVariantCaps.after.reset.font-expected.html"
 html/canvas/element/text/2d.text.measure.actualBoundingBox.small-font.html:

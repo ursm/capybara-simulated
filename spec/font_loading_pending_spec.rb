@@ -19,7 +19,7 @@ RSpec.describe 'web fonts loading in parallel' do
         requested << m[2]
         sleep(m[1].to_i / 1000.0)
         next [200, {'content-type' => 'font/ttf'}, [ahem]] if m[2] == 'ahem'
-        next [200, {'content-type' => 'font/ttf'}, [lato]] if m[2] == 'lato'
+        next [200, {'content-type' => 'font/ttf', 'cache-control' => 'max-age=3600'}, [lato]] if m[2] == 'lato'
         next [404, {}, ['no']]
       end
       [200, {'content-type' => 'text/html'}, [pages.fetch(env['PATH_INFO'])]]
@@ -34,7 +34,8 @@ RSpec.describe 'web fonts loading in parallel' do
     @lato ||= File.binread(File.expand_path('wpt/fonts/Lato-Medium.ttf', __dir__))
   end
 
-  # (…one URL for every page of an example: the host's font cache has it from the first page on)
+  # (…one URL for every page of an example, its response one the HTTP cache keeps: the host's font cache has it from the
+  # first page on)
   def cached_font
     @cached_font ||= font(0, 'lato')
   end

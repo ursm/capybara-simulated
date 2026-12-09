@@ -1227,12 +1227,14 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
   it 'finds an @font-face font a style inserted after the first measure declares' do
     font     = File.binread(File.expand_path('wpt/fonts/CanvasTest.ttf', __dir__))
     face_app = lambda do |env|
-      next [200, {'content-type' => 'font/ttf'}, [font]] if env['PATH_INFO'] == '/fonts/CanvasTest.ttf'
+      next [200, {'content-type' => 'font/ttf', 'cache-control' => 'max-age=3600'}, [font]] if env['PATH_INFO'] == '/fonts/CanvasTest.ttf'
 
       [200, {'content-type' => 'text/html'}, ['<!doctype html><canvas id=c width=200 height=100></canvas>']]
     end
     session = simulated_session(face_app)
     session.visit('/')
+    # (…the font's file one the HTTP cache has already, so the face is there as its rule is: no download to wait for)
+    session.evaluate_async_script("new FontFace('CanvasWarm', 'url(/fonts/CanvasTest.ttf)').load().then(arguments[0])")
     got = session.evaluate_script(<<~JS)
       (() => {
         const ctx = document.getElementById('c').getContext('2d');

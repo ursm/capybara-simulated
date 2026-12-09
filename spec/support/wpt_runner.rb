@@ -1673,6 +1673,8 @@ module WptRunner
   # ~2 s of virtual time — far above any legitimate in-page wait, and a page that
   # never clears it is a driver gap the comparison should then expose, not hang on.
   REFTEST_WAIT_FRAMES = 120
+  # …and the frames it gets once it has: wptrunner's `wait_paints` (see `render_page`).
+  REFTEST_SETTLE_FRAMES = 2
 
   # A `==` comparison whose two renderings are both the BLANK page PROVES NOTHING: two empty pages
   # match whatever the test was about, so the painter passes it by drawing neither side. That is not
@@ -1872,6 +1874,20 @@ module WptRunner
         "!!(document.documentElement && document.documentElement.classList.contains('reftest-wait'))"
       )
       break if ready
+    end
+    # …and then the two animation frames wptrunner's own wait gives the page once the class is gone, before it
+    # captures (tools/wptrunner/wptrunner/executors/test-wait.js at web-platform-tests/wpt 864e30c49c13, lines 18-33:
+    # `wait_paints` — `requestAnimationFrame` twice, then `screenshot_if_ready`; its `document.fonts.ready` wait,
+    # lines 7-16, is the one after `load`, before the class is looked at). A face first used by what the page drew
+    # last — cdata-001's Ahem, set on a container filled only as `fonts.ready` fulfils — begins loading at the first
+    # of those renderings, and is otherwise captured in its fallback. (These passed only after another test of the
+    # process had downloaded the same font, while a font's file outlived its session.)
+    # (…each a rendering of the page, which lays it out: the driver lays out only as something reads)
+    if ready
+      REFTEST_SETTLE_FRAMES.times do
+        s.driver.peek_script('document.documentElement && document.documentElement.offsetHeight')
+        s.driver.run_event_loop_frame(FRAME_MS)
+      end
     end
     # Whether the picture has a hole in it: see REFTEST_FRAME_SUFFIX.
     frames = s.driver.peek_script('!!document.querySelector("iframe, frame")')

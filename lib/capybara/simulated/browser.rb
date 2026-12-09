@@ -3731,7 +3731,7 @@ module Capybara
       end
 
       def reset!
-        @font_file_failed = nil   # a 404'd @font-face refetches on the next navigation (Chrome)
+        @font_files_fetched = nil   # what this session's documents fetched of @font-face sources: the next test's fetch again
         # Background app requests must not cross the session boundary — QUIESCE them
         # before touching anything else. Diagnosed on Discourse (2026-08-22): a
         # leftover async image fetch, holding ActiveRecord's pinned-connection + pool
@@ -3825,8 +3825,8 @@ module Capybara
         # the app on subsequent visits. Fingerprinted assets
         # (`Cache-Control: immutable`) survive, as in a persistent browser
         # profile: their URLs are content-addressable so a stale entry can't
-        # shadow a later test. (The still-fresh script / stylesheet source the
-        # cache keeps and the @font-face files survive too — http_cache.rs `Derived`.) A test
+        # shadow a later test. (What the cache keeps of a response — a script's or a
+        # stylesheet's source, an @font-face's file — goes and stays with it: http_cache.rs `Derived`.) A test
         # that needs the cold cache a fresh Playwright / Cuprite context starts
         # with (its app reuses an immutable URL for new bytes) asks for it with
         # `Driver#clear_http_cache`.
@@ -3908,7 +3908,7 @@ module Capybara
         # …the URL it was fetched from at last, its redirects followed (a worker's global scope takes it: HTML "run a worker"
         # sets its url to the response's)…
         Thread.current[:csim_asset_url] = result && result['url']
-        # (…and the URLs its redirects went through before it, which `durable_source` judges its freshness by)
+        # (…and the URLs its redirects went through before it, whose stored responses what is made of it is kept with)
         Thread.current[:csim_asset_url_list] = result && result['url_list']
         # What the asset's Resource Timing entry reports — kept beside the cached body (see
         # `external_asset_response`), since the body alone is what the loader hands back.
@@ -4011,17 +4011,11 @@ module Capybara
       # Whether a response's Content-Type is an image's — SVG's among them — whose bytes its element may be sized by.
       private def image_response?(meta) = meta['headers']['content-type'].to_s.strip.downcase.start_with?('image/')
 
-      # Fetch a source body and report how long it stays safely reusable per its
-      # OWN response headers — an absolute freshness deadline (Time), or nil when
-      # the response is not durably cacheable (no-store / no-cache / max-age=0 /
-      # dynamic with no freshness). This lets a loader persist the body across
-      # visits and skip the round-trip next time, driven by the server's cache
-      # directives (RFC 9111 §5.2.2 / §4.2.2 heuristic) — NOT a URL-shape guess.
-      # `clear_volatile` (at `reset!`) drops a non-immutable body from the asset
-      # cache, but a content-hashed asset's source is content-stable while fresh,
-      # so a loader's own cross-session cache can hold it for `fresh_until`. Used by
-      # the external-asset cache (`external_asset_response`, scripts +
-      # stylesheets); name is generic.
+      # Fetch a source body, and report the URLs its fetch went through — each redirect's and its own — which name the
+      # stored responses the cache may keep what is made of the body with (http_cache.rs `keep_source`): for as long as
+      # the server's own cache directives keep each of them (RFC 9111 §5.2.2 / §4.2.2 heuristic), NOT a URL-shape
+      # guess, and no longer than the store itself has them — `clear_volatile` (at `reset!`) drops a non-immutable one.
+      # Used by the external-asset cache (`external_asset_response`, scripts + stylesheets); name is generic.
       # (…`mode` its request's: a module script's "cors", none a classic one's — with its `credentials` mode; `client`
       # its request client where the caller has it already)
       def durable_source(url, realm = 0, element_policy = nil, referrer: nil, dest: nil, mode: nil, credentials: 'same-origin',
@@ -4029,9 +4023,7 @@ module Capybara
         body = rack_fetch_body(url, cors_mode: mode, credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
                                     client_origin: client[:origin], client_realm: client[:realm], initiator: client[:initiator], dest: dest)
         return [nil, nil] unless body
-        # (…fresh as long as its every hop's stored response is — a fresh redirect lends no lifetime to the response it
-        # leads to, nor that response to an uncacheable redirect)
-        [body, @@asset_cache.fresh_until(Thread.current[:csim_asset_url_list] || [url])]
+        [body, Thread.current[:csim_asset_url_list] || [url]]
       end
 
       # Decoded-image cache: SHA-256 of the encoded bytes => {'width'=>, 'height'=>,
@@ -4163,8 +4155,8 @@ module Capybara
         client     = client_for(realm.to_i, policy, referrer: referrer)
         shared_key = "#{memo_key} #{client_origin_of(client)}"
         # A fresh VM per visit would otherwise fetch — and decode — the same fingerprinted app assets on every visit,
-        # where a browser's HTTP cache answers: the source the cache keeps of a response still fresh (http_cache.rs
-        # `source`), across visits and `reset!`. (…none for a request the session refuses: a memo of the network's
+        # where a browser's HTTP cache answers: the source the cache keeps of a response it still has, fresh (http_cache.rs
+        # `source`) — across visits, and across `reset!` an immutable one's. (…none for a request the session refuses: a memo of the network's
         # response, which another session — one that allows it — kept)
         if !network_refused?(key) && (kept = @@asset_cache.source(shared_key))
           Thread.current[:csim_asset_meta] = kept[1]
@@ -4172,14 +4164,13 @@ module Capybara
         end
         AssetRequest.new(key, memo, memo_key, shared_key, client, realm.to_i, policy, referrer, dest, mode, credentials)
       end
-      # …its fetch: `durable_source`'s spec-compliant fetch and header-driven freshness (RFC 9111
-      # max-age → absolute deadline), with what the fetch left of the response beside the body.
+      # …its fetch: `durable_source`'s spec-compliant fetch, with what the fetch left of the response beside the body.
       private def asset_fetch(request)
         Thread.current[:csim_asset_meta] = Thread.current[:csim_asset_bytes] = Thread.current[:csim_asset_no_store] = nil
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        body, fresh_until = durable_source(request.key, request.realm, request.policy, referrer: request.referrer, dest: request.dest, mode: request.mode,
+        body, url_list = durable_source(request.key, request.realm, request.policy, referrer: request.referrer, dest: request.dest, mode: request.mode,
                                                                                        credentials: request.credentials, client: request.client)
-        {body: body, fresh_until: fresh_until, meta: Thread.current[:csim_asset_meta], bytes: Thread.current[:csim_asset_bytes],
+        {body: body, url_list: url_list, meta: Thread.current[:csim_asset_meta], bytes: Thread.current[:csim_asset_bytes],
          no_store: Thread.current[:csim_asset_no_store], times: [started, Process.clock_gettime(Process::CLOCK_MONOTONIC)]}
       end
       # …and what it answers, kept by the memos it may be kept by.
@@ -4195,8 +4186,8 @@ module Capybara
         text  = RuntimeShared.utf8_text(body)
         bytes = fetched[:bytes] || (body.b if text.b != body.b)
         request.memo[request.memo_key] = [text, meta, bytes] if request.memo && !fetched[:no_store]
-        # (…and by the cache, for as long as the server's own headers keep the response fresh: `durable_source`)
-        @@asset_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:fresh_until]) if fetched[:fresh_until]
+        # (…and by the cache, with the responses it stored for the fetch, where it stored every one: `durable_source`)
+        @@asset_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list]) unless fetched[:no_store]
         [text, meta, bytes]
       end
 
@@ -9068,9 +9059,9 @@ module Capybara
       end
 
       # Resolve an @font-face src URL to an on-disk font file native text reads, fetching
-      # the bytes through the Rack app (binary-safe) once — the cache keeps the file for the
-      # process (http_cache.rs `keep_font`): font URLs are content-stable app assets, and a
-      # fresh VM per visit would fetch them again. Returns nil when the fetch fails.
+      # the bytes through the Rack app (binary-safe) — once for as long as the HTTP cache has the
+      # response fresh (http_cache.rs `keep_font`), as a script's source is kept: a fresh VM per
+      # visit would fetch a content-stable app asset again. Returns nil when the fetch fails.
       def font_file_for(url)
         font_file_and_meta_for(url).first
       end
@@ -9090,17 +9081,20 @@ module Capybara
         known = font_file_cached(key, cached)
         return known if known
 
-        Thread.current[:csim_font_meta] = nil
-        file = build_font_file(key, client)
+        Thread.current[:csim_font_meta] = Thread.current[:csim_font_url_list] = nil
+        path = build_font_file(key, client)
         meta = Thread.current[:csim_font_meta]
-        return [@@asset_cache.keep_font(cached, file, meta), meta] if file
-
-        @font_file_failed[cached] = meta          # remembered for THIS session only
-        [nil, meta]
+        # (…kept by the cache with its response, where that was stored — and by this session either way, as what its
+        # documents fetched: a face another realm's document loaded is this one's to measure with, and a 404 is asked
+        # for once)
+        url_list = Thread.current[:csim_font_url_list]
+        @@asset_cache.keep_font(cached, path, meta, url_list) if path && url_list
+        @font_files_fetched[cached] = [path, meta]
+        [path, meta]
       end
 
-      # …what the font cache has of it, `[path, meta]` — nil where it has nothing: a file another visit fetched, or none this
-      # session found there.
+      # …what is known of it without a fetch, `[path, meta]` — nil where nothing is: a file the cache has with its
+      # response, or what this session's own fetch of it came to (no file, where it found none there).
       def font_file_known(url, realm = 0, referrer = nil, policy = nil)
         key = resolve_against_current(url.to_s)
         return [nil, nil] unless key.is_a?(String)
@@ -9115,21 +9109,24 @@ module Capybara
       # (…none of the cache's for a request the session refuses, as an asset's source: `asset_request`)
       private def font_file_cached(key, cached)
         kept = @@asset_cache.font(cached) unless network_refused?(key)
-        return kept if kept
-
-        failed = (@font_file_failed ||= {})[cached]
-        failed && [nil, failed]
+        kept || (@font_files_fetched ||= {})[cached]
       end
 
       private def build_font_file(key, client)
         bytes = font_source_bytes(key, client)
-        return nil unless bytes && !bytes.empty?
-        bytes = Native.font_sfnt(bytes)
-        bytes && font_tempfile(bytes, File.extname(key)[0, 5])
+        bytes && !bytes.empty? ? font_file_of(bytes, File.extname(key)[0, 5]) : nil
       end
-      # A font's decoded bytes written to a file the text engine reads by its path: the Tempfile, which the cache that
-      # is handed it keeps for the process (http_cache.rs `keep_font`) — collected, it would unlink the file under a
-      # document still shaping text with it.
+      # The path of the file a font's bytes decode to — an SFNT the text engine reads by its path — nil where they decode
+      # to none. One file for one font, by the digest of its bytes, however often it is fetched: made once, as a
+      # Tempfile the cache keeps for the process (http_cache.rs `keep_font_file`) — collected, it would unlink the file
+      # under a document still shaping text with it.
+      private def font_file_of(bytes, extension)
+        digest = Digest::SHA256.digest(bytes)
+        @@asset_cache.font_file(digest) || begin
+          sfnt = Native.font_sfnt(bytes)
+          sfnt && sfnt.bytesize >= 12 ? @@asset_cache.keep_font_file(digest, font_tempfile(sfnt, extension)) : nil
+        end
+      end
       private def font_tempfile(sfnt, extension)
         require 'tempfile'
         file = Tempfile.new(['csim-font', extension])
@@ -9154,6 +9151,8 @@ module Capybara
           # The fetch's facts for the font's Resource Timing entry (read back by the caller
           # on this thread), a 404 included.
           Thread.current[:csim_font_meta] = result && Native.resource_timing_meta(result)
+          # (…and the URLs it went through, whose stored responses its file is kept with)
+          Thread.current[:csim_font_url_list] = result && (result['url_list'] || [key])
           # (…its status no part of whether it is an image: HTML "update the image data" — an image an error response
           # carries is shown, Chrome's too; a body that decodes to none is a broken one)
           return nil unless resource_loaded?(result)
@@ -9183,11 +9182,7 @@ module Capybara
         bytes = bytes.to_s.b
         ok    = bytes.bytesize >= 4 && FONT_MAGIC.include?(bytes[0, 4])
         return {'path' => nil, 'ok' => ok} unless ok
-        sfnt = Native.font_sfnt(bytes)
-        return {'path' => nil, 'ok' => true} if sfnt.nil? || sfnt.bytesize < 12
-        key  = "bytes:#{Digest::SHA256.hexdigest(sfnt)}"
-        path = @@asset_cache.font(key)&.first || @@asset_cache.keep_font(key, font_tempfile(sfnt, '.bin'), nil)
-        {'path' => path, 'ok' => true}
+        {'path' => font_file_of(bytes, '.bin'), 'ok' => true}
       end
 
       def reset_workers
