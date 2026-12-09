@@ -5,7 +5,8 @@
 // (`font::register_stack`). Kept per (stack, bucket) until the document's face list moves (`fontFacesHand`) or a download
 // lands (`fontFetchLand`). A face whose download is under way has no file yet: the stack falls back past it, as text is
 // laid out with the fallback through a face's block and swap periods (CSS Fonts 4 §4.9). The page side fetches what a
-// source names, takes a face through its FontFaceSet's loading cycle, and names a family's system file.
+// source names and takes a face through its FontFaceSet's loading cycle; a family's system face is fontconfig's
+// (system_fonts.rs).
 
 use crate::dom::{realm, realm_id, register};
 use crate::font_files::{face_file, FaceFile, Terminated};
@@ -16,12 +17,10 @@ use crate::font_files::{face_file, FaceFile, Terminated};
 pub(crate) type Resolved = (i32, [Option<f64>; 3]);
 
 // What the page side does for the engine: `subresources(step, …)` a source's file fetched or looked up (font_files.rs,
-// subresource-host.js), `settle(index, what)` the document's face `index` as it comes to something (`FACE_*`),
-// `system(family, bucket)` the file fontconfig resolves a family's system face to (null for none).
+// subresource-host.js), `settle(index, what)` the document's face `index` as it comes to something (`FACE_*`).
 struct Host<'s> {
     subresources: v8::Local<'s, v8::Function>,
     settle: v8::Local<'s, v8::Function>,
-    system: v8::Local<'s, v8::Function>,
     // (…and whether this is a download's landing task, which settles what it asks about in it; and whether it is a layout
     // pass's, whose line boxes use a stack's own face only as its characters ask for it, where the style engine's `ch` /
     // `ex` and a canvas's text op ASK for it: they read its metrics — Chrome and Firefox load the first available font
@@ -74,22 +73,15 @@ fn indexed_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, index: usize, host: 
     Ok(got)
 }
 
-// `f(args)` on the page side: the text it answers, none where it answers none or throws — Terminated where the script
-// was.
-fn call(scope: &mut v8::PinScope<'_, '_>, f: v8::Local<'_, v8::Function>, args: &[v8::Local<'_, v8::Value>]) -> Result<Option<String>, Terminated> {
+// `f(args)` on the page side, whatever it answers or throws — Terminated where the script was.
+fn call(scope: &mut v8::PinScope<'_, '_>, f: v8::Local<'_, v8::Function>, args: &[v8::Local<'_, v8::Value>]) -> Result<(), Terminated> {
     let undefined = v8::undefined(scope).into();
     v8::tc_scope!(let tc, scope);
-    let answer = f.call(tc, undefined, args);
+    f.call(tc, undefined, args);
     if tc.has_terminated() {
         return Err(Terminated);
     }
-    Ok(answer.filter(|v| v.is_string()).map(|v| v.to_rust_string_lossy(tc)))
-}
-
-// The file of a family's system face, as the page side names it.
-fn system_file(scope: &mut v8::PinScope<'_, '_>, host: &Host<'_>, family: &str, bucket: &str) -> Result<Option<String>, Terminated> {
-    let (Some(f), Some(b)) = (v8::String::new(scope, family), v8::String::new(scope, bucket)) else { return Ok(None) };
-    call(scope, host.system, &[f.into(), b.into()])
+    Ok(())
 }
 
 // The face `family` takes at `bucket` (see the top of the file). (…one a pass took its own face of tentatively not handed
@@ -118,7 +110,7 @@ fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, bucket:
     // character of the pass asks for it, refused and the pass laid out again where none does (`fontFacesWanted`). An ask
     // of no pass's — the style engine's metrics, a canvas's text — asks for it outright (`Host::in_pass`).)
     // (…a family of no faces before its own face answered by whether it is installed: `installed_before`)
-    let installed = installed_before(scope, cid, &faces, family, bucket, host)?;
+    let installed = installed_before(&faces, family, bucket);
     let mut tentative = false;
     let own = match crate::font_faces::first_available(&faces, family, bucket, |f| installed.iter().any(|i| i == f)) {
         Some(k) if !host.in_pass || !unasked(realm(scope, cid), k) => indexed_file(scope, cid, k, host)?.file().map(|path| (k, path)),
@@ -151,7 +143,7 @@ fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, bucket:
             candidates.push((Some(k), Some(path), false));
         }
         if restricted {
-            if let Some(path) = system_file(scope, host, family, bucket)?.filter(|p| crate::font::register_path(p) >= 0) {
+            if let Some(path) = crate::system_fonts::stack(family, bucket).filter(|p| crate::font::register_path(p) >= 0) {
                 candidates.push((None, Some(path), false));
             }
             let wanted = (cid, realm(scope, cid).face_list_gen);
@@ -163,7 +155,7 @@ fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, bucket:
         None => {
             let path = match &own {
                 Some((_, path)) => Some(path.clone()),
-                None => system_file(scope, host, family, bucket)?,
+                None => crate::system_fonts::stack(family, bucket),
             };
             let h = path.map_or(-1, |p| crate::font::register_path(&p));
             own.as_ref().map_or(h, |&(k, _)| crate::font::register_scaled(h, faces[k].size_adjust))
@@ -176,17 +168,11 @@ fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, bucket:
 
 // The families of the stack `family` that `font_faces::first_available` asks about (`unknown_families`) that are installed
 // — none asked where the realm has no faces.
-fn installed_before(scope: &mut v8::PinScope<'_, '_>, cid: i32, faces: &[crate::font_faces::FaceRecord], family: &str, bucket: &str, host: &Host<'_>) -> Result<Vec<String>, Terminated> {
-    let mut installed = Vec::new();
+fn installed_before(faces: &[crate::font_faces::FaceRecord], family: &str, bucket: &str) -> Vec<String> {
     if faces.is_empty() {
-        return Ok(installed);
+        return Vec::new();
     }
-    for name in crate::font_faces::unknown_families(faces, family, bucket) {
-        if crate::font_files::installed(scope, cid, &name, bucket, host.subresources)? {
-            installed.push(name);
-        }
-    }
-    Ok(installed)
+    crate::font_faces::unknown_families(faces, family, bucket).into_iter().filter(|name| crate::font_files::installed(name, bucket)).collect()
 }
 
 // A `unicode-range` split registered as one face: each candidate its own registered face — a downloaded one under its
@@ -225,15 +211,15 @@ fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: 
 // The functions of the page side's `Host`, from `args` at `at`, …
 fn host<'s>(args: &v8::FunctionCallbackArguments<'s>, at: i32) -> Option<Host<'s>> {
     let f = |k: i32| v8::Local::<v8::Function>::try_from(args.get(at + k)).ok();
-    Some(Host { subresources: f(0)?, settle: f(1)?, system: f(2)?, landing: false, in_pass: false })
+    Some(Host { subresources: f(0)?, settle: f(1)?, landing: false, in_pass: false })
 }
 
-// __dom.fontFamilyFace(family, bucket, subresources, settle, system, inPass) -> `[handle, ascentOverride, descentOverride,
+// __dom.fontFamilyFace(family, bucket, subresources, settle, inPass) -> `[handle, ascentOverride, descentOverride,
 // lineGapOverride]` of the face `family` takes at `bucket` (`family_face`), NaN for an override it has none of — `inPass`
 // a layout pass's, else the style engine's metrics'.
 fn font_family_face(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(host) = host(&args, 2) else { return };
-    let host = Host { in_pass: args.get(5).is_true(), ..host };
+    let host = Host { in_pass: args.get(4).is_true(), ..host };
     let (family, bucket) = (args.get(0).to_rust_string_lossy(scope), args.get(1).to_rust_string_lossy(scope));
     let cid = realm_id(scope, &args);
     let Ok((handle, overrides)) = family_face(scope, cid, &family, &bucket, &host) else { return };
@@ -242,7 +228,7 @@ fn font_family_face(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.fontFamilyHandle(family, bucket, subresources, settle, system) -> the handle alone (what a canvas's text op shapes
+// __dom.fontFamilyHandle(family, bucket, subresources, settle) -> the handle alone (what a canvas's text op shapes
 // with, asked on every one), which asks for a stack's own face.
 fn font_family_handle(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(host) = host(&args, 2) else { return };
@@ -253,7 +239,7 @@ fn font_family_handle(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     }
 }
 
-// __dom.fontFaceFile(index, subresources, settle, system) -> the file the document's face `index` is read from
+// __dom.fontFaceFile(index, subresources, settle) -> the file the document's face `index` is read from
 // (`indexed_file`), null where it has none native reads, undefined while its download is under way: a script's ask
 // (FontFaceSet `load()`).
 fn font_face_file(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -264,7 +250,7 @@ fn font_face_file(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     crate::font_files::answer_file(scope, &mut rv, file);
 }
 
-// __dom.fontFetchLand(id, subresources, settle, system) -> the FontFaces whose `load()` the download `id` (font_files.rs; a
+// __dom.fontFetchLand(id, subresources, settle) -> the FontFaces whose `load()` the download `id` (font_files.rs; a
 // host slot's number, where it has one) settles, `[face, loaded, …]`: CSS Font Loading "load()", "when the load operation completes … queue a task" — this
 // task, the document's load waiting for it (bridge.entry.js `queueFontLand`). Its file kept (font_files.rs `land`), what the
 // realm's faces read from moved: the faces each family stack takes forgotten, the layout due again (`GEN_DIRTY`) — text
@@ -308,7 +294,7 @@ fn font_fetch_land(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set(v8::Array::new_with_elements(scope, &settled).into());
 }
 
-// __dom.fontFacesWanted(subresources, settle, system) -> whether what was laid out is to be laid out again: the faces of the
+// __dom.fontFacesWanted(subresources, settle) -> whether what was laid out is to be laid out again: the faces of the
 // realm's list a character measured has asked for since (font.rs `take_wanted`: a `unicode-range` face, loaded only once
 // text uses it) asked for now — its load begun (`indexed_file`) — and the faces each family stack takes made again of
 // them. Laid out again where one's file was there at once that was not measured with already, a stack's own face taken

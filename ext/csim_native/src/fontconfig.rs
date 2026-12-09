@@ -165,10 +165,6 @@ pub(crate) fn strong_families(pattern: &str) -> Vec<String> {
 pub(crate) fn font_match_for_ruby(pattern: String) -> Option<(String, Vec<String>)> {
     font_match(&pattern)
 }
-// Capybara::Simulated::Native.font_strong_families(pattern) -> the strongly bound families it expands to.
-pub(crate) fn strong_families_for_ruby(pattern: String) -> Vec<String> {
-    strong_families(&pattern)
-}
 
 #[cfg(test)]
 mod tests {

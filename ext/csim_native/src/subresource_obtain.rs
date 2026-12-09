@@ -23,7 +23,6 @@ pub(crate) const H_BLOB: u32 = 6;
 pub(crate) const H_DOCUMENT: u32 = 7;
 const H_FONT_BYTES: u32 = 8;
 const H_FONT_NETWORK: u32 = 9;
-pub(crate) const H_LOCAL_FONT: u32 = 10;
 pub(crate) const H_FETCH: u32 = 11;
 const H_LINK_EVENT: u32 = 12;
 pub(crate) const H_ASSET: u32 = 13;

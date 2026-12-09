@@ -248,7 +248,7 @@ const GENERIC_FAMILIES: [&str; 13] = [
     "serif", "sans-serif", "cursive", "fantasy", "monospace", "system-ui", "emoji", "math", "fangsong", "ui-serif",
     "ui-sans-serif", "ui-monospace", "ui-rounded",
 ];
-fn is_generic(family: &str) -> bool {
+pub(crate) fn is_generic(family: &str) -> bool {
     GENERIC_FAMILIES.iter().any(|g| family.eq_ignore_ascii_case(g))
 }
 // CSS Font Loading's "find the matching font faces" (§2.4) among `faces`: for each family the `font` shorthand names,
@@ -420,11 +420,6 @@ pub(crate) fn serialized_family_list(stack: &str) -> Vec<String> {
             out
         })
         .collect()
-}
-// Capybara::Simulated::Native.font_family_list(stack) -> the families, unquoted (`family_list`): the host's system-font
-// lookup.
-pub(crate) fn family_list_for_ruby(stack: String) -> Vec<String> {
-    family_list(&stack).into_iter().map(|(f, _)| f).collect()
 }
 // How far a face's weight range is from the weight wanted, in the order CSS Fonts 4 §5.2 prefers them: 0 inside it;
 // for a wanted 400 or 500, heavier faces up to 500 ascending, then lighter ones descending, then heavier past 500; for

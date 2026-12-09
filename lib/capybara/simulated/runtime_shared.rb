@@ -161,14 +161,13 @@ module Capybara
           a[13] == true ? b.server_timed(&fetch) : fetch.call
         },
         'workerTerminate'              => ->(b, *a) { b.worker_terminate(a[0]); nil },
-        # The font FILES native text metrics read (font.rs): a family's system face, as fontconfig resolves it;
-        # an `@font-face` url's, fetched (WOFF-decoded, cached) with the fetch's facts for its Resource Timing
-        # entry; the face installed under a `local()` name; a FontFace's own bytes — nil where there is none.
-        'fontFile'                     => ->(b, *a) { b.font_file(a[0], a[1]) },
+        # The font FILES native text metrics read (font.rs) that the host brings: an `@font-face` url's, fetched
+        # (WOFF-decoded, cached) with the fetch's facts for its Resource Timing entry; a FontFace's own bytes — nil
+        # where there is none. (A family's system face, and the one installed under a `local()` name, are the engine's:
+        # system_fonts.rs.)
         'webFontFetch'                 => ->(b, *a) { b.web_font_fetch(a[0], a[1].to_i, a[2], a[3]) },
         'fontFetchStart'               => ->(b, *a) { b.font_fetch_start(a[0], a[1].to_i, a[2], a[3], a[4]) },
         'fontFileKnown'                => ->(b, *a) { b.font_file_known(a[0], a[1].to_i, a[2], a[3])&.first },
-        'localFontFile'                => ->(b, *a) { b.local_font_file(a[0], a[1] || '') },
         'resourceTimingFetch'          => ->(b, *a) { b.resource_timing_fetch(a[0], a[1].to_i, a[2], a[3]) },
         'takeModuleRt'                 => ->(b, *a) { b.take_module_rt },
         'takeWorkerRt'                 => ->(b, *a) { b.take_worker_rt },

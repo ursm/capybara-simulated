@@ -80,6 +80,7 @@ mod font_faces;
 mod form_entries;
 mod form_state;
 mod fontconfig;
+mod system_fonts;
 mod geolocation;
 mod geometry;
 // HTML's presentational hints: the declarations an element's attributes add to the cascade.
@@ -285,10 +286,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("decode_image", magnus::function!(image_decode::decode_for_ruby, 3))?;
     // A web font's file unwrapped from its WOFF / WOFF2 container.
     native.define_module_function("font_sfnt", magnus::function!(font::sfnt_for_ruby, 1))?;
-    // A font pattern matched, and the families it is substituted through, by this machine's fontconfig.
+    // A font pattern matched by this machine's fontconfig.
     native.define_module_function("font_match", magnus::function!(fontconfig::font_match_for_ruby, 1))?;
-    native.define_module_function("font_family_list", magnus::function!(font_faces::family_list_for_ruby, 1))?;
-    native.define_module_function("font_strong_families", magnus::function!(fontconfig::strong_families_for_ruby, 1))?;
     // A URL's parts as the URL Standard's parser makes them, the page's own (url_ops.rs).
     native.define_module_function("url_parts", magnus::function!(url_ops::parts_for_ruby, 2))?;
     // …and whether an origin is potentially trustworthy (Secure Contexts §3.1).

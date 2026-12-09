@@ -530,12 +530,6 @@ module Capybara
         @transfer_buffer_lock = Mutex.new
         @transfer_buffers     = {}
         @transfer_buffer_seq  = 0
-        # (family, weight/style) -> the fontconfig file native text metrics read. Misses cache as nil, so an
-        # unresolved family asks fontconfig once, not once per measurement.
-        @font_table_lock      = Mutex.new
-        @font_files           = {}
-        @fc_strong_lock       = Mutex.new
-        @fc_strong_families   = {}
         # What the session's other windows post to a BroadcastChannel or change in localStorage, and this window's
         # workers post, for this window's documents — the engine's (window_mail.rs), which its isolate takes as tasks
         # of its event loop (`deliver_window_messages`).
@@ -4137,7 +4131,6 @@ module Capybara
       @@font_file_cache      = {}
       @@font_file_lock       = Mutex.new
       @@font_files           = []   # pins the Tempfiles for the PROCESS (the cache is cross-visit)
-      @@local_font_cache     = {}   # `local(<name>)` resolution — installed fonts don't change per process
 
       # Empty the process-wide HTTP cache: the RFC 9111 store behind `rack_fetch` plus
       # the URL-keyed memos layered on it — script / stylesheet source, @font-face
@@ -9193,154 +9186,6 @@ module Capybara
         end
       end
 
-      # The fontconfig file backing a CSS family + weight/style, for NATIVE text metrics: csim_native parses it with
-      # fontations (skrifa) — advances, line metrics, x-height. nil when unresolved. Memoised (hit AND miss) so it
-      # asks fontconfig once.
-      def font_file(family, weight_style = nil)
-        key = "#{family} #{weight_style}"
-        @font_table_lock.synchronize do
-          return @font_files[key] if @font_files.key?(key)
-        end
-        path = font_file_for_family(family.to_s, weight_style.to_s)
-        @font_table_lock.synchronize { @font_files[key] = path }
-        path
-      end
-
-      # fontconfig maps a CSS family to a font file (`fc_match`) — once per family per
-      # session (the caller memoises hits AND misses).
-      # A browser's default for the proportional generics, NOT fontconfig's: Chrome
-      # asks for Arial / Times New Roman (which fontconfig substitutes with the
-      # metric-compatible Liberation faces), while a bare `fc-match sans-serif` here
-      # answers Noto Sans — measurably different advances (16 "i"s at 16px: Chrome
-      # 56.9, Liberation Sans 56.9, Noto Sans 66.0). `monospace` is deliberately NOT
-      # mapped: Chrome's fixed-width default resolves through fontconfig, and the
-      # measured line boxes match fontconfig's answer, not Courier New's.
-      GENERIC_FAMILY_DEFAULTS = {
-        'sans-serif'    => 'Arial',
-        'system-ui'     => 'Arial',
-        'ui-sans-serif' => 'Arial',
-
-        'serif'         => 'Times New Roman',
-        'ui-serif'      => 'Times New Roman',
-
-        'cursive'       => 'Comic Sans MS',
-        'fantasy'       => 'Impact'
-      }.freeze
-
-      # The GENERIC families, which always resolve (fontconfig's job) and end a stack.
-      GENERIC_FAMILIES = %w[
-        sans-serif serif monospace cursive fantasy system-ui
-        ui-sans-serif ui-serif ui-monospace ui-rounded math emoji fangsong
-      ].freeze
-
-      # Blink retries a family it could not resolve under an ALTERNATE NAME — three
-      # pairs, both ways (`font_cache.cc`'s `AlternateFamilyName`). It is why
-      # `font-family: Helvetica` still renders in Arial's face on a Linux box that has
-      # neither: Chrome asks again for Arial, which fontconfig aliases to Liberation
-      # Sans. Without it, Helvetica fell through to the fallback serif.
-      ALTERNATE_FAMILIES = {
-        'arial'           => 'Helvetica',
-        'helvetica'       => 'Arial',
-
-        'courier'         => 'Courier New',
-        'courier new'     => 'Courier',
-
-        'times'           => 'Times New Roman',
-        'times new roman' => 'Times'
-      }.freeze
-
-      # Resolve a CSS `font-family` STACK the way a browser does: try each family in
-      # order (and its alternate name), take the first that resolves, and let the
-      # generic at the end catch what's left.
-      private def font_file_for_family(stack, weight_style)
-        families = split_font_stack(stack)
-        families << 'sans-serif' if families.empty?
-        families.each do |fam|
-          key = fam.downcase
-          # A generic always resolves, to whatever fontconfig answers for the family a
-          # browser asks on its behalf (Chrome's default sans IS Arial).
-          if GENERIC_FAMILIES.include?(key)
-            file, = fc_match(GENERIC_FAMILY_DEFAULTS[key] || fam, weight_style)
-            return file if file
-
-            next
-          end
-          file = resolved_family_file(fam, weight_style) ||
-                 resolved_family_file(ALTERNATE_FAMILIES[key], weight_style)
-          return file if file
-        end
-        # Nothing in the stack resolved and it named no generic: a browser falls back
-        # to its STANDARD font (Chrome's is Times New Roman), not to nothing.
-        fc_match('Times New Roman', weight_style).first
-      end
-
-      # The face fontconfig resolves `family` to — or nil when it has no rule for that
-      # name and merely answered with its fallback.
-      #
-      # The distinction is the whole problem: a fontconfig match NEVER fails, so a name it
-      # SUBSTITUTED looks exactly like a name it ignored. Chrome tells them apart the
-      # way Skia does — it expands the request through `FcConfigSubstitute`, drops the
-      # WEAKLY bound families (the generic fallback chain every request ends with), and
-      # accepts the match only if it is one of what's left. That set is the
-      # metric-alias list: `Arial` expands to Arial / Arimo / Liberation Sans / Albany,
-      # `Times New Roman` to Tinos / Liberation Serif, while `Georgia`, `Segoe UI` and
-      # `Inter` expand to nothing but themselves — so a substituted family is accepted
-      # and an unknown one is not, which is what Chrome measures in each case.
-      #
-      # fontconfig prefers a strong family over a weak one, so the single match
-      # already answers a strong family whenever one is installed: no iteration needed.
-      private def resolved_family_file(family, weight_style)
-        return nil if family.nil?
-
-        file, matched = fc_match(family, weight_style)
-        return nil unless file
-        return file if font_family_matches?(family, matched)
-
-        strong = fc_strong_families(family)
-        strong&.any? {|fam| font_family_matches?(fam, matched) } ? file : nil
-      end
-
-      # The families `family` expands to under this machine's fontconfig rules, keeping only the STRONG bindings (what
-      # `fc-pattern -c` marks `(s)`; csim_native's fontconfig.rs asks the library). Memoised.
-      private def fc_strong_families(family)
-        @fc_strong_lock.synchronize do
-          return @fc_strong_families[family] if @fc_strong_families.key?(family)
-        end
-        list = Native.font_strong_families(fc_escape(family))
-        @fc_strong_lock.synchronize { @fc_strong_families[family] = list }
-        list
-      end
-
-      # `font-family: "Helvetica Neue", Arial, sans-serif` → the family names, unquoted — parsed as CSS, a comma inside a
-      # quoted one no separator (font_faces.rs `family_list`).
-      private def split_font_stack(stack)
-        Native.font_family_list(stack.to_s)
-      end
-
-      # fontconfig treats `-`, `:` and `,` as pattern syntax — a family called
-      # "Helvetica-Light" would parse as family "Helvetica" at a size. Escape them.
-      private def fc_escape(pattern)
-        pattern.gsub(/([-:,\\])/) { "\\#{Regexp.last_match(1)}" }
-      end
-
-      # The face fontconfig matches `pattern` (at `weight_style`) to, as fc-match answers it: [the face — its file, and
-      # its index where the file is a collection (csim_native's `font::face_name`) — the face's family names], [nil, nil]
-      # for none.
-      private def fc_match(pattern, weight_style)
-        escaped = fc_escape(pattern)
-        escaped += ":#{weight_style}" unless weight_style.to_s.empty?
-        Native.font_match(escaped) || [nil, nil]
-      end
-
-      # The matched face's own family list holds more than one name for a face that declares aliases ("Noto Sans",
-      # "Noto Sans Regular") — so a match is "the requested name is one of them", case-insensitively. It does NOT carry
-      # the names fontconfig substituted THROUGH to get here (asking for Arial answers "Liberation Sans", never
-      # "Arial"); that case is the substitution test in `font_file_for_family`.
-      private def font_family_matches?(want, matched)
-        w = want.to_s.downcase
-        Array(matched).any? {|m| m.strip.downcase == w }
-      end
-
       # Resolve an @font-face src URL to an on-disk font file native text reads, fetching
       # the bytes through the Rack app (binary-safe) once and caching the temp path for
       # the process. Returns nil when the fetch fails.
@@ -9451,20 +9296,6 @@ module Capybara
       end
       private def web_font_answer(file, meta)
         {'path' => file, 'meta' => meta, 'ok' => !file.nil? || (meta && meta['status'].to_i.between?(200, 399)) == true}
-      end
-
-      # A `local(<name>)` `@font-face` source: the file of the font INSTALLED under that name, or nil when this machine
-      # has no such font (fontconfig SUBSTITUTES silently, so `resolved_family_file` — the same exact-match test the
-      # family stack uses — is what tells a real installed face from a fallback). A face whose every `local()` misses
-      # and that has no readable `url()` then fails, as a browser rejects a UA font load it cannot satisfy.
-      def local_font_file(name, weight_style = '')
-        key = "#{name} #{weight_style}"
-        @@font_file_lock.synchronize do
-          return @@local_font_cache[key] if @@local_font_cache.key?(key)
-        end
-        file = resolved_family_file(name.to_s, weight_style.to_s)
-        @@font_file_lock.synchronize { @@local_font_cache[key] = file }
-        file
       end
 
       # A face's own bytes (a `FontFace` built from a buffer, a `blob:` src): decoded like a downloaded file to an SFNT

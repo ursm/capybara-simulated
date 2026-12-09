@@ -100,11 +100,11 @@ fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, 
                         return Ok(Got::Pending);
                     }
                 },
-                FaceSource::Local(name) => {
-                    let (Some(v), Some(b)) = (v8::String::new(scope, name), v8::String::new(scope, bucket)) else { return Ok(Got::None(0.0)) };
-                    let got = crate::subresource_obtain::call(scope, host, crate::subresource_obtain::H_LOCAL_FONT, &[v.into(), b.into()])?;
-                    crate::subresource_obtain::text_of(scope, got)
-                }
+                // (…a `local()` name the font installed under it, none where this machine has no such font — fontconfig
+                // substitutes silently, so the exact-match test the family stack uses tells an installed face from a
+                // fallback: a face whose every `local()` misses and that has no readable `url()` fails, as a browser
+                // rejects a load it cannot satisfy)
+                FaceSource::Local(name) => crate::system_fonts::installed(name, bucket),
             };
             realm(scope, cid).font_files.files.insert(key, got.clone());
             got
@@ -113,10 +113,10 @@ fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, 
     let took = if kind == URL { realm(scope, cid).font_files.took.get(value).copied().unwrap_or(0.0) } else { 0.0 };
     Ok(path.filter(|p| crate::font::register_path(p) >= 0).map_or(Got::None(took), |p| Got::File(p, took)))
 }
-// Whether a font is installed under the family name `name` at the weight / style `bucket`: what a `local()` source of it
-// would give (`H_LOCAL_FONT`), looked up once per realm as one is.
-pub(crate) fn installed(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, bucket: &str, host: v8::Local<'_, v8::Function>) -> Result<bool, Terminated> {
-    Ok(matches!(source_file(scope, cid, &FaceSource::Local(name.to_owned()), bucket, None, host)?, Got::File(..)))
+// Whether a font native reads is installed under the family name `name` at the weight / style `bucket`: what a `local()`
+// source of it would give.
+pub(crate) fn installed(name: &str, bucket: &str) -> bool {
+    crate::system_fonts::installed(name, bucket).is_some_and(|path| crate::font::register_path(&path) >= 0)
 }
 // …and what a face's sources come to: a buffer face's own `file`, else the first of its `sources` that gives one — a
 // browser tries each in turn: a `src` listing woff2, then woff, then ttf takes the first that comes; a `local()` name

@@ -282,10 +282,10 @@ fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     Ok(Bitmap { width: w, height: h, natural, rgba: rgba.collect(), rgba_p3: None, display_p3: false, orientation: 1 })
 }
 
-// The faces an SVG image's text is set in: each family resolved through fontconfig as a page's CSS family is
-// (browser.rb `font_file_for_family`) — a generic by the family Chrome asks on its behalf, a named one accepted only
-// where fontconfig has it or substitutes it strongly, the standard font (Times New Roman) after them all — and a
-// character none of them has, by the face fontconfig finds for it. A face is read from its file when it is first used.
+// The faces an SVG image's text is set in: each family's system face, as a page's CSS family's is (system_fonts.rs) — a
+// generic by the family Chrome asks on its behalf, a named one where a font is installed under its name, the standard
+// font after them all — and a character none of them has, by the face fontconfig finds for it. A face is read from its
+// file when it is first used.
 struct TextFonts {
     // The family Chrome's standard font resolves to here.
     standard: String,
@@ -302,21 +302,17 @@ impl TextFonts {
     fn resolver(&self) -> usvg::FontResolver<'static> {
         usvg::FontResolver {
             select_font: Box::new(|font, db| {
-                let pattern = |family: &str| format!("{}:weight={}:slant={}", fc_escape(family), fc_weight(font.weight()), fc_slant(font.style()));
-                let names = font.families().iter().map(|f| match f {
-                    usvg::FontFamily::Serif => ("Times New Roman".to_owned(), true),
-                    usvg::FontFamily::SansSerif => ("Arial".to_owned(), true),
-                    usvg::FontFamily::Cursive => ("Comic Sans MS".to_owned(), true),
-                    usvg::FontFamily::Fantasy => ("Impact".to_owned(), true),
-                    usvg::FontFamily::Monospace => ("monospace".to_owned(), true),
-                    usvg::FontFamily::Named(s) => (s.clone(), false),
+                use crate::system_fonts::{generic, named, standard};
+                let traits = format!("weight={}:slant={}", fc_weight(font.weight()), fc_slant(font.style()));
+                let face = font.families().iter().find_map(|family| match family {
+                    usvg::FontFamily::Serif => generic("serif", &traits),
+                    usvg::FontFamily::SansSerif => generic("sans-serif", &traits),
+                    usvg::FontFamily::Cursive => generic("cursive", &traits),
+                    usvg::FontFamily::Fantasy => generic("fantasy", &traits),
+                    usvg::FontFamily::Monospace => generic("monospace", &traits),
+                    usvg::FontFamily::Named(name) => named(name, &traits),
                 });
-                let face = names.chain([("Times New Roman".to_owned(), true)]).find_map(|(name, generic)| {
-                    let (face, families) = crate::fontconfig::font_match(&pattern(&name))?;
-                    let has = |n: &str| families.iter().any(|f| f.eq_ignore_ascii_case(n));
-                    (generic || has(&name) || crate::fontconfig::strong_families(&fc_escape(&name)).iter().any(|s| has(s))).then_some(face)
-                })?;
-                face_of(db, &face)
+                face_of(db, &face.or_else(|| standard(&traits))?)
             }),
             select_fallback: Box::new(|c, used, db| {
                 let (face, _) = crate::fontconfig::font_match(&format!(":charset={:x}", u32::from(c)))?;
@@ -335,10 +331,6 @@ fn face_of(db: &mut Arc<usvg::fontdb::Database>, name: &str) -> Option<usvg::fon
     }
     Arc::make_mut(db).load_font_file(path).ok()?;
     find(db)
-}
-// fontconfig's pattern syntax, escaped out of a family name (`-`, `:` and `,` are pattern syntax).
-fn fc_escape(family: &str) -> String {
-    family.chars().flat_map(|c| if matches!(c, '-' | ':' | ',' | '\\') { vec!['\\', c] } else { vec![c] }).collect()
 }
 // A CSS weight on fontconfig's scale (FcWeightFromOpenType's breakpoints).
 fn fc_weight(css: u16) -> u32 {
