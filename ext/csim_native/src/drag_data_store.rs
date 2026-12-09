@@ -333,7 +333,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "dragStoreFiles", files, context_id);
     crate::dom::register(scope, ns, "dragStoreEffect", effect, context_id);
     crate::dom::register(scope, ns, "dragStoreSetEffect", set_effect, context_id);
-    crate::dom::register(scope, ns, "clipboardEventDone", clipboard_event_done, context_id);
 }
 
 fn string<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> v8::Local<'s, v8::Value> {
@@ -449,26 +448,16 @@ pub(crate) fn add_strings(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_,
         let _ = store.add(false, &ty, data);
     }
 }
-// __dom.clipboardEventDone(kind, store, canceled, partition) -> what the action ends with, once its clipboard event is
-// dispatched (Clipboard API §8): true for a copy or a cut a listener canceled, what its page left in the event's store
-// written to the session's clipboard in its stead; false for a paste it canceled; null where the action goes on.
-fn clipboard_event_done(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    if !args.get(2).is_true() {
-        return rv.set_null();
+// What a canceled copy or cut ends with (Clipboard API §8, editing_commands.rs): what its page left in the event's
+// `store` written to the session's clipboard (`Store::clipboard_write`).
+pub(crate) fn write_to_clipboard(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, partition: u64) {
+    let Some(h) = handle(scope, store) else { return };
+    match h.store.borrow().clipboard_write() {
+        ClipboardWrite::Items(entries) => crate::system_clipboard::write(partition, entries),
+        ClipboardWrite::Clear => crate::system_clipboard::write(partition, Vec::new()),
+        ClipboardWrite::Remove(types) => crate::system_clipboard::remove_types(partition, &types),
+        ClipboardWrite::Nothing => {}
     }
-    if args.get(0).to_rust_string_lossy(scope) == "paste" {
-        return rv.set_bool(false);
-    }
-    let partition = args.get(3).integer_value(scope).unwrap_or(0) as u64;
-    if let Some(h) = handle(scope, args.get(1)) {
-        match h.store.borrow().clipboard_write() {
-            ClipboardWrite::Items(entries) => crate::system_clipboard::write(partition, entries),
-            ClipboardWrite::Clear => crate::system_clipboard::write(partition, Vec::new()),
-            ClipboardWrite::Remove(types) => crate::system_clipboard::remove_types(partition, &types),
-            ClipboardWrite::Nothing => {}
-        }
-    }
-    rv.set_bool(true);
 }
 // __dom.dragStoreGetData(store, format) -> `Store::get_data`.
 fn get_data(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

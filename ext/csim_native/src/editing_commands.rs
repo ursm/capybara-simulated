@@ -5,7 +5,7 @@
 // shape of the edit — the shapes editors and the exec-command tests take — not the Editing spec's styling algorithm
 // (merging runs, `<font>`, lists inside blocks), which is in-scope backlog. Every change of children the engine's; the
 // bindings finish them, set the CSS a command gives the elements it answers (a colour, a font, an alignment, a cleared
-// style), put the selection where it says, and fire `input`. And how a command is carried out (`commandPlan`), which
+// style), put the selection where it says, and fire `input`. And how a command is carried out (`commandGesture`), which
 // holds the clipboard's actions too, whichever of a script and the user asks: what is decided here, and what the bindings
 // walk, firing the events it names — page code runs between them, so each part of the plan is asked after the last's has.
 
@@ -16,16 +16,12 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "editCommand", edit_command, context_id);
     crate::dom::register(scope, ns, "commandSupport", command_support_op, context_id);
     crate::dom::register(scope, ns, "commandTarget", command_target_op, context_id);
-    crate::dom::register(scope, ns, "commandPlan", command_plan_op, context_id);
-    crate::dom::register(scope, ns, "controlCommand", control_command_op, context_id);
-    crate::dom::register(scope, ns, "clipboardEventTarget", clipboard_event_target_op, context_id);
-    crate::dom::register(scope, ns, "clipboardWriteControl", clipboard_write_control_op, context_id);
+    crate::dom::register(scope, ns, "commandGesture", command_gesture_op, context_id);
+    crate::dom::register(scope, ns, "commandNext", command_next_op, context_id);
+    crate::dom::register(scope, ns, "commandAbort", command_abort_op, context_id);
     crate::dom::register(scope, ns, "clipboardMarkup", clipboard_markup_op, context_id);
     crate::dom::register(scope, ns, "editInsertFragment", edit_insert_fragment, context_id);
     crate::dom::register(scope, ns, "pasteRemovals", paste_removals_op, context_id);
-    crate::dom::register(scope, ns, "markupPlainText", markup_plain_text_op, context_id);
-    crate::dom::register(scope, ns, "commandBegin", command_begin_op, context_id);
-    crate::dom::register(scope, ns, "commandEnd", command_end_op, context_id);
 }
 
 // What carrying a command out comes to, beyond `inputType`'s `input`: the engine's edit of it alone; text inserted (the
@@ -173,7 +169,7 @@ fn command_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// How a command is carried out (`commandPlan`): not at all (it answers false) — a script's in a document with no browsing
+// How a command is carried out (`command_plan`): not at all (it answers false) — a script's in a document with no browsing
 // context, whose selection is no window's, nothing, and a clipboard action no script may ask (`clipboard_allowed`, no
 // event: Chrome, Firefox); everything in what `command_target` answers selected (`selectAll`); a clipboard action, its
 // event first, whose listeners may move the selection the rest acts on (§5.3.5), so the rest is planned after it — a
@@ -192,7 +188,6 @@ const STEP_CLIPBOARD_EVENT: u32 = 5;
 // that user's edit once its `beforeinput` is, which may have changed what there is to edit (the Editing draft: "the
 // beforeinput handler might have done something annoying").
 const ASKED_BY_SCRIPT: u32 = 0;
-#[cfg(test)]
 const SCRIPT_AFTER_EVENT: u32 = 1;
 const GESTURE_AFTER_EVENT: u32 = 2;
 const GESTURE_EDIT: u32 = 3;
@@ -268,58 +263,327 @@ fn data_value<'s>(scope: &mut v8::PinScope<'s, '_>, data: Option<&[u16]>) -> v8:
 fn str_value<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> v8::Local<'s, v8::Value> {
     v8::String::new(scope, s).map_or_else(|| v8::undefined(scope).into(), Into::into)
 }
-// __dom.commandPlan(command, activeNid | -1, selection | null, hasView, asked, partition) -> [step, node | null, flags,
-// inputType, name, pasted] (`command_plan`, `STEP_*`; `PLAN_*`; the `inputType` of the InputEvents it fires, '' for none;
-// its name as `COMMANDS` spells it; what a paste goes on to insert, that the session's clipboard holds — its markup in an
-// editing host that takes it (an image's, `pasted_image`, where it holds that alone), else its text — null for none and for any other command), the document's active element, its
-// selection's state, whether it has a browsing context, who asks (`ASKED_BY_SCRIPT` …) and the session's partition given —
-// undefined for no command.
-fn command_plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let name = args.get(0).to_rust_string_lossy(scope);
-    let Some(&(canonical, _, input_type, action)) = command(&name) else { return };
-    let active = crate::dom::nid_arg(scope, &args, 1);
-    let cid = crate::dom::realm_id(scope, &args);
-    let has_view = args.get(3).is_true();
-    let asked = args.get(4).uint32_value(scope).unwrap_or(ASKED_BY_SCRIPT);
-    let partition = args.get(5).integer_value(scope).unwrap_or(0) as u64;
-    let (step, node) = command_plan(scope, cid, &name, action, active, args.get(2), has_view, asked, partition);
-    let arena = realm(scope, cid);
-    let plaintext = step == STEP_HOST && node.is_some_and(|host| arena.get(host).is_some_and(plaintext_only));
-    let pasting = action == Action::Paste && asked != ASKED_BY_SCRIPT && matches!(step, STEP_CONTROL | STEP_HOST);
-    let markup = if pasting && step == STEP_HOST && !plaintext {
-        let html = crate::system_clipboard::text_of(partition, "text/html");
-        if html.is_empty() { crate::system_clipboard::pasted_image(partition).map_or_else(Vec::new, |m| m.encode_utf16().collect()) } else { html }
-    } else {
-        Vec::new()
-    };
-    let pasted = if !markup.is_empty() {
-        markup.clone()
-    } else if pasting {
-        crate::system_clipboard::text_of(partition, "text/plain")
-    } else {
-        Vec::new()
-    };
-    let pasted = data_value(scope, Some(&pasted[..]).filter(|p| !p.is_empty()));
-    let items = [
-        v8::Integer::new_from_unsigned(scope, step).into(),
-        crate::dom::node_value(scope, node),
-        v8::Integer::new_from_unsigned(scope, plan_flags(step, action, asked, plaintext, !markup.is_empty())).into(),
-        str_value(scope, input_type),
-        str_value(scope, canonical),
-        pasted,
-    ];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+// A command being carried out: `document.execCommand`'s, or a user's — a clipboard action's keys (Control + X, C, V:
+// keys.rs `Clipboard`) or a formatting command's (Control + B: `Command`). The bindings walk it (dom-nodes.js
+// `playCommand`) as they do a pointer's gesture and a key's: they ask for it (`commandGesture`) and for each step in turn
+// (`commandNext`), answering what the step asks — whether the event they fired was canceled, the fragment markup parsed
+// to, whether an editing host's edit did anything — and giving the document's focused element and selection as they
+// are then: page code runs between the steps, so each part is planned (`command_plan`) of what the last one's left. What
+// is decided here: whether there is anything to do and in what, the clipboard event and what its cancellation writes,
+// the selection written to the clipboard, the `beforeinput` and its cancellation, a text control's edit — made here —
+// and an editing host's, which the bindings finish (`editCommand`); and what the command answers.
+pub(crate) struct Command {
+    cid: i32,
+    // The document whose "a command is running" the command holds (`DocumentStates::command_begin`): none of a user's
+    // clipboard action, whose `paste` listener's own `execCommand('insertText')` is carried out.
+    guarded: Option<NodeId>,
+    name: &'static str,
+    action: Action,
+    input_type: &'static str,
+    value: Vec<u16>,
+    asked: u32,
+    partition: u64,
+    steps: std::collections::VecDeque<CommandStep>,
+    last: Option<Asks>,
+    // What the command answers once its steps are taken: none while a step's answer decides it.
+    answer: Option<bool>,
+}
+// A step of a command, as the bindings take it.
+enum CommandStep {
+    // "Fire a clipboard event" of the command's name at the element (none: no event), its clipboard data the bindings'.
+    ClipboardEvent(Option<NodeId>),
+    // The document's selection written to the clipboard.
+    WriteSelection,
+    // Everything in the node selected (dom-nodes.js `selectEverything`).
+    SelectAll(Option<NodeId>),
+    // A cancelable `beforeinput` at the target, its `data` (`TRANSFER`: none, a paste's flavors a DataTransfer; `RANGES`:
+    // its target ranges the selection).
+    BeforeInput(NodeId, Option<Vec<u16>>, u32),
+    // The text control edited: what the bindings finish of it (`ControlEdited`).
+    Edited(NodeId, ControlEdited),
+    // The editing host's edit of the command, with the text, by the bindings (`editCommand`) — `TRANSFER` as above.
+    HostEdit(NodeId, Vec<u16>, u32),
+    // …and of markup's fragment — a paste's parsed as one, nothing of it running.
+    HostFragment(NodeId, Vec<u16>, bool, u32),
+    // Markup parsed where nothing of it runs; its answer the fragment, whose text the node takes.
+    MarkupText(Vec<u16>),
+}
+// What the step last handed out asks, where the command goes on from its answer.
+enum Asks {
+    Canceled(Canceled),
+    // (…the control or the host the markup's text is for: `STEP_CONTROL` / `STEP_HOST`, the node)
+    Fragment(u32, NodeId),
+    Did,
+}
+#[derive(PartialEq)]
+enum Canceled {
+    ClipboardEvent,
+    BeforeInput,
+}
+const TRANSFER: u32 = 1;
+const RANGES: u32 = 2;
+
+// The document's state as a part of a command is planned: its focused element, its selection, whether it has a
+// browsing context — the bindings', read as the step before returned.
+struct Now<'a> {
+    active: Option<NodeId>,
+    selection: v8::Local<'a, v8::Value>,
+    has_view: bool,
+}
+impl<'a> Now<'a> {
+    fn of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'a>, from: i32) -> Self {
+        Now { active: crate::dom::nid_arg(scope, args, from), selection: args.get(from + 1), has_view: args.get(from + 2).is_true() }
+    }
 }
 
-// __dom.commandBegin(docNid) -> whether an `execCommand` of the document may run, none of its running (Chrome and Firefox
-// answer false to one a running one's event listeners ask, and `commandEnd` lets the next): `DocumentStates::command_begin`.
-fn command_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(true) };
-    rv.set_bool(crate::dom::dom(scope).arena.document_states.command_begin(doc));
+// The command carried out from where it stands (`asked`): planned of the document as it is now, its steps told.
+fn carry_out(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, now: &Now<'_>) {
+    let (step, node) = command_plan(scope, cmd.cid, cmd.name, cmd.action, now.active, now.selection, now.has_view, cmd.asked, cmd.partition);
+    let (asked, action) = (cmd.asked, cmd.action);
+    match (step, node) {
+        (STEP_CLIPBOARD_EVENT, _) => clipboard_event(scope, cmd, now),
+        (STEP_COPY, control) => {
+            write_selection(scope, cmd, control, now);
+            cmd.answer = Some(true);
+        }
+        (STEP_SELECT_ALL, node) => {
+            cmd.steps.push_back(CommandStep::SelectAll(node));
+            cmd.answer = Some(true);
+        }
+        (STEP_CONTROL | STEP_HOST, Some(node)) => {
+            let arena = realm(scope, cmd.cid);
+            let plaintext = step == STEP_HOST && arena.get(node).is_some_and(plaintext_only);
+            // What a paste goes on to insert, that the session's clipboard holds: its markup in an editing host that
+            // takes it (an image's, `pasted_image`, where it holds that alone), else its text.
+            let pasting = action == Action::Paste && asked != ASKED_BY_SCRIPT;
+            let markup = if pasting && step == STEP_HOST && !plaintext {
+                let html = crate::system_clipboard::text_of(cmd.partition, "text/html");
+                if html.is_empty() { crate::system_clipboard::pasted_image(cmd.partition).map_or_else(Vec::new, |m| m.encode_utf16().collect()) } else { html }
+            } else {
+                Vec::new()
+            };
+            let flags = plan_flags(step, action, asked, plaintext, !markup.is_empty());
+            let pasted = if !markup.is_empty() {
+                Some(markup)
+            } else {
+                Some(crate::system_clipboard::text_of(cmd.partition, "text/plain")).filter(|t| pasting && !t.is_empty())
+            };
+            let transfer = if flags & PLAN_PASTE_TRANSFER != 0 { TRANSFER } else { 0 };
+            if flags & PLAN_WRITE_SELECTION != 0 {
+                write_selection(scope, cmd, Some(node).filter(|_| step == STEP_CONTROL), now);
+            }
+            if flags & PLAN_BEFORE_INPUT != 0 {
+                let ranges = if flags & PLAN_TARGET_RANGES != 0 { RANGES } else { 0 };
+                cmd.steps.push_back(CommandStep::BeforeInput(node, pasted.filter(|_| transfer == 0), transfer | ranges));
+                cmd.last = Some(Asks::Canceled(Canceled::BeforeInput));
+            } else if flags & (PLAN_MARKUP_FRAGMENT | PLAN_PASTED_FRAGMENT) != 0 {
+                let markup = pasted.unwrap_or_else(|| cmd.value.clone());
+                cmd.steps.push_back(CommandStep::HostFragment(node, markup, flags & PLAN_PASTED_FRAGMENT != 0, transfer));
+                cmd.last = Some(Asks::Did);
+            } else if let Some(text) = pasted.or_else(|| (flags & PLAN_MARKUP_TEXT == 0).then(|| cmd.value.clone())) {
+                edit(scope, cmd, step, node, text, transfer);
+            } else {
+                cmd.steps.push_back(CommandStep::MarkupText(cmd.value.clone()));
+                cmd.last = Some(Asks::Fragment(step, node));
+            }
+        }
+        _ => cmd.answer = Some(false),
+    }
 }
-fn command_end_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    crate::dom::dom(scope).arena.document_states.command_end(doc);
+// The selected contents written to the clipboard: what is selected in the text control (none of a password, and
+// nothing selected leaving the clipboard as it was), written here; else the document's selection, its text and its
+// markup the bindings'. Nothing of a document with no browsing context — one its copy's listener took out of its
+// frame (Chrome, Firefox).
+fn write_selection(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, control: Option<NodeId>, now: &Now<'_>) {
+    match control {
+        _ if !now.has_view => {}
+        Some(control) => {
+            if let Some(text) = realm(scope, cmd.cid).selected_text(control) {
+                crate::system_clipboard::write_selected(cmd.partition, &text, "");
+            }
+        }
+        None => cmd.steps.push_back(CommandStep::WriteSelection),
+    }
+}
+// A clipboard action's event (Clipboard API §8, whether a script's `execCommand` or a user's keys): at the element the
+// document's state names; the rest of the command planned once it is dispatched, of what its listeners left.
+fn clipboard_event(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, now: &Now<'_>) {
+    let target = clipboard_event_target(scope, cmd.cid, now.active, now.selection);
+    cmd.steps.push_back(CommandStep::ClipboardEvent(target));
+    cmd.last = Some(Asks::Canceled(Canceled::ClipboardEvent));
+}
+// The command's edit with `text`: a text control's made here — at the selection a script reads, or, a user's, the one
+// the user made (an email or a number field's too, which a script reads none of) — an editing host's the bindings'.
+fn edit(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, step: u32, node: NodeId, text: Vec<u16>, transfer: u32) {
+    if step == STEP_HOST {
+        cmd.steps.push_back(CommandStep::HostEdit(node, text, transfer));
+        cmd.last = Some(Asks::Did);
+        return;
+    }
+    let at = if cmd.asked == GESTURE_EDIT { crate::text_selection::TYPE_AT_CARET } else { crate::text_selection::TYPE_AT_SELECTION };
+    let edited = control_command(realm(scope, cmd.cid), node, cmd.action, cmd.input_type, &text, at);
+    if edited.changed & crate::text_selection::TYPED_VALUE != 0 {
+        let control = crate::dom::node_value(scope, Some(node));
+        crate::node_handle::forget_live_value(scope, control);
+    }
+    cmd.steps.push_back(CommandStep::Edited(node, edited));
+    cmd.answer = Some(true);
+}
+
+// A step as the bindings take it: `[CLIPBOARD_EVENT, kind, target | null]`; `[WRITE_SELECTION]`;
+// `[SELECT_ALL, node | null]`; `[BEFORE_INPUT, target, inputType, data | null, flags]`; `[EDITED, control, changed,
+// fire, data, inputType]`; `[HOST_EDIT, host, command, text, inputType, flags]`; `[HOST_FRAGMENT, host, markup, pasted,
+// inputType, flags]`; `[MARKUP_TEXT, markup]`.
+const CLIPBOARD_EVENT: u32 = 0;
+const WRITE_SELECTION: u32 = 1;
+const SELECT_ALL: u32 = 2;
+const BEFORE_INPUT: u32 = 3;
+const EDITED: u32 = 4;
+const HOST_EDIT: u32 = 5;
+const HOST_FRAGMENT: u32 = 6;
+const MARKUP_TEXT: u32 = 7;
+fn command_step_value<'s>(scope: &mut v8::PinScope<'s, '_>, cmd: &Command, step: CommandStep) -> v8::Local<'s, v8::Value> {
+    let int = |scope: &mut v8::PinScope<'s, '_>, n: u32| -> v8::Local<'s, v8::Value> { v8::Integer::new_from_unsigned(scope, n).into() };
+    let items: Vec<v8::Local<v8::Value>> = match step {
+        CommandStep::ClipboardEvent(target) => vec![int(scope, CLIPBOARD_EVENT), str_value(scope, cmd.name), crate::dom::node_value(scope, target)],
+        CommandStep::WriteSelection => vec![int(scope, WRITE_SELECTION)],
+        CommandStep::SelectAll(node) => vec![int(scope, SELECT_ALL), crate::dom::node_value(scope, node)],
+        CommandStep::BeforeInput(target, data, flags) => {
+            vec![int(scope, BEFORE_INPUT), crate::dom::node_value(scope, Some(target)), str_value(scope, cmd.input_type), data_value(scope, data.as_deref()), int(scope, flags)]
+        }
+        CommandStep::Edited(control, edited) => vec![
+            int(scope, EDITED),
+            crate::dom::node_value(scope, Some(control)),
+            int(scope, edited.changed),
+            v8::Boolean::new(scope, edited.fire).into(),
+            data_value(scope, edited.data.as_deref()),
+            str_value(scope, edited.input_type),
+        ],
+        CommandStep::HostEdit(host, text, flags) => vec![
+            int(scope, HOST_EDIT),
+            crate::dom::node_value(scope, Some(host)),
+            str_value(scope, cmd.name),
+            crate::dom::utf16_value(scope, &text),
+            str_value(scope, cmd.input_type),
+            int(scope, flags),
+        ],
+        CommandStep::HostFragment(host, markup, pasted, flags) => vec![
+            int(scope, HOST_FRAGMENT),
+            crate::dom::node_value(scope, Some(host)),
+            crate::dom::utf16_value(scope, &markup),
+            v8::Boolean::new(scope, pasted).into(),
+            str_value(scope, cmd.input_type),
+            int(scope, flags),
+        ],
+        CommandStep::MarkupText(markup) => vec![int(scope, MARKUP_TEXT), crate::dom::utf16_value(scope, &markup)],
+    };
+    v8::Array::new_with_elements(scope, &items).into()
+}
+
+// The command's next step to the bindings, the command kept for its answer; or, its steps taken, what it answers — the
+// command over, its document free for the next.
+fn answer_command(scope: &mut v8::PinScope<'_, '_>, mut cmd: Command, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    match cmd.steps.pop_front() {
+        Some(step) => {
+            let value = command_step_value(scope, &cmd, step);
+            crate::dom::dom(scope).commands.push(cmd);
+            rv.set(value);
+        }
+        None => {
+            end_command(scope, &cmd);
+            rv.set_bool(cmd.answer == Some(true));
+        }
+    }
+}
+fn end_command(scope: &mut v8::PinScope<'_, '_>, cmd: &Command) {
+    if let Some(doc) = cmd.guarded {
+        crate::dom::dom(scope).arena.document_states.command_end(doc);
+    }
+}
+
+// Who asks a command: a script's `execCommand`, or the user's keys.
+const BY_SCRIPT: u32 = 0;
+// __dom.commandGesture(docNid, command, value, who, partition, activeNid | -1, selection | null, hasView) -> the first
+// step of `command` carried out in the document — by a script (`BY_SCRIPT`) or by the user's keys — its focused
+// element, its selection's state and whether it has a browsing context given; or what it answers: false for no such
+// command, for one with nothing to act on, and for a script's — or a formatting key's — while one of the document's is
+// running (Chrome and Firefox answer false to an `execCommand` a running one's event listeners ask).
+fn command_gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(false);
+    let name = args.get(1).to_rust_string_lossy(scope);
+    let Some(&(canonical, _, input_type, action)) = command(&name) else { return };
+    let by_script = args.get(3).uint32_value(scope) == Some(BY_SCRIPT);
+    let clipboard = matches!(action, Action::Cut | Action::Copy | Action::Paste);
+    let guarded = crate::dom::nid_arg(scope, &args, 0).filter(|_| by_script || !clipboard);
+    if guarded.is_some_and(|doc| !crate::dom::dom(scope).arena.document_states.command_begin(doc)) {
+        return;
+    }
+    let value = args.get(2);
+    let mut cmd = Command {
+        cid: crate::dom::realm_id(scope, &args),
+        guarded,
+        name: canonical,
+        action,
+        input_type,
+        value: if value.is_null_or_undefined() { Vec::new() } else { crate::dom::utf16_arg(scope, value) },
+        asked: if by_script { ASKED_BY_SCRIPT } else { GESTURE_AFTER_EVENT },
+        partition: args.get(4).integer_value(scope).unwrap_or(0) as u64,
+        steps: std::collections::VecDeque::new(),
+        last: None,
+        answer: None,
+    };
+    let now = Now::of(scope, &args, 5);
+    // (…a user's clipboard action begins at its event, whatever there is to act on: Clipboard API §8)
+    if clipboard && !by_script {
+        clipboard_event(scope, &mut cmd, &now);
+    } else {
+        carry_out(scope, &mut cmd, &now);
+    }
+    answer_command(scope, cmd, rv);
+}
+// __dom.commandNext(answer, store, activeNid | -1, selection | null, hasView) -> the next step of the command being
+// carried out, the step last handed out answered — a clipboard event's or a `beforeinput`'s whether it was canceled
+// (and the clipboard event's data's `store`), a MARKUP_TEXT's the fragment, a host's edit whether it did anything — and
+// the document's state given as it is now; what the command answers at its end.
+fn command_next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(mut cmd) = crate::dom::dom(scope).commands.pop() else { return rv.set_bool(false) };
+    let now = Now::of(scope, &args, 2);
+    if cmd.steps.is_empty() {
+        match cmd.last.take() {
+            // A clipboard event canceled ends its action (§8): a paste with nothing done; a copy or a cut with what its
+            // page left in the event's store written to the session's clipboard in the selection's stead.
+            Some(Asks::Canceled(Canceled::ClipboardEvent)) if args.get(0).is_true() => {
+                let wrote = cmd.action != Action::Paste;
+                if wrote {
+                    crate::drag_data_store::write_to_clipboard(scope, args.get(1), cmd.partition);
+                }
+                cmd.answer = Some(wrote);
+            }
+            // (…a `beforeinput` canceled ends the command, what a cut wrote kept: Chrome)
+            Some(Asks::Canceled(Canceled::BeforeInput)) if args.get(0).is_true() => cmd.answer = Some(true),
+            Some(Asks::Canceled(event)) => {
+                cmd.asked = match (event, cmd.asked) {
+                    (Canceled::BeforeInput, _) => GESTURE_EDIT,
+                    (_, ASKED_BY_SCRIPT) => SCRIPT_AFTER_EVENT,
+                    (_, asked) => asked,
+                };
+                carry_out(scope, &mut cmd, &now);
+            }
+            Some(Asks::Fragment(step, node)) => {
+                let text = crate::dom::nid_arg(scope, &args, 0).map_or_else(Vec::new, |fragment| markup_plain_text(realm(scope, cmd.cid), fragment));
+                edit(scope, &mut cmd, step, node, text, 0);
+            }
+            Some(Asks::Did) => cmd.answer = Some(args.get(0).is_true()),
+            None => {}
+        }
+    }
+    answer_command(scope, cmd, rv);
+}
+// __dom.commandAbort(): the command being carried out is over — a step of it threw.
+fn command_abort_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if let Some(cmd) = crate::dom::dom(scope).commands.pop() {
+        end_command(scope, &cmd);
+    }
 }
 
 // The text a plain editor makes of markup (a `plaintext-only` host's or a text control's `insertHTML`): as it would show —
@@ -395,14 +659,6 @@ fn markup_plain_text(arena: &RealmArena, fragment: NodeId) -> Vec<u16> {
     }
     text.out
 }
-// __dom.markupPlainText(fragmentNid) -> `markup_plain_text`.
-fn markup_plain_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some(fragment) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let text = markup_plain_text(realm(scope, cid), fragment);
-    rv.set(crate::dom::utf16_value(scope, &text));
-}
-
 // The element a clipboard event is fired at (Clipboard API "fire a clipboard event" — whose "focused node" is
 // w3c/clipboard-apis#70, open — as Chrome and Firefox both have it, editable context or not): a focused text control;
 // else the element holding the start of the selection's range; else the body, a focused button's selection-less page
@@ -422,13 +678,6 @@ fn clipboard_event_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, active: Op
         at = arena.parent_of(n);
     }
     arena.relative(doc, crate::dom::RELATIVE_BODY)
-}
-// __dom.clipboardEventTarget(activeNid | -1, selection | null) -> `clipboard_event_target`, null for none.
-fn clipboard_event_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let active = crate::dom::nid_arg(scope, &args, 0);
-    let cid = crate::dom::realm_id(scope, &args);
-    let target = clipboard_event_target(scope, cid, active, args.get(1));
-    rv.set(crate::dom::node_value(scope, target));
 }
 // __dom.clipboardMarkup(fragmentNid, startNid, endNid, documentNid) -> what a copy holds of a Range's contents as markup: the
 // clone of them `fragment`, in the inline elements that hold the whole of it (`<b>f[o]o</b>` is `<b>o</b>`, its ancestors' up
@@ -455,17 +704,6 @@ fn clipboard_markup_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let out = crate::serialize::html_in(realm(scope, cid), fragment, &holders, base);
     rv.set(crate::dom::utf16_value(scope, &out));
 }
-// __dom.clipboardWriteControl(partition, controlNid): what is selected in the text control copied (`selected_text`) —
-// nothing selected leaving the clipboard as it was.
-fn clipboard_write_control_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let partition = args.get(0).integer_value(scope).unwrap_or(0) as u64;
-    let Some(id) = crate::dom::nid_arg(scope, &args, 1) else { return };
-    let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return };
-    if let Some(text) = realm(scope, cid).selected_text(id) {
-        crate::system_clipboard::write_selected(partition, &text, "");
-    }
-}
-
 // What a command's edit of a text control comes to: what it changed (text_selection.rs `TYPED_*`), whether `input` fires
 // for it, its `data` and `inputType`.
 #[derive(Debug, PartialEq)]
@@ -532,28 +770,6 @@ fn control_command(arena: &mut RealmArena, id: NodeId, action: Action, input_typ
         }
     }
     edited
-}
-// __dom.controlCommand(control, command, value, byUser) -> [what it changed, fire, data, inputType] (`control_command`),
-// the command's edit of the text control the plan named — at the selection a script reads, or, `byUser`, the one the user
-// made (an email or a number field's too, which a script reads none of).
-fn control_command_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let control = args.get(0);
-    let Some(id) = crate::node_handle::nid_of(scope, control) else { return };
-    let Some(&(_, _, input_type, action)) = command(&args.get(1).to_rust_string_lossy(scope)) else { return };
-    let value = crate::dom::utf16_arg(scope, args.get(2));
-    let at = if args.get(3).is_true() { crate::text_selection::TYPE_AT_CARET } else { crate::text_selection::TYPE_AT_SELECTION };
-    let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return };
-    let edited = control_command(realm(scope, cid), id, action, input_type, &value, at);
-    if edited.changed & crate::text_selection::TYPED_VALUE != 0 {
-        crate::node_handle::forget_live_value(scope, control);
-    }
-    let items = [
-        v8::Integer::new_from_unsigned(scope, edited.changed).into(),
-        v8::Boolean::new(scope, edited.fire).into(),
-        data_value(scope, edited.data.as_deref()),
-        str_value(scope, edited.input_type),
-    ];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // The style attribute a styling command's span carries, and the `input` event's `data`: `property: value` as an inline
 // style of the document serializes it, in its mode (a quirks one's hashless colour) — '' for a value that does not parse,

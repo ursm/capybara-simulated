@@ -5,7 +5,7 @@ require_relative 'support/session_teardown'
 
 # The clipboard's actions (Clipboard API §8), whichever of a script's `execCommand` and the user's Ctrl+X / C / V asks:
 # the event, what a listener left in its data, and the rest of the action, as the engine plans them (editing_commands.rs
-# `commandPlan`). Each figure was measured 2026-11-07 in headless Chrome and Firefox (real key events through CDP and
+# `commandGesture`). Each figure was measured 2026-11-07 in headless Chrome and Firefox (real key events through CDP and
 # WebDriver BiDi, a paste into a textarea reading the clipboard back); where they differ, or the spec overrules them, the
 # example says.
 RSpec.describe 'Clipboard actions' do

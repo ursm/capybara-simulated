@@ -2837,6 +2837,9 @@ pub(crate) struct Dom {
     // (keys.rs).
     pub(crate) mouse: crate::pointer::MousePointer,
     pub(crate) drag: crate::drag_and_drop::Drag,
+    // The commands being carried out (editing_commands.rs), innermost last: a document's own from a listener of
+    // another's.
+    pub(crate) commands: Vec<crate::editing_commands::Command>,
     pub(crate) keyboard: crate::keys::Keyboard,
     // …and a header list's (headers.rs).
     pub(crate) headers_template: Option<v8::Global<v8::FunctionTemplate>>,
