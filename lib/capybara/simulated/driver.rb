@@ -360,28 +360,31 @@ module Capybara
         end
       end
 
+      # A Playwright Locator: `first` and `all` pick the selector's matches by their place among the matches (`@index`),
+      # as `nth(i)` does — not by their place among their siblings, which `:nth-of-type` would.
       class FakePlaywrightLocator
-        def initialize(selector, scope = nil)
+        def initialize(selector, scope = nil, index = nil)
           @selector = selector
           @scope    = scope
+          @index    = index
         end
         def locator(child)    = FakePlaywrightLocator.new(child, self)
         def click             = node.click
         def fill(value)       = node.set(value)
         def click_via_js      = node.click
-        def count             = nodes.size
-        def first             = FakePlaywrightLocator.new("#{@selector}:first-of-type", @scope)
+        def count             = @index ? (nodes.size > @index ? 1 : 0) : nodes.size
+        def first             = FakePlaywrightLocator.new(@selector, @scope, 0)
         def text_content      = node.text
         def inner_text        = node.text
         def visible?          = node.visible?
         def hover             = node.hover
         def press(key)        = node.send_keys(key)
         def get_attribute(name) = node[name]
-        def all               = nodes.each_with_index.map {|_, i| FakePlaywrightLocator.new("#{@selector}:nth-of-type(#{i + 1})", @scope) }
+        def all               = Array.new(nodes.size) {|i| FakePlaywrightLocator.new(@selector, @scope, i) }
         private
         def session = Capybara.current_session
         def context = @scope ? @scope.send(:node) : session
-        def node    = context.find(:css, @selector)
+        def node    = @index ? context.all(:css, @selector, minimum: @index + 1)[@index] : context.find(:css, @selector)
         def nodes   = context.all(:css, @selector)
       end
       # Dynamic wait?: only poll when there's pending timer work that
