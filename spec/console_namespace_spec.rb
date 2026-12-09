@@ -6,9 +6,11 @@ require_relative 'support/session_teardown'
 # `console` and `CSS` are Web IDL namespaces, their bindings generated from their IDL (gen_bindings `namespace`): every
 # member the IDL gives — the Console Standard's table / group / count / time / assert, which an app calls — with its
 # arguments converted and its `length`; the namespace object a non-enumerable global of its own class string, its
-# [[Prototype]] %Object.prototype% (console's an empty object over it, as the Console Standard requires). Chrome 154 and
-# Firefox 157 agree on all of it, but that neither converts `console.table`'s `properties` nor `console.dir`'s `options`
-# (`console.table([], 5)` is no error there): the IDL's sequence<DOMString> and `object?` are.
+# [[Prototype]] %Object.prototype% (console's an empty object over it, as the Console Standard requires). Chrome and
+# Firefox agree on all of it, and neither converts `console.table`'s `properties` nor `console.dir`'s `options`
+# (`console.table([], 5)`, `console.dir({}, 5)` no error there, measured 2026-12-10), where the IDL's sequence<DOMString>
+# and `object?` would throw: the engines are followed over the text, which whatwg/console#21 and #249 hold open — a
+# logging call that throws breaks its page. A label is a DOMString in both, a Symbol one a TypeError.
 RSpec.describe 'the console and CSS namespaces' do
   let(:session) {
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><body>']] })
@@ -29,7 +31,7 @@ RSpec.describe 'the console and CSS namespaces' do
           Object.getPrototypeOf(CSS) === Object.prototype,
           Object.keys(console).length, Object.keys(CSS),
           [CSS.supports.length, CSS.escape.length, console.assert.length, console.timeLog.length],
-          [threw(() => new console.log()), threw(() => CSS.supports()), threw(() => console.count(Symbol())), threw(() => console.table([], 5))],
+          [threw(() => new console.log()), threw(() => CSS.supports()), threw(() => console.count(Symbol())), threw(() => console.table([], 5)), threw(() => console.dir({}, 5))],
           [CSS.supports('color', 'red'), CSS.supports('display: grid'), CSS.supports('color: nope'), CSS.escape('1a')]
         ];
       })()
@@ -37,7 +39,7 @@ RSpec.describe 'the console and CSS namespaces' do
     expect(got).to eq([
       [true, false, true], [true, false, true], [true, true, true], [true, true, true],
       '[object console]', '[object CSS]', 0, true, 19, %w[escape supports], [1, 1, 0, 0],
-      %w[TypeError TypeError TypeError TypeError], [true, true, false, '\\31 a']
+      %w[TypeError TypeError TypeError ok ok], [true, true, false, '\\31 a']
     ])
   end
 

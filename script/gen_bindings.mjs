@@ -60,6 +60,8 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // `namespace`: a namespace (Web IDL §3.13), not an interface — its object made and exposed on the global by the binding
 // (`define<Name>Namespace(impl)`), each operation handed to `impl` with its arguments converted, no object; `prototype`:
 // what the namespace object's [[Prototype]] is where its spec says other than %Object.prototype% (`'empty object'`).
+// `unconverted`, in a namespace: the arguments (`operation.argument`) handed to `impl` as they were passed, typed `any`
+// whatever their IDL type — where every engine converts none of them, so a value the type would refuse throws nothing.
 // GlobalEventHandlers' touch handlers, which a desktop with no touch screen — headless Chrome's and Firefox's, measured —
 // exposes on no object: feature detection reads them (flatpickr binds `touchstart` instead of `mousedown` where
 // `window.ontouchstart` is defined).
@@ -278,7 +280,19 @@ const INTERFACES = [
   }],
   // (…the Console Standard's namespace object requirements: its [[Prototype]] an empty object, as if by
   // ObjectCreate(%Object.prototype%))
-  ['console', 'console', { namespace: true, prototype: 'empty object' }],
+  ['console', 'console', {
+    namespace: true,
+    prototype: 'empty object',
+    // (…whose two non-label conversions no engine makes: `console.table(data, 'a')`, `console.table(data, [x])` with an
+    // `x` whose toString throws, `console.dir(item, 5)` — each a TypeError or the error by the IDL, and each throwing
+    // nothing in Chrome or Firefox (measured 2026-12-10), the open whatwg/console#21 and #249 over the text. A logging
+    // call that throws breaks the page that made it. The labels stay DOMStrings: count / countReset / time / timeLog /
+    // timeEnd with a Symbol, or an object whose toString throws, throw in both engines as the IDL says)
+    unconverted: {
+      'table.properties': 'no engine converts a table\'s column list',
+      'dir.options': 'no engine converts dir\'s options'
+    }
+  }],
   ['cssom', 'CSS', {
     namespace: true,
     omit: {
@@ -1950,7 +1964,18 @@ function generateInterface(def, options = {}) {
 // overload its own implementation.
 function generateNamespace(def, options) {
   const name = def.name, body = [], checks = new Set(), done = new Set();
-  const memberList = membersOf(def, options.omit, options.omitMembers);
+  // (…an unconverted argument's operation and the argument themselves webidl2's, whose members are getters of their
+  // prototypes': each overridden on an object that inherits the rest from it)
+  const unconverted = new Set(Object.keys(options.unconverted || {}));
+  const overriding = (o, own) => Object.create(o, Object.fromEntries(Object.entries(own).map(([k, value]) => [k, { value }])));
+  const asAny = (a) => overriding(a, { idlType: overriding(a.idlType, { idlType: 'any', generic: '', nullable: false, union: false }) });
+  const memberList = membersOf(def, options.omit, options.omitMembers).map((m) => {
+    if (m.type !== 'operation' || !m.arguments.some((a) => unconverted.has(`${m.name}.${a.name}`))) return m;
+    return overriding(m, {
+      arguments: m.arguments.map((a) => (unconverted.delete(`${m.name}.${a.name}`) ? asAny(a) : a))
+    });
+  });
+  if (unconverted.size) throw new Error(`${name}: no argument ${[...unconverted].join(', ')} to leave unconverted`);
   for (const m of memberList) {
     const label = `${name}.${m.name || m.type}`;
     if (m.type !== 'operation' || m.special) throw new Error(`${label}: a namespace's ${m.special || m.type} is not generated yet`);
