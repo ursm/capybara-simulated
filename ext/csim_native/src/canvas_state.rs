@@ -654,27 +654,21 @@ fn styled_element(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Va
 fn current_color(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> String {
     read_style(scope, canvas, false, |_, _, s| style_traits::ToCss::to_css_string(&s.get_inherited_text().color)).unwrap_or_else(|| "black".into())
 }
-// …its font, which the relative units of a `font` resolve against (`FontBase`): its size, its line height — `normal`
-// the face's ascent, descent and line gap, each rounded at the size, as a line box of its text is laid out (walk.rs
-// `font_info`) — and the metrics of its face the style engine computes `ex`, `ch`, `cap` and `ic` by, with their
-// fallbacks (style_fonts.rs: `cap` the ascent, `ic` 1em). Where it has none — an element not rendered, an
+// …its font, which the relative units of a `font` resolve against (`FontBase`): its size, and its line height and the
+// metrics of its face as the style engine computes `lh`, `ex`, `ch`, `cap` and `ic` by, with their fallbacks
+// (style_fonts.rs: `normal` the line box's, `cap` the ascent, `ic` 1em). Where it has none — an element not rendered, an
 // OffscreenCanvas, and for that its root too — the default font, 10px sans-serif (HTML §4.12.5.1.4), measured the same
 // way by the face its text would be drawn in.
 fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> FontBase {
     use style::values::computed::font::QueryFontMetricsFlags;
-    use style::values::generics::font::GenericLineHeight as LineHeight;
     let read = |scope: &mut v8::PinScope<'_, '_>| {
         read_style(scope, canvas, root, |engine, arena, style| {
             let f = style.get_font();
             let length = f.font_size.computed_size();
             let size = f64::from(length.px());
-            // (…none where the face is not resolved yet, which style_fonts.rs then gives no x-height for either)
-            let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(f)))?;
-            let line = match &f.line_height {
-                LineHeight::Normal => crate::walk::normal_line_height(size, face.asc, face.desc, face.gap),
-                LineHeight::Number(n) => f64::from(n.0) * size,
-                LineHeight::Length(l) => f64::from(l.0.px()),
-            };
+            // (…none where the face is not resolved yet, which style_fonts.rs then gives no x-height or line height for either)
+            arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(f)))?;
+            let line = f64::from(engine.line_height(f).px());
             let metrics = engine.font_metrics(f, length, QueryFontMetricsFlags::NEEDS_CH | QueryFontMetricsFlags::NEEDS_IC);
             let px = |l: style::values::computed::Length| f64::from(l.px());
             Some(FontBase {

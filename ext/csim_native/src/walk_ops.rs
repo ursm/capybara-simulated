@@ -109,12 +109,9 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     // (…a pass that paints splicing only what the last kept whole, the marks of its text runs included)
     let (maths, prior) = d.walk_reuse.entry(cid).or_default().for_walk(generation);
     let (built, whole) = loop {
-        let (built, whole) = arena.faces.with(|faces| {
-            faces.at_generation(generation);
-            let built = walk::build(arena, engine, root, basis, faces, maths, prior, texts);
-            let whole = (check && prior.is_some()).then(|| walk::build(arena, engine, root, basis, faces, maths, None, texts));
-            (built, whole)
-        });
+        arena.faces.with(|faces| faces.at_generation(generation));
+        let built = walk::build(arena, engine, root, basis, &arena.faces, maths, prior, texts);
+        let whole = (check && prior.is_some()).then(|| walk::build(arena, engine, root, basis, &arena.faces, maths, None, texts));
         // (…the generated boxes it met that render with no slot to name them by: made, and the pass walked again)
         let Outcome::NeedsBoxes(boxes) = &built else { break (built, whole) };
         for &(el, which) in boxes {
@@ -216,9 +213,15 @@ pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: Str
     // (…a face the style engine computed a font metric without: its styles are computed again, `ex` and `ch` from it)
     let d = dom(scope);
     let Some(arena) = d.arena.enter_known(cid) else { return };
-    if arena.faces.with(|faces| faces.learn((family, bucket), usable.then_some(face))) {
+    let told = arena.faces.with(|faces| faces.learn((family, bucket), usable.then_some(face)));
+    if told.root_line {
+        if let Some(engine) = d.styles.get(&cid) {
+            engine.root_line_told(arena);
+        }
+    }
+    if told.restyle {
         if let Some(engine) = d.styles.get_mut(&cid) {
-            engine.restyle_everything();
+            engine.faces_told();
         }
         // (…and nothing a walk built before is spliced back: its font metrics were a stand-in's)
         if let Some(reuse) = d.walk_reuse.get_mut(&cid) {

@@ -1,7 +1,8 @@
 // The font metrics stylo asks for — `ex`, `ch`, `cap`, `ic`, and the ascent `font-size-adjust` and a `cap` with no cap
-// height fall back on — read from the face the realm's JS side resolved the family to (`walk::SharedFaces`): its
-// x-height, the advance of its `0`, its cap height and the advance of its `水`. A face not resolved yet is the defaults,
-// noted for the next walk to name — and once it is told, the realm's styles are computed again (`walk_face`).
+// height fall back on, and the line height `normal` is, which `lh` and `rlh` resolve against — read from the face the
+// realm's JS side resolved the family to (`walk::SharedFaces`): its x-height, the advance of its `0`, its cap height,
+// the advance of its `水`, and its ascent, descent and line gap. A face not resolved yet is the defaults (a line height
+// of 0), noted for the next walk to name — and once it is told, the realm's styles are computed again (`learn_face`).
 
 use style::device::servo::FontMetricsProvider;
 use style::font_metrics::FontMetrics;
@@ -34,6 +35,13 @@ impl FontMetricsProvider for Metrics {
             ascent: em(face.asc),
             ..FontMetrics::default()
         }
+    }
+
+    // …a line box's own (`walk::normal_line_height`), as Chrome and Firefox resolve the units by.
+    fn normal_line_height(&self, font: &style::properties::style_structs::Font) -> Option<Length> {
+        let face = self.faces.with(|faces| faces.for_line_height(crate::walk::face_key(font)))?;
+        let size = f64::from(font.font_size.computed_size().px());
+        Some(Length::new(crate::walk::normal_line_height(size, face.asc, face.desc, face.gap) as f32))
     }
 
     fn base_size_for_generic(&self, generic: GenericFontFamily) -> Length {

@@ -289,11 +289,13 @@ fn measures((handle, overrides): Resolved) -> bool {
 // stand-in's.
 pub(crate) fn teach_style_faces(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let generation = generation(scope, cid);
-    let Some(arena) = dom(scope).arena.enter_known(cid) else { return false };
-    let wanted = arena.faces.with(|faces| {
-        faces.at_generation(generation);
-        faces.metrics_missing().to_vec()
-    });
+    let d = dom(scope);
+    let Some(arena) = d.arena.enter_known(cid) else { return false };
+    arena.faces.with(|faces| faces.at_generation(generation));
+    if let Some(engine) = d.styles.get(&cid) {
+        engine.note_root_line_read(arena);
+    }
+    let wanted = arena.faces.with(|faces| faces.metrics_missing().to_vec());
     !wanted.is_empty() && teach(scope, cid, &wanted, false).is_ok()
 }
 

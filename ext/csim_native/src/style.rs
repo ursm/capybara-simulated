@@ -645,16 +645,8 @@ impl StyleEngine {
             let changed =
                 engine.stylist.set_device(device(engine.faces.clone(), quirks, screen), &StylesheetGuards::same(&guard));
             drop(guard);
-            engine.stylist.force_stylesheet_origins_dirty(changed);
-            // (…and the rules that hold now are others: the image URLs of the located sheets gathered anew)
-            engine.image_referrers = None;
-            for shadow in engine.shadow_styles.values_mut() {
-                shadow.dirty = true;
-            }
+            engine.media_moved(changed);
             engine.set_quirks(quirks);
-            engine.styled = None;
-            engine.restyle_all = true;
-            engine.rules_changed = true;
         }
         engine
     }
@@ -662,13 +654,6 @@ impl StyleEngine {
     // `url` resolved against the document's base URL, as the engine resolves a presentational hint's.
     pub(crate) fn resolve_url(&self, url: &str) -> Option<String> {
         self.url.0.join(url).ok().map(|u| u.as_str().to_owned())
-    }
-
-    // Every element's style computed again at the next flush: a font metric (`ex`, `ch`) it was computed with a stand-in
-    // for is known now.
-    pub(crate) fn restyle_everything(&mut self) {
-        self.styled = None;
-        self.restyle_all = true;
     }
 
     // The user-agent sheet's quirks-mode half goes in or out with the mode.
@@ -685,6 +670,7 @@ impl StyleEngine {
             self.stylist.remove_stylesheet(self.quirks_sheet.clone(), &guard);
         }
         self.quirks_sheet_in = on;
+        self.rules_changed = true;
     }
 
     // The realm's nodes were freed for a new page: nothing the engine held of them means anything now.
@@ -1105,6 +1091,59 @@ impl StyleEngine {
     // What the verify mode found since it was last asked.
     pub(crate) fn take_verify_failures(&mut self) -> Vec<String> {
         std::mem::take(&mut self.verify_failures)
+    }
+
+    // Whether a style read the line height the root's restyle computed — an `rlh`, whichever style it is in: a
+    // traversal's, an undisplayed element's, a pseudo-element's computed when asked — for its face to be noted
+    // (`Faces::root_line_read`). Asked before the faces the engine computed a metric without are told.
+    pub(crate) fn note_root_line_read(&self, arena: &RealmArena) {
+        if self.stylist.device().used_root_line_height() {
+            arena.faces.with(|faces| faces.root_line_read());
+        }
+    }
+    // The root's line height computed again, from the faces as they are told now (`walk::Told`): `rlh` resolves against
+    // the one its restyle computed, and a restyle of a root whose font did not change computes none.
+    pub(crate) fn root_line_told(&self, arena: &RealmArena) {
+        let Some(style) = self.doc.and_then(|doc| crate::scroll_boxes::document_element(arena, doc)).and_then(|root| primary_style(arena, root)) else { return };
+        let device = self.stylist.device();
+        arena.faces.with(|faces| faces.styling_root());
+        let line = device.calc_line_height(style.get_font(), style.writing_mode, None).0;
+        arena.faces.with(|faces| faces.styled_root(Some(crate::walk::face_key(style.get_font())), false));
+        device.set_root_line_height(style.effective_zoom.unzoom(line.px()));
+    }
+    // Faces it computed a font metric without were told: the media queries evaluated again, whose `ex` and `lh` resolve by
+    // the initial font's face, and everything styled again.
+    pub(crate) fn faces_told(&mut self) {
+        let changed = {
+            let guard = self.lock.read();
+            self.stylist.media_features_change_changed_style(&StylesheetGuards::same(&guard), self.stylist.device())
+        };
+        self.media_moved(changed);
+    }
+    // What the media queries answer may have moved — the device's, or the faces their font-relative units resolve by:
+    // the document's origins whose answers did (`changed`, as the stylist says) and the shadow roots' whose answers did
+    // rebuilt, and everything styled again. (…and where any did, the rules that hold now are others: the image URLs of
+    // the located sheets gathered anew)
+    fn media_moved(&mut self, changed: OriginSet) {
+        let mut moved = !changed.is_empty();
+        self.stylist.force_stylesheet_origins_dirty(changed);
+        let guard = self.lock.read();
+        let (device, quirks) = (self.stylist.device(), self.stylist.quirks_mode());
+        for shadow in self.shadow_styles.values_mut() {
+            let styles = &mut shadow.styles;
+            if styles.stylesheets.iter().any(|sheet| !styles.data.media_feature_affected_matches(sheet, &guard, device, quirks)) {
+                styles.stylesheets.force_dirty();
+                shadow.dirty = true;
+                moved = true;
+            }
+        }
+        drop(guard);
+        if moved {
+            self.image_referrers = None;
+            self.rules_changed = true;
+        }
+        self.styled = None;
+        self.restyle_all = true;
     }
 
     // One traversal over the document: what the hints and snapshots reach, or everything.
@@ -2348,6 +2387,10 @@ impl StyleEngine {
     ) -> style::font_metrics::FontMetrics {
         self.stylist.device().query_font_metrics(false, font, size, flags, false)
     }
+    // …and the line height `font` sets, `normal` the face's own (style_fonts.rs) — the one `lh` resolves against.
+    pub(crate) fn line_height(&self, font: &style::properties::style_structs::Font) -> style::values::computed::Length {
+        self.stylist.device().calc_line_height(font, style::logical_geometry::WritingMode::empty(), None).0
+    }
     // The style `getComputedStyle` reads of `id` — or of its `pseudo`-element — brought up to date: one not rendered
     // has the style it would have (`undisplayed_style`); None for an element not in the document.
     pub(crate) fn computed_style(&mut self, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, now_ms: f64) -> Option<Arc<ComputedValues>> {
@@ -2920,7 +2963,22 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                     .map(|v| v.cloned())
             };
             let before = styles_of(&data);
+            // (…the root's, whose line height the engine computes for `rlh` whether any style reads it or not:
+            // `Faces::for_line_height`)
+            let root = traversal_data.current_dom_depth == 0 && selectors::Element::is_root(&el);
+            if root {
+                el.arena().faces.with(|faces| faces.styling_root());
+            }
             recalc_style_at(self, traversal_data, context, el, &mut data, note_child);
+            if root {
+                use style::computed_value_flags::ComputedValueFlags;
+                let primary = data.styles.get_primary();
+                let read = primary.into_iter().chain(data.styles.pseudos.as_array().iter().flatten()).any(|s| {
+                    s.flags.intersects(ComputedValueFlags::DEPENDS_ON_SELF_FONT_METRICS | ComputedValueFlags::DEPENDS_ON_INHERITED_FONT_METRICS)
+                });
+                let own = primary.map(|s| crate::walk::face_key(s.get_font()));
+                el.arena().faces.with(|faces| faces.styled_root(own, read));
+            }
             let after = styles_of(&data);
             let replaced = |o: &Option<Arc<ComputedValues>>, n: &Option<Arc<ComputedValues>>| match (o, n) {
                 (Some(o), Some(n)) => !Arc::ptr_eq(o, n),

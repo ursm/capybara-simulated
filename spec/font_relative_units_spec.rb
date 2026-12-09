@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
+require 'json'
 require_relative 'support/session_teardown'
 require_relative 'support/layout_measure'
 
@@ -101,5 +102,183 @@ RSpec.describe 'font-relative units' do
     small_ch, small_ex, big_ch, big_ex = boxes
     expect(big_ch[2].round(3)).to eq((small_ch[2] * 2).round(3))
     expect(big_ex[2].round(3)).to eq((small_ex[2] * 2).round(3))
+  end
+
+  # `lh` is the element's line height and `rlh` the root element's — and where that is `normal`, it is the line box's own
+  # (walk.rs `normal_line_height`: the face's ascent, descent and line gap, each rounded at the size), not the 0 the style
+  # engine used to compute for want of a font. The figures are Chrome 158's on this box (Arial → Liberation Sans, the
+  # default serif → Liberation Serif, `monospace` → Liberation Mono). Firefox 162 reads other metrics for `normal`, a
+  # pixel or so apart — with a face that has no line gap at 1.2em (Ahem 24) — and, for the default families, fontconfig's
+  # Noto faces (the default `lh` 22); in its own faces its figures obey the same relations.
+  context 'lh and rlh with a normal line height' do
+    def lh_session(html)
+      page = %(<!DOCTYPE html>#{html})
+      simulated_session(->(env) {
+        if env['PATH_INFO'] == '/ahem.ttf'
+          [200, {'content-type' => 'font/ttf'}, [File.binread(File.expand_path('wpt/fonts/Ahem.ttf', __dir__))]]
+        else
+          [200, {'content-type' => 'text/html; charset=utf-8'}, [page]]
+        end
+      })
+    end
+
+    def widths(session, ids, property: 'width')
+      JSON.parse(session.evaluate_script(<<~JS))
+        JSON.stringify(#{ids.to_json}.map((id) => getComputedStyle(document.getElementById(id)).#{property}))
+      JS
+    end
+
+    it 'resolves lh against the face its font resolves to' do
+      s = lh_session(<<~HTML)
+        <html><body style="margin:0">
+        <div id="default" style="width:1lh"></div>
+        <div id="sans" style="font:16px sans-serif;width:1lh"></div>
+        <div id="arial" style="font:16px Arial;width:1lh"></div>
+        <div id="bold" style="font:bold 16px Arial;width:1lh"></div>
+        <div id="arial20" style="font:20px Arial;width:1lh"></div>
+        <div id="cjk" style="font:16px 'Noto Sans CJK JP';width:1lh"></div>
+        <div id="mono" style="font:13px monospace;width:1lh"></div>
+        <div style="font:20px Arial"><div id="nested" style="font-size:30px;width:1lh"></div></div>
+        <div style="font:20px Arial"><div id="calc" style="width:calc(1lh + 10px)"></div></div>
+        <div style="width:200px;font:20px Arial"><div id="less" style="width:calc(100% - 1lh)"></div></div>
+        <div id="line" style="font:16px Arial">x</div>
+        </body></html>
+      HTML
+      s.visit '/'
+      ids = %w[default sans arial bold arial20 cjk mono nested calc less]
+      expect(ids.zip(widths(s, ids)).to_h).to eq(
+        'default' => '18px',
+        'sans'    => '18px',
+        'arial'   => '18px',
+        'bold'    => '18px',
+        'arial20' => '23px',
+        'cjk'     => '24px',
+        'mono'    => '18px',
+        'nested'  => '34px',
+        'calc'    => '33px',
+        'less'    => '177px'
+      )
+      # …which is the height of a line of its text, in any face
+      expect(s.evaluate_script("document.getElementById('line').getBoundingClientRect().height")).to eq(18)
+    end
+
+    # A `font-size` in `lh` resolves against the PARENT's line height (Chrome 22, Firefox 26).
+    it 'resolves a font-size in lh against the parent line height' do
+      s = lh_session('<html><body><div style="font:10px Arial"><div id="t" style="font-size:2lh"></div></div></body></html>')
+      s.visit '/'
+      expect(widths(s, %w[t], property: 'fontSize')).to eq(%w[22px])
+    end
+
+    # `rlh` is the root's, wherever it is read — and the root's own `lh` and `rlh` are its own line height.
+    it 'resolves rlh against the root line height' do
+      s = lh_session(<<~HTML)
+        <html style="font:20px 'Liberation Serif'"><body>
+        <div id="a" style="width:1rlh"></div>
+        <div id="b" style="font:30px Arial;width:2rlh"></div>
+        <div id="c" style="width:calc(1rlh + 1lh)"></div>
+        </body></html>
+      HTML
+      s.visit '/'
+      expect(widths(s, %w[a b c])).to eq(%w[23px 46px 46px])
+
+      s = lh_session('<html style="font:16px Arial;width:1lh;padding-left:2rlh"><body></body></html>')
+      s.visit '/'
+      style = JSON.parse(s.evaluate_script('JSON.stringify([getComputedStyle(document.documentElement).width, getComputedStyle(document.documentElement).paddingLeft])'))
+      expect(style).to eq(%w[18px 36px])
+    end
+
+    # The root's line height is computed on every restyle of it, whether a style reads `rlh` or not — and one first read
+    # after a layout told its face, or after the root's font changed, is the face's, not the stand-in it was computed
+    # with before (Chrome 54 and 69; Firefox, in Noto Serif and its Arial, 66 and 72).
+    it 'resolves an rlh first read after the page was laid out' do
+      s = lh_session('<html><body style="margin:0;font:20px Arial"><p>text</p></body></html>')
+      s.visit '/'
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          document.body.getBoundingClientRect();
+          const d = document.createElement('div');
+          d.style.width = '3rlh';
+          document.body.append(d);
+          const late = getComputedStyle(d).width;
+          document.documentElement.style.font = '20px Arial';
+          return [late, getComputedStyle(d).width];
+        })()
+      JS
+      expect(got).to eq(%w[54px 69px])
+    end
+
+    # The root's pseudo-elements are styled with it, their own `lh` theirs (Chrome 36 and 23) — and an `rlh` read only in a
+    # style no traversal computes, an undisplayed element's, is the root's all the same (Chrome 23).
+    it "resolves lh in the root's pseudo-elements and rlh in an undisplayed element" do
+      s = lh_session(<<~HTML)
+        <html style="font:20px Arial"><head><style>
+        html::before{content:'';display:block;width:2lh;font:16px 'Liberation Serif'}
+        html::after{content:'x';display:block;width:1lh}
+        </style></head><body><p>x</p><div hidden><div id="r" style="width:1rlh"></div></div></body></html>
+      HTML
+      s.visit '/'
+      got = s.evaluate_script(<<~JS)
+        [
+          getComputedStyle(document.documentElement, '::before').width,
+          getComputedStyle(document.documentElement, '::after').width,
+          getComputedStyle(document.getElementById('r')).width
+        ]
+      JS
+      expect(got).to eq(%w[36px 23px 23px])
+    end
+
+    # A style the layout has the engine compute as it walks — a `::placeholder`'s — resolves `lh` too (Chrome 15: the
+    # 13.33px Arial of a text field). Its asking the faces the walk was reading hung the session.
+    it 'resolves lh in a placeholder the layout computes' do
+      s = lh_session(<<~HTML)
+        <html><head><style>input::placeholder{letter-spacing:1lh;font-family:Arial}</style></head>
+        <body><input id="i" placeholder="abc"></body></html>
+      HTML
+      s.visit '/'
+      expect(s.evaluate_script("document.getElementById('i').offsetWidth")).to be > 0
+      expect(s.evaluate_script("getComputedStyle(document.getElementById('i'), '::placeholder').letterSpacing")).to eq('15px')
+    end
+
+    # A media query's `lh` and `rlh` are the initial font's line height (18 → 1800px): a sheet's rule applies as
+    # `matchMedia` says it does — a shadow root's too (Chrome: all of them).
+    it 'evaluates lh and rlh in a media query by the initial font' do
+      s = lh_session(<<~HTML)
+        <html><head><style>
+        #x{width:1px} @media (max-width:100lh){#x{width:5px}}
+        #y{width:1px} @media (max-width:100rlh){#y{width:5px}}
+        </style></head><body><div id="x"></div><div id="y"></div><div id="host"></div>
+        <script>
+          document.getElementById('host').attachShadow({mode: 'open'}).innerHTML =
+            '<style>#z{width:1px} @media (max-width:100lh){#z{width:5px}}</style><div id="z"></div>';
+        </script></body></html>
+      HTML
+      s.visit '/'
+      expect(widths(s, %w[x y])).to eq(%w[5px 5px])
+      expect(s.evaluate_script("getComputedStyle(document.getElementById('host').shadowRoot.getElementById('z')).width")).to eq('5px')
+      expect(s.evaluate_script("matchMedia('(max-width: 100lh)').matches")).to be(true)
+    end
+
+    # A web font's own metrics, once it has loaded — the root's too (Ahem: an ascent of 0.8em and a descent of 0.2,
+    # no line gap). (Chrome 20 / 20 and 60, from the fallback's 23 / 23 before the load — Liberation Serif at 20px;
+    # Firefox keeps the fallback's 23 after the load.)
+    it "resolves lh and rlh against a web font's metrics once it has loaded" do
+      s = lh_session(<<~HTML)
+        <html style="font:20px AhemTest, 'Liberation Serif'"><head>
+        <style>@font-face{font-family:AhemTest;src:url(/ahem.ttf)}</style></head>
+        <body><div id="r" style="width:1rlh"></div><div id="l" style="width:1lh"></div></body></html>
+      HTML
+      s.visit '/'
+      s.evaluate_async_script("document.fonts.load('20px AhemTest').then(() => arguments[0]())")
+      expect(widths(s, %w[r l])).to eq(%w[20px 20px])
+      late = s.evaluate_script(<<~JS)
+        (() => {
+          const d = document.createElement('div');
+          d.style.width = '3rlh';
+          document.body.append(d);
+          return getComputedStyle(d).width;
+        })()
+      JS
+      expect(late).to eq('60px')
+    end
   end
 end

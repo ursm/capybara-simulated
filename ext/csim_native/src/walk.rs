@@ -96,7 +96,7 @@ fn same_face(a: Option<Face>, b: Option<Face>) -> bool {
 // `italic`, `bold:italic`).
 pub(crate) type FaceKey = (String, &'static str);
 
-// The faces a realm has been told of — ONE table, which the walk and the style engine's font metrics (`ex`, `ch`) both
+// The faces a realm has been told of — ONE table, which the walk and the style engine's font metrics (`ex`, `ch`, `lh`) both
 // read — and the ones asked for and not told: the walk's, which it names by declining with `Outcome::NeedsFaces` for the
 // caller to resolve and walk again, and the style engine's, which a walk names as well and whose styles are computed
 // again once they are told (`learn`). None is a face the family does not resolve to.
@@ -115,6 +115,24 @@ pub(crate) struct Faces {
     // The generation the faces were resolved at (font_resolve.rs `generation`: the rules, the FontFaceSet and the downloads
     // a family resolves by).
     generation: u64,
+    // The face the root element's line height was computed from, and whether it was a stand-in for one not told yet.
+    // The engine computes it on every restyle of the root whose font may have moved, for `rlh`, which hardly any page
+    // reads: noted as any other metric, the root's face would cost every page a restyle of everything once its first
+    // walk told it. So it is held here instead, and noted only once a style reads it (`root_line_read`); told, it is the
+    // root's line height to compute again all the same (`learn`).
+    root_line: Option<(FaceKey, bool)>,
+    // …and the `normal` line heights asked while the root is restyled (`styling_root`), sorted when it is done
+    // (`styled_root`): the root's own one held, every other — a unit's of its pseudo-elements, a `font-size` in `lh`
+    // of its own, by the initial font — noted as `for_metrics` notes them.
+    root_asks: Option<Vec<(FaceKey, bool)>>,
+}
+
+// What telling a face (`Faces::learn`) leaves owing: the realm's styles computed again, and the root element's line
+// height — the one `rlh` resolves against, which no restyle of a root whose font did not change computes again.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Told {
+    pub(crate) restyle: bool,
+    pub(crate) root_line: bool,
 }
 
 // A realm's faces, held by its arena and shared with its style engine's font metrics, which ask from inside a style
@@ -138,11 +156,12 @@ pub(crate) fn face_key(f: &style::properties::style_structs::Font) -> FaceKey {
 impl Faces {
     // A face resolved (font_resolve.rs `teach`) — and whether the style engine had asked for it and computed with a stand-in, for
     // its styles to be computed again.
-    pub(crate) fn learn(&mut self, key: FaceKey, face: Option<Face>) -> bool {
+    pub(crate) fn learn(&mut self, key: FaceKey, face: Option<Face>) -> Told {
         let asked = self.metrics_missing.iter().position(|k| *k == key).map(|at| self.metrics_missing.remove(at)).is_some();
         let unchanged = self.prior.remove(&key).is_some_and(|was| same_face(was, face));
+        let root_line = self.root_line.as_ref().is_some_and(|(k, _)| *k == key);
         self.known.insert(key, face);
-        asked && !unchanged
+        Told { restyle: asked && !unchanged, root_line }
     }
     // The face the style engine's font metrics are read from: its own where it is known, else None — noted, where it has
     // not been asked for yet, for the next walk to name.
@@ -162,6 +181,60 @@ impl Faces {
             }
         }
     }
+    // The face the walk measures with — None, noted for it to name, where it has not been told (`Walk::face`).
+    fn for_walk(&mut self, key: FaceKey) -> Option<Option<Face>> {
+        let face = self.known.get(&key).copied();
+        if face.is_none() && !self.missing.contains(&key) {
+            self.missing.push(key);
+        }
+        face
+    }
+    // The face a `normal` line height is read from (style_fonts.rs): as `for_metrics`, but while the root element is
+    // restyled, when it is put by until the restyle is done (`styled_root`).
+    pub(crate) fn for_line_height(&mut self, key: FaceKey) -> Option<Face> {
+        let face = self.known.get(&key).copied();
+        match &mut self.root_asks {
+            None => return self.for_metrics(key),
+            Some(asks) => match asks.iter_mut().find(|(k, _)| *k == key) {
+                Some(asked) => asked.1 = face.is_none(),
+                None => asks.push((key, face.is_none())),
+            },
+        }
+        face.flatten()
+    }
+    // The root element's restyle begins…
+    pub(crate) fn styling_root(&mut self) {
+        self.root_asks = Some(Vec::new());
+    }
+    // …and is done, its font's face `own` (None where it has no style), and whether a style of it — its own or a
+    // pseudo-element's — computed a font metric (`read`). A restyle of a root whose font did not change asks nothing of
+    // its own, and the line height it was computed from stays the one before.
+    pub(crate) fn styled_root(&mut self, own: Option<FaceKey>, read: bool) {
+        for (key, stood_in) in self.root_asks.take().unwrap_or_default() {
+            if own.as_ref() == Some(&key) {
+                if read {
+                    self.note(&key, stood_in);
+                }
+                self.root_line = Some((key, stood_in));
+            } else {
+                self.note(&key, stood_in);
+            }
+        }
+    }
+    // A style read the line height the root's restyle computed — an `rlh`: its face noted as `for_metrics` notes it, a
+    // stand-in's to be told, and one told to be asked again when what it resolves by moves. (…and held on: told, it is
+    // still the root's line height to compute again)
+    pub(crate) fn root_line_read(&mut self) {
+        if let Some((key, stood_in)) = self.root_line.clone() {
+            self.note(&key, stood_in);
+        }
+    }
+    fn note(&mut self, key: &FaceKey, stood_in: bool) {
+        let noted = if stood_in { &mut self.metrics_missing } else { &mut self.metrics_used };
+        if !noted.contains(key) {
+            noted.push(key.clone());
+        }
+    }
     // The faces the style engine asked for and has not been told of (font_resolve.rs `teach_style_faces` tells them).
     pub(crate) fn metrics_missing(&self) -> &[FaceKey] {
         &self.metrics_missing
@@ -178,6 +251,10 @@ impl Faces {
                 if !self.metrics_missing.contains(&key) {
                     self.metrics_missing.push(key);
                 }
+            }
+            // (…a face the root's line height was computed from is no longer one it knows: a stand-in, as of now)
+            if let Some(held) = &mut self.root_line {
+                held.1 = true;
             }
             self.known.clear();
             self.generation = generation;
@@ -352,8 +429,10 @@ pub(crate) fn position_code(position: Position) -> u8 {
 }
 
 // (…`painting`: a pass a painter records, whose text runs keep what it draws them by — `PaintMark` — and none else does)
-pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: NodeId, basis: Basis, faces: &mut Faces, maths: &mut MathTable, prior: Option<&Prior>, painting: bool) -> Outcome {
-    faces.missing.clear();
+// (…`faces` locked for no longer than a look at them: a style the walk has the engine compute — a `::placeholder`'s —
+// asks them for its `ex` or `lh` as it is computed)
+pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: NodeId, basis: Basis, faces: &SharedFaces, maths: &mut MathTable, prior: Option<&Prior>, painting: bool) -> Outcome {
+    faces.with(|faces| faces.missing.clear());
     let walked = arena.begin_layout_walk();
     let texts = typed_arena::Arena::new();
     let generated = Generated { arena, texts: &texts, state: Default::default() };
@@ -394,12 +473,18 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         return Outcome::NeedsBoxes(unlinked);
     }
     // (…and the faces the style engine computed a font metric with a stand-in for, which it computes again once told)
-    for key in walk.faces.metrics_missing.clone() {
-        if !walk.faces.missing.contains(&key) {
-            walk.faces.missing.push(key);
-        }
+    if let Some(engine) = engine {
+        engine.note_root_line_read(arena);
     }
-    if !walk.faces.missing.is_empty() {
+    let needs_faces = faces.with(|faces| {
+        for key in faces.metrics_missing.clone() {
+            if !faces.missing.contains(&key) {
+                faces.missing.push(key);
+            }
+        }
+        !faces.missing.is_empty()
+    });
+    if needs_faces {
         return Outcome::NeedsFaces;
     }
     let mut inline_nids = vec![-1.0; walk.inlines.len()];
@@ -565,7 +650,7 @@ struct Walk<'a> {
     // (…its style engine, for the styles no traversal computed: a `::placeholder`'s)
     engine: Option<&'a StyleEngine>,
     generated: &'a Generated<'a>,
-    faces: &'a mut Faces,
+    faces: &'a SharedFaces,
     basis: Basis,
     inputs: Vec<Input>,
     runs: Vec<Run>,
@@ -4499,17 +4584,12 @@ impl<'a> Walk<'a> {
     // The face `style`'s font resolves to, as the JS side resolved it for its family and bucket.
     fn face(&mut self, style: &ComputedValues) -> Result<Face, &'static str> {
         let key = face_key(style.get_font());
-        match self.faces.known.get(&key) {
-            Some(Some(face)) => Ok(*face),
+        match self.faces.with(|faces| faces.for_walk(key)) {
+            Some(Some(face)) => Ok(face),
             Some(None) => Err("run-font-not-system"),
             // (…one not asked yet is noted, and the walk goes on with a stand-in, so ONE walk names every face the pass
             // needs: `build` answers NeedsFaces rather than records built with it)
-            None => {
-                if !self.faces.missing.contains(&key) {
-                    self.faces.missing.push(key);
-                }
-                Ok(Face { handle: -1, asc: 0.0, desc: 0.0, gap: 0.0, space: 0.0, xh: 0.5 })
-            }
+            None => Ok(Face { handle: -1, asc: 0.0, desc: 0.0, gap: 0.0, space: 0.0, xh: 0.5 }),
         }
     }
 
@@ -5697,5 +5777,53 @@ mod tests {
         assert_eq!(f32_exact(3.0e38), 3.0e38);
         assert!(f32_exact(f32::NAN).is_nan());
         assert_eq!(f32_exact(f32::INFINITY), f64::INFINITY);
+    }
+
+    // The root's restyle asks its face's line height for `rlh` on every page: held, not noted — so telling the face
+    // restyles nothing — until the styles read it; and a face of it told is its line height to compute again either way.
+    #[test]
+    fn the_root_line_height_is_noted_only_once_read() {
+        use super::{Face, Faces};
+        let key = || ("serif".to_string(), "");
+        let face = Face { handle: 1, asc: 0.9, desc: 0.2, gap: 0.0, space: 0.25, xh: 0.5 };
+
+        let mut faces = Faces::default();
+        faces.styling_root();
+        assert!(faces.for_line_height(key()).is_none());
+        faces.styled_root(Some(key()), false);
+        assert!(faces.metrics_missing().is_empty());
+        let told = faces.learn(key(), Some(face));
+        assert!(!told.restyle && told.root_line);
+
+        let mut faces = Faces::default();
+        faces.styling_root();
+        faces.for_line_height(key());
+        faces.styled_root(Some(key()), false);
+        // (…a restyle of the root that asks nothing keeps what it asked before)
+        faces.styling_root();
+        faces.styled_root(Some(key()), false);
+        faces.root_line_read();
+        assert_eq!(faces.metrics_missing(), [key()]);
+        let told = faces.learn(key(), Some(face));
+        assert!(told.restyle && told.root_line);
+
+        // …one a style of the root read is noted at once, and so is one of another face: a pseudo-element's `lh`
+        let mut faces = Faces::default();
+        faces.styling_root();
+        faces.for_line_height(key());
+        faces.styled_root(Some(key()), true);
+        assert_eq!(faces.metrics_missing(), [key()]);
+        let mut faces = Faces::default();
+        faces.styling_root();
+        faces.for_line_height(key());
+        faces.styled_root(Some(("Arial".to_string(), "")), false);
+        assert_eq!(faces.metrics_missing(), [key()]);
+        assert!(!faces.learn(key(), Some(face)).root_line);
+
+        // …as is an `lh` anywhere else, as `ex` and `ch` are.
+        let mut faces = Faces::default();
+        assert!(faces.for_line_height(key()).is_none());
+        assert_eq!(faces.metrics_missing(), [key()]);
+        assert!(!faces.learn(key(), Some(face)).root_line);
     }
 }
