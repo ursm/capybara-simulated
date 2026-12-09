@@ -163,6 +163,8 @@ pub(crate) struct EventLoop {
     // When its last rendering update ran (`renderBegins`) — none since its main realm's context, which its steps run
     // in, was made (`install`).
     rendered: Option<f64>,
+    // The rendering updates under way, the one begun last on top (`renderBegins`).
+    renders: Vec<RenderUpdate>,
     // The host's function told of each move of the clock (`move_clock`), where workers follow the window's clock
     // (`clockFollow`) — none since its main realm's context was made, as for `rendered`.
     followed: Option<v8::Global<v8::Function>>,
@@ -577,6 +579,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     if context_id == 0 {
         let event_loop = &mut dom(scope).arena.event_loop;
         event_loop.rendered = None;
+        event_loop.renders.clear();
         event_loop.followed = None;
     }
     register(scope, ns, "clockNow", clock_now, context_id);
@@ -605,6 +608,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "agentFramesOwed", agent_frames_owed, context_id);
     register(scope, ns, "agentReady", agent_ready, context_id);
     register(scope, ns, "renderBegins", render_begins, context_id);
+    register(scope, ns, "renderNext", render_next, context_id);
+    register(scope, ns, "renderEnds", render_ends, context_id);
     register(scope, ns, "stepRenderOwed", step_render_owed, context_id);
     register(scope, ns, "stepRenderAt", step_render_at, context_id);
     register(scope, ns, "stepRendered", step_rendered, context_id);
@@ -1316,10 +1321,133 @@ impl EventLoop {
     }
 }
 
-// __dom.renderBegins() — a rendering update of the event loop's runs now.
+// The steps of HTML's "update the rendering" the engine runs, by the code the bindings run each with in a document's
+// realm (timers.js `renderSteps`), and the order it runs them in — each step for every document of the event loop, in
+// tree order, before the next (`RENDER_ORDER`; HTML §8.1.7.3 step 6 on: "For each doc of docs, …").
+const RENDER_AUTOFOCUS: u8 = 0; // "flush autofocus candidates", of a top-level document
+const RENDER_RESIZE: u8 = 1; // "run the resize steps" — and the media queries evaluated, their changes reported
+const RENDER_SCROLL: u8 = 2; // "run the scroll steps": the pending scroll and scrollend events
+const RENDER_ANIMATIONS: u8 = 3; // the font set's loads, then "update animations and send events"
+const RENDER_FRAMES: u8 = 4; // "run the animation frame callbacks"
+const RENDER_STYLE: u8 = 5; // the style update after them
+const RENDER_COMMIT: u8 = 6; // …the animations made since the timeline moved started at its time, their signals sent
+const RENDER_RESOURCES: u8 = 7; // …and the CSS images the styled content needs fetched
+const RENDER_RESIZE_OBSERVERS: u8 = 8; // the resize observations' loop
+const RENDER_FOCUS_FIXUP: u8 = 9; // the focus fixup
+const RENDER_INTERSECTION: u8 = 10; // the lazy loads, then "run the update intersection observations steps"
+const RENDER_MUTATIONS: u8 = 11; // a backstop delivery of the mutation records still queued
+// …and what comes after them: a microtask checkpoint, once, then each document's update ended.
+const RENDER_CHECKPOINT: u8 = 12;
+const RENDER_END: u8 = 13;
+const RENDER_ORDER: [u8; 13] = [
+    RENDER_AUTOFOCUS,
+    RENDER_RESIZE,
+    // (…before the animation frame callbacks and the intersection observations: Chrome, on a page that scrolls with an
+    // animation frame callback pending, fires `scroll`, `scrollend`, then the callback, then the IO callback)
+    RENDER_SCROLL,
+    RENDER_ANIMATIONS,
+    RENDER_FRAMES,
+    RENDER_STYLE,
+    RENDER_COMMIT,
+    RENDER_RESOURCES,
+    RENDER_RESIZE_OBSERVERS,
+    // (…before the intersection observations, which see the layout its listeners leave)
+    RENDER_FOCUS_FIXUP,
+    RENDER_INTERSECTION,
+    // (…again, for what the callbacks and the observations scrolled, which does not wait a frame)
+    RENDER_SCROLL,
+    RENDER_MUTATIONS,
+];
+
+// A rendering update under way: the documents' realms it took as it began (`agentRealms`, in tree order) and where it
+// is in them — `step` an index into `RENDER_ORDER`, past it the checkpoint and the ends. One begun in another's step (a
+// spin of the event loop a callback ran) is on top of it until it ends.
+pub(crate) struct RenderUpdate {
+    realms: Vec<i32>,
+    step: usize,
+    realm: usize,
+}
+
+impl RenderUpdate {
+    // The next step and the realm it runs in, none once its documents' updates have all ended.
+    fn advance(&mut self) -> Option<(i32, u8)> {
+        let ends = RENDER_ORDER.len() + 1;
+        loop {
+            if self.step == RENDER_ORDER.len() {
+                self.step += 1;
+                return Some((0, RENDER_CHECKPOINT));
+            }
+            if self.step > ends {
+                return None;
+            }
+            let Some(&realm) = self.realms.get(self.realm) else {
+                self.step += 1;
+                self.realm = 0;
+                continue;
+            };
+            self.realm += 1;
+            let step = if self.step == ends { RENDER_END } else { RENDER_ORDER[self.step] };
+            return Some((realm, step));
+        }
+    }
+}
+
+// Whether `step` has anything to do in `realm`'s document now — where the engine can tell, as each comes: what an
+// earlier step ran (a resize listener's animation frame callback, a callback's scroll) is the later one's to take.
+fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bool {
+    let arena = &dom(scope).arena;
+    match step {
+        // (…none where a frame is running already: an update begun under one of its callbacks)
+        RENDER_FRAMES => arena.realm_state(realm).is_some_and(|s| !s.timers.frames.is_empty() && s.timers.running.is_empty()),
+        RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
+        // (…those made since the update moved the timeline: what its animation frame callbacks or its style update made,
+        // pending until a frame starts them — animations.rs `commit_pending`)
+        RENDER_COMMIT => dom(scope).styles.contains_key(&realm) && crate::animation_ops::next_frame_delay_of(scope, realm) == Some(0.0),
+        _ => true,
+    }
+}
+
+// The style engines of `realms` told the rendering update has begun, or ended (`Animations::in_update`): what its
+// steps' style flushes make before its "update animations and send events" is its own.
+fn set_in_update(scope: &mut v8::PinScope<'_, '_>, realms: &[i32], in_update: bool) {
+    let styles = &mut dom(scope).styles;
+    for realm in realms {
+        if let Some(engine) = styles.get_mut(realm) {
+            engine.web_animations.in_update = in_update;
+        }
+    }
+}
+
+// __dom.renderBegins() — a rendering update of the event loop's runs now, for its documents as they are.
 fn render_begins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let event_loop = &mut dom(scope).arena.event_loop;
-    event_loop.rendered = Some(event_loop.clock);
+    let arena = &mut dom(scope).arena;
+    arena.event_loop.rendered = Some(arena.event_loop.clock);
+    let realms = arena.agent_realms();
+    set_in_update(scope, &realms, true);
+    dom(scope).arena.event_loop.renders.push(RenderUpdate { realms, step: 0, realm: 0 });
+}
+
+// __dom.renderNext() -> the next step of the rendering update begun last, packed as `realm * 16 + step`, or -1 once it
+// is over — a step with nothing to do passed by.
+fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    loop {
+        let Some((realm, step)) = dom(scope).arena.event_loop.renders.last_mut().and_then(RenderUpdate::advance) else {
+            return rv.set_int32(-1);
+        };
+        if render_step_due(scope, realm, step) {
+            return rv.set_int32(realm * 16 + i32::from(step));
+        }
+    }
+}
+
+// __dom.renderEnds() — the rendering update begun last is over, however it ended: its documents' style engines out of
+// it, unless an update it was begun under goes on.
+fn render_ends(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let renders = &mut dom(scope).arena.event_loop.renders;
+    let Some(update) = renders.pop() else { return };
+    if renders.is_empty() {
+        set_in_update(scope, &update.realms, false);
+    }
 }
 
 // __dom.stepRenderOwed(limit, animations) -> whether a rendering update is owed ahead of the next task, which falls due

@@ -21,6 +21,10 @@ impl RealmArena {
     pub(crate) fn take_scroll_events(&mut self, doc: NodeId, end: bool) -> Vec<NodeId> {
         self.pending_scroll_events.0.get_mut(&doc).map(|lists| std::mem::take(&mut lists[end as usize])).unwrap_or_default()
     }
+    // …whether it has any, of either.
+    pub(crate) fn has_scroll_events(&self, doc: NodeId) -> bool {
+        self.pending_scroll_events.0.get(&doc).is_some_and(|lists| lists.iter().any(|l| !l.is_empty()))
+    }
     // …and those of documents freed with their realm let go of.
     pub(crate) fn forget_freed_scroll_events(&mut self) {
         let freed: Vec<NodeId> = self.pending_scroll_events.0.keys().copied().filter(|&d| self.get(d).is_none()).collect();
