@@ -57,6 +57,9 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // `impl.initialized(state)`, for what it resets that no argument names. `selfChecked`, with `install`: the attributes whose
 // getter's implementation is handed `this` unchecked and checks it itself — a hot one whose own answer tells an object of
 // the interface from anything else in the one step (Node's tree accessors: the engine's, from the node's handle).
+// `namespace`: a namespace (Web IDL §3.13), not an interface — its object made and exposed on the global by the binding
+// (`define<Name>Namespace(impl)`), each operation handed to `impl` with its arguments converted, no object; `prototype`:
+// what the namespace object's [[Prototype]] is where its spec says other than %Object.prototype% (`'empty object'`).
 // GlobalEventHandlers' touch handlers, which a desktop with no touch screen — headless Chrome's and Firefox's, measured —
 // exposes on no object: feature detection reads them (flatpickr binds `touchstart` instead of `mousedown` where
 // `window.ontouchstart` is defined).
@@ -271,6 +274,22 @@ const INTERFACES = [
       download: 'an SVG link follows no download',
       ping: 'an SVG link sends no hyperlink auditing',
       referrerPolicy: 'an SVG link follows with the document\'s policy'
+    }
+  }],
+  // (…the Console Standard's namespace object requirements: its [[Prototype]] an empty object, as if by
+  // ObjectCreate(%Object.prototype%))
+  ['console', 'console', { namespace: true, prototype: 'empty object' }],
+  ['cssom', 'CSS', {
+    namespace: true,
+    omit: {
+      'css-animation-worklet': 'animationWorklet: Animation Worklet is not implemented',
+      'css-highlight-api': 'highlights: the CSS Custom Highlight API is not implemented',
+      'css-layout-api': 'layoutWorklet: the CSS Layout API is not implemented',
+      'css-paint-api': 'paintWorklet: the CSS Painting API is not implemented',
+      'css-properties-values-api': 'registerProperty: custom property registration is not implemented',
+      'css-typed-om': 'the numeric factory functions: the Typed OM is not implemented',
+      'css-images-4': 'elementSources: element() images are not implemented',
+      'css-parser-api': 'parseStylesheet and the rest: the CSS Parser API is not implemented (a WICG proposal)'
     }
   }],
   ['mathml-core', 'MathMLElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
@@ -752,7 +771,7 @@ const RUNTIME = [
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
   'NO_ARGUMENTS', 'pageList', 'defineConstants', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
   'defineLength', 'defineUnscopables', 'unforgeableMembers', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
-  'ceEnter', 'ceLeave'
+  'ceEnter', 'ceLeave', 'exposeNamespace'
 ];
 
 const all = await parseAll();
@@ -816,13 +835,13 @@ const additions = new Map();
 const add = (to, addition) => additions.set(to, [...(additions.get(to) || []), addition]);
 for (const [spec, defs] of Object.entries(all)) {
   for (const d of defs) {
-    if ((d.type === 'interface' || d.type === 'callback interface' || d.type === 'callback') && !d.partial) definitions.set(d.name, d);
+    if ((d.type === 'interface' || d.type === 'callback interface' || d.type === 'callback' || d.type === 'namespace') && !d.partial) definitions.set(d.name, d);
     if (d.type === 'interface mixin' && !d.partial) mixins.set(d.name, d);
     if (d.type === 'dictionary' && !d.partial) dictionaries.set(d.name, d);
     if (d.type === 'typedef') typedefs.set(d.name, d.idlType);
     if (d.type === 'enum') enums.set(d.name, d.values.map((v) => v.value));
     if (d.type === 'includes') add(d.target, { mixin: d.includes });
-    if ((d.type === 'interface' || d.type === 'interface mixin' || d.type === 'dictionary') && d.partial) add(d.name, { partial: spec, def: d });
+    if ((d.type === 'interface' || d.type === 'interface mixin' || d.type === 'dictionary' || d.type === 'namespace') && d.partial) add(d.name, { partial: spec, def: d });
   }
 }
 // (…an editor's-draft addition @webref/idl has caught up with is an error: the entry goes)
@@ -1925,6 +1944,37 @@ function generateInterface(def, options = {}) {
   return legacy ? `${legacy}\n${lines.join('\n')}` : lines.join('\n');
 }
 
+// A namespace (Web IDL §3.13): its operations generated in a class of their own — no `this` checked, none handed to the
+// implementation — then put on the namespace object as enumerable data properties (`exposeNamespace`), which is the
+// global's own property of its name, as an interface object is; an overloaded one resolved as an interface's is, each
+// overload its own implementation.
+function generateNamespace(def, options) {
+  const name = def.name, body = [], checks = new Set(), done = new Set();
+  const memberList = membersOf(def, options.omit, options.omitMembers);
+  for (const m of memberList) {
+    const label = `${name}.${m.name || m.type}`;
+    if (m.type !== 'operation' || m.special) throw new Error(`${label}: a namespace's ${m.special || m.type} is not generated yet`);
+    if (done.has(m.name)) continue;
+    done.add(m.name);
+    const group = memberList.filter((o) => o.type === 'operation' && o.name === m.name);
+    const steps = (converted) => `return impl.${m.name}(${converted.join(', ')});`;
+    body.push(`    ${group.length > 1 ? overloadedOperation(name, group, checks, null) : operation(name, m, checks, null, m.name, steps)}`);
+  }
+  const proto = { undefined: 'objectPrototype', 'empty object': 'objectCreate(objectPrototype)' }[options.prototype];
+  if (!proto) throw new Error(`${name}: no namespace prototype ${options.prototype}`);
+  const fn = `define${name[0].toUpperCase()}${name.slice(1)}Namespace`;
+  return [
+    `// namespace ${name} (${def.spec})`,
+    `export function ${fn}(impl) {`,
+    ...[...checks].map((c) => `  const IS_${c} = interfaceCheck('${c}');`),
+    `  class Members {`,
+    ...body,
+    `  }`,
+    `  return exposeNamespace('${name}', Members.prototype, ${proto});`,
+    `}`
+  ].join('\n');
+}
+
 // An installed interface: its members generated in a class of their own, then put on the prototype of the hand-written
 // class (`iface`) that makes its objects — their names, lengths and conversions IDL's, enumerable; the interface
 // object's `length` its constructor's required arguments; its class string and @@unscopables.
@@ -2245,7 +2295,8 @@ function operation(iface, m, checks, selfCheck, implName = m.name, steps = (conv
   const converted = convertArguments(iface, m, checks, (a) => ((a.variadic && rest) || (!a.optional && !a.variadic) ? argName(a) : null));
   // (…`this` checked first, then the arguments counted — Web IDL's order, as Chrome's)
   const check = requiredCount ? `required(arguments, ${requiredCount}, '${m.name}', '${iface}'); ` : '';
-  const body = `const self = ${selfCheck(promiseOf(m) && `Failed to execute '${m.name}' on '${iface}': `)}; ${check}${steps(converted)}`;
+  const self = selfCheck ? `const self = ${selfCheck(promiseOf(m) && `Failed to execute '${m.name}' on '${iface}': `)}; ` : '';
+  const body = `${self}${check}${steps(converted)}`;
   return `${m.name}(${params}) { ${promiseOf(m) ? rejecting(body) : body} }`;
 }
 
@@ -2263,7 +2314,11 @@ function convertArguments(iface, m, checks, named, source = 'arguments') {
     const expr = named(a) ?? (a.variadic ? `restOf(${source}, ${i})` : `${source}[${i}]`);
     // (…a variadic one its list converted in place — a rest parameter's or `restOf`'s, each element the fresh array's own
     // property, so no setter of a page's meets it — by a loop of its own, whose conversion each site's feedback inlines)
-    if (a.variadic) return `((list) => { for (let i = 0; i < list.length; i++) { const x = list[i]; list[i] = ${conversion(a.idlType, 'x', where, checks, a.extAttrs)}; } return list; })(${expr})`;
+    // (…an `any` one, which converts nothing, the list as it is)
+    if (a.variadic) {
+      const each = conversion(a.idlType, 'x', where, checks, a.extAttrs);
+      return each === 'x' ? expr : `((list) => { for (let i = 0; i < list.length; i++) { const x = list[i]; list[i] = ${each}; } return list; })(${expr})`;
+    }
     if (a.optional) {
       if (dictionaries.has(a.idlType.idlType) || a.default?.type === 'dictionary') return conversion(a.idlType, expr, where, checks, a.extAttrs);
       const missing = a.default ? defaultValue(a.default, `${iface}.${m.name}(${a.name})`) : 'undefined';
@@ -2285,9 +2340,9 @@ function overloadedOperation(iface, group, checks, selfCheck) {
   const overloads = overloadsOf(iface, name, group);
   const params = overloads.shortest.arguments.slice(0, overloads.required).map(argName).join(', ');
   const implName = (m) => `${name}_${m.arguments.length ? m.arguments.map((a) => a.name).join('_') : 'none'}`;
-  const lines = [`const self = ${selfCheck(promise && `Failed to execute '${name}' on '${iface}': `)};`];
+  const lines = selfCheck ? [`const self = ${selfCheck(promise && `Failed to execute '${name}' on '${iface}': `)};`] : [];
   if (overloads.required) lines.push(`required(arguments, ${overloads.required}, '${name}', '${iface}');`);
-  const call = (m) => withCEReactions(m, `return impl.${implName(m)}(${['self', ...convertArguments(iface, m, checks, () => null)].join(', ')});`);
+  const call = (m) => withCEReactions(m, `return impl.${implName(m)}(${[...(selfCheck ? ['self'] : []), ...convertArguments(iface, m, checks, () => null)].join(', ')});`);
   lines.push(...overloadSwitch(iface, name, overloads, 'arguments', checks, call, `Failed to execute '${name}' on '${iface}': `));
   const body = promise ? ['try {', ...lines.map((l) => `  ${l}`), '} catch (e) {', '  return rejectedPromise(e);', '}'] : lines;
   return [`${name}(${params}) {`, ...body.map((l) => `      ${l}`), `    }`].join('\n');
@@ -2455,15 +2510,16 @@ function wrap(names) {
 
 const parts = [];
 for (const [spec, name, options] of INTERFACES) {
-  const def = (all[spec] || []).find((d) => (d.type === 'interface' || d.type === 'callback interface') && d.name === name && !d.partial);
+  const def = (all[spec] || []).find((d) => (d.type === 'interface' || d.type === 'callback interface' || d.type === 'namespace') && d.name === name && !d.partial);
   if (!def) throw new Error(`${spec}: no interface ${name}`);
+  if ((def.type === 'namespace') !== !!options?.namespace) throw new Error(`${spec}: ${name} is ${def.type === 'namespace' ? '' : 'no '}namespace — say so with \`namespace\``);
   def.spec = spec;
-  parts.push(def.type === 'interface' ? generateInterface(def, options) : generateCallbackInterface(def));
+  parts.push(def.type === 'namespace' ? generateNamespace(def, options) : def.type === 'interface' ? generateInterface(def, options) : generateCallbackInterface(def));
 }
 // The interfaces, of every spec, exposed in a Window alone — whose interface objects a worker's global has none of,
 // whoever made them (worker-globals.js).
 const windowOnly = [...definitions.values()].filter((d) => {
-  if (d.type !== 'interface' && d.type !== 'callback interface') return false;
+  if (d.type !== 'interface' && d.type !== 'callback interface' && d.type !== 'namespace') return false;
   const exposed = (d.extAttrs || []).find((e) => e.name === 'Exposed');
   return exposed && exposed.rhs.type === 'identifier' && exposed.rhs.value === 'Window';
 }).map((d) => d.name);
@@ -2588,8 +2644,8 @@ ${wrap(REFLECTION)}
 } from '../reflect.js';
 import { EventState, initEventSteps } from '../event-state.js';
 import {
-  InternalSet, mathMin, objectDefineProperties, objectDefineProperty, objectGetOwnPropertyDescriptors, objectGetPrototypeOf,
-  objectKeys, objectSetPrototypeOf, reflectOwnKeys
+  InternalSet, mathMin, objectCreate, objectDefineProperties, objectDefineProperty, objectGetOwnPropertyDescriptors,
+  objectGetPrototypeOf, objectKeys, objectPrototype, objectSetPrototypeOf, reflectOwnKeys
 } from '../intrinsics.js';
 
 ${Object.entries(REFLECT_ENUM_SETS).map(([name, keywords]) => `export const REFLECT_KEYWORDS_${name} = ${keywordTable(keywords)};`).join('\n')}
