@@ -2046,13 +2046,9 @@ module Capybara
         prev_gen  = start_gen
         worker_wait_deadline = nil
         SETTLE_MAX_ITER.times do
-          deliver_event_source_events
-          deliver_worker_messages
-          deliver_hijacked_fetches
-          deliver_window_messages
-          deliver_websocket_events
-          deliver_image_fetches
-          deliver_agent_notices
+          # (…with the service worker host's work and the navigations a worker asked of the session's other windows,
+          # which a poll reaches as it steps those windows — `step_background_windows` — and a settle only here)
+          deliver_async_channels
           deliver_sw_host_work
           deliver_sw_client_navs
           break if @runtime.settle_gen > start_gen
@@ -2065,13 +2061,7 @@ module Capybara
           # contract. maxMs 0 when no timer is active just flushes microtasks +
           # render for the work the deliveries above queued.
           @runtime.run_loop_step(@timers_active ? SETTLE_DRAIN_MS : 0, SETTLE_MAX_ITER_TASKS, yield_on_gen: true)
-          deliver_event_source_events
-          deliver_worker_messages
-          deliver_hijacked_fetches
-          deliver_window_messages
-          deliver_websocket_events
-          deliver_image_fetches
-          deliver_agent_notices
+          deliver_async_channels
           deliver_sw_host_work
           deliver_sw_client_navs
           break if @runtime.settle_gen > start_gen
@@ -3479,15 +3469,25 @@ module Capybara
         own_planned.anybits?(~OWN_TRAVERSAL)
       end
 
-      # Pull every background async channel (Worker / EventSource / hijacked fetch
-      # / postMessage / WebSocket) into JS state, marking the find cache dirty if
-      # any delivered. Shared by `tick_real_time` and `run_event_loop_frame`.
-      # Returns true if any channel delivered.
+      # Every background async channel's deliveries (EventSource / Worker / hijacked fetch / postMessage / WebSocket /
+      # image / agent notices) taken into JS state: how many there were.
+      private def deliver_async_channels
+        [
+          deliver_event_source_events,
+          deliver_worker_messages,
+          deliver_hijacked_fetches,
+          deliver_window_messages,
+          deliver_websocket_events,
+          deliver_image_fetches,
+          deliver_agent_notices
+        ].sum
+      end
+      # …marking the find cache dirty if any delivered, which is what it returns: a poll's (`tick_real_time`), a
+      # background window's step's.
       private def drain_async_channels
-        n = deliver_worker_messages + deliver_event_source_events + deliver_hijacked_fetches +
-            deliver_window_messages + deliver_websocket_events + deliver_image_fetches + deliver_agent_notices
-        @find_cache_dirty = true if n.positive?
-        n.positive?
+        delivered = deliver_async_channels.positive?
+        @find_cache_dirty = true if delivered
+        delivered
       end
 
       # This tick's deterministic virtual-clock advance (ms). Default is the fixed
