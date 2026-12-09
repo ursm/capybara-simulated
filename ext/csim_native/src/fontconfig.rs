@@ -142,8 +142,8 @@ pub(crate) fn font_match(pattern: &str) -> Option<(String, Vec<String>)> {
     Some((crate::font::face_name(&file, index.max(0) as u32), strings(fc, matched.0, c"family")))
 }
 
-// The families `pattern` expands to under this machine's rules that are strongly bound.
-pub(crate) fn strong_families(pattern: &str) -> Vec<String> {
+// The families `pattern` expands to under this machine's rules, in their order, each with whether it is strongly bound.
+fn substituted_families(pattern: &str) -> Vec<(String, bool)> {
     let Ok(fc) = fc() else { return Vec::new() };
     let (Some(get), Some(p)) = (fc.get_with_binding, substituted(fc, pattern)) else { return Vec::new() };
     let mut out = Vec::new();
@@ -154,11 +154,19 @@ pub(crate) fn strong_families(pattern: &str) -> Vec<String> {
         if unsafe { get(p.0, c"family".as_ptr(), id, &mut v, &mut binding) } != RESULT_MATCH {
             break;
         }
-        if v.kind == TYPE_STRING && binding == BINDING_STRONG && !v.u.is_null() {
-            out.push(unsafe { CStr::from_ptr(v.u.cast()) }.to_string_lossy().into_owned());
+        if v.kind == TYPE_STRING && !v.u.is_null() {
+            out.push((unsafe { CStr::from_ptr(v.u.cast()) }.to_string_lossy().into_owned(), binding == BINDING_STRONG));
         }
     }
     out
+}
+// …those strongly bound,
+pub(crate) fn strong_families(pattern: &str) -> Vec<String> {
+    substituted_families(pattern).into_iter().filter_map(|(family, strong)| strong.then_some(family)).collect()
+}
+// …and the one the rules put first, whatever its binding.
+pub(crate) fn first_family(pattern: &str) -> Option<String> {
+    substituted_families(pattern).into_iter().next().map(|(family, _)| family)
 }
 
 // Capybara::Simulated::Native.font_match(pattern) -> `[face, families]`, or nil where fontconfig matches nothing.
@@ -176,5 +184,6 @@ mod tests {
         assert!(std::path::Path::new(crate::font::face_file(&face).0).exists() && !families.is_empty());
         // (…a family fontconfig has no rule for is not strongly bound to anything but itself)
         assert_eq!(strong_families("No Such Family Anywhere"), vec!["No Such Family Anywhere".to_owned()]);
+        assert_eq!(first_family("No Such Family Anywhere").as_deref(), Some("No Such Family Anywhere"));
     }
 }

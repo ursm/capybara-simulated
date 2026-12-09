@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use crate::fontconfig::{font_match, strong_families};
+use crate::fontconfig::{first_family, font_match, strong_families};
 
 // A browser's default for the proportional generics, NOT fontconfig's: Chrome asks for Arial / Times New Roman (which
 // fontconfig substitutes with the metric-compatible Liberation faces), while a bare `fc-match sans-serif` here answers
@@ -90,13 +90,30 @@ pub(crate) fn generic(keyword: &str, traits: &str) -> Option<String> {
     matched(asked, traits).map(|(face, _)| face)
 }
 
-// The face a named family is set in: the font installed under its name, else under its alternate name.
+// The face of the family this machine's rules PREFER for the name `family`, where it is the one matched: a name that
+// is no font's but a rule's — `"sans-serif"` written as a string is a family's name, no generic keyword (CSS Fonts 4
+// §4.1.1), and the rules here answer it with Noto Sans ahead of it. Skia's test of a family name, which Chrome's is: the
+// family the configuration's substitutions put first is the family matched. Measured 2026-12-09, Chrome 158, 25
+// characters at 20px: `"sans-serif"` 267.73 and `"serif"` 275.17 — fontconfig's own sans and serif — against the
+// keywords' Arial 251.22 and Times New Roman 237.03; `"cursive"`, whose preferred Comic Neue is not installed, 237.03,
+// the standard font. (Firefox sets a quoted generic as the keyword's.)
+fn preferred(family: &str, traits: &str) -> Option<String> {
+    kept(&PREFERRED, family, traits, || {
+        let (face, names) = matched(family, traits)?;
+        let first = first_family(&escaped(family))?.to_lowercase();
+        names.iter().any(|n| n.trim().to_lowercase() == first).then_some(face)
+    })
+}
+
+// The face a named family is set in: the font installed under its name, else under its alternate name, else the one the
+// rules prefer for it.
 pub(crate) fn named(family: &str, traits: &str) -> Option<String> {
-    installed(family, traits).or_else(|| {
+    let alternate = || {
         let lower = family.to_lowercase();
         let &(_, alternate) = ALTERNATES.iter().find(|(name, _)| *name == lower)?;
         installed(alternate, traits)
-    })
+    };
+    installed(family, traits).or_else(alternate).or_else(|| preferred(family, traits))
 }
 
 // The standard font's face.
@@ -123,6 +140,7 @@ pub(crate) fn stack(stack: &str, traits: &str) -> Option<String> {
 // What was asked before, by (name, traits) — a miss kept as a hit is, so fontconfig is asked once for each.
 type Kept = OnceLock<Mutex<HashMap<(String, String), Option<String>>>>;
 static INSTALLED: Kept = OnceLock::new();
+static PREFERRED: Kept = OnceLock::new();
 static STACKS: Kept = OnceLock::new();
 
 // (…fontconfig asked with the table let go of: an ask of one name holds up none of another)
@@ -159,5 +177,17 @@ mod tests {
         assert_eq!(stack(r#""sans-serif""#, ""), named("sans-serif", "").or_else(|| standard("")));
         // (…a family asked for again under its alternate name)
         assert_eq!(named("Helvetica", ""), installed("Helvetica", "").or_else(|| installed("Arial", "")));
+    }
+
+    #[test]
+    fn a_name_is_answered_by_the_family_the_rules_put_first_where_that_is_the_match() {
+        // (…a name no rule knows is first of its own substitution, and no font's)
+        assert_eq!(preferred("No Such Family Anywhere", ""), None);
+        // (…a generic's name as a family's: fontconfig's own answer for it where its first preference is installed —
+        // which is then no other than a bare match's — and no face where it is not)
+        let (bare, names) = matched("sans-serif", "").expect("a sans-serif face");
+        let first = first_family(&escaped("sans-serif")).expect("a substituted family").to_lowercase();
+        let preferred_installed = names.iter().any(|n| n.to_lowercase() == first);
+        assert_eq!(preferred("sans-serif", ""), preferred_installed.then_some(bare));
     }
 }
