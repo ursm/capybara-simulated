@@ -32827,11 +32827,6 @@ css/css-transitions/properties-value-inherit-003.html:
     will run" — the descendant transitions to its after-change value, which inherits
     from the parent''s after-change style. Firefox follows it; Chrome keeps the 2013
     rule.'
-css/cssom/CSSContainerRule.tentative.html:
-- name: "@container (min-width: 100px) {}"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/cssom/adoptedstylesheets-adopt-link.tentative.html:
 - name: "== css/reference/ref-filled-green-100px-square-only.html"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
