@@ -5015,8 +5015,8 @@ module Capybara
           headers.delete('transfer-encoding')
           body = dechunk_http_body(body)
         end
-        # (…its status line's reason phrase its status message)
-        {'status' => status, 'status_text' => reason && RuntimeShared.utf8_text(reason), 'headers' => headers, 'body' => body}
+        # (…its status line's reason phrase its status message: its bytes, which the page reads isomorphic-decoded)
+        {'status' => status, 'status_text' => reason, 'headers' => headers, 'body' => body}
       end
 
       # An HTTP/1.1 chunked body's chunks, joined: each a hex size line and its bytes, up to the zero-size one (RFC 9112

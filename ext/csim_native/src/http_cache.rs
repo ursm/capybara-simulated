@@ -222,7 +222,7 @@ impl Kept {
 struct Stored {
     status: u32,
     // (…the reason phrase its status line gave, where it came with one: its status message, as a hit's is)
-    status_text: Option<String>,
+    status_text: Option<Vec<u8>>,
     body: Opaque<RString>,
     encoded: Option<u64>,
     kept: RwLock<Arc<Kept>>,
@@ -456,10 +456,11 @@ impl HttpCache {
         derived.fonts.insert(key, font);
         Ok(true)
     }
-    // #store(url, status, headers, body, encoded) -> whether it was stored: the response `rack_fetch` got for `url`, its
+    // #store(url, status, status_text, headers, body, encoded) -> whether it was stored: the response `rack_fetch` got for
+    // `url` (`status_text` its reason phrase's bytes, nil for none), its
     // cookies not kept (they were set as it came, and a replay is no response that sets them), where its fields allow it
     // (`storable`); `encoded` its body's size on the wire.
-    fn store(&self, url: RString, status: u32, status_text: Option<String>, headers: RHash, body: RString, encoded: Option<u64>) -> Result<bool, Error> {
+    fn store(&self, url: RString, status: u32, status_text: Option<RString>, headers: RHash, body: RString, encoded: Option<u64>) -> Result<bool, Error> {
         let url = crate::fetch_rules::ruby_bytes(url);
         let mut headers = header_fields(headers)?;
         headers.retain(|(k, _)| k != "set-cookie");
@@ -467,7 +468,7 @@ impl HttpCache {
         let Some(policy) = Kept::policy_of(&headers, |f| storable(status, f, stored_at)) else { return Ok(false) };
         let stored = Stored {
             status,
-            status_text,
+            status_text: status_text.map(crate::fetch_rules::ruby_bytes),
             body: RString::new_frozen(body).into(),
             encoded,
             kept: RwLock::new(Arc::new(Kept { headers, stored_at, policy })),
@@ -524,8 +525,8 @@ impl Entry {
         self.0.status
     }
     // #status_text: the reason phrase it came with, nil for none.
-    fn status_text(&self) -> Option<String> {
-        self.0.status_text.clone()
+    fn status_text(ruby: &Ruby, rb_self: &Self) -> Option<RString> {
+        rb_self.0.status_text.as_deref().map(|bytes| ruby.str_from_slice(bytes))
     }
     fn encoded(&self) -> Option<u64> {
         self.0.encoded

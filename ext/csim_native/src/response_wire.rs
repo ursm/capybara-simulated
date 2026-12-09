@@ -130,8 +130,9 @@ struct Shape {
     raw_headers: Option<Value>,
     // The reason phrase of its status line, where it came with one — read off a wire by the host (its HTTP client, a
     // hijacked response's reader), kept by the HTTP cache with the response, or what a test server says its status
-    // line would read (browser.rb `REASON_PHRASE_ENV`). A NUL in it fails the response, as one in a header does.
-    status_text: Option<String>,
+    // line would read (browser.rb `REASON_PHRASE_ENV`) — its bytes, which script reads isomorphic-decoded, as a header's
+    // value. A NUL in it fails the response, as one in a header does.
+    status_text: Option<Vec<u8>>,
 }
 
 impl Shape {
@@ -148,7 +149,7 @@ impl Shape {
             cached: text("cached")?,
             encoded: get("encoded").filter(|v| !v.is_nil()).map(u64::try_convert).transpose()?,
             raw_headers: get("raw_headers").filter(|v| !v.is_nil()),
-            status_text: text("status_text")?,
+            status_text: get("status_text").filter(|v| !v.is_nil()).map(|v| v.funcall::<_, _, RString>("to_s", ()).map(ruby_bytes)).transpose()?,
         })
     }
 }
@@ -167,7 +168,7 @@ pub(crate) fn response_wire(ruby: &Ruby, status: i64, headers: Value, body: RStr
 fn shaped(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, shape: Shape) -> Result<Option<RHash>, Error> {
     let headers = crate::response_headers::header_map(ruby, headers)?;
     let out = ruby.hash_new();
-    let (mut content_type, mut network_error) = (None, shape.status_text.as_deref().is_some_and(|reason| reason.contains('\0')));
+    let (mut content_type, mut network_error) = (None, shape.status_text.as_deref().is_some_and(|reason| reason.contains(&0)));
     let shown = ruby.hash_new();
     headers.foreach(|name: Value, value: Value| {
         let name: RString = name.funcall("to_s", ())?;
@@ -218,7 +219,7 @@ fn shaped(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, s
         return Ok(Some(out));
     }
     let is_text = content_type.as_deref().is_some_and(text_type);
-    out.aset("statusText", status_message(status, shape.status_text))?;
+    out.aset("statusText", status_message(status, shape.status_text.map(|reason| isomorphic_decode(&reason))))?;
     out.aset("body", ruby.str_new(&if is_text { decoded(bytes) } else { String::from_utf8_lossy(bytes) }))?;
     if shape.body_null {
         out.aset("body_null", true)?;

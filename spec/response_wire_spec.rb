@@ -22,6 +22,14 @@ RSpec.describe 'Native.response_wire' do
     expect(wire(200, {}, status_text: "a\0b")).to be_nil
   end
 
+  # (…its bytes isomorphic-decoded, as a header value's: the UTF-8 of `café` its four bytes' five code points, a Latin-1
+  # byte its own — the string's encoding none of its business)
+  it 'reads a reason phrase as its bytes, each the code point it is' do
+    expect(wire(200, {}, status_text: "caf\xC3\xA9".b)['statusText']).to eq('cafÃ©')
+    expect(wire(200, {}, status_text: 'café')['statusText']).to eq('cafÃ©')
+    expect(wire(200, {}, status_text: "\xE9".b)['statusText']).to eq('é')
+  end
+
   it 'reads a header value as its fields combined, each byte the code point it is' do
     headers = wire(200, {'X-A' => [' 1 ', '2'], 'x-b' => "caf\xC3\xA9".b, 'x-c' => "\xE9".b})['headers']
     expect(headers).to eq('X-A' => '1, 2', 'x-b' => 'cafÃ©', 'x-c' => 'é')
@@ -83,6 +91,9 @@ RSpec.describe "a response's reason phrase" do
       when '/said'
         env[Capybara::Simulated::Browser::REASON_PHRASE_ENV] = env['QUERY_STRING'] == 'bad' ? "A\r\nB" : 'HELLO THERE'
         [200, {'content-type' => 'text/plain', 'cache-control' => 'max-age=60'}, ['s']]
+      when '/cafe'
+        env[Capybara::Simulated::Browser::REASON_PHRASE_ENV] = 'café'
+        [200, {'content-type' => 'text/plain', 'cache-control' => 'max-age=60'}, ['c']]
       when '/none'
         env[Capybara::Simulated::Browser::REASON_PHRASE_ENV] = ''
         [404, {'content-type' => 'text/plain'}, ['n']]
@@ -117,5 +128,30 @@ RSpec.describe "a response's reason phrase" do
 
   it 'is none that no status line could carry' do
     expect(answered('/said?bad').first(2)).to eq(%w[OK OK])
+  end
+
+  # (…the bytes a status line would carry, read as each the code point it is — Chrome and Firefox read `200 café` sent
+  # as UTF-8 as `cafÃ©` — a stored one's too)
+  it 'is read byte by byte, as a header value is' do
+    2.times { expect(answered('/cafe').first(2)).to eq(%w[cafÃ© cafÃ©]) }
+  end
+
+  # (…and one an HTTP client read off the network)
+  it "is the network's status line's, read byte by byte" do
+    Capybara.register_driver(:simulated_reason_network) {|a| Capybara::Simulated::Driver.new(a, external_network: true) }
+    allow_any_instance_of(Capybara::Simulated::Browser).to receive(:net_http_fetch).and_return(
+      [200, {'content-type' => 'text/plain', 'access-control-allow-origin' => '*'}, ['n'], "caf\xC3\xA9".b]
+    )
+    remote = simulated_session(app, mode: :simulated_reason_network)
+    remote.visit '/'
+    expect(remote.evaluate_async_script(<<~JS)).to eq(%w[cafÃ© cafÃ© n])
+      const done = arguments[0];
+      fetch('http://remote.test/r').then(async (r) => {
+        const x = new XMLHttpRequest();
+        x.open('GET', 'http://remote.test/x', false);
+        x.send();
+        done([r.statusText, x.statusText, await r.text()]);
+      }, (e) => done([String(e)]));
+    JS
   end
 end
