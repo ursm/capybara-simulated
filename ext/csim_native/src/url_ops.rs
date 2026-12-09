@@ -264,6 +264,21 @@ impl crate::dom::RealmArena {
         let policy = self.document_referrer_policy(root);
         self.request_policies.insert(id, policy);
     }
+    // …each a parse inserted (`inserted`, in the order it inserted them): the policy a `<link>`'s or an image's fetch is made
+    // under its document's as the element was inserted — a `<meta name="referrer">` inserted before it setting it, one
+    // after it none of its — the metas' post-connection steps run here, in that order, which the connect walk runs again
+    // (the last to run wins, so again changes nothing). An image's is its parse's update's alone (image_requests.rs
+    // `imageUpdate`, `PARSED`).
+    pub(crate) fn note_parsed_request_policies(&mut self, inserted: &[crate::dom::NodeId]) {
+        for &id in inserted {
+            let Some(n) = self.get(id) else { continue };
+            if n.is_html_named("meta") {
+                self.meta_referrer_steps(id);
+            } else if n.is_html_named("link") || n.is_html_named("img") || n.is_html_named("input") || &*n.local_name == "image" {
+                self.note_request_policy(id);
+            }
+        }
+    }
     // …the policy it has set for document `doc`, '' for none.
     pub(crate) fn document_referrer_policy(&self, doc: crate::dom::NodeId) -> &'static str {
         self.referrer_policies.get(&doc).copied().unwrap_or("")

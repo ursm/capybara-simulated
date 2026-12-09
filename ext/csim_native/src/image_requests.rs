@@ -316,13 +316,16 @@ pub(crate) fn select_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Node
 }
 
 // What a caller of "update the image data" says of it: its stable state has come already (the parser's images: the
-// parser performs a microtask checkpoint before a script runs).
+// parser performs a microtask checkpoint before a script runs); it is the update the parser's insertion runs, whose
+// request is made under the referrer policy noted as the parser inserted the image (url_ops.rs
+// `note_parsed_request_policies`) — any other update's under its document's as its request is made.
 const STABLE: u32 = 1;
+const PARSED: u32 = 2;
 
 // __dom.imageUpdate(el, flags, host) — HTML "update the image data" for the image element `el` of the calling realm's
 // document, a fully active one (any other loads nothing: a DOMParser's, `createHTMLDocument`'s, template contents', one
 // navigated away from — Chrome: a DOMParser document's image has no size, whatever sets its source), `flags` `STABLE`
-// where its stable state has come, `host` the steps its request is made by (subresource-host.js):
+// where its stable state has come and `PARSED` for the parser's, `host` the steps its request is made by (subresource-host.js):
 //   - an `<img>` that names no source of its own and uses no `srcset` or `<picture>` drops what it has at once — its
 //     requests aborted, the current one broken with no URL: Chrome and Firefox read `complete` and a 0 `naturalWidth`
 //     right after `src` is emptied or removed (csim-bench img13 `i5`);
@@ -338,6 +341,9 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let arena = crate::dom::realm(scope, cid);
     if !arena.document_fully_active(doc) {
         return;
+    }
+    if flags & PARSED == 0 {
+        arena.request_policies.remove(&id);
     }
     let Some(kind) = arena.get(id).and_then(kind_of) else { return };
     let source = own_source(arena, id, kind);

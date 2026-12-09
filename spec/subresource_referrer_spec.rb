@@ -40,6 +40,7 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
              when '/outer' then %(<iframe srcdoc="<script>const x = new XMLHttpRequest; x.open('GET', '/sdx.js', false); x.send(); ) +
                                %(onpagehide = () => fetch('/gone.js', {keepalive: true})</script>"></iframe>)
              when '/e' then '<link rel=stylesheet referrerpolicy=no-referrer href=/e.css><script referrerpolicy=origin src=/e.js></script>'
+             when '/im' then '<img src=/i1.png><meta name=referrer content=no-referrer><img src=/i2.png><script>document.images[0].src = "/i3.png"</script>'
              end
       [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{body}"]]
     })
@@ -95,6 +96,14 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
     expect(referers.slice('/a1.css', '/a1b.css')).to eq('/a1.css' => 'http://www.example.com/a1', '/a1b.css' => nil)
     session.visit '/top3'
     expect(referers.slice('/a3.css', '/a3b.css')).to eq('/a3.css' => nil, '/a3b.css' => 'http://www.example.com/a3')
+  end
+
+  # …an image's alike, inserted in the parse's batch with the `<meta>` after it; and the fetch a `src` change begins the
+  # policy its document has then.
+  it 'is referred under the policy at insertion for a parsed image, current for a src change' do
+    session.visit '/im'
+    session.evaluate_script('1')
+    expect(referers.slice('/i1.png', '/i2.png', '/i3.png')).to eq('/i1.png' => 'http://www.example.com/im', '/i2.png' => nil, '/i3.png' => nil)
   end
 
   # …a link of another type alike (a preload); a srcdoc document's its container's, whose policy container it clones;
