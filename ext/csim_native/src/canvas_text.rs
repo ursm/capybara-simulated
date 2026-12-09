@@ -41,7 +41,7 @@ impl Setting {
             let rem = |v: &str| v.to_ascii_lowercase().contains("rem");
             (crate::canvas_state::DIRECTIONS[s.direction as usize] == "inherit", rem(&s.letter_spacing) || rem(&s.word_spacing))
         };
-        let inherited_rtl = inherits && crate::canvas_state::inherited_rtl(scope, canvas);
+        let inherited_rtl = inherits && crate::canvas_state::inherited_rtl(scope, h, canvas);
         let root_size = if rem { crate::canvas_state::root_font_size(scope, canvas) } else { 16.0 };
         let s = h.state();
         let rtl = match s.direction {

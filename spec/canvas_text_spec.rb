@@ -51,6 +51,33 @@ RSpec.describe 'canvas text' do
     expect(got).to eq([true, false])
   end
 
+  # …and, where the state's `direction` inherits (its default), the canvas element's as it is at each text op: a class,
+  # a `dir` attribute, a style sheet added and removed. Chrome: `0 26 0 26 0 26 0`.
+  it "takes an inherited direction as the canvas element's is at each text op" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8"><style>.r { direction: rtl }</style><div id="p"><canvas id="c"></canvas></div>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const c = document.getElementById('c').getContext('2d'), p = document.getElementById('p');
+        c.font = '16px Arial';
+        const m = () => Math.round(c.measureText('abc').actualBoundingBoxLeft);
+        const r = [m()];
+        p.className = 'r'; r.push(m());
+        p.className = ''; r.push(m());
+        p.setAttribute('dir', 'rtl'); r.push(m());
+        p.removeAttribute('dir'); r.push(m());
+        const sheet = document.createElement('style');
+        sheet.textContent = '#p { direction: rtl }';
+        document.head.append(sheet); r.push(m());
+        sheet.remove(); r.push(m());
+        return r;
+      })()
+    JS
+    expect(got).to eq([0, 26, 0, 26, 0, 26, 0])
+  end
+
   # A face in a collection (`.ttc`, as the Noto CJK faces ship): read at the index fontconfig names, so each family is
   # its own member — 直 differs between the Japanese and the Simplified Chinese one — and a character the line's face
   # lacks falls back to one, not to a `.notdef` box. Chrome: 71.99977 wide, a 28 / 7 font box (22 / 5 for

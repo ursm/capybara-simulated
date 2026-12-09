@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell, UnsafeCell};
 
+use crate::dom::NodeId;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use v8::cppgc::{GarbageCollected, Visitor};
@@ -264,6 +265,9 @@ pub(crate) struct CanvasStateHandle {
     // again (HTML §4.12.5.1.2): `restore()`, `reset()` and a resize keep it — a resize as the spec and Firefox, where
     // Chrome cleans the bitmap (measured).
     origin_clean: Cell<bool>,
+    // The canvas element's direction as last read (`inherited_rtl`), with the element, its realm and that realm's
+    // generations it was read at: a text op of a state whose `direction` inherits — the default — asks it every time.
+    direction_read: Cell<Option<((NodeId, i32, [u32; 5]), bool)>>,
 }
 
 unsafe impl GarbageCollected for CanvasStateHandle {
@@ -429,6 +433,7 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         saved: UnsafeCell::new(v8::TracedReference::empty()),
         bitmap: UnsafeCell::new(v8::TracedReference::empty()),
         origin_clean: Cell::new(true),
+        direction_read: Cell::new(None),
     };
     let heap = scope.get_cpp_heap().expect("CanvasStateBase is installed only on an isolate with a C++ heap");
     // SAFETY: the handle is moved onto the cppgc heap and its pointer straight into the wrapper, which traces it.
@@ -649,10 +654,34 @@ fn font_base(style: Option<Arc<ComputedValues>>, default_size: f64) -> [f64; 2] 
     };
     [size, line]
 }
-// …and whether its direction is right-to-left, which `direction: inherit` takes.
-pub(crate) fn inherited_rtl(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> bool {
+// …and whether its direction is right-to-left, which `direction: inherit` takes — read again only where the element's
+// realm, or its generations, have moved since (as rendered.rs `Answered` keys its answers), or its style engine is owed
+// the sheets the read would feed it first (cascade.js `styleFeedDue`: a sheet that loaded since moves no generation of
+// the key until it is fed). `direction` is not animatable, so no tick of the clock changes it.
+pub(crate) fn inherited_rtl(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, canvas: v8::Local<'_, v8::Value>) -> bool {
+    use crate::dom::{GEN_CASCADE, GEN_DIRTY, GEN_SETTLE, GEN_STYLE_FED, GEN_STYLE_STALE, GEN_STYLE_STATE, GEN_TREE};
     use style::computed_values::direction::T as Direction;
-    canvas_style(scope, canvas, false).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl)
+    let Some(el) = crate::node_handle::nid_of(scope, canvas) else { return false };
+    // (…none where a feed is owed)
+    let key = |scope: &mut v8::PinScope<'_, '_>| {
+        let arena = &crate::dom::dom(scope).arena;
+        let realm = arena.get(el)?.realm;
+        let g = &arena.realm_state(realm)?.generations;
+        if g.get(GEN_STYLE_STALE) != 0 || g.get(GEN_STYLE_FED) != g.get(GEN_CASCADE) {
+            return None;
+        }
+        Some((el, realm, [GEN_SETTLE, GEN_CASCADE, GEN_STYLE_STATE, GEN_TREE, GEN_DIRTY].map(|w| g.get(w))))
+    };
+    let asked = key(scope);
+    if let Some((read, rtl)) = h.direction_read.get()
+        && Some(read) == asked
+    {
+        return rtl;
+    }
+    let rtl = canvas_style(scope, canvas, false).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl);
+    // (…the generations as they stand after the read, whose feed and style flush may move them)
+    h.direction_read.set(key(scope).map(|read| (read, rtl)));
+    rtl
 }
 // …and the root's font size, which a `rem` spacing is of.
 pub(crate) fn root_font_size(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> f64 {
