@@ -1,0 +1,71 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+
+# A response as the host hands it to the realm that asked for it (response_wire.rs).
+RSpec.describe 'Native.response_wire' do
+  let(:native) { Capybara::Simulated::Native }
+
+  def wire(status, headers, body = '', **options) = native.response_wire(status, headers, body, 'http://app/x', options)
+
+  it "gives a response its status code's reason phrase, as an HTTP/1.1 server in front of the app would" do
+    expect(wire(200, {})['statusText']).to eq('OK')
+    expect(wire(404, {})['statusText']).to eq('Not Found')
+    expect(wire(299, {})['statusText']).to eq('')
+  end
+
+  it "gives one that came with a status line that line's reason — none where it had none, HTTP/2's" do
+    custom = wire(200, {'x-csim-status-text' => 'HELLO', 'x-a' => '1'})
+    expect(custom.values_at('statusText', 'headers')).to eq(['HELLO', {'x-a' => '1'}])
+    expect(wire(200, {'x-csim-status-text' => ''})['statusText']).to eq('')
+  end
+
+  it 'reads a header value as its fields combined, each byte the code point it is' do
+    headers = wire(200, {'X-A' => [' 1 ', '2'], 'x-b' => "caf\xC3\xA9".b, 'x-c' => "\xE9".b})['headers']
+    expect(headers).to eq('X-A' => '1, 2', 'x-b' => 'cafÃ©', 'x-c' => 'é')
+  end
+
+  it 'is a network error where a header value holds a NUL' do
+    expect(wire(200, {'x-a' => "a\0b"})).to be_nil
+  end
+
+  it "leaves an ASCII text body's bytes off beside its text, and carries any other's" do
+    ascii = wire(200, {'Content-Type' => 'text/plain'}, 'abc')
+    expect(ascii.values_at('body', 'body_bytes', 'bytes', 'encoded')).to eq(['abc', nil, 3, 3])
+    expect(wire(200, {'content-type' => 'text/plain'}, 'é')['body_bytes']).to eq('é'.b)
+    binary = wire(200, {'content-type' => 'image/png'}, "\x89PNG".b)
+    expect(binary.values_at('body', 'body_bytes')).to eq(["�PNG", "\x89PNG".b])
+  end
+
+  it "follows a text body's byte-order mark" do
+    expect(wire(200, {'content-type' => 'text/plain'}, "\xEF\xBB\xBFa".b)['body']).to eq('a')
+    expect(wire(200, {'content-type' => 'text/plain'}, "\xFF\xFEa\x00".b)['body']).to eq('a')
+    expect(wire(200, {'content-type' => 'image/png'}, "\xEF\xBB\xBFa".b)['body']).to eq("﻿a")
+  end
+
+  it "hands a host-side consumer the bytes alone, and reports the figures a Resource Timing entry reads" do
+    raw = wire(200, {'content-type' => 'font/woff2'}, 'abc', body_raw: true, encoded: 2, cached: 'validated', raw_headers: {'Timing-Allow-Origin' => '*'})
+    expect(raw.values_at('body', 'body_raw', 'bytes', 'encoded', 'cached', 'tao')).to eq(['', 'abc'.b, 3, 2, 'validated', '*'])
+    expect(native.resource_timing_meta(raw)).to include(
+      'status'  => 200,
+      'bytes'   => 3,
+      'encoded' => 2,
+      'cached'  => 'validated',
+      'tao'     => '*',
+      'headers' => {'content-type' => 'font/woff2', 'x-content-type-options' => nil, 'referrer-policy' => nil}
+    )
+  end
+
+  it 'shows script nothing of an opaque response, its bytes and what they are kept for the load that renders them' do
+    opaque = native.opaque_response_wire(200, {'Content-Type' => 'image/png'}, 'abc', 'http://other/x', 3, false)
+    expect(opaque.values_at('status', 'statusText', 'headers', 'body', 'url', 'type', 'body_null')).to eq([0, '', {}, '', '', 'opaque', true])
+    expect(opaque.values_at('opaque_render', 'render_status', 'render_ct', 'render_url')).to eq(['abc'.b, 200, 'image/png', nil])
+  end
+
+  it "keeps an opaque redirect's real redirect for the navigation that follows it" do
+    one = native.opaque_redirect_wire(302, {'Location' => "/b\xFF".b}, '', 'http://app/a')
+    expect(one.values_at('status', 'type', 'url', 'redirect_status', 'redirect_loc')).to eq([0, 'opaqueredirect', 'http://app/a', 302, 'http://app/b%FF'])
+    none = native.opaque_redirect_wire(302, {'content-type' => 'text/html'}, 'doc', 'http://app/a')
+    expect(none.values_at('redirect_loc', 'redirect_ct', 'opaque_render')).to eq([nil, 'text/html', 'doc'.b])
+  end
+end

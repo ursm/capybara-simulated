@@ -3913,7 +3913,7 @@ module Capybara
         Thread.current[:csim_asset_url_list] = result && result['url_list']
         # What the asset's Resource Timing entry reports — kept beside the cached body (see
         # `external_asset_response`), since the body alone is what the loader hands back.
-        Thread.current[:csim_asset_meta] = result && resource_timing_meta(result)
+        Thread.current[:csim_asset_meta] = result && Native.resource_timing_meta(result)
         # …and whether it forbids being stored at all, which `external_asset_response`'s per-document memo honours.
         Thread.current[:csim_asset_no_store] = result && result['headers']&.any? {|k, v|
           k.to_s.casecmp?('cache-control') && Array(v).join(',').match?(/(?:\A|,)\s*no-store\s*(?:,|\z)/i)
@@ -4004,36 +4004,13 @@ module Capybara
         result = rack_fetch('GET', key, '', {'Accept' => accept}, 'follow', mode,
                             credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
                             initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], dest: dest, body_raw: plugin)
-        meta = result && resource_timing_meta(result)
+        meta = result && Native.resource_timing_meta(result)
         meta['body'] = document_payload(result['body_raw']) if meta && plugin && image_response?(meta)
         meta
       end
 
       # Whether a response's Content-Type is an image's — SVG's among them — whose bytes its element may be sized by.
       private def image_response?(meta) = meta['headers']['content-type'].to_s.strip.downcase.start_with?('image/')
-
-      # The response facts a `PerformanceResourceTiming` entry is built from, without the body — and those a
-      # subresource's response is judged by (subresource_judge.rs `judge`: its MIME type, `X-Content-Type-Options`, a
-      # body the wire cut short).
-      def resource_timing_meta(result)
-        {
-          'url'             => result['url'],
-          'status'          => result['status'].to_i,
-          'body_error'      => result['body_error'] == true,
-          'headers'         => %w[content-type x-content-type-options referrer-policy].to_h {|name|
-            [name, result['headers']&.find {|k, _| k.to_s.casecmp?(name) }&.last]
-          },
-          'bytes'           => result['bytes'].to_i,
-          'encoded'         => result['encoded'].to_i,
-          'cached'          => result['cached'],
-          'redirected'      => result['redirected'] == true,
-          'type'            => result['type'],
-          'tainted'         => result['tainted'] == true,
-          'tao'             => result['tao'],
-          'serverTiming'    => result['serverTiming'],
-          'contentEncoding' => result['contentEncoding']
-        }
-      end
 
       # Fetch a source body and report how long it stays safely reusable per its
       # OWN response headers — an absolute freshness deadline (Time), or nil when
@@ -5001,7 +4978,7 @@ module Capybara
       def hijack_fetch_pending? = !@hijack_fetch_threads.empty? || !@hijack_fetch_queue.empty?
 
       # Each hijacked response, as `rack_fetch` would have answered it — its Set-Cookie stored (by the request's cookie
-      # context), its body shaped as any response's (`response_hash`: text, or bytes beside it) — or a network error (nil)
+      # context), its body shaped as any response's (response_wire.rs: text, or bytes beside it) — or a network error (nil)
       # where reading it failed: delivered to the realm whose XHR made it, a frame's included; none to a realm gone.
       def deliver_hijacked_fetches
         return 0 if @hijack_fetch_threads.empty? && @hijack_fetch_queue.empty?
@@ -5013,7 +4990,7 @@ module Capybara
           response =
             unless r['error']
               store_set_cookies(r['headers'], context[:url], context[:cookie_context])
-              response_hash(r['status'], r['headers'], r['body'], context[:url], context[:redirected])
+              Native.response_wire(r['status'].to_i, r['headers'], r['body'].to_s, context[:url], redirected: context[:redirected])
             end
           by_realm[context[:realm]] << {'handle' => r['handle'], 'response' => response}
         end
@@ -7319,7 +7296,7 @@ module Capybara
         end
         # (…a response the host cannot hand on — a NUL in a header — a network error at its URL, as one of no response is)
         # (…a PDF's body none of its document's, unread: closed with the hop)
-        out = response_hash(hop.status, hop.headers, step == 'inline' ? '' : document.to_s, target, fetch.redirected?) or return failed
+        out = Native.response_wire(hop.status.to_i, hop.headers, step == 'inline' ? '' : document.to_s, target, redirected: fetch.redirected?) or return failed
         # The final reserved client id — the JS frame builder hands it to the new realm
         # (create_frame_realm tells the realm its client id + records the adoption).
         out['resulting_client_id'] = hop.client_id
@@ -7715,7 +7692,7 @@ module Capybara
         end
         # An opaque-REDIRECT respondWith: the navigation processes the real redirect the
         # filtered surface (status 0 / empty headers) hides, carried on the private wire
-        # fields (opaque_redirect_hash). Rewrite the real values in, so every caller's
+        # fields (response_wire.rs `opaque_redirect_wire`). Rewrite the real values in, so every caller's
         # existing redirect-follow / document-commit pipeline works unchanged: a Location →
         # the chain re-enters interception at it (real status drives the 307/308 re-POST
         # split); a redirect status with NO Location → the body commits as the document at
@@ -9116,7 +9093,7 @@ module Capybara
           # "origin-clean"), whatever origin its URL is of — a CORS one that got here passed the check.
           # (…the facts its Resource Timing entry reads, as every other kind's: `resource_timing_meta`)
           if result
-            Thread.current[:csim_image_meta] = resource_timing_meta(result).merge('delayMs' => server_delay_ms_of(result['headers']))
+            Thread.current[:csim_image_meta] = Native.resource_timing_meta(result).merge('delayMs' => server_delay_ms_of(result['headers']))
           end
           # (…its status no part of whether it is an image: HTML "update the image data" — an image an error response
           # carries is shown, Chrome's too; a body that decodes to none is a broken one)
@@ -9218,7 +9195,7 @@ module Capybara
                                                                  initiator: client[:initiator], body_raw: true, dest: 'font')
           # The fetch's facts for the font's Resource Timing entry (read back by the caller
           # on this thread), a 404 included.
-          Thread.current[:csim_font_meta] = result && resource_timing_meta(result)
+          Thread.current[:csim_font_meta] = result && Native.resource_timing_meta(result)
           # (…its status no part of whether it is an image: HTML "update the image data" — an image an error response
           # carries is shown, Chrome's too; a body that decodes to none is a broken one)
           return nil unless resource_loaded?(result)
@@ -9509,7 +9486,7 @@ module Capybara
                             referrer: client[:referrer], referrer_policy: client[:policy], body_raw: true,
                             ancestors: client[:ancestors], client_origin: client[:origin], dest: request_of_plan(plan)[3])
         # (…and the response's facts, its Resource Timing entry's, whether its bytes load or not: none of a network error)
-        meta = result && resource_timing_meta(result)
+        meta = result && Native.resource_timing_meta(result)
         bytes = result['body_raw'].to_s if resource_loaded?(result) && result['status'].to_i < 400
         return {'meta' => meta} if bytes.nil? || bytes.empty?
         {'bytes' => bytes, 'tainted' => result['tainted'] == true, 'meta' => meta}
@@ -10654,14 +10631,14 @@ module Capybara
           when 'serve_cache'
             # Cached asset — log headers/type/size but skip the (boring) body.
             trace_network(method, target, cache_entry.status, headers, body, cache_headers, nil, t0, false)
-            out = response_hash(cache_entry.status, cache_headers, cache_entry.body, target, plan.redirected?, body_raw: body_raw, cached: 'cache', encoded: cache_entry.encoded)
+            out = Native.response_wire(cache_entry.status, cache_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'cache', encoded: cache_entry.encoded)
             return chain_response(out, plan, args[0])
           when 'cache_follow'
             # (…a redirect the cache answered followed through it, to the next hop the cache may answer too)
             trace_network(method, args[0], cache_entry.status, headers, body, cache_headers, nil, t0, true)
             next
           when 'opaque_redirect_cached'
-            return opaque_redirect_hash(target, cache_entry.status, cache_headers, cache_entry.body)
+            return Native.opaque_redirect_wire(cache_entry.status, cache_headers, cache_entry.body, target)
           end
           (method, target, hop_headers, _, hop_referer, cookie_context, _, _, _, revalidate), preflight = args
           env = hop_env(args[0], body, dest, revalidate ? cache_entry.revalidation_headers : nil)
@@ -10706,7 +10683,7 @@ module Capybara
             # a 304 revalidation must not leak headers the original cross-origin fetch hid.
             expose, tainted = args
             cached_headers = expose.nil? ? cache_headers : cors_exposed_headers(cache_headers, expose)
-            out = response_hash(cache_entry.status, cached_headers, cache_entry.body, target, plan.redirected?, body_raw: body_raw, cached: 'validated', raw_headers: cache_headers, encoded: cache_entry.encoded)
+            out = Native.response_wire(cache_entry.status, cached_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'validated', raw_headers: cache_headers, encoded: cache_entry.encoded)
             return chain_response(out, plan, tainted)
           when 'error'
             message, store_redirect = args
@@ -10724,7 +10701,7 @@ module Capybara
             # The render bytes must be the DECODED body (like the terminal hop below) — a
             # no-Location 3xx served with Content-Encoding otherwise commits gzip bytes
             # as the document when a navigation renders them.
-            return opaque_redirect_hash(target, status, resp_headers, decode_content_encoding(read_rack_body(resp_body), resp_headers))
+            return Native.opaque_redirect_wire(status.to_i, resp_headers, decode_content_encoding(read_rack_body(resp_body), resp_headers), target)
           when 'follow'
             store_redirect, to_get = args
             # Log this hop (3xx) before method/body are rewritten for the next, and store the redirect itself (a
@@ -10764,14 +10741,10 @@ module Capybara
           trace_network(method, target, status, hop_headers, body, resp_headers, body_str, t0, false)
           @@asset_cache.store(target, status.to_i, resp_headers, body_str, encoded_size) if store && !cut_short
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
-          # "Opaque filter").
-          if kind == 'opaque'
-            # (…and, for a host-side consumer of the bytes — a download's, which saves them — its headers and its URL too, the
-            # one its redirects led to)
-            meta = [status, header_text(header_field(resp_headers, 'content-type')), *([stringify(resp_headers), target] if body_raw)]
-            return response_hash(0, {}, '', '', false, type: 'opaque', body_null: true, opaque_render: body_str, encoded: encoded_size, opaque_render_meta: meta)
-          end
-          out = response_hash(status, exposed_headers, body_str, target, plan.redirected?, type: kind, body_null: null_body, body_cut_short: cut_short, body_raw: body_raw, encoded: encoded_size, raw_headers: resp_headers)
+          # "Opaque filter") — what its load's own steps read past the filter beside it (response_wire.rs).
+          return Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw) if kind == 'opaque'
+
+          out = Native.response_wire(status.to_i, exposed_headers, body_str, target, redirected: plan.redirected?, type: kind, body_null: null_body, body_cut_short: cut_short, body_raw: body_raw, encoded: encoded_size, raw_headers: resp_headers)
           return chain_response(out, plan, tainted)
         end
       rescue StandardError => e
@@ -10836,7 +10809,7 @@ module Capybara
         return nil unless headers
         headers.each_with_object({}) do |(k, v), out|
           # `x-csim-status-text` is an internal sentinel carrying the HTTP reason
-          # phrase (response_hash lifts it into statusText); it's never a real wire
+          # phrase (response_wire.rs lifts it into statusText); it's never a real wire
           # header, so keep it out of the trace.
           next if k.to_s.downcase == 'x-csim-status-text'
           out[k.to_s] = yield(v)
@@ -10867,165 +10840,10 @@ module Capybara
         }
       end
 
-      # Content types whose pure-ASCII bytes ARE the UTF-8 `body` text
-      # that ships back to JS, so `body_bytes` (the bytes a second time)
-      # is left off for them — the dominant app JSON / HTML traffic.
-      # Anything else (images, octet-stream, gzipped traineddata, a
-      # non-ASCII text body) carries `body_bytes`; `fetch.js` and
-      # `xhr.js` both fall back to the text body when it is absent.
-      TEXT_CONTENT_TYPE_PREFIXES = %w[text/ application/json application/javascript application/ecmascript application/xml image/svg+xml].freeze
-
-      # `body_raw: true` is for a host-side BINARY consumer (an <img> / @font-face load
-      # that decodes the bytes here and never shows them to script): the bytes ride
-      # `body_raw` untouched and the text decode is skipped — it would be pure waste on
-      # a path that runs for EVERY image load.
-      def response_hash(status, headers, body, url, redirected, type: 'basic', body_null: false, body_cut_short: false, opaque_render: nil, opaque_render_meta: nil, body_raw: false, cached: nil, encoded: nil, raw_headers: nil)
-        raw     = body.to_s
-        hdrs    = stringify(headers)
-        # Resource Timing's sizes: the decoded body, the body on the wire (before a
-        # Content-Encoding was undone), and whether the HTTP cache served it — fresh
-        # (`'cache'`: nothing crossed the wire) or after a 304 (`'validated'`: headers did) —
-        # plus the three headers its checks read from the UNFILTERED response (a cross-origin
-        # fetch exposes only the CORS-safelisted headers to script, and none of these is).
-        timing  = {'bytes' => raw.bytesize, 'encoded' => encoded || raw.bytesize, 'cached' => cached}
-        # (…a body the wire cut short: what came, and then a network error as the page reads it)
-        timing['body_error'] = true if body_cut_short
-        (raw_headers || headers).each do |k, v|
-          case k.to_s.downcase
-          when 'timing-allow-origin' then timing['tao'] = header_text(v)
-          when 'server-timing'       then timing['serverTiming'] = header_text(v)
-          when 'content-encoding'    then timing['contentEncoding'] = header_text(v)
-          end
-        end
-        # A NUL in a header value is not a valid HTTP message; a real server can't
-        # put it on the wire, so the fetch is a network error (nil → status 0 / a
-        # thrown NetworkError for a sync XHR). See headers-normalize-response.
-        return nil if hdrs.any? {|_, v| v.include?("\u0000") }
-        if body_raw
-          return timing.merge(
-            'status'     => status,
-            'statusText' => '',
-            'headers'    => hdrs,
-            'body'       => '',
-            'body_raw'   => raw.b,
-            'url'        => url,
-            'redirected' => redirected,
-            'type'       => type
-          )
-        end
-        is_text = text_response?(hdrs)
-        # `body` crosses as TEXT — `responseText` semantics: the bytes decoded
-        # as UTF-8 with invalid sequences replaced (a leading BOM selects the
-        # encoding per the HTML "decode" algorithm and is removed). The real
-        # bytes for binary consumers ride `body_bytes`; the Rack body arrives
-        # BINARY-tagged (see `RuntimeShared.utf8_text`).
-        text = RuntimeShared.utf8_text(is_text ? decode_response_bom(raw) : raw)
-        # statusText = the HTTP reason phrase: a custom one carried on the internal
-        # x-csim-status-text header (status.py), else the status code's standard
-        # reason (xhr status/statusText tests). Strip the internal header either way.
-        custom_reason = hdrs.delete('x-csim-status-text')
-        # Rack::Utils::HTTP_STATUS_CODES values are ASCII-8BIT (binary) strings — the V8
-        # bridge marshals a binary string as a byte array, not a JS string, so statusText
-        # would arrive as [79,75] instead of "OK" (abort-during-loading reads statusText
-        # on a static-file response). utf8_text re-tags + scrubs to a clean JS string, the
-        # same path the body and every header value already take.
-        reason = RuntimeShared.utf8_text(custom_reason || Rack::Utils::HTTP_STATUS_CODES[status.to_i] || '')
-        # HTTP/2 has no reason phrase, so statusText is always the empty string there (a WPT
-        # `.h2` test document's fetches run over h2). We don't model the h2 transport, so key
-        # off the document URL — the same signal WPT uses to serve the resource over h2
-        # (fetch/xhr status.h2 "statusText over H2 … should be the empty string").
-        reason = '' if page_url.to_s.include?('.h2.')
-        out = timing.merge(
-          'status'     => status,
-          'statusText' => reason,
-          'headers'    => hdrs,
-          'body'       => text,
-          'url'        => url,
-          'redirected' => redirected,
-          'type'       => type
-        )
-        out['body_null'] = true if body_null   # null-body status / HEAD → response.body is null
-        # Hand the raw bytes to the (XHR) client UNLESS the response is pure-ASCII text.
-        # ASCII decodes identically under every encoding — so responseText is already
-        # correct from the UTF-8 `body`, and it round-trips byte-for-byte as an
-        # ArrayBuffer/Blob. Any NON-ASCII body needs the bytes: a non-UTF-8 charset or an
-        # XML-prolog / <meta charset>-sniffed encoding (responseText), or multibyte UTF-8
-        # read as arraybuffer/blob — the client decodes them with the final encoding
-        # (decodeResponseBytes). `ascii_only?` is a cheap C-level scan, so the dominant
-        # pure-ASCII app JSON/HTML traffic keeps the fast path and ships the body once.
-        # BINARY-tagged, the bytes reach JS as a Uint8Array.
-        out['body_bytes'] = raw.b unless is_text && raw.ascii_only?
-        # An OPAQUE (no-cors cross-origin) response hides its body from every script-visible read
-        # (body/body_bytes are empty). But the bytes are still needed to RENDER an <img> the response
-        # backs (a cross-origin image displays, merely canvas-tainting) — carry them on a private
-        # side channel the image decode path reads, never a public body accessor. Attached to EVERY
-        # opaque response, not just image requests: this is `rack_fetch`, which has no request
-        # destination (a SW's own no-cors `fetch()` doesn't know its eventual consumer is an <img>),
-        # so the choice is made client-side. The bytes are already in memory (`body_str`).
-        out['opaque_render'] = opaque_render.b if opaque_render && !opaque_render.empty?
-        # (…and the status and MIME type it hides, for a consumer that checks them — a worker-imported script's)
-        out['render_status'], out['render_ct'], render_headers, render_url = opaque_render_meta if opaque_render_meta
-        out.update('render_headers' => render_headers, 'render_url' => render_url) if render_headers
-        out
-      end
-
-      # An opaque-redirect filtered response (redirect mode 'manual'): status 0, empty
-      # headers, hidden body — that's all script may see. A NAVIGATION consuming it must
-      # still process the REAL redirect the filter hides (a controlled frame's SW does
-      # `respondWith(fetch(new Request(url, {redirect: 'manual'})))` and the navigation
-      # follows the Location — or, a redirect-status response with NO Location, commits
-      # the body as the document, as Chrome does). The unfiltered values ride private
-      # wire fields no public accessor reads (the `opaque_render` pattern), so they
-      # survive the SW respondWith wire and a Cache put/match round-trip
-      # (serializeResponseWire copies them from `_raw`). Consumed by the navigation
-      # normalization in service_worker_navigation_fetch.
-      private def opaque_redirect_hash(target, status, resp_headers, body_str)
-        o_r = response_hash(0, {}, '', target, false, type: 'opaqueredirect', body_null: true)
-        o_r['redirect_status'] = status.to_i
-        # (…and its Location fields as they came, which a worker's script fetch judges as Fetch does: the engine's)
-        o_r['redirect_locations'] = Native.location_fields(resp_headers)
-        # (…the target a navigation consuming it follows, by the rule its own redirects are followed by (response_headers.rs
-        # `redirect_locations`): its one Location resolved — its bytes percent-encoded as the URL parser does — its several
-        # as script reads them, isomorphic-decoded text (they cross the worker's wire) — a network error as it is followed —
-        # or, none to follow, its own body to commit)
-        if (locations = Native.redirect_locations(status.to_i, resp_headers))
-          o_r['redirect_loc'] = locations.one? ? resolve_against(locations.first, target) : locations.map { header_text(_1) }
-        else
-          o_r['redirect_ct']       = header_text(header_field(resp_headers, 'content-type'))
-          o_r['opaque_render'] = body_str.to_s.b unless body_str.to_s.empty?
-        end
-        o_r
-      end
-
       # A document as `loadDocument` takes it: its BYTES (BINARY-tagged, a Uint8Array to V8), decoded as it loads
       # by HTML's encoding sniffing — or, with none, the empty string: about:blank and a blank response are UTF-8.
       def document_payload(bytes)
         bytes.to_s.empty? ? '' : bytes.to_s.b
-      end
-
-      # A text body with its byte-order mark taken off and followed: UTF-8 text for a UTF-8 or UTF-16 BOM, the
-      # bytes as they are without one (the hot path: a 2–3 byte prefix check). One BOM is consumed; any further
-      # ones are ordinary U+FEFF characters in the text.
-      def decode_response_bom(s)
-        b = s.b
-        if b.start_with?("\xEF\xBB\xBF".b)
-          b.byteslice(3..)
-        elsif b.start_with?("\xFF\xFE".b) || b.start_with?("\xFE\xFF".b)
-          # Generic UTF-16: the BOM picks endianness and is dropped by the decoder. Malformed units are replaced
-          # rather than raised (a truncated / odd-length body still reads). A UTF-32LE BOM (FF FE 00 00) is read
-          # as UTF-16LE's, as browsers read it (UTF-32 is no encoding of theirs).
-          b.force_encoding(Encoding::UTF_16).encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
-        else
-          s
-        end
-      rescue StandardError
-        s
-      end
-
-      def text_response?(headers)
-        ct = header_text(header_field(headers, 'content-type')).downcase
-        return false if ct.empty?
-        TEXT_CONTENT_TYPE_PREFIXES.any? {|p| ct.start_with?(p) }
       end
 
       # Rack response bodies must respond to `each` (or be an Array of
@@ -13279,18 +13097,21 @@ module Capybara
         status, headers, resp_body = response
         store_set_cookies(headers, url, cookie_context)
         cut_short = resp_body.is_a?(CutShortBody)
+        # The UA transparently decodes a Content-Encoding'd body (gzip/deflate) before the SW's
+        # `event.preloadResponse.text()` sees it — the header stays, the bytes are inflated (as the
+        # regular fetch path does).
+        body = decode_content_encoding(read_rack_body(resp_body), headers)
+        # A network response's status message and headers as every other's cross (response_wire.rs) — a NUL in a
+        # header a network error — less the forbidden response headers no script sees (set-cookie / set-cookie2 —
+        # which Rack 2 joins with a newline).
+        wire = Native.response_wire(status.to_i, headers, '', url, {}) or return PRELOAD_NETWORK_ERROR
         {
           'status'     => status,
-          'statusText' => RuntimeShared.utf8_text(Rack::Utils::HTTP_STATUS_CODES[status.to_i] || ''),
-          # A network response's headers as every other's cross (`stringify`), less the forbidden response
-          # headers no script sees (set-cookie / set-cookie2 — which Rack 2 joins with a newline).
-          'headers'    => stringify(headers).reject {|k, _| Native.forbidden_response_header(k) },
+          'statusText' => wire['statusText'],
+          'headers'    => wire['headers'].reject {|k, _| Native.forbidden_response_header(k) },
           'url'        => url,
           'type'       => 'basic',
-          # The UA transparently decodes a Content-Encoding'd body (gzip/deflate) before the SW's
-          # `event.preloadResponse.text()` sees it — the header stays, the bytes are inflated (as the
-          # regular fetch path does).
-          'body_b64'   => Base64.strict_encode64(decode_content_encoding(read_rack_body(resp_body), headers)),
+          'body_b64'   => Base64.strict_encode64(body),
           # (…a body the wire cut short: what came, and then a network error as the SW reads it)
           'body_error' => (true if cut_short)
         }.compact
@@ -13603,6 +13424,8 @@ module Capybara
           # and two Set-Cookie fields, the first's Expires holding a comma, made one cookie)
           headers = {}
           resp.each_capitalized_name {|k| fields = resp.get_fields(k); headers[k] = fields.one? ? fields.first : fields }
+          # (…and the reason phrase its status line gave, which is its status message: response_wire.rs `REASON`)
+          headers['x-csim-status-text'] = resp.message.to_s
           [resp.code.to_i, headers, [resp.body || '']]
         end
       rescue SystemExit, Interrupt, NoMemoryError
@@ -13652,18 +13475,6 @@ module Capybara
         end
       end
 
-      # Header names/values are BYTE sequences (RFC 9110), and script reads them
-      # isomorphic-decoded — each byte the code point it is (Fetch's header list,
-      # Chrome measured: UTF-8 `café` reads `cafÃ©`, a lone 0xE9 `é`). Per-value HTTP
-      # -whitespace normalization happens upstream, BEFORE duplicate values are
-      # combined (WptRunner.combine_headers) — not here, where a combined value like
-      # `", "` (two empty fields) would wrongly lose its trailing space. An
-      # Array-valued header (a Rack app emitting a repeated field) is combined with
-      # `, ` — the WHATWG "combine" separator getAllResponseHeaders exposes, matching
-      # both real browsers and the harness's combine_headers.
-      def stringify(headers)
-        header_map(headers).each_with_object({}) {|(k, v), out| out[k.to_s] = header_text(v) }
-      end
       # A response's headers as a map: a Hash as it is, a header list given as pairs — a Rack 2 app's, a service worker's —
       # one of them, a repeated name's fields all kept (response_headers.rs `header_map`).
       def header_map(headers) = headers.is_a?(Hash) ? headers : (Native.header_map(headers) || {})
@@ -13674,8 +13485,17 @@ module Capybara
         nil
       end
 
-      # …a header's value as script reads it: its fields combined (http_cache.rs `combine`: each without the HTTP whitespace
-      # around it), each byte the code point it is.
+      # Header names/values are BYTE sequences (RFC 9110), and script reads them
+      # isomorphic-decoded — each byte the code point it is (Fetch's header list,
+      # Chrome measured: UTF-8 `café` reads `cafÃ©`, a lone 0xE9 `é`). Per-value HTTP
+      # -whitespace normalization happens upstream, BEFORE duplicate values are
+      # combined (WptRunner.combine_headers) — not here, where a combined value like
+      # `", "` (two empty fields) would wrongly lose its trailing space. An
+      # Array-valued header (a Rack app emitting a repeated field) is combined with
+      # `, ` — the WHATWG "combine" separator getAllResponseHeaders exposes, matching
+      # both real browsers and the harness's combine_headers. So a header's value as script reads it is its fields
+      # combined (http_cache.rs `combine`), each byte the code point it is — as a response's whole header list is shaped
+      # (response_wire.rs).
       def header_text(value)
         Native.combined_field(value).to_s.b.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
       end
@@ -13774,7 +13594,7 @@ module Capybara
       # The response headers a cross-origin "cors" response exposes to getResponseHeader / getAllResponseHeaders
       # (cors.rs `exposed_names_for_ruby`): the CORS-safelisted ones and those Access-Control-Expose-Headers names — every
       # one for its `*`, but for a credentialed response — never a forbidden one (Set-Cookie); our internal reason-phrase
-      # sentinel (`x-csim-status-text`, which `response_hash` lifts into statusText) kept.
+      # sentinel (`x-csim-status-text`, which response_wire.rs lifts into statusText) kept.
       def cors_exposed_headers(headers, credentialed = false)
         names = headers.keys
         kept  = Native.cors_exposed_names(names.map(&:to_s), cors_value(headers, 'access-control-expose-headers'), credentialed == true)

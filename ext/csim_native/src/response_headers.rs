@@ -276,6 +276,6 @@ pub(crate) fn redirect_locations_for_ruby(ruby: &Ruby, status: u32, headers: Opt
 // (…a field as the host's Strings have it: a UTF-8 one where its bytes are UTF-8 — a binary String crosses into V8 as
 // bytes, not text — else its bytes as they came, a binary String, which the URL parser percent-encodes byte by byte as a
 // redirect is followed (Chrome: `/x\xFF` → `/x%FF`); a host that hands such a field to script decodes it first)
-fn field_text(ruby: &Ruby, field: &[u8]) -> RString {
+pub(crate) fn field_text(ruby: &Ruby, field: &[u8]) -> RString {
     std::str::from_utf8(field).map_or_else(|_| ruby.str_from_slice(field), |s| ruby.str_new(s))
 }

@@ -109,6 +109,7 @@ mod paint;
 mod perf_timeline;
 mod request_state;
 mod response_state;
+mod response_wire;
 mod search_params;
 mod select_options;
 mod session_history;
@@ -320,6 +321,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // …and whether a response is one that announces an event source's connection (event_source_state.rs).
     native.define_module_function("event_stream_response_ok", magnus::function!(event_source_state::response_ok_for_ruby, 2))?;
     // A WebSocket connection's frames, written and read (ws_frame.rs).
+    // A response as the host hands it to the realm that asked for it (response_wire.rs).
+    response_wire::define(native)?;
     ws_frame::define(native, ruby)?;
     // …and its opening handshake, asked and judged (ws_handshake.rs).
     ws_handshake::define(native, ruby)?;

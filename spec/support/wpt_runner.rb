@@ -771,9 +771,25 @@ module WptRunner
     end
   end
 
+  # wptserve serves a `.h2.` test over HTTP/2, and so what the test fetches from it: a response with no reason phrase
+  # (RFC 9113 §8.3.1), whatever its handler gave. The driver's transport is the app's own, one of no HTTP version, so the
+  # server says so — the header a response's reason phrase rides in on, empty (response_wire.rs `REASON`) — for a test
+  # that is one, and for the requests it makes (its own Referer, a worker variant's script's).
+  class NoReasonOverH2
+    def initialize(app) = @app = app
+
+    def call(env)
+      status, headers, body = @app.call(env)
+      return [status, headers, body] unless headers.is_a?(Hash) && "#{env['PATH_INFO']} #{env['HTTP_REFERER']}".include?('.h2.')
+
+      [status, headers.merge('x-csim-status-text' => ''), body]
+    end
+  end
+
   def app
     @app ||= Rack::Builder.new {
       use HandlerErrors
+      use NoReasonOverH2
       run lambda {|env|
         req  = Rack::Request.new(env)
         path = req.path_info
