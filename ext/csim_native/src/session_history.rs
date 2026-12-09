@@ -2944,6 +2944,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "applyTraversal", apply_traversal_op, context_id);
     crate::dom::register(scope, ns, "windowsTraversing", windows_traversing_op, context_id);
     crate::dom::register(scope, ns, "historyUpdate", history_update_op, context_id);
+    crate::dom::register(scope, ns, "navigateToFragment", navigate_to_fragment_op, context_id);
     crate::dom::register(scope, ns, "historyScrollRestoration", history_scroll_restoration_op, context_id);
     crate::dom::register(scope, ns, "frameNavigable", frame_navigable_op, context_id);
     crate::dom::register(scope, ns, "frameEntry", frame_entry_op, context_id);
@@ -3395,7 +3396,9 @@ fn history_update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let state = state_arg(args.get(1));
     let push = args.get(2).is_true();
     let cid = crate::dom::realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
+    history_update(crate::dom::realm(scope, cid), cid, &url, state, push);
+}
+fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state: Option<Arc<[u8]>>, push: bool) {
     if !arena.session_history_takes(cid) {
         return;
     }
@@ -3403,12 +3406,38 @@ fn history_update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     if window.map_or(cid == 0, |window| window == cid) {
         let mut t = lock(&traversable);
         if window.is_none() {
-            t.move_url(&url);
+            t.move_url(url);
         }
-        t.update(TOP, TOP, &url, state, push);
+        t.update(TOP, TOP, url, state, push);
     } else if let Some((frame, _)) = frame_entry(arena, cid, true) {
-        lock(&frame.traversable).update(frame.nav, frame.parent_nav, &url, state, push);
+        lock(&frame.traversable).update(frame.nav, frame.parent_nav, url, state, push);
     }
+}
+// __dom.navigateToFragment(url, replace) -> [oldURL, newURL], the calling realm's document navigated to a fragment of its
+// own — HTML "navigate to a fragment" — or undefined where `url` (resolved against the document's URL) is none of its
+// fragments (HTML "navigate": a URL with a fragment, `#` too, equal to the document's but for their fragments).
+// Its history entry pushed — but for the URL the document is at already, which REPLACES it ("auto" history handling),
+// and a `location.replace()`'s, `replace` — in the session history of the realm's navigable (`historyUpdate`), its
+// classic history state none, while its location is still the one the document is at (a frame's first entry is made of
+// it: `frame_entry`); then the document's URL the new one. The rest of "update document for history step application"
+// — the state restored, `popstate`, `hashchange` queued — and the scroll to the fragment are the bindings'
+// (location.js `tryFragmentNavigate`).
+fn navigate_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let dest = args.get(0).to_rust_string_lossy(scope);
+    let replace = args.get(1).is_true();
+    let cid = crate::dom::realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let old = arena.location.href().to_owned();
+    let Ok(new) = ada_url::Url::parse(&dest, Some(&old)).map(|url| url.href().to_owned()) else { return };
+    if !crate::url_ops::is_fragment_navigation(&old, &new) {
+        return;
+    }
+    history_update(arena, cid, &new, None, !replace && new != old);
+    arena.location.set_url(&new);
+    // (…a URL change observable progress: the settle generation moves on it as on a DOM mutation, as `setLocationURL`)
+    arena.note_state_changed();
+    let (Some(old), Some(new)) = (v8::String::new(scope, &old), v8::String::new(scope, &new)) else { return };
+    rv.set(v8::Array::new_with_elements(scope, &[old.into(), new.into()]).into());
 }
 // __dom.historyScrollRestoration(manual) -> the scroll restoration mode of the active session history entry of the calling
 // realm's navigable — 'manual' or 'auto' — or, `manual` given, that one made it (HTML's History `scrollRestoration`: the

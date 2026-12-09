@@ -86,7 +86,7 @@ impl RealmLocation {
     }
     // The realm's URL is `href` — where it is no URL, `href` its serialization, of a root path and no query nor fragment,
     // the rest as it was.
-    fn set_url(&mut self, href: &str) {
+    pub(crate) fn set_url(&mut self, href: &str) {
         match ada_url::Url::parse(href, None) {
             Ok(url) => self.parts = crate::url_ops::texts(&url),
             Err(_) => {

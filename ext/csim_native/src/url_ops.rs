@@ -13,7 +13,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "potentiallyTrustworthy", potentially_trustworthy_op, context_id);
     register(scope, ns, "urlParse", url_parse, context_id);
     register(scope, ns, "urlSet", url_set, context_id);
-    register(scope, ns, "urlIsFragmentNavigation", url_is_fragment_navigation, context_id);
     register(scope, ns, "urlCanRewrite", url_can_rewrite, context_id);
     register(scope, ns, "locationSet", location_set_op, context_id);
     register(scope, ns, "postMessageTarget", post_message_target_op, context_id);
@@ -521,10 +520,6 @@ pub(crate) fn is_fragment_navigation(current: &str, url: &str) -> bool {
     current.set_hash(None);
     url.set_hash(None);
     current.href() == url.href()
-}
-fn url_is_fragment_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (current, url) = (usv(scope, args.get(0)), usv(scope, args.get(1)));
-    rv.set_bool(is_fragment_navigation(&current, &url));
 }
 
 // HTML "can have its URL rewritten": whether a document at `current` may have its URL replaced by `target` — by

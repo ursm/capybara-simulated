@@ -10828,8 +10828,8 @@ module Capybara
         # The page's `location` navigates the page, whichever realm's script set it — a frame's own is its container's to
         # navigate (location.js `dispatchNav`), an entered one's too — each judged against the document it navigates, by
         # the document that began it, else the page's own. (…none to a fragment of its document, which its realm navigated
-        # in place before it planned any: location.js `navigateTo`, url_ops.rs `urlIsFragmentNavigation`; nor one a
-        # top-level traversable refuses: `navigate_top_from`)
+        # in place before it planned any: session_history.rs `navigateToFragment`; nor one a top-level traversable
+        # refuses: `navigate_top_from`)
         realm, referrer = initiator_realm ? [initiator_realm.to_i, [source, policy]] : [0, realm_referrer_initiator(0)]
         blob = host_blob(blob)
         in_top_context do

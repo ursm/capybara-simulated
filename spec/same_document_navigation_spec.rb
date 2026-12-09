@@ -41,6 +41,27 @@ RSpec.describe 'same-document navigation' do
     expect(s.evaluate_script('globalThis.__log')).to eq(['assigned=#frag', 'hashchange=#frag', 'timer'])
   end
 
+  # …while its `popstate` fires during the assignment, with the new entry's state, null (HTML "navigate to a fragment" →
+  # "update document for history step application"), where the fragment changes and where it does not too; a
+  # `hashchange` only where it does. Measured 2026-12-09 in Chrome 157 and Firefox 159 alike:
+  # `popstate:null:#x after-assign … hashchange:x`, a `replaceState({a: 1})` then `location.hash = 'y'`: `popstate:null:#y`.
+  it 'fires popstate during the assignment, with no state' do
+    s = session
+    s.execute_script(<<~JS)
+      globalThis.__log = [];
+      addEventListener('popstate', e => __log.push('popstate=' + JSON.stringify(e.state) + location.hash));
+      addEventListener('hashchange', e => __log.push('hashchange=' + new URL(e.newURL).hash));
+      history.replaceState({a: 1}, '');
+      location.hash = 'x';
+      __log.push('assigned=' + JSON.stringify(history.state));
+      location.href = '#x';
+      __log.push('again');
+      setTimeout(() => __log.push('timer'), 50);
+    JS
+    poll(s, "globalThis.__log.includes('timer')")
+    expect(s.evaluate_script('globalThis.__log')).to eq(['popstate=null#x', 'assigned=null', 'popstate=null#x', 'again', 'hashchange=#x', 'timer'])
+  end
+
   # HTML "navigate": a navigation to a fragment is one to a URL WITH a fragment — `#` too — equal to the document's but
   # for their fragments (url_ops.rs `is_fragment_navigation`). Measured in Chrome 151 (2026-10-15): `location.href =
   # '#x'` at `#x` neither loads nor fires `hashchange`; `location.hash = ''` lands on `…#` and fires it; `location.href

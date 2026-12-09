@@ -170,7 +170,8 @@ RSpec.describe 'the joint session history' do
   end
 
   # A frame's fragment navigation is an entry of its own, the one it left the URL it was at (a back gives it, a popstate
-  # — /f1's listener writes the F — and a hashchange).
+  # — /f1's listener writes the F — and a hashchange), as the navigation itself fires a popstate and a hashchange (HTML
+  # "navigate to a fragment"; Chrome 157 and Firefox 159 both).
   it "goes back over a frame's fragment navigation" do
     session.visit '/top'
     session.execute_script('frames[0].addEventListener("hashchange", () => document.title += "H"); frames[0].location.hash = "x"')
@@ -178,7 +179,7 @@ RSpec.describe 'the joint session history' do
     expect(length).to eq(2)
     session.execute_script('history.back()')
     expect(session.evaluate_script('frames[0].location.href')).to end_with('/f1')
-    expect(session.evaluate_script('document.title')).to eq('HFH')
+    expect(session.evaluate_script('document.title')).to eq('FHFH')
   end
 
   # A frame's document made again by a traversal starts with its entry's classic history API state (HTML "update
