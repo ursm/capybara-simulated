@@ -66,6 +66,9 @@ pub(crate) struct Timers {
     frames: std::collections::VecDeque<(u32, v8::Global<v8::Value>)>,
     running: std::collections::VecDeque<(u32, v8::Global<v8::Value>)>,
     last_frame: u32,
+    // Whether the focus fixup is owed a rendering update (`oweFocusFixup`): a focused element may have stopped being
+    // focusable, which the realm keeps stepping for until its next update's `RENDER_FOCUS_FIXUP` has run.
+    focus_fixup_owed: bool,
     // The repeating timer whose task is running now, with when it ran: scheduled again as its task ends (`end_task`),
     // after whatever its handler scheduled.
     repeating: Option<(i64, f64)>,
@@ -623,6 +626,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "frameNext", frame_next, context_id);
     register(scope, ns, "frameEnd", frame_end, context_id);
     register(scope, ns, "frameCount", frame_count, context_id);
+    register(scope, ns, "oweFocusFixup", owe_focus_fixup, context_id);
     register(scope, ns, "idleAdd", idle_add, context_id);
     register(scope, ns, "idleTake", idle_take, context_id);
     register(scope, ns, "idleBegin", idle_begin, context_id);
@@ -688,6 +692,12 @@ fn frame_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     while let Some(left) = timers.running.pop_back() {
         timers.frames.push_front(left);
     }
+}
+
+// __dom.oweFocusFixup(): the calling realm's next rendering update owes the focus fixup (`Timers::focus_fixup_owed`).
+fn owe_focus_fixup(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    dom(scope).arena.enter(cid).timers.focus_fixup_owed = true;
 }
 
 // __dom.frameCount() -> how many callbacks the calling realm has requested for a frame to come.
@@ -1033,8 +1043,8 @@ fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 
 // __dom.realmPending(realm, subtree) -> whether realm `realm` (the calling one, for null) has work its event loop is to
-// run — a timer, an animation frame or idle callback, an observation owed at its next rendering update
-// (`GEN_OBSERVATIONS`), a CSS image owed its fetch there (rendered.rs `CssImages::owed`), an autofocus candidate a flush
+// run — a timer, an animation frame or idle callback, an observation or the focus fixup owed at its next rendering
+// update (`GEN_OBSERVATIONS`, `Timers::focus_fixup_owed`), a CSS image owed its fetch there (rendered.rs `CssImages::owed`), an autofocus candidate a flush
 // is owed for, an animation that needs frames (`frames_due`) — and, with `subtree`, any realm of its child navigables
 // does, theirs too: what keeps the driver stepping the page.
 fn realm_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1052,6 +1062,7 @@ fn pending(scope: &mut v8::PinScope<'_, '_>, realm: i32, subtree: bool) -> bool 
             || !st.timers.by_key.is_empty()
             || !st.timers.idle.is_empty()
             || !st.timers.runnable.is_empty()
+            || st.timers.focus_fixup_owed
             || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0
             || st.css_images.borrow().owed()
     });
@@ -1450,6 +1461,12 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
             return rv.set_int32(-1);
         };
         if render_step_due(scope, realm, step) {
+            // (…the focus fixup named, the one owed it taken: what it owes is the update's own now)
+            if step == RENDER_FOCUS_FIXUP
+                && let Some(state) = dom(scope).arena.realm_state_mut(realm)
+            {
+                state.timers.focus_fixup_owed = false;
+            }
             return rv.set_int32(realm * 16 + i32::from(step));
         }
     }
