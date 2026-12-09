@@ -5,8 +5,9 @@ require_relative 'support/session_teardown'
 
 # A document's last modified time is the one its response's Last-Modified header gives (HTML "initialize the document
 # object"), else the current time (`document.lastModified`): the page's, a frame's and a pop-up's alike — an HTTP-date
-# (RFC 9110 §5.6.7) in any of its three forms, the first of two fields — and none of a document no response made.
-# (Chrome 158 and Firefox 162, measured 2026-12-10: a frame's and a pop-up's as the page's, the first of two fields.)
+# (RFC 9110 §5.6.7) in any of its three forms, or a date of another zone, the first of two fields — and none of a
+# document no response made. (Chrome 158 and Firefox 162, measured 2026-12-10: a frame's and a pop-up's as the page's,
+# the first of two fields, `+0100` and `PST` read; response_headers.rs `last_modified`.)
 RSpec.describe 'document.lastModified' do
   let(:dates) do
     {
@@ -14,6 +15,7 @@ RSpec.describe 'document.lastModified' do
       'rfc850'  => 'Sunday, 06-Nov-94 08:49:37 GMT',
       'asctime' => 'Sun Nov  6 08:49:37 1994',
       'two'     => ['Sun, 06 Nov 1994 08:49:37 GMT', 'Mon, 07 Nov 1994 08:49:37 GMT'],
+      'offset'  => 'Sun, 06 Nov 1994 09:49:37 +0100',
       'garbage' => 'yesterday'
     }
   end
@@ -33,7 +35,7 @@ RSpec.describe 'document.lastModified' do
     session.evaluate_script("new Date(#{target}.document.lastModified).getTime()")
   end
 
-  %w[imf rfc850 asctime two].each do |name|
+  %w[imf rfc850 asctime two offset].each do |name|
     it "is a page's #{name} Last-Modified" do
       session.visit "/#{name}"
       expect(last_modified).to eq(time)

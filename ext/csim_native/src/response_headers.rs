@@ -36,13 +36,91 @@ pub(crate) struct ResponseFields {
 }
 
 // A Last-Modified header's time (HTML "initialize the document object": the document's last modified time is the one
-// its response's header gives), in milliseconds since the epoch: its first field an HTTP-date (RFC 9110 §5.6.7,
-// http_cache.rs `http_date`) — the one Chrome and Firefox read of two, a date of its own holding a comma — none for
-// anything else, the document's time then the current one (`document.lastModified`).
+// its response's header gives), in milliseconds since the epoch: its first field a date — none for anything else, the
+// document's time then the current one (`document.lastModified`). HTML says nothing of how the header is read; Chrome
+// 158 and Firefox 162 agree (measured 2026-12-10) on reading it more widely than RFC 9110's HTTP-date
+// (http_cache.rs `http_date`, its three forms), as §5.6.7 asks a recipient to: the weekday optional and unread, the
+// day and the hour one digit or two, an hour past 23 the next day's, a zone `GMT` / `UT` / `UTC` / `Z`, a numeric one
+// (`+0100`) or a North American one (`PST`), none at all GMT — the first of two combined fields, a date of its own
+// holding a comma. (Chrome reads an ISO 8601 one too, Firefox doesn't: neither does this.)
 pub(crate) fn last_modified(value: &str) -> Option<f64> {
     let now = crate::http_cache::now();
     let ends = value.match_indices(',').map(|(i, _)| i).chain([value.len()]);
-    ends.filter_map(|end| crate::http_cache::http_date(&value[..end], now)).next().map(|secs| secs * 1000.0)
+    ends.filter_map(|end| lenient_date(&value[..end], now)).next().map(|secs| secs * 1000.0)
+}
+// …a date so read, in seconds since the epoch, a two-digit year the most recent with them not more than 50 years past
+// `now` (RFC 9110 §5.6.7's rule for RFC 850's).
+fn lenient_date(value: &str, now: f64) -> Option<f64> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    const ZONES: [(&str, i64); 12] = [
+        ("gmt", 0),
+        ("ut", 0),
+        ("utc", 0),
+        ("z", 0),
+        ("est", -5),
+        ("edt", -4),
+        ("cst", -6),
+        ("cdt", -5),
+        ("mst", -7),
+        ("mdt", -6),
+        ("pst", -8),
+        ("pdt", -7)
+    ];
+    let number = |s: &str, n: std::ops::RangeInclusive<usize>| (n.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<i64>().ok()).flatten();
+    let month = |s: &str| MONTHS.iter().position(|m| s.len() >= 3 && s[..3].eq_ignore_ascii_case(m) && s.bytes().all(|b| b.is_ascii_alphabetic())).map(|i| i as i64 + 1);
+    let (mut day, mut mon, mut year, mut clock, mut zone) = (None, None, None, None, None);
+    for token in value.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|t| !t.is_empty()) {
+        let lower = token.to_ascii_lowercase();
+        if let Some(m) = month(token).filter(|_| mon.is_none()) {
+            mon = Some(m);
+        } else if DAYS.iter().any(|d| lower.starts_with(d) && lower.bytes().all(|b| b.is_ascii_alphabetic())) {
+            // (…a weekday, unread)
+        } else if token.contains(':') {
+            let mut it = token.split(':').map(|n| number(n, 1..=2));
+            let (h, m, s) = (it.next()??, it.next()??, it.next().unwrap_or(Some(0))?);
+            if it.next().is_some() || m > 59 || s > 60 || clock.is_some() {
+                return None;
+            }
+            clock = Some(h * 3600 + m * 60 + s);
+        } else if let Some((_, hours)) = ZONES.iter().find(|(z, _)| *z == lower) {
+            zone = Some(hours * 3600);
+        } else if let Some(sign) = token.strip_prefix(['+', '-']).filter(|_| zone.is_none()) {
+            let hhmm = number(sign, 4..=4)?;
+            let offset = (hhmm / 100) * 3600 + (hhmm % 100) * 60;
+            zone = Some(if token.starts_with('-') { -offset } else { offset });
+        } else if token.contains('-') {
+            // (…RFC 850's day-month-year)
+            let mut it = token.split('-');
+            let (d, m, y) = (it.next()?, it.next()?, it.next()?);
+            if it.next().is_some() || day.is_some() {
+                return None;
+            }
+            (day, mon, year) = (Some(number(d, 1..=2)?), Some(month(m)?), Some(number(y, 2..=4)?));
+        } else if let Some(n) = number(token, 1..=4) {
+            if day.is_none() && token.len() <= 2 {
+                day = Some(n);
+            } else if year.is_none() {
+                year = Some(n);
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    let (day, mon, year, clock) = (day?, mon?, year?, clock?);
+    if !(1..=31).contains(&day) {
+        return None;
+    }
+    let year = if year < 100 {
+        let this_year = crate::civil::civil_from_days((now / 86_400.0).floor() as i64).0;
+        let year = this_year - this_year.rem_euclid(100) + year;
+        if year > this_year + 50 { year - 100 } else { year }
+    } else {
+        year
+    };
+    Some((crate::civil::days_from_civil(year, mon, day) * 86_400 + clock - zone.unwrap_or(0)) as f64)
 }
 
 
@@ -305,7 +383,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_last_modified_time_is_its_first_fields_http_date() {
+    fn a_last_modified_time_is_its_first_fields_date_as_browsers_read_it() {
         let time = Some(784_111_777_000.0);
         assert_eq!(last_modified("Sun, 06 Nov 1994 08:49:37 GMT"), time);
         assert_eq!(last_modified("Sunday, 06-Nov-94 08:49:37 GMT"), time);
@@ -313,10 +391,20 @@ mod tests {
         // (…of two combined, the first — whose own comma is no field's end)
         assert_eq!(last_modified("Sun, 06 Nov 1994 08:49:37 GMT, Mon, 07 Nov 1994 08:49:37 GMT"), time);
         assert_eq!(last_modified("Sun Nov  6 08:49:37 1994, garbage"), time);
-        // (…none for anything else: a first field no HTTP-date, a zone other than GMT, a time of no clock)
+        // (…read as Chrome and Firefox read it: a numeric or a named zone, none at all, no weekday, one-digit fields, an
+        // hour past 23)
+        assert_eq!(last_modified("Sun, 06 Nov 1994 09:49:37 +0100"), time);
+        assert_eq!(last_modified("Sun, 06 Nov 1994 00:49:37 PST"), time);
+        assert_eq!(last_modified("06 Nov 1994 08:49:37"), time);
+        assert_eq!(last_modified("sun, 6 nov 1994 8:49:37 gmt"), time);
+        assert_eq!(last_modified("Sat, 05 Nov 1994 32:49:37 GMT"), time);
+        assert_eq!(last_modified("Sunday, 06-Nov-49 08:49:37 GMT").map(|t| t > 2_000_000_000_000.0), Some(true));
+        // (…none for anything else: a first field no date, an ISO 8601 one — Firefox's — no clock, no year)
         assert_eq!(last_modified("garbage, Sun, 06 Nov 1994 08:49:37 GMT"), None);
-        assert_eq!(last_modified("Sun, 06 Nov 1994 08:49:37 +0100"), None);
         assert_eq!(last_modified("1994-11-06T08:49:37Z"), None);
+        assert_eq!(last_modified("Sun, 06 Nov 1994"), None);
+        assert_eq!(last_modified("Sun, 06 Nov 08:49:37 GMT"), None);
+        assert_eq!(last_modified("yesterday"), None);
         assert_eq!(last_modified(""), None);
     }
 }
