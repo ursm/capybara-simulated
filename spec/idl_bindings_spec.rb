@@ -313,6 +313,29 @@ RSpec.describe 'IDL bindings' do
     ])
   end
 
+  # Link types are an `<a>`'s, `<area>`'s, `<link>`'s and `<form>`'s, and SVG's `<a>`'s (SVGAElement, its class extending
+  # SVGElement here — SVGGraphicsElement is not modelled): no other element has `rel` or `relList` (Chrome 154: `'rel' in
+  # div` false, `svgA.relList` a DOMTokenList).
+  it 'gives link types to the elements IDL gives them alone' do
+    got = outcome(<<~JS)
+      (() => {
+        const svgA = document.createElementNS('http://www.w3.org/2000/svg', 'a');
+        svgA.setAttribute('rel', 'next prev');
+        const others = [
+          document.createElement('div'), document.createElementNS('http://www.w3.org/2000/svg', 'g'),
+          document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mi'), document.createElementNS('urn:x', 'a')
+        ];
+        return [
+          ['a', 'area', 'link', 'form'].map((t) => 'relList' in document.createElement(t)),
+          others.map((e) => 'rel' in e || 'relList' in e),
+          Object.prototype.toString.call(svgA), Object.getPrototypeOf(SVGAElement.prototype) === SVGElement.prototype,
+          svgA.rel, svgA.relList.length, svgA.relList === svgA.relList
+        ];
+      })()
+    JS
+    expect(got).to eq([[true, true, true, true], [false, false, false, false], '[object SVGAElement]', true, 'next prev', 2, true])
+  end
+
   # (…a custom element whose constructor failed is HTMLUnknownElement — a customized built-in its built-in — and an
   # interface prototype's `constructor` and class string are its own data properties)
   it "makes a failed custom element of its interface, and names each prototype's interface" do

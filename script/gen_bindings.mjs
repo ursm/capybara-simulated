@@ -258,6 +258,21 @@ const INTERFACES = [
     }
   }],
   ['SVG', 'SVGElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
+  // (…SVG's `<a>` alone of SVG's element interfaces: its link types, which no other SVG element has — its class extends
+  // SVGElement directly, as SVGGraphicsElement is not modelled)
+  ['SVG', 'SVGAElement', {
+    install: true,
+    omit: {
+      SVGURIReference: 'href: SVGAnimatedString reflection of href / xlink:href is not modelled',
+      HyperlinkElementUtils: "the URL decomposition members are HTML's <a>'s alone here"
+    },
+    omitMembers: {
+      target: 'SVGAnimatedString reflection of target is not modelled',
+      download: 'an SVG link follows no download',
+      ping: 'an SVG link sends no hyperlink auditing',
+      referrerPolicy: 'an SVG link follows with the document\'s policy'
+    }
+  }],
   ['mathml-core', 'MathMLElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
   ['html', 'Window', {
     install: true,
