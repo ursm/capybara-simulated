@@ -7,7 +7,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use crate::dom::{NodeId, RealmArena, STATE_ACTIVE};
+use crate::dom::{NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_HOVERED};
 use crate::drag_and_drop::Drag;
 
 // [tiltX, tiltY, altitudeAngle, azimuthAngle] from an init's members (None for one not given).
@@ -63,6 +63,46 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "setPointerCapture", set_capture_op, context_id);
     crate::dom::register(scope, ns, "releasePointerCapture", release_capture_op, context_id);
     crate::dom::register(scope, ns, "hasPointerCapture", has_capture_op, context_id);
+    crate::dom::register(scope, ns, "setHovered", set_hovered_op, context_id);
+}
+
+// A document's hovered element (`:hover`), `el` or none: the one element of its realm that carries STATE_HOVERED (dom.rs
+// `set_state`), whoever sets it — the pointer going over it, the driver's hover. A frame's document passes it up: what is
+// hovered in it makes its container the parent document's, whose `:hover` chain matches it then (Chrome); and the hover
+// leaving a container leaves its frame's document too. (Its focus is focus_update.rs's.)
+pub(crate) fn set_hovered(arena: &mut RealmArena, doc: NodeId, el: Option<NodeId>) {
+    let entered = arena.cur();
+    hover(arena, doc, el);
+    arena.enter(entered);
+}
+fn hover(arena: &mut RealmArena, doc: NodeId, el: Option<NodeId>) {
+    let Some(realm) = arena.get(doc).filter(|d| d.kind == NodeKind::Document).map(|d| d.realm) else { return };
+    let prev = arena.realm_state(realm).and_then(|st| st.hover);
+    if prev == el {
+        return;
+    }
+    let arena = arena.enter(realm);
+    for (node, on) in [(prev, false), (el, true)] {
+        if let Some(n) = node.filter(|&n| arena.is_element(n)) {
+            let bits = arena.get(n).map_or(0, |d| d.state);
+            arena.set_state(n, if on { bits | STATE_HOVERED } else { bits & !STATE_HOVERED });
+        }
+    }
+    if el.is_some() {
+        let container = arena.live_container(realm).and_then(|c| Some((arena.realm_document(arena.get(c)?.realm)?, c)));
+        if let Some((parent, container)) = container {
+            hover(arena, parent, Some(container));
+        }
+    }
+    if let Some(left) = prev.and_then(|p| arena.frame_realm(p)).and_then(|r| arena.realm_document(r)) {
+        hover(arena, left, None);
+    }
+}
+// __dom.setHovered(doc, el) — `set_hovered`, null for none.
+fn set_hovered_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let el = crate::dom::nid_arg(scope, &args, 1);
+    set_hovered(&mut crate::dom::dom(scope).arena, doc, el);
 }
 
 // The page's mouse pointer — the one pointer the driver plays (Pointer Events: its `pointerId` 1, as Chrome's, a
@@ -165,10 +205,9 @@ pub(crate) const PRESS_PREVENTED: u32 = 1;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Fire(Fire),
-    // The document's hovered element (`:hover`), which the bindings set (dom-nodes.js `setHoveredElement`: a frame's
-    // passes up to its container).
+    // The hovered element (`:hover`) of the document it is in, and the element being activated (`:active`), which the
+    // engine sets.
     Hover(NodeId),
-    // The element being activated (`:active`), which the engine sets.
     Active(Option<NodeId>),
     // A press's default actions, none where it was prevented: the focus moved (focus.rs `press_target`), the caret set in
     // an editing host (layout.js `caretFromPoint`), and — a second press of the primary button — the word there selected.
@@ -625,8 +664,8 @@ impl MousePointer {
         }
     }
 
-    // The next step the bindings take: the steps the engine takes itself (`:active`) taken, and an event no longer fired
-    // passed over. None at the gesture's end.
+    // The next step the bindings take: the steps the engine takes itself (`:hover`, `:active`) taken, and an event no
+    // longer fired passed over. None at the gesture's end.
     fn next(&mut self, arena: &mut RealmArena) -> Option<Step> {
         loop {
             if self.steps.is_empty() {
@@ -639,6 +678,10 @@ impl MousePointer {
             let step = self.steps.pop_front()?;
             match step {
                 Step::Active(target) => set_active(arena, target),
+                Step::Hover(to) => {
+                    let doc = arena.shadow_including_root(to);
+                    set_hovered(arena, doc, Some(to));
+                }
                 Step::Fire(f) if !self.fires(arena, &f) => {}
                 Step::Focus(_) | Step::Caret(_) | Step::Word(_) if self.press_prevented => {}
                 Step::Fire(f) => {
@@ -703,7 +746,6 @@ fn set_active(arena: &mut RealmArena, target: Option<NodeId>) {
 // event (`kind` FIRE_POINTER or FIRE_MOUSE, `flags` BUBBLES | CANCELABLE), `[kind, element]` for the rest.
 const FIRE_POINTER: u32 = 0;
 const FIRE_MOUSE: u32 = 1;
-const HOVER: u32 = 2;
 const FOCUS: u32 = 3;
 const CARET: u32 = 4;
 const WORD: u32 = 5;
@@ -719,13 +761,12 @@ const CANCELABLE: u32 = 2;
 fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Local<'s, v8::Value> {
     let (kind, el) = match step {
         Step::Fire(f) => return fire_value(scope, f),
-        Step::Hover(el) => (HOVER, el),
         Step::Focus(el) => (FOCUS, el),
         Step::Caret(el) => (CARET, el),
         Step::Word(el) => (WORD, el),
         Step::DragBegin(el) => (DRAG_BEGIN, el),
         Step::ReadText(el) => (READ_TEXT, el),
-        Step::Drag(..) | Step::DragEnd | Step::Active(_) => unreachable!("taken by the engine, or made with its drag"),
+        Step::Drag(..) | Step::DragEnd | Step::Active(_) | Step::Hover(_) => unreachable!("taken by the engine, or made with its drag"),
     };
     let kind = v8::Integer::new_from_unsigned(scope, kind).into();
     let el = crate::dom::node_value(scope, Some(el));
