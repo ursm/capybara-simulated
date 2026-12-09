@@ -222,6 +222,31 @@ pub(crate) fn start_for_ruby(url: String, method: String, refuses_data: bool) ->
     start(&url, &method.to_ascii_uppercase(), refuses_data)
 }
 
+// Native.frame_route(url, method) -> where a frame's navigation to `url` by `method` goes, of its URL's scheme (HTML
+// "navigate", Fetch "scheme fetch"): `none` — handed to external software (`hands_off`), the frame left at its document —
+// `fail` — a request but a GET no fetch here answers (`start`: a form's POST to a `data:` URL), the frame's error
+// document — `fetch` — an HTTP(S) URL, its request the host's to make — `blank` — one that matches about:blank, a
+// document made of none — `blob` — a GET of a `blob:` URL, its blob's bytes — `local` — a `data:` URL or another
+// `about:` one (about:srcdoc), the frame's container's to make of its URL — `javascript` — a `javascript:` URL, run in
+// the document it is at, which unloads nothing — or `other`: no URL a navigation of the frame's container makes
+// anything of but a network error.
+pub(crate) fn frame_route(url: String, method: String) -> &'static str {
+    let method = method.to_ascii_uppercase();
+    let protocol = ada_url::Url::parse(&url, None).map(|u| u.protocol().to_owned()).unwrap_or_default();
+    if hands_off(url.clone()) {
+        return "none";
+    }
+    match (start(&url, &method, false), protocol.as_str()) {
+        (_, "http:" | "https:") => "fetch",
+        ("fail", _) if method != "GET" => "fail",
+        ("about_blank", _) => "blank",
+        ("blob", _) => "blob",
+        (_, "data:" | "about:") => "local",
+        (_, "javascript:") => "javascript",
+        _ => "other",
+    }
+}
+
 // What a navigation to the `data:` URL `url` comes to, Fetch's scheme fetch its response: `fail` where it is no data:
 // URL's (a network error); `download` where its MIME type makes no document (mime.rs `makes_document`) — handed off,
 // whoever navigates; else `document`, of a new opaque origin. A document's navigation of a top-level traversable to one
@@ -748,6 +773,18 @@ pub(crate) fn step_for_ruby(ruby: &Ruby, step: Step) -> RArray {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frames_navigation_goes_where_its_urls_scheme_says() {
+        let route = |url: &str, method: &str| frame_route(url.to_owned(), method.to_owned());
+        assert_eq!(route("HTTPS://a.test/", "post"), "fetch");
+        assert_eq!(route("mailto:a@a.test", "GET"), "none");
+        assert_eq!((route("about:blank#x", "GET"), route("about:blank", "POST")), ("blank", "blank"));
+        assert_eq!((route("about:srcdoc", "GET"), route("about:BLANK", "GET"), route("Data:,x", "POST")), ("local", "local", "local"));
+        assert_eq!((route("blob:https://a.test/1", "GET"), route("blob:https://a.test/1", "POST")), ("blob", "fail"));
+        assert_eq!((route("javascript:1", "GET"), route("javascript:1", "POST")), ("javascript", "fail"));
+        assert_eq!((route("file:///x", "GET"), route("/relative", "GET")), ("other", "other"));
+    }
 
     #[test]
     fn a_top_level_data_navigation_is_the_users_or_a_download() {

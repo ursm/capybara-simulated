@@ -389,6 +389,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("navigation_start", magnus::function!(navigation_fetch::start_for_ruby, 3))?;
     native.define_module_function("plan_take_kinds", magnus::function!(navigation_plan::plan_take_kinds, 0))?;
     native.define_module_function("navigation_hands_off", magnus::function!(navigation_fetch::hands_off, 1))?;
+    native.define_module_function("frame_route", magnus::function!(navigation_fetch::frame_route, 2))?;
     // Whether a response downloads, and the name it is saved under (downloads.rs).
     native.define_module_function("download_filename", magnus::function!(downloads::filename_for_ruby, 4))?;
     native.define_module_function("link_noreferrer", magnus::function!(token_list::noreferrer_for_ruby, 1))?;

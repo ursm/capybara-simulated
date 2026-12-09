@@ -11219,7 +11219,7 @@ module Capybara
           history, id = frame_entry(realm_id)
           cur = history&.entry(id)
           reload_url = cur[:url] if cur && cur[:url]
-          if cur && http_url?(reload_url) && @runtime.frame_realm_alive?(realm_id)
+          if cur && Native.frame_route(reload_url.to_s, 'GET') == 'fetch' && @runtime.frame_realm_alive?(realm_id)
             navigate_realm_self(realm_id, reload_url, cur[:body], cur[:content_type], handling: 'reload', replayed: id, referrer: entry_referrer(realm_id, cur), initiator: realm_id)
           else
             # (…by the realm whose document holds its container: a nested frame's, its parent frame's)
@@ -11511,18 +11511,20 @@ module Capybara
         return if url.empty?
 
         parent = @runtime.frame_realm_parent(realm_id)
-        if about_blank_url?(url)
+        # (…where it goes of its URL's scheme the engine's: navigation_fetch.rs `frame_route`)
+        route = Native.frame_route(url, 'GET')
+        if route == 'blank'
           prompted = traversed_frame(realm_id) {|h, nav| h.take_prompted(nav) } || false
           return frame_realm_host_call(parent, 'navigateFrameByRealm', realm_id, url, nil, prompted)
         end
         srcdoc = entry[:srcdoc]
-        if srcdoc || url.match?(/\Adata:/i)
+        if srcdoc || route == 'local'
           return unless prompt_to_unload_frame(realm_id)
 
           return frame_realm_host_call(parent, 'navigateFrameByRealm', realm_id, url, nil, true, srcdoc)
         end
         restored = {restore_state: entry[:form_state]}
-        if url.match?(/\Ablob:/i)
+        if route == 'blob'
           return unless prompt_to_unload_frame(realm_id)
 
           blob = host_blob(frame_realm_host_call(parent, 'takeFrameNavBlob', realm_id, url, false, false))
@@ -11689,10 +11691,11 @@ module Capybara
       # :replace the active one: a `location.replace`, a navigation of a document not completely loaded yet,
       # `begin_frame_entry`) made as its document is, its Referer `referrer` ([source, policy]: its source snapshot params,
       # its own document's by default) and its initiator the document of realm `initiator` (its own by default: an opaque
-      # one's cross-site, its Origin `null`). An HTTP(S) URL's fetched (`navigate_realm_self`); a POST to a URL no network
-      # answers — about:blank's, a `data:` URL's — answered as a GET is (Chrome and Firefox alike), any other's failing
-      # (navigation_fetch.rs `start`); a URL no fetch here answers (blob:, data:, about:, javascript:, a relative one) made
-      # as the container's own path makes it (`navigate_frame_by_realm`). An entered frame's alike: the driver's scope
+      # one's cross-site, its Origin `null`) — where it goes of its URL's scheme the engine's (navigation_fetch.rs
+      # `frame_route`): an HTTP(S) URL's fetched (`navigate_realm_self`); a POST to a URL no network answers —
+      # about:blank's, a `data:` URL's — answered as a GET is (Chrome and Firefox alike), any other's failing; a URL no
+      # fetch here answers (blob:, data:, about:, javascript:, a relative one) made as the container's own path makes it
+      # (`navigate_frame_by_realm`). An entered frame's alike: the driver's scope
       # follows its navigable to the document it makes (`follow_frame_scope`). None of a frame gone since — an ancestor
       # that navigated in the same drain discarded it — whose fetch's cookie and server side effects would be for a
       # navigation that never commits.
@@ -11700,29 +11703,24 @@ module Capybara
       # (…`superseded` one a form's submission superseded after its fetch began: its request made, nothing made of its
       # response — none at all of a URL no request is made of)
       def navigate_frame_realm(realm_id, url, post = nil, handling: :push, referrer: nil, initiator: realm_id, user_activated: false, sandbox: nil, superseded: false)
-        return if Native.navigation_hands_off(url.to_s) || !@runtime.frame_realm_alive?(realm_id)
+        route = Native.frame_route(url.to_s, post ? 'POST' : 'GET')
+        return if route == 'none' || !@runtime.frame_realm_alive?(realm_id)
+        return commit_failed_frame_form(realm_id, url) if route == 'fail'
 
-        start = Native.navigation_start(url.to_s, post ? 'POST' : 'GET', false)
-        return commit_failed_frame_form(realm_id, url) if post && start == 'fail'
-
-        post = nil if %w[about_blank data].include?(start)
-        referrer ||= realm_referrer_initiator(realm_id)
-        if http_url?(url)
+        if route == 'fetch'
+          referrer ||= realm_referrer_initiator(realm_id)
           navigate_realm_self(realm_id, url, *post, handling: handling.to_s, referrer: referrer, initiator: initiator, user_activated: user_activated, superseded: superseded)
         elsif !superseded
-          navigate_frame_by_realm(realm_id, url, handling, sandbox)
+          navigate_frame_by_realm(realm_id, url, handling, sandbox, prompted: route != 'javascript')
         end
       end
       # …a frame's navigation to a URL no fetch here answers (blob:, data:, about:, javascript:, a relative one), by the
       # src-reassignment path in the realm whose document holds its container: its document asked whether it may be
-      # unloaded first — none asked for a `javascript:` URL, which unloads nothing (HTML "navigate" evaluates it in the
-      # document it is at) — its entry (`handling`, :push or :replace; none for a replay) made as that path commits its
-      # document (dom-nodes.js `recordFrameHistory`).
-      private def navigate_frame_by_realm(realm_id, url, handling, begun)
-        return if Native.navigation_hands_off(url.to_s)
-
+      # unloaded first where `prompted` — none asked for a `javascript:` URL, which unloads nothing (HTML "navigate"
+      # evaluates it in the document it is at) — its entry (`handling`, :push or :replace; none for a replay) made as that
+      # path commits its document (dom-nodes.js `recordFrameHistory`).
+      private def navigate_frame_by_realm(realm_id, url, handling, begun, prompted:)
         parent = @runtime.frame_realm_parent(realm_id)
-        prompted = !url.to_s.match?(/\Ajavascript:/i)
         return if prompted && !prompt_to_unload_frame(realm_id, parent)
 
         frame_realm_host_call(parent, 'navigateFrameByRealm', realm_id, url, begun, prompted, nil, handling&.to_s)
@@ -12981,9 +12979,6 @@ module Capybara
       end
       # Whether `url` is an HTTP(S) URL — one a fetch goes over the network for, and the only kind a redirect is followed to.
       def http_url?(url) = url.to_s.match?(%r{\Ahttps?://}i)
-      # Whether `url` matches about:blank (URL Standard): its scheme `about`, its path `blank` exactly — `about:BLANK` is
-      # another URL — whatever its query and fragment (url_ops.rs `matches_about_blank`).
-      def about_blank_url?(url) = Native.about_blank_url(url.to_s)
       # Cross-host hop (e.g. Discourse's `discourse_connect` flow
       # redirecting to a real WEBrick on `localhost:9100`) must cross
       # the wire — Rails' router doesn't have routes for the external
