@@ -4,17 +4,11 @@ require 'capybara/simulated'
 require_relative 'support/raster'
 require_relative 'support/session_teardown'
 
-# The HTTP cache as a test sees it across sessions: what `reset!` keeps (a persistent browser
-# profile's fresh `immutable` entries), what `Driver#clear_http_cache` gives back (a fresh
-# Playwright / Cuprite context's cold cache), and that the decoded-image memo is keyed by the
-# BYTES — a URL whose image changed is the HTTP cache's question, never a stale bitmap.
-RSpec.describe 'HTTP cache across sessions' do
-  # The cache is process-wide: leave it as cold as this file found it, so the `/a.css` these
-  # examples plant can't shadow another spec's response at the same path.
-  after do
-    Capybara::Simulated.clear_http_cache
-  end
-
+# The HTTP cache as a test sees it across tests: what `reset!` keeps (a browser profile's
+# fresh responses), what `Driver#clear_http_cache` gives back (a fresh Playwright / Cuprite
+# context's cold cache), and that the decoded-image memo is keyed by the BYTES — a URL whose
+# image changed is the HTTP cache's question, never a stale bitmap.
+RSpec.describe 'HTTP cache across tests' do
   def png(width, height)
     Raster.png(width, height, "\0".b * (width * height * 3))
   end
@@ -30,7 +24,7 @@ RSpec.describe 'HTTP cache across sessions' do
     JS
   end
 
-  it 'keeps an immutable stylesheet across reset! until the cache is cleared' do
+  it 'keeps a fresh stylesheet across reset! until the cache is cleared' do
     color = 'rgb(255, 0, 0)'
     app = lambda {|env|
       if env['PATH_INFO'] == '/a.css'

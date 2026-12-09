@@ -36,7 +36,7 @@ module Capybara
         url unless url.nil? || url.start_with?('data:')
       end
 
-      # Drop the fetched source maps (part of `Browser.clear_http_cache`).
+      # Drop the fetched source maps (part of `Driver#clear_http_cache`).
       def self.clear
         @@lock.synchronize { @@maps.clear }
       end

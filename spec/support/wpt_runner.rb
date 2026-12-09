@@ -1466,9 +1466,12 @@ module WptRunner
   #     @@live and are only reclaimed by the at_exit hook; on a 1900-file suite that
   #     means disposing hundreds of thread-confined isolates at once and deadlocking,
   #     so the process takes MINUTES to exit after the last example.
+  # …and a cold HTTP cache, which `reset!` keeps as a browser profile does: a response — a font's, a script's — a
+  # previous file stored would answer this one's request, its result then that of the files run before it.
   # The visit that follows rebuilds the page either way.
   def prepare_session!
     session.driver.reset!
+    session.driver.clear_http_cache
     # The dispatcher message bus is the one cross-file channel; clear it per file so a
     # message left queued by a prior file's contexts can't leak into this one (uuids
     # are random so a collision is unreachable today, but this keeps the same

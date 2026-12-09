@@ -130,7 +130,7 @@ RSpec.describe 'a request of a host the app does not serve' do
     end
   end
 
-  # A response an allowing session stored is the network's, which a refusing one does not get from the cache either.
+  # A response an allowing session stored is the network's, and in its own cache: a refusing one gets it from none.
   it "serves no stored response of another host to a session that refuses it" do
     Capybara.register_driver(:simulated_external_network) {|a| Capybara::Simulated::Driver.new(a, external_network: true) }
     script = [200, {'content-type' => 'text/javascript', 'cache-control' => 'max-age=31536000, immutable'}, ['window.ran = true']]

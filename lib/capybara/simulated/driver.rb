@@ -69,11 +69,16 @@ module Capybara
         drivers.each {|d| d.dispose rescue nil }
       end
 
-      def self.each_live_on_thread(thread)
-        drivers = @@live_lock.synchronize {
+      def self.live
+        @@live_lock.synchronize {
           @@live.select!(&:weakref_alive?)
           @@live.filter_map {|ref| ref.__getobj__ rescue nil }
         }
+      end
+      private_class_method :live
+
+      def self.each_live_on_thread(thread)
+        drivers = live
         # A DISPOSED driver is not live: its runtime context is gone, so calling into it raises
         # (`undefined method 'call' for nil` out of `run_loop_step`). `dispose` deregisters, but the
         # predicate is the belt — a WeakRef stays in the list until GC actually collects.
@@ -124,6 +129,9 @@ module Capybara
         # Browser still has its own sessionStorage + DOM + JS VM.
         # Cookies: the session's cookie store in the engine (cookie_jar.rs), every window's.
         @cookie_jar      = Native.cookie_jar_new
+        # The HTTP cache: the session's — a browser profile's — every window's and worker's, kept across `reset!`
+        # (`clear_http_cache`), never another session's: a second session, of this app or another one, starts with its own.
+        @http_cache      = Native::HttpCache.new
         # HTTP authentication: the session's entries in the engine (http_auth.rs), every window's.
         @auth_cache      = Native.http_auth_new
         # localStorage: the session's storage shed in the engine (storage_areas.rs), an area per origin, every window's.
@@ -182,6 +190,7 @@ module Capybara
                     sw_partition:    @sw_partition,
                     all_hosts_local: @all_hosts_local,
                     external_network: @external_network,
+                    http_cache:      @http_cache,
                     client_space:    (@client_spaces += 1) == 1 ? '' : "w#{@client_spaces}-",
                     window_number:   @client_spaces - 1).tap do |b|
           @windows_by_number[b.window_number] = b
@@ -455,15 +464,27 @@ module Capybara
         browser.reset!
       end
 
-      # Start the next fetches from a cold HTTP cache. `reset!` keeps what a persistent
-      # browser profile would — fresh `Cache-Control: immutable` responses, plus the
-      # still-fresh script / stylesheet sources and @font-face files — so a test whose
-      # app serves new bytes at a cacheable URL it already served (a stylesheet digested
-      # from a DB row that a rolled-back example reuses) asks for the cold cache a fresh
-      # Playwright / Cuprite context starts with. Process-wide: every session shares the
-      # one cache (`Capybara::Simulated.clear_http_cache` is the same call for a hook
-      # that runs before any session exists).
-      def clear_http_cache = Browser.clear_http_cache
+      # Start the next fetches from a cold HTTP cache: the session's RFC 9111 store behind `rack_fetch`, with what it keeps
+      # of its responses (http_cache.rs: script / stylesheet source, @font-face files), and the source maps. `reset!`
+      # keeps the cache, as Chrome's and Firefox's profiles keep theirs across Capybara's reset — what a response's own
+      # Cache-Control / Expires / validators allow is reused, a page Rails serves `max-age=0, must-revalidate` asked of
+      # the app again — so a test whose app serves NEW bytes at a URL it said would stay fresh (Discourse's colour-palette
+      # stylesheet, `immutable` and digested from a DB row's id + version, both reused across rolled-back examples) asks
+      # for the cold cache a fresh Playwright / Cuprite context starts with. Content-addressed caches (bytecode, parsed
+      # sheets, decoded images, font files) stay: they can't go stale. Documents already loaded keep their in-memory
+      # subresources, as a browser's per-document memory cache does — the next fetch is what hits the network.
+      def clear_http_cache
+        @http_cache.clear
+        StackResolver.clear
+        nil
+      end
+
+      # Every live session's (`Capybara::Simulated.clear_http_cache`).
+      def self.clear_http_caches
+        live.each(&:clear_http_cache)
+        StackResolver.clear
+        nil
+      end
 
       # Join every window's background app-request threads (async <img> loads,
       # keepalive fetches) without resetting anything else. The test harness calls

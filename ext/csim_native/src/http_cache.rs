@@ -1,7 +1,7 @@
 // The HTTP cache (RFC 9111) of the host's fetches: its policy — whether a response may be stored and for how long it is
 // fresh, and what a 304 that revalidates a stored one makes of it — and its store (`HttpCache`), the responses it keeps.
-// A private cache's view — this is a browser's — but for `private`, which this cache, shared across the test sessions of
-// a process, does not store.
+// A private cache's view: this is a browser's, one profile's — a session's, its windows' and workers', never another
+// session's (the host owns one per driver).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -36,21 +36,18 @@ pub(crate) struct Fields<'a> {
 }
 
 // What a stored response is kept with: the seconds it stays fresh for from the moment it was stored (`max_age`, its
-// freshness lifetime less its age then — none for a response with none, revalidated each use; ≤ 0 stale already), whether
-// every use revalidates it (`no-cache`), and whether it is `immutable` (kept across the host's test resets).
+// freshness lifetime less its age then — none for a response with none, revalidated each use; ≤ 0 stale already) and whether
+// every use revalidates it (`no-cache`).
 #[derive(Debug, PartialEq)]
 pub(crate) struct Policy {
     pub(crate) max_age: Option<f64>,
     pub(crate) no_cache: bool,
-    pub(crate) immutable: bool,
 }
 
 #[derive(Default)]
 struct Directives {
     no_store: bool,
     no_cache: bool,
-    private: bool,
-    immutable: bool,
     max_age: Option<f64>,
 }
 
@@ -68,9 +65,8 @@ fn directives(value: Option<&str>) -> Directives {
         match key.to_ascii_lowercase().as_str() {
             "no-store" => d.no_store = true,
             "no-cache" => d.no_cache = true,
-            "private" => d.private = true,
-            "immutable" => d.immutable = true,
-            // (…`s-maxage` a shared cache's alone: a browser's cache ignores it)
+            // (…`s-maxage` and `private` a shared cache's alone: a browser's cache ignores the one and may store what the
+            // other keeps from a shared one, §5.2.2.7)
             "max-age" if !seen_max_age => {
                 seen_max_age = true;
                 d.max_age = Some(val.map_or(0.0, delta_seconds));
@@ -151,7 +147,7 @@ fn vary_compatible(vary: Option<&str>) -> bool {
 }
 
 // §3 "Storing Responses in Caches": what a response of `status` with `fields`, come at `now`, is stored with — None where
-// it may not be: a status not cacheable by default, `no-store`, `private`, a Vary the host cannot honour, and nothing to
+// it may not be: a status not cacheable by default, `no-store`, a Vary the host cannot honour, and nothing to
 // go on (no freshness, no validator).
 pub(crate) fn storable(status: u32, f: &Fields<'_>, now: f64) -> Option<Policy> {
     if !CACHEABLE.contains(&status) {
@@ -167,10 +163,10 @@ pub(crate) fn refreshed(status: u32, f: &Fields<'_>, now: f64) -> Option<Policy>
 }
 fn kept(status: u32, f: &Fields<'_>, now: f64) -> Option<Policy> {
     let d = directives(f.cache_control);
-    if d.no_store || d.private || !vary_compatible(f.vary) {
+    if d.no_store || !vary_compatible(f.vary) {
         return None;
     }
-    Some(Policy { max_age: lifetime(&d, f, HEURISTIC.contains(&status), now), no_cache: d.no_cache, immutable: d.immutable })
+    Some(Policy { max_age: lifetime(&d, f, HEURISTIC.contains(&status), now), no_cache: d.no_cache })
 }
 // §4.2: whether a response stored at `stored_at` with `policy`'s fields is fresh at `now` — never one every use
 // revalidates.
@@ -188,7 +184,7 @@ pub(crate) fn unrefreshed(name: &str) -> bool {
 // The fields a stored response's policy reads, by name (`Fields`).
 const POLICY_FIELDS: [&str; 7] = ["cache-control", "expires", "date", "last-modified", "etag", "vary", "age"];
 // The responses it keeps at most: a long app suite mints fresh content-addressed URLs per example (Discourse's per-test
-// themes and colour schemes), and an immutable one outlives every reset, so a full store starts again empty.
+// themes and colour schemes) into a store that outlives every reset, so a full store starts again empty.
 const MAX_ENTRIES: usize = 4096;
 
 // A stored response's header fields — each name lowercased, its field lines combined as one value (`combine`) — and what
@@ -318,14 +314,11 @@ type Hops = Vec<(Vec<u8>, Arc<Stored>)>;
 struct Derived {
     sources: HashMap<Vec<u8>, Source>,
     fonts: HashMap<Vec<u8>, FontFile>,
-    // Every font file made, by the digest of the bytes it was decoded from — the host's handle of it (which unlinks
-    // it as it is collected) and its path: one file for one font however often it is fetched, kept for the process,
-    // past a `clear` — a live document may still be shaping text with it. As many as the fonts the process met.
-    files: HashMap<Vec<u8>, (Opaque<Value>, Opaque<Value>)>,
 }
 
-// The host's HTTP cache: the responses `rack_fetch` stored, by URL (its bytes) — process-wide, GET-only, shared by every
-// thread that fetches (an image load, a keepalive fetch, the page's own) — and what was made of them (`Derived`). No Ruby
+// The host's HTTP cache: the responses `rack_fetch` stored, by URL (its bytes) — a session's, kept across its resets as a
+// browser profile keeps its cache, GET-only, shared by every thread that fetches (an image load, a keepalive fetch, the
+// page's own) — and what was made of them (`Derived`). No Ruby
 // code runs, and no Ruby object is made, while a lock of its is held, so the GC that marks what it holds (which runs on
 // the thread holding the GVL) never waits on one. Where both locks are held, `derived` is taken first.
 #[derive(TypedData)]
@@ -349,10 +342,6 @@ impl DataTypeFunctions for HttpCache {
         for font in derived.fonts.values() {
             marker.mark(font.path);
             marker.mark(font.meta);
-        }
-        for (file, path) in derived.files.values() {
-            marker.mark(*file);
-            marker.mark(*path);
         }
     }
 }
@@ -399,7 +388,7 @@ impl HttpCache {
     fn live(entries: &HashMap<Vec<u8>, Arc<Stored>>, hops: &Hops, at: f64) -> bool {
         !hops.is_empty() && hops.iter().all(|(url, stored)| entries.get(url).is_some_and(|e| Arc::ptr_eq(e, stored)) && served_fresh(stored, at))
     }
-    // #clear: every response gone, and what was made of them — a font's file itself kept, for the documents that hold it.
+    // #clear: every response gone, and what was made of them (a font's file itself kept: `FontFiles`).
     fn clear(&self) {
         let mut derived = self.derived();
         self.lock().clear();
@@ -467,32 +456,6 @@ impl HttpCache {
         derived.fonts.insert(key, font);
         Ok(true)
     }
-    // #font_file(digest) -> the path of the font file made of the bytes of that digest, or nil.
-    fn font_file(ruby: &Ruby, rb_self: &Self, digest: RString) -> Option<Value> {
-        let digest = crate::fetch_rules::ruby_bytes(digest);
-        rb_self.derived().files.get(&digest).map(|(_, path)| ruby.get_inner(*path))
-    }
-    // #keep_font_file(digest, file) -> its path: `file` — the host's handle of a file it wrote, which answers `path` —
-    // kept as the one made of the bytes of `digest`; the path of the one already kept for them, where there is one.
-    fn keep_font_file(ruby: &Ruby, rb_self: &Self, digest: RString, file: Value) -> Result<Value, Error> {
-        let digest = crate::fetch_rules::ruby_bytes(digest);
-        let path: Value = RString::new_frozen(file.funcall("path", ())?).as_value();
-        let mut derived = rb_self.derived();
-        let (_, kept) = derived.files.entry(digest).or_insert((file.into(), path.into()));
-        Ok(ruby.get_inner(*kept))
-    }
-    // #clear_volatile: a test's reset — the responses marked `immutable` kept (declared not to change for their
-    // freshness lifetime, so a kept one cannot shadow a later test's response, as a browser keeps them across
-    // navigations), every other dropped, so test-local server state reaches the app on the next visit — and with each,
-    // what was derived from it.
-    fn clear_volatile(&self) {
-        let mut derived = self.derived();
-        let mut entries = self.lock();
-        entries.retain(|_, e| e.kept().policy.immutable);
-        let at = now();
-        derived.sources.retain(|_, source| Self::live(&entries, &source.hops, at));
-        derived.fonts.retain(|_, font| Self::live(&entries, &font.hops, at));
-    }
     // #store(url, status, headers, body, encoded) -> whether it was stored: the response `rack_fetch` got for `url`, its
     // cookies not kept (they were set as it came, and a replay is no response that sets them), where its fields allow it
     // (`storable`); `encoded` its body's size on the wire.
@@ -520,7 +483,7 @@ impl HttpCache {
     // refreshes it without replacing its body: its header fields updated with the ones the 304 carries — a rotated ETag
     // or Last-Modified what the next revalidation sends — but for those it does not update (`unrefreshed`), and its
     // freshness, no-cache and immutability read again off the fields as they now are (a bare 304 keeps the stored
-    // Cache-Control, a new Date shortens an Expires). Where they now forbid storing it — `no-store`, `private`, a Vary it
+    // Cache-Control, a new Date shortens an Expires). Where they now forbid storing it — `no-store`, a Vary it
     // cannot honour — it is dropped, though this request is still answered from it.
     // (…the 304's fields read before the entry is locked, so two refreshing it at once each merge into the other's)
     fn refresh(&self, url: RString, entry: &Entry, headers: RHash) -> Result<(), Error> {
@@ -541,7 +504,7 @@ impl HttpCache {
             let stored_at = now();
             let policy = Kept::policy_of(&merged, |f| refreshed(entry.0.status, f, stored_at));
             let dropped = policy.is_none();
-            let policy = policy.unwrap_or(Policy { max_age: None, no_cache: false, immutable: false });
+            let policy = policy.unwrap_or(Policy { max_age: None, no_cache: false });
             *kept = Arc::new(Kept { headers: merged, stored_at, policy });
             dropped
         };
@@ -606,6 +569,46 @@ impl Entry {
     }
 }
 
+// Every font file the host made, by the digest of the bytes it was decoded from — its handle of it (which unlinks it as
+// it is collected) and its path: one file for one font however often, and by whichever session, it is fetched, kept for
+// the process, past every cache's `clear` — a live document may still be shaping text with it, and what bytes decode to
+// cannot go stale. As many as the fonts the process met.
+#[derive(TypedData)]
+#[magnus(class = "Capybara::Simulated::Native::FontFiles", free_immediately, mark)]
+pub(crate) struct FontFiles(Mutex<HashMap<Vec<u8>, (Opaque<Value>, Opaque<Value>)>>);
+
+impl DataTypeFunctions for FontFiles {
+    fn mark(&self, marker: &gc::Marker) {
+        for (file, path) in self.lock().values() {
+            marker.mark(*file);
+            marker.mark(*path);
+        }
+    }
+}
+
+impl FontFiles {
+    fn new() -> Self {
+        FontFiles(Mutex::default())
+    }
+    fn lock(&self) -> MutexGuard<'_, HashMap<Vec<u8>, (Opaque<Value>, Opaque<Value>)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    // #[](digest) -> the path of the font file made of the bytes of that digest, or nil.
+    fn get(ruby: &Ruby, rb_self: &Self, digest: RString) -> Option<Value> {
+        let digest = crate::fetch_rules::ruby_bytes(digest);
+        rb_self.lock().get(&digest).map(|(_, path)| ruby.get_inner(*path))
+    }
+    // #keep(digest, file) -> its path: `file` — the host's handle of a file it wrote, which answers `path` — kept as the
+    // one made of the bytes of `digest`; the path of the one already kept for them, where there is one.
+    fn keep(ruby: &Ruby, rb_self: &Self, digest: RString, file: Value) -> Result<Value, Error> {
+        let digest = crate::fetch_rules::ruby_bytes(digest);
+        let path: Value = RString::new_frozen(file.funcall("path", ())?).as_value();
+        let mut files = rb_self.lock();
+        let (_, kept) = files.entry(digest).or_insert((file.into(), path.into()));
+        Ok(ruby.get_inner(*kept))
+    }
+}
+
 pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> {
     use magnus::{function, method, Module, Object};
     native.define_module_function("combined_field", function!(combined_field_for_ruby, 1))?;
@@ -617,11 +620,12 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     class.define_method("keep_source", method!(HttpCache::keep_source, 5))?;
     class.define_method("font", method!(HttpCache::font, 1))?;
     class.define_method("keep_font", method!(HttpCache::keep_font, 4))?;
-    class.define_method("font_file", method!(HttpCache::font_file, 1))?;
-    class.define_method("keep_font_file", method!(HttpCache::keep_font_file, 2))?;
-    class.define_method("clear_volatile", method!(HttpCache::clear_volatile, 0))?;
     class.define_method("store", method!(HttpCache::store, 6))?;
     class.define_method("refresh", method!(HttpCache::refresh, 3))?;
+    let font_files = native.define_class("FontFiles", ruby.class_object())?;
+    font_files.define_singleton_method("new", function!(FontFiles::new, 0))?;
+    font_files.define_method("[]", method!(FontFiles::get, 1))?;
+    font_files.define_method("keep", method!(FontFiles::keep, 2))?;
     let entry = class.define_class("Entry", ruby.class_object())?;
     entry.define_method("status", method!(Entry::status, 0))?;
     entry.define_method("status_text", method!(Entry::status_text, 0))?;
@@ -673,9 +677,9 @@ mod tests {
     fn a_response_is_stored_as_its_fields_allow() {
         let now = 1_000_000.0;
         let f = |cc| Fields { cache_control: Some(cc), ..Default::default() };
-        assert_eq!(storable(200, &f("public, max-age=60, immutable"), now), Some(Policy { max_age: Some(60.0), no_cache: false, immutable: true }));
+        assert_eq!(storable(200, &f("public, max-age=60, immutable"), now), Some(Policy { max_age: Some(60.0), no_cache: false }));
         assert_eq!(storable(200, &f("no-store, max-age=60"), now), None);
-        assert_eq!(storable(200, &f("private, max-age=60"), now), None);
+        assert_eq!(storable(200, &f("private, max-age=60"), now), Some(Policy { max_age: Some(60.0), no_cache: false }));
         assert_eq!(storable(201, &f("max-age=60"), now), None);
         // (…the first max-age read, a quoted one too; an ill-formed one stale; s-maxage none of a browser's)
         assert_eq!(storable(200, &f("max-age=60, max-age=5"), now).unwrap().max_age, Some(60.0));
@@ -712,7 +716,7 @@ mod tests {
         let now = 1_000_000.0;
         // (…no cacheable status or validator asked of it; no-cache kept; forbidden now, dropped)
         let no_cache = Fields { cache_control: Some("no-cache"), ..Default::default() };
-        assert_eq!(refreshed(201, &no_cache, now), Some(Policy { max_age: None, no_cache: true, immutable: false }));
+        assert_eq!(refreshed(201, &no_cache, now), Some(Policy { max_age: None, no_cache: true }));
         assert_eq!(refreshed(200, &Fields { cache_control: Some("no-store"), ..Default::default() }, now), None);
         // (…an empty Vary varies on nothing; an Expires with no Date against the clock, at most 2^31 seconds)
         assert!(storable(200, &Fields { vary: Some(""), cache_control: Some("max-age=1"), ..Default::default() }, now).is_some());

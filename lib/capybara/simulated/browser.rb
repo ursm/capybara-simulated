@@ -59,13 +59,9 @@ module Capybara
         port > 0 ? "http://#{host}:#{port}" : "http://#{host}"
       end
 
-      # Process-wide HTTP/1.1 response cache for `rack_fetch`. Real
-      # browsers (cuprite / selenium) reuse fetched assets across the
-      # suite — without this, Simulated re-fetches every <script src>
-      # on every visit (Redmine baseline: ~6× more requests than
-      # selenium). Honors `Cache-Control` / `Expires` / `ETag` /
-      # `Last-Modified` per RFC 9111.
-      @@asset_cache = Native::HttpCache.new
+      # The font files made of fetched fonts' bytes, by their digest — content-addressed, so every session's, for the
+      # process (http_cache.rs `FontFiles`).
+      @@font_files = Native::FontFiles.new
 
       # Opt-in: capture each request's author header names verbatim on the Rack env
       # (`csim.raw_request_headers`) so the WPT .py-handler harness can replay them with
@@ -217,8 +213,11 @@ module Capybara
       end
 
       def initialize(app, driver: nil, cookie_jar: nil, auth_cache: nil, local_storage: nil, session_partition: nil, sw_partition: nil, all_hosts_local: nil,
-                     external_network: false, client_space: '', window_number: 0)
+                     external_network: false, client_space: '', window_number: 0, http_cache: Native::HttpCache.new)
         @app                          = app
+        # The HTTP cache (RFC 9111) `rack_fetch` stores in and answers from: the session's, every window's — a browser
+        # profile's, which keeps it across `reset!` as Chrome and Firefox keep theirs across Capybara's (Driver#http_cache).
+        @http_cache                   = http_cache
         @driver                       = driver
         @all_hosts_local_override     = all_hosts_local
         # Whether a request of a host the app does not serve goes to the network — off by default, a network error — or of
@@ -3823,17 +3822,7 @@ module Capybara
         @sw_deferred_navigations.clear
         @sw_navigations_due.clear
         Native.blob_registry_clear(@blob_window)
-        # Drop volatile entries from the class-level HTTP asset cache
-        # so test-local DB state (TranslationOverride, etc.) reaches
-        # the app on subsequent visits. Fingerprinted assets
-        # (`Cache-Control: immutable`) survive, as in a persistent browser
-        # profile: their URLs are content-addressable so a stale entry can't
-        # shadow a later test. (What the cache keeps of a response — a script's or a
-        # stylesheet's source, an @font-face's file — goes and stays with it: http_cache.rs `Derived`.) A test
-        # that needs the cold cache a fresh Playwright / Cuprite context starts
-        # with (its app reuses an immutable URL for new bytes) asks for it with
-        # `Driver#clear_http_cache`.
-        @@asset_cache.clear_volatile
+        # (…and not the HTTP cache, which a browser's reset keeps: Driver#http_cache)
         # (…the next test's window a new browsing context's, of a group of its own: no origin's agent cluster keyed by a
         # document of this one's, nor a domain any of them wrote counted — realm_location.rs `forgetOrigins`)
         new_browsing_context_group
@@ -4017,7 +4006,7 @@ module Capybara
       # Fetch a source body, and report the URLs its fetch went through — each redirect's and its own — which name the
       # stored responses the cache may keep what is made of the body with (http_cache.rs `keep_source`): for as long as
       # the server's own cache directives keep each of them (RFC 9111 §5.2.2 / §4.2.2 heuristic), NOT a URL-shape
-      # guess, and no longer than the store itself has them — `clear_volatile` (at `reset!`) drops a non-immutable one.
+      # guess, and no longer than the store itself has them.
       # Used by the external-asset cache (`external_asset_response`, scripts + stylesheets); name is generic.
       # (…`mode` its request's: a module script's "cors", none a classic one's — with its `credentials` mode; `client`
       # its request client where the caller has it already)
@@ -4042,22 +4031,6 @@ module Capybara
       @@image_cache      = {}
       @@image_cache_lock = Mutex.new
       IMAGE_CACHE_MAX    = 512
-
-      # Empty the process-wide HTTP cache: the RFC 9111 store behind `rack_fetch` with
-      # what it keeps of its responses (http_cache.rs: script / stylesheet source,
-      # @font-face files), and the source maps. What a test gets by starting with a fresh Playwright /
-      # Cuprite browser context — for an app that serves NEW bytes at a URL it marked
-      # `immutable` (Discourse's colour-palette stylesheet is digested from a DB row's
-      # id + version, both reused across rolled-back examples). Content-addressed caches
-      # (bytecode, parsed sheets, decoded images) stay: they can't go stale. Documents
-      # already loaded keep their in-memory subresources, as a browser's per-document
-      # memory cache does — the next fetch is what hits the network; a font's file on disk
-      # stays, as a live document may still be shaping text with it.
-      def self.clear_http_cache
-        @@asset_cache.clear
-        StackResolver.clear
-        nil
-      end
 
       # Body of an external durably-cacheable asset (classic script or stylesheet),
       # served from the cross-visit cache when still fresh, else fetched (which
@@ -4114,7 +4087,7 @@ module Capybara
         asset_answer(request, asset_fetch(request))
       end
       # What an asset's request comes to before any fetch (`external_asset_response`): its answer from memory — the
-      # document's memo of it, else the process-wide cache's — nil where its URL resolves to none, or the request to fetch
+      # document's memo of it, else the session's HTTP cache's — nil where its URL resolves to none, or the request to fetch
       # (`asset_fetch`).
       AssetRequest = Struct.new(:key, :memo, :memo_key, :shared_key, :client, :realm, :policy, :referrer, :dest, :mode, :credentials)
       # (…`joins` false: none of a fetch under way taken, its asker one to take it itself: `script_fetch_start`)
@@ -4159,9 +4132,9 @@ module Capybara
         shared_key = "#{memo_key} #{client_origin_of(client)}"
         # A fresh VM per visit would otherwise fetch — and decode — the same fingerprinted app assets on every visit,
         # where a browser's HTTP cache answers: the source the cache keeps of a response it still has, fresh (http_cache.rs
-        # `source`) — across visits, and across `reset!` an immutable one's. (…none for a request the session refuses: a memo of the network's
-        # response, which another session — one that allows it — kept)
-        if !network_refused?(key) && (kept = @@asset_cache.source(shared_key))
+        # `source`) — across visits and `reset!`s alike. (…none for a request the session refuses now: a memo of a response
+        # it was let fetch then)
+        if !network_refused?(key) && (kept = @http_cache.source(shared_key))
           Thread.current[:csim_asset_meta] = kept[1]
           return kept
         end
@@ -4190,7 +4163,7 @@ module Capybara
         bytes = fetched[:bytes] || (body.b if text.b != body.b)
         request.memo[request.memo_key] = [text, meta, bytes] if request.memo && !fetched[:no_store]
         # (…and by the cache, with the responses it stored for the fetch, where it stored every one: `durable_source`)
-        @@asset_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list]) unless fetched[:no_store]
+        @http_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list]) unless fetched[:no_store]
         [text, meta, bytes]
       end
 
@@ -9094,7 +9067,7 @@ module Capybara
         # documents fetched: a face another realm's document loaded is this one's to measure with, and a 404 is asked
         # for once)
         url_list = Thread.current[:csim_font_url_list]
-        @@asset_cache.keep_font(cached, path, meta, url_list) if path && url_list
+        @http_cache.keep_font(cached, path, meta, url_list) if path && url_list
         @font_files_fetched[cached] = [path, meta]
         [path, meta]
       end
@@ -9114,7 +9087,7 @@ module Capybara
       end
       # (…none of the cache's for a request the session refuses, as an asset's source: `asset_request`)
       private def font_file_cached(key, cached)
-        kept = @@asset_cache.font(cached) unless network_refused?(key)
+        kept = @http_cache.font(cached) unless network_refused?(key)
         kept || (@font_files_fetched ||= {})[cached]
       end
 
@@ -9124,13 +9097,13 @@ module Capybara
       end
       # The path of the file a font's bytes decode to — an SFNT the text engine reads by its path — nil where they decode
       # to none. One file for one font, by the digest of its bytes, however often it is fetched: made once, as a
-      # Tempfile the cache keeps for the process (http_cache.rs `keep_font_file`) — collected, it would unlink the file
+      # Tempfile kept for the process (http_cache.rs `FontFiles`) — collected, it would unlink the file
       # under a document still shaping text with it.
       private def font_file_of(bytes, extension)
         digest = Digest::SHA256.digest(bytes)
-        @@asset_cache.font_file(digest) || begin
+        @@font_files[digest] || begin
           sfnt = Native.font_sfnt(bytes)
-          sfnt && sfnt.bytesize >= 12 ? @@asset_cache.keep_font_file(digest, font_tempfile(sfnt, extension)) : nil
+          sfnt && sfnt.bytesize >= 12 ? @@font_files.keep(digest, font_tempfile(sfnt, extension)) : nil
         end
       end
       private def font_tempfile(sfnt, extension)
@@ -10569,7 +10542,7 @@ module Capybara
           # The stored response for the hop's URL, the plan's to judge (the HTTP cache keeps it; http_cache.rs its policy).
           # (…none for a request the session refuses: a stored response is the network's, which another session — one that
           # allows it — put there)
-          cache_entry   = network_refused?(target) ? nil : @@asset_cache.lookup(target)
+          cache_entry   = network_refused?(target) ? nil : @http_cache.lookup(target)
           cache_headers = cache_entry&.headers
           stored        = cache_entry && [cache_entry.status, cache_entry.fresh?, Native.location_fields(cache_headers)]
           step, *args = plan.begin_hop(stored, Process.clock_gettime(Process::CLOCK_MONOTONIC))
@@ -10626,7 +10599,7 @@ module Capybara
           when 'revalidated'
             trace_network(method, target, cache_entry.status, hop_headers, body, cache_headers, nil, t0, false)
             close_rack_body(resp_body)
-            @@asset_cache.refresh(target, cache_entry, resp_headers)
+            @http_cache.refresh(target, cache_entry, resp_headers)
             cache_headers = cache_entry.headers
             # The cache stores the RAW response headers, so a cross-origin cached entry must
             # be re-filtered through the CORS exposed-header set on the way back to script —
@@ -10641,7 +10614,7 @@ module Capybara
             # it before the redirect is handled)
             unless store_redirect.nil?
               trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, true)
-              @@asset_cache.store(target, status.to_i, reason, resp_headers, '', nil) if store_redirect
+              @http_cache.store(target, status.to_i, reason, resp_headers, '', nil) if store_redirect
             end
             close_rack_body(resp_body)
             raise StandardError, message if message
@@ -10658,7 +10631,7 @@ module Capybara
             # cacheable 3xx with freshness) BEFORE following it, so a later only-if-cached / force-cache request can follow
             # the chain from the cache (request-cache "uses cached … redirects").
             trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, true)
-            @@asset_cache.store(target, status.to_i, reason, resp_headers, '', nil) if store_redirect
+            @http_cache.store(target, status.to_i, reason, resp_headers, '', nil) if store_redirect
             body = nil if to_get
             close_rack_body(resp_body)
             next
@@ -10689,7 +10662,7 @@ module Capybara
           exposed_headers = expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose)
           exposed_headers = exposed_headers.merge('X-Csim-Server-Delay-Ms' => total_delay.to_s) if total_delay.positive?
           trace_network(method, target, status, hop_headers, body, resp_headers, body_str, t0, false)
-          @@asset_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size) if store && !cut_short
+          @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size) if store && !cut_short
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
           # "Opaque filter") — what its load's own steps read past the filter beside it (response_wire.rs).
           return Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw) if kind == 'opaque'

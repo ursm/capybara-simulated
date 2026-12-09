@@ -1,21 +1,20 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
+require 'digest'
 require 'rack'
 require_relative 'support/session_teardown'
 
-# The process-wide HTTP cache behind `rack_fetch`: what survives a per-test reset. A real
-# browser keeps `Cache-Control: immutable` responses across navigations and tests alike (the
-# URL is content-addressable, so a kept entry can't shadow a later test's response); anything
-# else is dropped at reset so test-local server state reaches the app on the next visit.
+# A session's HTTP cache behind `rack_fetch` (RFC 9111): what it stores, what it answers from, and what it keeps of what
+# was made of a response.
 RSpec.describe Capybara::Simulated::Native::HttpCache do
   def store(cache, url, cache_control)
     cache.store(url, 200, nil, {'content-type' => 'application/javascript', 'cache-control' => cache_control}, 'body', nil)
   end
 
   # What is made of a response is kept WITH it (http_cache.rs `Derived`): answered while each response its fetch went
-  # through is the one the store has, fresh, and never after — a reset that drops the response, a later fetch that
-  # replaces it and a `clear` all take it along.
+  # through is the one the store has, fresh, and never after — a later fetch that replaces it and a `clear` both take it
+  # along.
   it "keeps a response's decoded source for as long as it keeps the response" do
     cache = described_class.new
     key   = 'script http://app/a.js http://app'
@@ -26,13 +25,7 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     # (…the same URL stored again is another response)
     store(cache, 'http://app/a.js', 'max-age=60')
     expect(cache.source(key)).to be_nil
-    cache.keep_source(key, 'text', nil, nil, ['http://app/a.js'])
-    cache.clear_volatile
-    expect(cache.source(key)).to be_nil
-
-    store(cache, 'http://app/a.js', 'max-age=60, immutable')
     cache.keep_source(key, 'kept', nil, nil, ['http://app/a.js'])
-    cache.clear_volatile
     expect(cache.source(key)).to eq(['kept', nil, nil])
     cache.clear
     expect(cache.source(key)).to be_nil
@@ -61,27 +54,26 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(cache.keep_font(key, '/tmp/font.ttf', {'status' => 200, 'cached' => nil}, ['http://app/f.ttf'])).to be(true)
     expect(cache.font(key)).to eq(['/tmp/font.ttf', {'status' => 200, 'cached' => 'cache'}])
     expect(cache.font('http://other http://app/f.ttf')).to be_nil
-    cache.clear_volatile
+    cache.clear
     expect(cache.font(key)).to be_nil
   end
 
-  it 'keeps one file for a font, by the digest of its bytes, past a clear' do
-    cache = described_class.new
+  # (…the file itself by the bytes it was made of, for the process: no cache's, nor a response's)
+  it 'keeps one file for a font, by the digest of its bytes' do
+    files = Capybara::Simulated::Native::FontFiles.new
     file  = Struct.new(:path)
-    expect(cache.font_file('digest')).to be_nil
-    expect(cache.keep_font_file('digest', file.new('/tmp/font.ttf'))).to eq('/tmp/font.ttf')
-    expect(cache.keep_font_file('digest', file.new('/tmp/again.ttf'))).to eq('/tmp/font.ttf')
-    cache.clear
-    expect(cache.font_file('digest')).to eq('/tmp/font.ttf')
+    expect(files['digest']).to be_nil
+    expect(files.keep('digest', file.new('/tmp/font.ttf'))).to eq('/tmp/font.ttf')
+    expect(files.keep('digest', file.new('/tmp/again.ttf'))).to eq('/tmp/font.ttf')
+    expect(files['digest']).to eq('/tmp/font.ttf')
   end
 
-  it 'keeps immutable entries across a reset and drops the rest' do
+  # (…a browser's cache, a private one: `private` keeps a response from a shared cache alone, §5.2.2.7)
+  it 'stores a private response' do
     cache = described_class.new
-    store(cache, 'http://app/extra-locales/8143123bbd46f191e83f6e17b6d99ea092ebebc8/en/main.js', 'max-age=31556952, public, immutable')
-    store(cache, 'http://app/assets/vendor.js', 'max-age=3600, public')
-    cache.clear_volatile
-    expect(cache.lookup('http://app/extra-locales/8143123bbd46f191e83f6e17b6d99ea092ebebc8/en/main.js')).not_to be_nil
-    expect(cache.lookup('http://app/assets/vendor.js')).to be_nil
+    cache.store('http://app/me.json', 200, nil, {'cache-control' => 'max-age=0, private, must-revalidate', 'etag' => 'W/"1"'}, 'body', nil)
+    entry = cache.lookup('http://app/me.json')
+    expect([entry.fresh?, entry.revalidation_headers]).to eq([false, {'If-None-Match' => 'W/"1"'}])
   end
 
   it 'drops everything on a full clear' do
@@ -138,16 +130,12 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
   end
 end
 
-# …and the same contract seen from a session: a `reset!` between visits keeps an immutable
-# response out of the Rack app's way and sends a merely max-age'd one back to it — by `fetch()`, and by a
-# `<script src>` or a `<link>`, whose decoded source the cache keeps with the response and no longer: after the reset
-# the page runs what the app serves NOW, as its `fetch()` reads it.
+# …and the same contract seen from a session, across `reset!`, which keeps the cache as Chrome's and Firefox's profiles keep
+# theirs across Capybara's: a response is reused for as long as its own fields allow — by `fetch()`, and by a
+# `<script src>` or a `<link>`, whose decoded source the cache keeps with the response and no longer — and what the app
+# serves with no freshness (Rails' default `max-age=0, private, must-revalidate`, a `no-cache` JSON) is asked of it again,
+# so a test's own database rows reach the page.
 RSpec.describe 'asset cache across reset!' do
-  # The cache is process-wide: don't leave the planted immutable entry for later spec files.
-  after do
-    Capybara::Simulated.clear_http_cache
-  end
-
   let(:hits) { Hash.new(0) }
   let(:served) { {version: 'v1', status: 200} }
   let(:app) {
@@ -170,38 +158,99 @@ RSpec.describe 'asset cache across reset!' do
   }
   let(:session) { simulated_session(app) }
 
-  it 'keeps an immutable response and drops a max-age one' do
-    fetch_both = lambda {
-      session.visit '/'
-      session.evaluate_async_script("const done = arguments[0]; Promise.all([fetch('/imm-reset.js').then(r => r.text()), fetch('/plain-reset.js').then(r => r.text())]).then(() => done(true))")
-    }
-    fetch_both.call
-    session.reset!
-    fetch_both.call
-    expect(hits['/imm-reset.js']).to eq(1)
-    expect(hits['/plain-reset.js']).to eq(2)
-  end
-
   def scripted
     session.visit '/scripted'
     session.evaluate_script("[window.imm, window.plain, getComputedStyle(document.body).getPropertyValue('--v').trim()]")
   end
 
-  it 'runs a max-age script and applies a max-age sheet as the app serves them after the reset, an immutable one as kept' do
+  it 'reuses a fresh response after the reset, as it would before it' do
     expect(scripted).to eq(%w[v1 v1 v1])
     served[:version] = 'v2'
-    # (…in the same session the stored responses answer, fresh)
-    expect(scripted).to eq(%w[v1 v1 v1])
     session.reset!
-    expect(scripted).to eq(%w[v1 v2 v2])
-    expect(hits.values_at('/imm-reset.js', '/plain-reset.js', '/plain-reset.css')).to eq([1, 2, 2])
+    expect(scripted).to eq(%w[v1 v1 v1])
+    session.evaluate_async_script("const done = arguments[0]; fetch('/plain-reset.js').then(r => r.text()).then(done)")
+    expect(hits.values_at('/imm-reset.js', '/plain-reset.js', '/plain-reset.css')).to eq([1, 1, 1])
+    # (…and a cold cache asked for runs what the app serves now)
+    session.driver.clear_http_cache
+    expect(scripted).to eq(%w[v2 v2 v2])
   end
 
-  it 'runs no script of a URL that answers 404 after the reset' do
+  it 'runs no script of a URL that answers 404 once the cache is cold' do
     expect(scripted[1]).to eq('v1')
     served[:status] = 404
-    session.reset!
+    session.driver.clear_http_cache
     expect(scripted[1]).to be_nil
+  end
+
+  # What Rails serves a page and a JSON action by default: `max-age=0, private, must-revalidate`, with the ETag of the
+  # body (Rack::ETag) and a 304 for a request whose If-None-Match is it (Rack::ConditionalGet). Stored, never fresh:
+  # every use — across a reset too — asks the app, which answers what its database holds now.
+  it 'asks the app again for a page and a JSON served with no freshness' do
+    name  = 'Alice'
+    asked = []
+    rails = lambda {|env|
+      body = env['PATH_INFO'] == '/me.json' ? %({"name":"#{name}"}) : %(<!DOCTYPE html><meta charset=utf-8><p id="name">#{name}</p>)
+      etag = %(W/"#{Digest::MD5.hexdigest(body)}")
+      asked << [env['PATH_INFO'], env['HTTP_IF_NONE_MATCH']]
+      type = env['PATH_INFO'] == '/me.json' ? 'application/json' : 'text/html'
+      headers = {'content-type' => type, 'cache-control' => 'max-age=0, private, must-revalidate', 'etag' => etag}
+      env['HTTP_IF_NONE_MATCH'] == etag ? [304, headers, []] : [200, headers, [body]]
+    }
+    s = simulated_session(rails)
+    read = lambda {
+      s.visit '/'
+      [s.find('#name').text, s.evaluate_async_script("const done = arguments[0]; fetch('/me.json').then(r => r.json()).then(j => done(j.name))")]
+    }
+    expect(read.call).to eq(%w[Alice Alice])
+    s.reset!
+    # (…unchanged: the JSON revalidated, the stored body answering the 304 — the page's navigation fetched afresh, as
+    # the host's navigations consult no cache)
+    expect(read.call).to eq(%w[Alice Alice])
+    expect(asked.last(2)).to match([['/', nil], ['/me.json', start_with('W/"')]])
+    name = 'Bob'
+    s.reset!
+    expect(read.call).to eq(%w[Bob Bob])
+  end
+
+  # (…and one `no-cache` with no validator, or none of the headers at all, fetched afresh)
+  it 'fetches afresh a JSON it cannot revalidate' do
+    count = 0
+    s = simulated_session(lambda {|env|
+      return [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>ok']] unless env['PATH_INFO'].end_with?('.json')
+
+      count += 1
+      headers = {'content-type' => 'application/json'}
+      headers['cache-control'] = 'no-cache' if env['PATH_INFO'] == '/no-cache.json'
+      [200, headers, [count.to_s]]
+    })
+    read = lambda {
+      s.visit '/'
+      s.evaluate_async_script("const done = arguments[0]; Promise.all(['/no-cache.json', '/bare.json'].map(u => fetch(u).then(r => r.json()))).then(done)")
+    }
+    first = read.call
+    s.reset!
+    expect(read.call).to eq(first.map {|n| n + 2 })
+  end
+end
+
+# A session's cache is its own — a browser profile's: another session, of the same app or of another one at the same
+# URLs (two Rack apps in one process), starts cold and never answers from it.
+RSpec.describe 'one HTTP cache per session' do
+  it "never answers one session's request from another's response" do
+    page = lambda {|label|
+      lambda {|env|
+        if env['PATH_INFO'] == '/a.js'
+          [200, {'content-type' => 'text/javascript', 'cache-control' => 'max-age=31536000, immutable'}, ["window.app = '#{label}'"]]
+        else
+          [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><script src="/a.js"></script>']]
+        end
+      }
+    }
+    one = simulated_session(page.call('one'))
+    two = simulated_session(page.call('two'))
+    one.visit '/'
+    two.visit '/'
+    expect([one.evaluate_script('window.app'), two.evaluate_script('window.app')]).to eq(%w[one two])
   end
 end
 

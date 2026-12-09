@@ -232,8 +232,8 @@ RSpec.describe 'web fonts loading in parallel' do
     }
   end
 
-  def visit(path)
-    s = Capybara::Session.new(:simulated, app)
+  # (…in a session of its own, or in `s` — whose HTTP cache a later visit of it answers from)
+  def visit(path, s = Capybara::Session.new(:simulated, app))
     s.visit "http://www.example.com#{path}"
     s
   end
@@ -310,9 +310,9 @@ RSpec.describe 'web fonts loading in parallel' do
   end
 
   it 'asks for a stack\'s first available font as a style\'s ch or a canvas\'s text reads it, at once where it is cached' do
-    visit('/cached-first.html')
-    warm = log(visit('/canvas-cached.html')).first(3)
-    cold = log(visit('/canvas-cold.html')).first(3)
+    s    = visit('/cached-first.html')
+    warm = log(visit('/canvas-cached.html', s)).first(3)
+    cold = log(visit('/canvas-cold.html', s)).first(3)
     expect([warm.last, cold.last]).to eq(%w[status:loaded status:loading])
     expect(warm[0]).not_to eq(cold[0])
     expect(warm[1]).not_to eq(cold[1])

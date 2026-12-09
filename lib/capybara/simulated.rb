@@ -16,9 +16,9 @@ module Capybara
     class << self
       attr_accessor :next_driver_viewport, :next_driver_user_agent
 
-      # Empty the process-wide HTTP cache (see `Driver#clear_http_cache`) — the
-      # module-level form for a hook that runs before any session exists.
-      def clear_http_cache = Browser.clear_http_cache
+      # Empty every live session's HTTP cache (see `Driver#clear_http_cache`) — the
+      # module-level form for a hook that holds no session.
+      def clear_http_cache = Driver.clear_http_caches
     end
   end
 end
