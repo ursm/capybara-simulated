@@ -68,6 +68,7 @@ mod event_handlers;
 mod event_path;
 mod connections;
 mod event_source_state;
+mod extendable_events;
 mod font_face_set;
 mod font_face_state;
 mod font_resolve;

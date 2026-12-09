@@ -2878,6 +2878,8 @@ pub(crate) struct Dom {
     // …and a WebSocket's connection's (ws_state.rs).
     pub(crate) ws_state_template: Option<v8::Global<v8::FunctionTemplate>>,
     pub(crate) event_source_state_template: Option<v8::Global<v8::FunctionTemplate>>,
+    // …and an ExtendableEvent's lifetime's (extendable_events.rs).
+    pub(crate) extendable_event_template: Option<v8::Global<v8::FunctionTemplate>>,
     // …and the connections each realm's EventSources and WebSockets hold open (connections.rs).
     pub(crate) event_sources: crate::connections::Registry,
     pub(crate) web_sockets: crate::connections::Registry,
@@ -3519,6 +3521,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::sw_router::install(scope, ns, context_id);
     crate::ws_state::install(scope, ns, context_id);
     crate::event_source_state::install(scope, ns, context_id);
+    crate::extendable_events::install(scope, ns, context_id);
     crate::font_face_state::install(scope, ns, context_id);
     crate::font_face_set::install(scope, ns, context_id);
     crate::service_worker::install(scope, ns, context_id);
