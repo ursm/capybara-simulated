@@ -616,14 +616,8 @@ fn popover_control(engine: &mut StyleEngine, arena: &RealmArena, popover: NodeId
     }
     autofocus_delegate(engine, arena, popover, now)
 }
-// …each asked of the style engine of the element's realm, the sheets its bindings hold fed to it first (None: a script
-// was terminated).
-fn ask_engine<R>(scope: &mut v8::PinScope<'_, '_>, el: NodeId, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<Option<R>> {
-    let target = crate::dom::node_value(scope, Some(el));
-    crate::dom::call_host_step(scope, "feedStyleEngineSheetsOf", &[target])?;
-    let cid = crate::dom::dom(scope).arena.get(el).map(|n| n.realm)?;
-    Some(crate::rendered::with_engine_in(scope, cid, ask))
-}
+// …each asked of the style engine of the element's realm (rendered.rs `ask_engine`).
+use crate::rendered::ask_engine;
 // …and whether `el` is a focusable area (`focusable`), what focusing it focuses (`focus_target`), what a press on it
 // focuses (`press_target`).
 pub(crate) fn focusable_of(scope: &mut v8::PinScope<'_, '_>, el: NodeId) -> Option<Option<bool>> {

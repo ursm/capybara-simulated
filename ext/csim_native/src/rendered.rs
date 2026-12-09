@@ -1057,6 +1057,14 @@ pub(crate) fn with_engine<R>(scope: &mut v8::PinScope<'_, '_>, args: &v8::Functi
     let cid = crate::dom::realm_id(scope, args);
     with_engine_in(scope, cid, ask)
 }
+// …of the realm whose tree `el` is in, the sheets its bindings hold fed to it first (cascade.js
+// `feedStyleEngineSheetsOf`): None where a script was terminated, or that realm has no bindings to feed it.
+pub(crate) fn ask_engine<R>(scope: &mut v8::PinScope<'_, '_>, el: NodeId, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<Option<R>> {
+    let target = crate::dom::node_value(scope, Some(el));
+    crate::dom::call_host_step(scope, "feedStyleEngineSheetsOf", &[target])?;
+    let cid = crate::dom::dom(scope).arena.get(el).map(|n| n.realm)?;
+    Some(with_engine_in(scope, cid, ask))
+}
 // …of realm `cid`, whichever realm's op asks.
 pub(crate) fn with_engine_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
     let now = crate::dom::dom(scope).arena.timeline_time(cid);

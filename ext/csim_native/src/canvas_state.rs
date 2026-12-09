@@ -8,6 +8,8 @@
 
 use std::cell::{Cell, RefCell, UnsafeCell};
 
+use style::properties::ComputedValues;
+use style::servo_arc::Arc;
 use v8::cppgc::{GarbageCollected, Visitor};
 
 // The wrapper tag `Object::wrap` / `unwrap` file the handle under (a node's is 1, a range's 2, an iterator's 3).
@@ -613,6 +615,50 @@ fn canvas_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set(string(scope, &text));
 }
 
+// What a context's drawing state reads off its canvas element (HTML §4.12.5.1): the computed style of `canvas` — or,
+// `root`, of its node document's root element — "at the time" an attribute is set or a text drawn. None where it has
+// none: an OffscreenCanvas, which is no element, one not in a document, and a realm with no style engine (a worker's) —
+// the defaults stand for it there.
+fn canvas_style(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> Option<Arc<ComputedValues>> {
+    let el = crate::node_handle::nid_of(scope, canvas)?;
+    let el = if root {
+        let doc = crate::dom::node_document(scope, el)?;
+        crate::scroll_boxes::document_element(&crate::dom::dom(scope).arena, doc)?
+    } else {
+        el
+    };
+    crate::rendered::ask_engine(scope, el, |engine, arena, now| engine.computed_style(arena, el, None, now)).flatten().flatten()
+}
+// …its `color`, which `currentColor` resolves to: black where it has none ("as when the canvas element is not in a
+// document").
+fn current_color(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> String {
+    canvas_style(scope, canvas, false).map_or_else(|| "black".into(), |s| style_traits::ToCss::to_css_string(&s.get_inherited_text().color))
+}
+// …its font size and line height in px, which the relative units of a `font` resolve against — a line height of
+// `normal` 1.2 of the size, as the shorthand's `lh` takes it — the canvas's default 10px, the root's 16px standing for
+// an element with none.
+fn font_base(style: Option<Arc<ComputedValues>>, default_size: f64) -> [f64; 2] {
+    use style::values::generics::font::GenericLineHeight as LineHeight;
+    let Some(style) = style else { return [default_size, default_size * 1.2] };
+    let f = style.get_font();
+    let size = f64::from(f.font_size.computed_size().px());
+    let line = match &f.line_height {
+        LineHeight::Normal => size * 1.2,
+        LineHeight::Number(n) => f64::from(n.0) * size,
+        LineHeight::Length(l) => f64::from(l.0.px()),
+    };
+    [size, line]
+}
+// …and whether its direction is right-to-left, which `direction: inherit` takes.
+pub(crate) fn inherited_rtl(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> bool {
+    use style::computed_values::direction::T as Direction;
+    canvas_style(scope, canvas, false).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl)
+}
+// …and the root's font size, which a `rem` spacing is of.
+pub(crate) fn root_font_size(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> f64 {
+    font_base(canvas_style(scope, canvas, true), 16.0)[0]
+}
+
 // A colour of `text` as a canvas style takes it (style.rs `parse_color`), `currentColor` resolving to `current`; None
 // for no colour.
 pub(crate) fn parse_color(scope: &mut v8::PinScope<'_, '_>, cid: i32, text: &str, current: &str) -> Option<Color> {
@@ -627,20 +673,21 @@ pub(crate) fn parse_color(scope: &mut v8::PinScope<'_, '_>, cid: i32, text: &str
     Some(Color { rgb: [byte(r), byte(g), byte(b)], a: f64::from(color.alpha).clamp(0.0, 1.0), css })
 }
 
-// __dom.canvasSet(state, attribute, value, extra) — the attribute set, where its setter takes the value (converted as
-// its IDL type converts it): a number in its range, one of its keywords, a colour that parses (`extra` what
-// `currentColor` is), a fill or stroke style's gradient or pattern — its paint (canvas_paint.rs), `extra` true — a `font` that
-// parses (`extra` the bases of its relative units: `[em, rem, lh, rlh]`, or undefined for none), a letter or word
-// spacing that is a length; else nothing.
+// __dom.canvasSet(state, attribute, value, canvas) — the attribute set, where its setter takes the value (converted as
+// its IDL type converts it): a number in its range, one of its keywords, a colour that parses — `currentColor` the
+// canvas element's (`current_color`), asked only where the value names it — a fill or stroke style's gradient or
+// pattern, its paint (canvas_paint.rs), a `font` that parses — its relative units of the canvas element's font and its
+// root's (`font_base`), asked only where it may have one, as each is a style read — a letter or word spacing that is a
+// length; else nothing.
 fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
     let which = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
     let value = args.get(2);
-    let extra = args.get(3);
+    let canvas = args.get(3);
     // (…a style's paint object: traced, the colour it had kept for a colour set again — one not origin-clean tainting the
     // bitmap as it is set: "If the given value is a CanvasPattern object that is marked as not origin-clean, then set this's
     // origin-clean flag to false.")
-    if matches!(which, FILL_STYLE | STROKE_STYLE) && extra.is_true() {
+    if matches!(which, FILL_STYLE | STROKE_STYLE) && crate::canvas_paint::handle(scope, value).is_some() {
         if crate::canvas_paint::tainted(scope, value) {
             h.taint();
         }
@@ -652,8 +699,8 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let keyword = |list: &[&str], text: &str| list.iter().position(|k| *k == text).map(|i| i as u8);
     match which {
         FILL_STYLE | STROKE_STYLE | SHADOW_COLOR => {
-            let (text, current) = (value.to_rust_string_lossy(scope), extra.to_rust_string_lossy(scope));
-            let current = if extra.is_string() { current } else { "black".into() };
+            let text = value.to_rust_string_lossy(scope);
+            let current = if text.to_ascii_lowercase().contains("currentcolor") { current_color(scope, canvas) } else { "black".into() };
             let cid = crate::dom::realm_id(scope, &args);
             let Some(color) = parse_color(scope, cid, &text, &current) else { return };
             let mut s = h.state.borrow_mut();
@@ -669,13 +716,15 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         }
         FONT => {
             let text = text();
-            let bases = crate::dom::f64_arg(extra).to_vec();
-            let base = |i: usize| bases.get(i).copied().unwrap_or(f64::NAN);
             let raw = text.trim();
             let parsed = if SYSTEM_FONTS.iter().any(|k| k.eq_ignore_ascii_case(raw)) {
                 crate::cssom_decl::canvas_font("16px sans-serif", f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+            } else if ["em", "%", "lh"].iter().any(|unit| raw.to_ascii_lowercase().contains(unit)) {
+                let [em, lh] = font_base(canvas_style(scope, canvas, false), 10.0);
+                let [rem, rlh] = font_base(canvas_style(scope, canvas, true), 16.0);
+                crate::cssom_decl::canvas_font(raw, em, rem, lh, rlh)
             } else {
-                crate::cssom_decl::canvas_font(raw, base(0), base(1), base(2), base(3))
+                crate::cssom_decl::canvas_font(raw, f64::NAN, f64::NAN, f64::NAN, f64::NAN)
             };
             if let Some(f) = parsed {
                 h.state.borrow_mut().font = Font { css: f.css, px: f.px, weight: f.weight, slant: f.slant, small_caps: f.small_caps, family: f.family };
@@ -822,24 +871,12 @@ fn canvas_line_dash(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     h.state.borrow_mut().dash = dash;
 }
 
-// __dom.canvasFontFace(state) -> `[bucket, family, inherits, rem]`: what the bindings answer a text op with — the face it
-// is drawn with, which they resolve by the computed font's family in its weight's and slant's bucket
-// (font_faces.rs `bucket`; canvas.js `_textInputs`);
-// the canvas element's direction, where the state's `direction` inherits it; the root's font size, where a letter or
-// word spacing is in `rem`.
+// __dom.canvasFontFace(state) -> `[bucket, family]`: the face a text op is drawn with, which the bindings resolve by the
+// computed font's family in its weight's and slant's bucket (font_faces.rs `bucket`; canvas.js `_face`).
 fn canvas_font_face(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
-    let (font, inherits, rem) = {
-        let s = h.state();
-        let rem = |v: &str| v.to_ascii_lowercase().contains("rem");
-        (s.font.clone(), DIRECTIONS[s.direction as usize] == "inherit", rem(&s.letter_spacing) || rem(&s.word_spacing))
-    };
-    let items: [v8::Local<'_, v8::Value>; 4] = [
-        string(scope, crate::font_faces::bucket(font.weight, font.slant != 0)),
-        string(scope, &font.family),
-        v8::Boolean::new(scope, inherits).into(),
-        v8::Boolean::new(scope, rem).into(),
-    ];
+    let font = h.state().font.clone();
+    let items: [v8::Local<'_, v8::Value>; 2] = [string(scope, crate::font_faces::bucket(font.weight, font.slant != 0)), string(scope, &font.family)];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 

@@ -32,9 +32,17 @@ struct Setting {
 }
 
 impl Setting {
-    // The state's — `inherited_rtl` the canvas element's direction, which `direction: inherit` takes, `root_size` the
-    // root's font size, which a `rem` spacing is of.
-    fn of(h: &CanvasStateHandle, face: i32, inherited_rtl: bool, root_size: f64) -> Setting {
+    // The state's — the canvas element's direction where `direction: inherit` takes it, the root's font size where a
+    // letter or word spacing is in `rem` (canvas_state.rs `inherited_rtl`, `root_font_size`), each a style read asked
+    // only then — drawn with `face`.
+    fn of(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, face: i32, canvas: v8::Local<'_, v8::Value>) -> Setting {
+        let (inherits, rem) = {
+            let s = h.state();
+            let rem = |v: &str| v.to_ascii_lowercase().contains("rem");
+            (crate::canvas_state::DIRECTIONS[s.direction as usize] == "inherit", rem(&s.letter_spacing) || rem(&s.word_spacing))
+        };
+        let inherited_rtl = inherits && crate::canvas_state::inherited_rtl(scope, canvas);
+        let root_size = if rem { crate::canvas_state::root_font_size(scope, canvas) } else { 16.0 };
         let s = h.state();
         let rtl = match s.direction {
             0 => false,
@@ -112,16 +120,13 @@ fn spacing_width(text: &str, s: &Setting) -> f64 {
     s.letter * chars as f64 + s.word * spaces as f64
 }
 
-// The state, the face, the inherited direction and the root's font size of an op's arguments from `at`: `state`, then
-// `face`, `inheritedRtl`, `rootFontSize`.
+// The setting of an op's arguments from `at`: `face`, then `canvas` (the context's canvas, whose style it reads).
 fn setting_args(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, h: &CanvasStateHandle, at: i32) -> Setting {
     let face = args.get(at).int32_value(scope).unwrap_or(-1);
-    let inherited_rtl = args.get(at + 1).is_true();
-    let root_size = args.get(at + 2).number_value(scope).filter(|v| v.is_finite()).unwrap_or(16.0);
-    Setting::of(h, face, inherited_rtl, root_size)
+    Setting::of(scope, h, face, args.get(at + 1))
 }
 
-// __dom.canvasMeasureText(state, text, face, inheritedRtl, rootFontSize) -> a TextMetrics' members, a Float64Array in
+// __dom.canvasMeasureText(state, text, face, canvas) -> a TextMetrics' members, a Float64Array in
 // the IDL's order — `width`, the actual bounding box's left, right, ascent and descent, the font bounding box's ascent
 // and descent, the em height's, the hanging, alphabetic and ideographic baselines: the line's metrics, its advance
 // widened by its spacing, and its bounding box measured from the anchor `textAlign` puts it at.
@@ -149,7 +154,7 @@ fn canvas_measure_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     rv.set(crate::dom::f64_array(scope, &members).into());
 }
 
-// __dom.canvasDrawText(state, text, x, y, maxWidth, slot, face, inheritedRtl, rootFontSize): `fillText()` / `strokeText()`
+// __dom.canvasDrawText(state, text, x, y, maxWidth, slot, face, canvas): `fillText()` / `strokeText()`
 // on the context's bitmap (`canvasBitmap`) — `slot` the style it paints with, the fill style's or the stroke style's
 // (canvas_state.rs `FILL`, `STROKE`) — the line placed at (x, y) through the CTM by `textAlign` and `textBaseline`,
 // condensed to `maxWidth` (one given that is not above 0 drawing nothing, undefined none), spaced a character at a time
