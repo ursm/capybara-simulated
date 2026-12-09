@@ -41,6 +41,7 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
                                %(onpagehide = () => fetch('/gone.js', {keepalive: true})</script>"></iframe>)
              when '/e' then '<link rel=stylesheet referrerpolicy=no-referrer href=/e.css><script referrerpolicy=origin src=/e.js></script>'
              when '/im' then '<img src=/i1.png><meta name=referrer content=no-referrer><img src=/i2.png><script>document.images[0].src = "/i3.png"</script>'
+             when '/lz' then '<div style="height: 30000px"></div><img loading=lazy width=10 height=10 src=/i4.png><meta name=referrer content=no-referrer>'
              end
       [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{body}"]]
     })
@@ -104,6 +105,18 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
     session.visit '/im'
     session.evaluate_script('1')
     expect(referers.slice('/i1.png', '/i2.png', '/i3.png')).to eq('/i1.png' => 'http://www.example.com/im', '/i2.png' => nil, '/i3.png' => nil)
+  end
+
+  # …but a lazy image's fetch starts as it nears the viewport, and is made under the policy its document has then (Fetch
+  # reads its client's policy container as it fetches; Firefox — Chrome keeps its update's).
+  it 'is referred under the policy as its fetch starts for a lazy image' do
+    session.visit '/lz'
+    session.evaluate_script('1')
+    expect(referers).not_to have_key('/i4.png')
+    session.execute_script 'scrollTo(0, 29800)'
+    session.evaluate_script('1')
+    expect(referers).to have_key('/i4.png')
+    expect(referers['/i4.png']).to be_nil
   end
 
   # …a link of another type alike (a preload); a srcdoc document's its container's, whose policy container it clones;

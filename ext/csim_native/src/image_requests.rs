@@ -322,7 +322,8 @@ pub(crate) fn select_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Node
 // What a caller of "update the image data" says of it: its stable state has come already (the parser's images: the
 // parser performs a microtask checkpoint before a script runs); it is the update the parser's insertion runs, whose
 // request is made under the referrer policy noted as the parser inserted the image (url_ops.rs
-// `note_parsed_request_policies`) — any other update's under its document's as its request is made.
+// `note_parsed_request_policies`) where its fetch starts at once — any other update's, and a lazy one's, under its
+// document's as its fetch starts.
 const STABLE: u32 = 1;
 const PARSED: u32 = 2;
 
@@ -497,9 +498,14 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     // HTML "will lazy load element steps": an `<img loading=lazy>`'s fetch put off until it intersects the viewport
     // (`imageLazyResume`), delaying its document's load by nothing meanwhile — Chrome and Firefox fire a page's `load`
     // with one below the fold still unloaded, Chrome fetching nothing of it (csim-bench img13 `i9`).
+    // …its request then made under its document's referrer policy as the fetch starts, at resumption — not the one
+    // noted as the parser inserted it (Fetch takes the request's policy container from its client as it fetches: a
+    // `<meta name="referrer">` the parser or a script inserts meanwhile is its policy, as Firefox has it; Chrome keeps the
+    // policy of its update, csim-bench lazy `a2` / `b3`).
     let arena = crate::dom::realm(scope, cid);
     if lazy(arena, id) {
         arena.lazy_images.push((id, load));
+        arena.request_policies.remove(&id);
         return;
     }
     crate::subresource_obtain::obtain_image(scope, host, cid, id, doc, url, load);
