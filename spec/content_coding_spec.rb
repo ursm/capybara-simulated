@@ -128,4 +128,36 @@ RSpec.describe 'content codings' do
     expect(poll_until { session.evaluate_script('__got.length == 3') }).to be(true)
     expect(session.evaluate_script('__got[2]')).to eq('two')
   end
+
+  # …and one whose bytes stop decoding ends there, a network error: the source reconnects (HTML "reestablish the
+  # connection"), the events it decoded before dispatched.
+  ContentCodingBrokenBody = Struct.new(:release) {
+    def each
+      yield Zlib::Deflate.new(Zlib::DEFAULT_COMPRESSION, 16 + Zlib::MAX_WBITS).deflate("data: one\n\n", Zlib::SYNC_FLUSH)
+      release.pop
+      # (…a DEFLATE block of the reserved type)
+      yield "\xFF\xFF\xFF\xFF".b
+    end
+  }
+
+  it 'reconnects an event stream whose body stops decoding' do
+    release = Queue.new
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/stream'
+        [200, {'content-type' => 'text/event-stream', 'content-encoding' => 'gzip'}, ContentCodingBrokenBody.new(release)]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><html><body></body></html>']]
+      end
+    })
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.__got = [];
+      const source = new EventSource('/stream');
+      source.onmessage = (e) => __got.push(e.data);
+      source.onerror = () => { __got.push('error:' + source.readyState); source.close(); };
+    JS
+    expect(poll_until { session.evaluate_script('__got.length == 1 && __got') }).to eq(%w[one])
+    release << true
+    expect(poll_until { session.evaluate_script('__got.length == 2 && __got') }).to eq(%w[one error:0])
+  end
 end
