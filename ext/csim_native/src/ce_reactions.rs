@@ -516,6 +516,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "ceRestamp", ce_restamp, context_id);
     register(scope, ns, "ceFormStateReset", ce_form_state_reset, context_id);
     register(scope, ns, "ceFormOwnersReset", ce_form_owners_reset, context_id);
+    register(scope, ns, "ceDisabledReset", ce_disabled_reset, context_id);
     register(scope, ns, "ceSetKeepNull", ce_set_keep_null, context_id);
     register(scope, ns, "ceUpgrade", ce_upgrade, context_id);
     register(scope, ns, "ceUpgradeEnd", ce_upgrade_end, context_id);
@@ -1541,6 +1542,30 @@ fn ce_form_owners_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     for id in naming {
         let element = crate::dom::node_value(scope, Some(id));
         queue |= reset_form_state(scope, cid, id, element, FORM_OWNER);
+    }
+    rv.set_bool(queue);
+}
+// __dom.ceDisabledReset(nid) -> the same for the disabled state of the form-associated custom elements a `disabled`
+// attribute's change bears on: the element's own, or — a `<fieldset>`'s — its descendants' (HTML "actually disabled":
+// a disabled fieldset's descendants are, but those in its first `<legend>`), each one's formDisabledCallback enqueued
+// where it is another now.
+fn ce_disabled_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(false);
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let cid = realm_id(scope, &args);
+    let arena = realm(scope, cid);
+    let Some(n) = arena.get(id) else { return };
+    let resets = if n.state & crate::dom::STATE_FORM_ASSOCIATED != 0 {
+        vec![id]
+    } else if n.is_html() && &*n.local_name == "fieldset" {
+        crate::collections::form_associated_customs(arena, id)
+    } else {
+        return;
+    };
+    let mut queue = false;
+    for id in resets {
+        let element = crate::dom::node_value(scope, Some(id));
+        queue |= reset_form_state(scope, cid, id, element, FORM_DISABLED_STATE);
     }
     rv.set_bool(queue);
 }
