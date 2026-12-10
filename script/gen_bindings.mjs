@@ -915,6 +915,16 @@ const EDITORS_DRAFT_ADDITIONS = {
     partial interface FontFace { attribute CSSOMString sizeAdjust; };`
 };
 for (const [spec, text] of Object.entries(EDITORS_DRAFT_ADDITIONS)) all[spec] = parseIdl(text);
+// …and the members no spec has that Chrome and pages built on it call (Blink's IDL; Firefox has
+// `scrollIntoViewIfNeeded` too): a box scrolled into view where it is not (CSSOM View's `scrollIntoView` centred, or at
+// the nearest edge), and a shadow root's own hit test and selection, as a document has them.
+all['chrome-legacy'] = parseIdl(`
+  partial interface Element { undefined scrollIntoViewIfNeeded(optional boolean centerIfNeeded = true); };
+  partial interface ShadowRoot {
+    Element? elementFromPoint(double x, double y);
+    sequence<Element> elementsFromPoint(double x, double y);
+    Selection? getSelection();
+  };`);
 // …and what a draft redefines of another spec's, which @webref/idl still gives as that spec has it — each its draft's IDL,
 // word for word, with the draft it is from; each member takes the other's place. One @webref/idl has come to agree with is
 // an error (below), and the entry goes.
