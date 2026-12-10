@@ -360,6 +360,18 @@ impl RealmArena {
         let clock = self.event_loop.clock;
         self.timers_of(cid)?.load_place.filter(|&(at, _)| at == clock).map(|(_, place)| place)
     }
+    // Realm `cid`'s document's load, a frame's, beginning to fire (document_lifecycle.rs `docLoadNext`): the place in the
+    // event loop's sequence of the load of realm `parent`'s document, which it delays, kept for that from here — the one
+    // kept for its own where a frame of its kept one at this instant (a chain of loads keeps its first's), else the next —
+    // unless a frame of the parent's kept an earlier one at this instant already.
+    pub(crate) fn keep_load_place_for(&mut self, cid: i32, parent: i32) {
+        let place = self.load_place_kept(cid).unwrap_or_else(|| self.event_loop.next_seq());
+        let place = self.load_place_kept(parent).map_or(place, |kept| kept.min(place));
+        let clock = self.event_loop.clock;
+        if let Some(timers) = self.timers_of(parent) {
+            timers.load_place = Some((clock, place));
+        }
+    }
     // The mark of the tasks queued on the event loop now: the timers and platform tasks scheduled so far, of every realm
     // of the agent, and its clock (`queued_by`).
     pub(crate) fn task_mark(&self) -> (u64, f64) {
@@ -626,8 +638,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "workerAsk", worker_ask, context_id);
     register(scope, ns, "workerAsked", worker_asked, context_id);
     register(scope, ns, "timerAdd", timer_add, context_id);
-    register(scope, ns, "loadPlaceKeep", load_place_keep, context_id);
-    register(scope, ns, "loadPlaceKept", load_place_kept, context_id);
     register(scope, ns, "timerClear", timer_clear, context_id);
     register(scope, ns, "timerNext", timer_next, context_id);
     register(scope, ns, "realmPending", realm_pending, context_id);
@@ -1084,28 +1094,6 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         wake(scope);
     }
     rv.set_double(key as f64);
-}
-
-// __dom.loadPlaceKeep() -> the place in the event loop's sequence the load of the calling realm's document, a frame's,
-// keeps for the load it delays as it begins to fire: the one kept for its own where a frame of its kept one at this
-// instant — a chain of loads keeps its first's — else the next.
-fn load_place_keep(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let arena = &mut dom(scope).arena;
-    let place = arena.load_place_kept(cid).unwrap_or_else(|| arena.event_loop.next_seq());
-    rv.set_double(place as f64);
-}
-// __dom.loadPlaceKept(place) — …kept for the calling realm's document, the one that frame's delays, unless a frame of
-// its kept an earlier one at this instant already (`Timers::load_place`).
-fn load_place_kept(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(place) = args.get(0).integer_value(scope) else { return };
-    let cid = realm_id(scope, &args);
-    let arena = &mut dom(scope).arena;
-    let place = arena.load_place_kept(cid).map_or(place as u64, |kept| kept.min(place as u64));
-    let clock = arena.event_loop.clock;
-    if let Some(timers) = arena.timers_of(cid) {
-        timers.load_place = Some((clock, place));
-    }
 }
 
 // __dom.timerClear(key) -> whether a timer was cleared: a page's of the calling realm's, or a task of whichever realm
