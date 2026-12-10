@@ -1995,7 +1995,7 @@ module Capybara
 
       # Yield on the first observable change. Each iter (a) drains
       # the chained-await/`.then` microtask queue a few rounds, (b)
-      # checks the JS-side `__settleGen` counter — bumped on every
+      # checks the settle generation (`V8Runtime#settle_gen`) — bumped on every
       # DOM mutation / URL change — and bails if it ticked, otherwise
       # (c) advances the virtual clock to fire rAF / setTimeout that
       # the chain is parked on. Capybara's outer polling loop drives
@@ -2942,7 +2942,7 @@ module Capybara
       # spec" failure. Track `@runtime.settle_gen` across polls: when
       # it hasn't bumped for `IDLE_SETTLE_POLLS` calls, drop polling
       # even though timers are scheduled. `settle_gen` already bumps
-      # on every DOM mutation / URL change (see __settleGen wiring),
+      # on every DOM mutation / URL change (`V8Runtime#settle_gen`),
       # so this only short-circuits genuinely idle loops.
       def polling?
         # Background-thread work (workers, EventSource, MessageBus long-poll) keeps the settle loop alive even when settle_gen
@@ -11226,7 +11226,7 @@ module Capybara
         method, url, body, content_type = request
         post = method == 'GET' ? nil : [body, content_type]
         initiator = route[:referrer]
-        # (…whether its window had transient activation as it was submitted: navigation_plan.rs `planSubmission`)
+        # (…whether its window had transient activation as it was submitted: navigation_plan.rs `planFormSubmission`)
         activated = spec['userActivated'] == true
         case how
         # (…a window's of this isolate navigated as its own location navigates it, its entry replaced by its own form's
