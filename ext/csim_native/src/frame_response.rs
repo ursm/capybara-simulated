@@ -319,23 +319,22 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     let active = arena.frame_realm(container);
     let reloaded = active.filter(|_| reload);
     let controlled = crate::dom::dom(scope).arena.sw_may_control_navigation(cid, Some(container));
-    let request = [
-        text(scope, &r.url),
-        v8::Boolean::new(scope, reload).into(),
-        text(scope, &referrer),
-        v8::Boolean::new(scope, controlled).into(),
-        v8::Boolean::new(scope, true).into(),
-        text(scope, dest),
-        v8::Integer::new(scope, cid).into(),
-        text(scope, policy),
-        reloaded.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into()),
-        text_or_null(scope, sandbox.as_deref()),
-        v8::Boolean::new(scope, activated).into(),
-        v8::undefined(scope).into(),
-        active.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into()),
-        v8::Boolean::new(scope, defer).into(),
+    // (…the host's request of it, by name: host_fns.rb `frameNavigationFetch`)
+    let fields = [
+        ("url", text(scope, &r.url)),
+        ("reload", v8::Boolean::new(scope, reload).into()),
+        ("referrer", text(scope, &referrer)),
+        ("secureAncestors", v8::Boolean::new(scope, controlled).into()),
+        ("dest", text(scope, dest)),
+        ("containerRealm", v8::Integer::new(scope, cid).into()),
+        ("referrerPolicy", text(scope, policy)),
+        ("initiatorRealm", reloaded.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into())),
+        ("sandbox", text_or_null(scope, sandbox.as_deref())),
+        ("activated", v8::Boolean::new(scope, activated).into()),
+        ("replacesRealm", active.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into())),
+        ("serverTimed", v8::Boolean::new(scope, defer).into()),
     ];
-    let request = v8::Array::new_with_elements(scope, &request).into();
+    let request = crate::dom::record(scope, &fields).into();
     let (generation, resp, fresh) = match held {
         Some((generation, _, resp)) => (generation, Some(v8::Local::new(scope, resp)), false),
         None => {

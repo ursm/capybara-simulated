@@ -17,6 +17,7 @@ require 'capybara/simulated/csim_native'
 require 'rusty_racer'
 
 require_relative 'runtime_shared'
+require_relative 'host_fns'
 require_relative 'script_cache'
 require_relative 'worker_runtime'
 
@@ -1874,18 +1875,11 @@ module Capybara
         seed_layout(c)
       end
 
-      # Class-level attach so Worker isolates (Ruby-thread-owned
-      # contexts that don't have a Runtime instance wrapping them)
-      # reuse the same `BROWSER_HOST_FNS` table the main runtime wires up.
-      def self.attach_host_fns(c, browser, except: nil)
-        fns = {}
-        RuntimeShared::BROWSER_HOST_FNS.each {|name, body|
-          next if name == except
-          fns["@#{name}"] = ->(*a) { RuntimeShared.safe_call { body.call(browser, *a) } }
-        }
-        # One rendezvous for the whole table (~50 fns) — this runs per cold
-        # build, per worker, and per warm realm reset.
-        c.attach_many(fns)
+      # The host functions of the table (HostFns), and the window's or worker's own beside them (`own`, by name — over the
+      # table's of a name), on `c`'s host object at one rendezvous: this runs per cold build, per worker, and per warm
+      # realm reset. Class-level, as a worker isolate has no Runtime instance wrapping it.
+      def self.attach_host_fns(c, browser, own = {}, except: [])
+        c.attach_many(HostFns.browser(browser, except: except).merge(own.transform_keys {|name| "@#{name}" }))
         # Register the bridge's recorder for V8's promise-reject notifications
         # — the one channel that surfaces rejections no handler sees by HTML's
         # notify task (fire-and-forget async functions, bare `Promise.reject`,
@@ -1897,60 +1891,14 @@ module Capybara
         V8Runtime.engine_call(c, 'watchPromiseRejections')
       end
 
-      # Worker-isolate factory: fresh isolate from the shared
-      # snapshot, host fns attached, its worker scope installed, +
-      # the per-worker postMessage host fn closed over `post_back`.
-      # Returns the `WorkerRuntime` that `Browser#run_worker` drives.
-      def self.build_worker(browser, post_back, broadcast_out = nil, sw_hooks = {}, kind:, name: '', isolated: false, secure: true)
+      # Worker-isolate factory: fresh isolate from the shared snapshot, the host functions attached — the table's and the
+      # worker's own (`worker_fns`, Browser#run_worker's: what rides its outbox to the window's thread) — and its worker
+      # scope installed. Returns the `WorkerRuntime` that `Browser#run_worker` drives.
+      def self.build_worker(browser, worker_fns, kind:, name: '', isolated: false, secure: true)
         c = Ctx.new(snapshot: snapshot)
         # (…but no hijackable fetch: a held response is delivered to a window's realm alone, so a worker's XHR goes the
         # way every request did before one could be held — answered at once)
-        attach_host_fns(c, browser, except: 'rackFetchAsync')
-        c.attach('@workerPostMessage', ->(data) { post_back.call(data); nil })
-        # An exception the worker's script left unhandled, reported out to its Worker object (workers.js).
-        c.attach('@workerReportError', ->(message, filename, lineno, colno) { sw_hooks[:report_error]&.call(message, filename, lineno, colno); nil })
-        # …its WebSockets, whose events are its own inbox's (Browser#run_worker) — `wsSend` is the window's as it is
-        c.attach('@wsOpen',  ->(request) { sw_hooks[:ws_open].call(request) }) if sw_hooks[:ws_open]
-        c.attach('@wsClose', ->(id, code, reason) { sw_hooks[:ws_close].call(id, code, reason); nil }) if sw_hooks[:ws_close]
-        # …and its EventSources, likewise
-        c.attach('@eventSourceOpen',  ->(request) { sw_hooks[:es_open].call(request) }) if sw_hooks[:es_open]
-        c.attach('@eventSourceClose', ->(id) { sw_hooks[:es_close].call(id); nil }) if sw_hooks[:es_close]
-        # Service-worker → main-thread signals route through the thread-safe outbox (delivered by
-        # deliver_worker_messages): client.postMessage, clients.claim (set the client's controller),
-        # and a controlled fetch's respondWith result. See run_worker for the closures.
-        c.attach('@swPostToClient', ->(client_id, data) { sw_hooks[:post_to_client]&.call(client_id, data); nil }) if sw_hooks[:post_to_client]
-        c.attach('@swNavigateClient', ->(client_id, url, nav_id) { sw_hooks[:navigate_client]&.call(client_id, url, nav_id); nil }) if sw_hooks[:navigate_client]
-        c.attach('@swClaim',        ->                  { sw_hooks[:claim]&.call }) if sw_hooks[:claim]
-        # Its Clients, the host registry's as this worker sees them (Browser#run_worker).
-        c.attach('@swClientRecord', ->(client_id) { sw_hooks[:client_record].call(client_id) }) if sw_hooks[:client_record]
-        c.attach('@swMatchClients', ->(include_uncontrolled, type) { sw_hooks[:match_clients].call(include_uncontrolled, type) }) if sw_hooks[:match_clients]
-        c.attach('@swSkipWaitingRequest', ->             { sw_hooks[:skip_waiting]&.call; nil }) if sw_hooks[:skip_waiting]
-        c.attach('@swSoftUpdate',         ->             { sw_hooks[:soft_update]&.call; nil }) if sw_hooks[:soft_update]
-        c.attach('@swNoteRouterRules',    ->             { sw_hooks[:router]&.call; nil }) if sw_hooks[:router]
-        c.attach('@swRaceNetwork', ->(fetch_id, realm_id, request, client) { sw_hooks[:race_network]&.call(fetch_id, realm_id, request, client); nil }) if sw_hooks[:race_network]
-        c.attach('@swExtended',           ->(on)         { sw_hooks[:extended]&.call(on); nil }) if sw_hooks[:extended]
-        c.attach('@swEventSettled',       ->(ok)         { sw_hooks[:event_settled]&.call(ok); nil }) if sw_hooks[:event_settled]
-        c.attach('@swFetchRespond', ->(fetch_id, resp, realm_id, spent = 0, took = 0) { sw_hooks[:fetch_respond]&.call(fetch_id, resp, realm_id, spent, took); nil }) if sw_hooks[:fetch_respond]
-        c.attach('@swFetchStream',  ->(fetch_id, kind, payload, realm_id, spent = 0, took = 0) { sw_hooks[:fetch_stream]&.call(fetch_id, kind, payload, realm_id, spent, took); nil }) if sw_hooks[:fetch_stream]
-        # Cross-isolate MessagePort channels: the ends a worker's ports take and give up, and what they post.
-        c.attach('@workerPortPost',    ->(end_id, data) { sw_hooks[:port_post]&.call(end_id, data); nil }) if sw_hooks[:port_post]
-        c.attach('@workerPortEndHere', ->(end_id)       { sw_hooks[:port_here]&.call(end_id); nil }) if sw_hooks[:port_here]
-        c.attach('@workerPortEndGone', ->(end_id, held) { sw_hooks[:port_gone]&.call(end_id, held); nil }) if sw_hooks[:port_gone]
-        c.attach('@workerPortEndClosed', ->(end_id)     { sw_hooks[:port_closed]&.call(end_id); nil }) if sw_hooks[:port_closed]
-        c.attach('@workerPortRedeliver', ->(end_id, data) { sw_hooks[:port_redeliver]&.call(end_id, data); nil }) if sw_hooks[:port_redeliver]
-        # A worker is a SEPARATE isolate: what it posts to a BroadcastChannel reaches its window's channels, the other
-        # windows' and the other workers' through the thread-safe outbox, which the window's thread drains
-        # (Browser#broadcast_from_worker) — the shared BROWSER_HOST_FNS `broadcast` above, bound to `browser`, is
-        # overridden here. Its own channels the engine reached in its isolate (broadcast_channels.rs `bcPost`).
-        c.attach('@broadcast', ->(name, data, key) { broadcast_out&.call(name, data, key); nil }) if broadcast_out
-        # (…and the channel names it listens on, which a post of the window's asks it to take at its time: Browser#broadcast_to_workers)
-        c.attach('@workerBcListen', ->(name, delta) { sw_hooks[:bc_listen]&.call(name, delta); nil }) if sw_hooks[:bc_listen]
-        # Worker's timer table is independent from main's; routing the
-        # worker's `setTimersActive` through `browser.timers_active=`
-        # races the main isolate's polling? gate, dropping main-thread
-        # pending XHRs the moment the worker's queue empties. The settle
-        # loop already polls `worker_pending?` for worker thread activity.
-        c.attach('@setTimersActive', ->(_flag) { nil })
+        attach_host_fns(c, browser, worker_fns, except: ['rackFetchAsync'])
         # The worker's scope, of its KIND — 'dedicated', 'shared' or 'service' — and name (worker-globals.js).
         # (…cross-origin isolated as the context that made it is — a service worker by no document's headers: not)
         V8Runtime.engine_call(c, 'installWorkerScope', kind, name.to_s, isolated, secure)

@@ -4703,6 +4703,18 @@ fn inspect_node(
     rv.set(v8::Array::new_with_elements(scope, &vals).into());
 }
 
+// A record for the bindings and the host: an object of `fields`, made as an object literal makes one (CreateDataProperty:
+// no setter of the page's runs), its names internalized, as a literal's are: no string of a name made anew per record.
+pub(crate) fn record<'s>(scope: &mut v8::PinScope<'s, '_>, fields: &[(&str, v8::Local<'s, v8::Value>)]) -> v8::Local<'s, v8::Object> {
+    let obj = v8::Object::new(scope);
+    for (name, value) in fields {
+        if let Some(name) = v8::String::new_from_one_byte(scope, name.as_bytes(), v8::NewStringType::Internalized) {
+            obj.create_data_property(scope, name.into(), *value);
+        }
+    }
+    obj
+}
+
 // A JS string of these UTF-16 code units.
 pub(crate) fn utf16_value<'s>(scope: &mut v8::PinScope<'s, '_>, units: &[u16]) -> v8::Local<'s, v8::Value> {
     // (…a one-byte string where every unit fits one, as V8 makes of a Latin-1 literal: half the memory, and the fast

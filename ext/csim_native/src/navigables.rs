@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::dom::{nid_arg, realm_id, utf16_arg, NodeId, RealmArena};
+use crate::dom::{nid_arg, realm_id, record, utf16_arg, NodeId, RealmArena};
 
 // How deep frames nest: an implementation limit, this driver's own. HTML's iframe chapter has none, its guard against a
 // page framing itself being by ancestor URL (`src_nested`), and browsers differ (Firefox 159 makes a frame no window nor
@@ -1986,15 +1986,6 @@ fn navigation_verdict(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let cid = realm_id(scope, &args);
     let verdict = crate::dom::realm(scope, cid).navigation_verdict(source, target, &url, check_allowed);
     rv.set(v8::String::new(scope, verdict).unwrap().into());
-}
-// A record for the bindings and the host: an object of the members given.
-fn record<'s>(scope: &mut v8::PinScope<'s, '_>, members: &[(&str, v8::Local<'s, v8::Value>)]) -> v8::Local<'s, v8::Object> {
-    let object = v8::Object::new(scope);
-    for &(name, value) in members {
-        let key = v8::String::new(scope, name).unwrap();
-        object.set(scope, key.into(), value);
-    }
-    object
 }
 // A new window as the bindings and the host take it: `{opener, name, sandbox}` (`NewWindow`).
 fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) -> [(&'static str, v8::Local<'s, v8::Value>); 3] {

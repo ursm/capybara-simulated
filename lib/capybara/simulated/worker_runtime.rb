@@ -115,10 +115,10 @@ module Capybara
         @modules ||= {records: {}, links: {}}
         @module_seq ||= 0
         @fetched ||= {}
-        @ctx.attach('@moduleFetchStart', ->(url, *rest) {
-          id = rest[7].to_i
-          @fetched[id] = seeded.delete(url.to_s) || begin
-            fetch_import.call(url.to_s, rest[5].to_i & 0xff)
+        @ctx.attach('@moduleFetchStart', ->(r) {
+          id, url = r['id'].to_i, r['url'].to_s
+          @fetched[id] = seeded.delete(url) || begin
+            fetch_import.call(url, r['type'].to_i & 0xff)
           rescue StandardError
             nil
           end

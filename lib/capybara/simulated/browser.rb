@@ -5115,7 +5115,7 @@ module Capybara
         # A blob: worker script that didn't resolve (revoked / unavailable) fails the
         # same way — fire onerror rather than spawn a worker that runs nothing.
         return worker_fail(handle, 'Worker script could not be loaded', parent_worker) if target.start_with?('blob:') && body.to_s.empty?
-        # Register the worker's record BEFORE its thread exists: the sw_hooks fire from the
+        # Register the worker's record BEFORE its thread exists: its host functions (`worker_fns`) fire from the
         # worker thread as early as the script EVAL (a top-level skipWaiting(), the extended
         # counter) and write through its record — created after Thread.new, a fast worker could
         # look itself up before the registry insert and silently drop the write.
@@ -9488,36 +9488,45 @@ module Capybara
         # The worker SCRIPT is text; the Rack-fetched body arrives
         # BINARY-tagged (see `RuntimeShared.utf8_text`).
         body = RuntimeShared.utf8_text(body) if body
-        post_back = ->(data) { outbox << {handle: handle, kind: 'message', data: data.to_s} }
-        # A worker's BroadcastChannel post rides the same thread-safe outbox; the main thread fans
-        # it out to the main + frame realms + OTHER workers (see deliver_worker_messages).
-        broadcast_out = ->(name, data, origin) { outbox << {handle: handle, kind: 'broadcast', name: name.to_s, data: data, origin: origin} }
-        # Service-worker → main-thread signals ride the outbox (delivered by deliver_worker_messages):
-        # client.postMessage, clients.claim (→ the registry's controller of each client it claims), and a controlled
-        # fetch's respondWith result.
         # Streams a race-network leg already beat — their remaining frames are
-        # swallowed by the fetch_stream hook (this worker's thread only).
+        # swallowed by `swFetchStream` (this worker's thread only).
         sw_race_dropped_streams = {}
         # (…and its origin, whose clients it sees)
         sw_origin = url_origin(url).to_s
-        sw_hooks = {
-          # The worker's WebSockets: opened and written from this thread, their events into this worker's inbox.
-          ws_open:        ->(request) { ws_open(request, WorkerSink.new(handle, inbox, url, 'ws')) },
-          ws_close:       ->(id, code, reason) { ws_close(id, code, reason, hold: false) },
-          # …and its EventSources, their events into this worker's inbox too.
-          es_open:        ->(request) { event_source_open(request, WorkerSink.new(handle, inbox, url, 'es')) },
-          es_close:       ->(id) { event_source_close(id) },
+        # The worker's own host functions (HostFns' table is the window's), by the name its bindings call each by: what
+        # rides the thread-safe outbox to the window's thread (deliver_worker_messages), and what it asks the registry of
+        # from its own thread. Each answers what the bindings read, or nil.
+        worker_fns = {
+          # Its messages to its Worker object.
+          'workerPostMessage'    => ->(data) { outbox << {handle: handle, kind: 'message', data: data.to_s}; nil },
           # A script exception the worker's global left unhandled, for its Worker's `error` (workers.js).
-          report_error:   ->(message, filename, lineno, colno) { outbox << {handle: handle, kind: '__scripterror', message: message.to_s, filename: filename.to_s, lineno: lineno.to_i, colno: colno.to_i} },
+          'workerReportError'    => lambda {|message, filename, lineno, colno|
+            outbox << {handle: handle, kind: '__scripterror', message: message.to_s, filename: filename.to_s, lineno: lineno.to_i, colno: colno.to_i}
+            nil
+          },
+          # The worker's WebSockets: opened and written from this thread, their events into this worker's inbox — `wsSend`
+          # is the window's as it is.
+          'wsOpen'               => ->(request) { ws_open(request, WorkerSink.new(handle, inbox, url, 'ws')) },
+          'wsClose'              => ->(id, code, reason) { ws_close(id, code, reason, hold: false); nil },
+          # …and its EventSources, their events into this worker's inbox too.
+          'eventSourceOpen'      => ->(request) { event_source_open(request, WorkerSink.new(handle, inbox, url, 'es')) },
+          'eventSourceClose'     => ->(id) { event_source_close(id); nil },
           # (…stamped with the worker's time it was posted at: `deliver_worker_messages` delivers it after the page's
           # timers due by then, which a window that waited on the worker in place still owes)
-          post_to_client: ->(client_id, data) { outbox << {handle: handle, kind: 'sw_client_msg', client: client_id, data: data.to_s, at: worker_now.call} },
+          'swPostToClient'       => lambda {|client_id, data|
+            outbox << {handle: handle, kind: 'sw_client_msg', client: client_id, data: data.to_s, at: worker_now.call}
+            nil
+          },
           # WindowClient.navigate() — the browser owns the act, and the worker is waiting on the
           # OUTCOME (final URL / cross-origin / refusal), so the reply comes back on this worker's
           # inbox keyed by nav_id.
-          navigate_client: ->(client_id, url, nav_id) { outbox << {handle: handle, kind: 'sw_client_navigate', client: client_id, url: url.to_s, nav_id: nav_id.to_i} },
-          # (…one no active worker yet claims none: sw_registry.rs `may_claim`)
-          claim:          ->                  {
+          'swNavigateClient'     => lambda {|client_id, to, nav_id|
+            outbox << {handle: handle, kind: 'sw_client_navigate', client: client_id, url: to.to_s, nav_id: nav_id.to_i}
+            nil
+          },
+          # clients.claim() (→ the registry's controller of each client it claims) — one no active worker yet claims none:
+          # sw_registry.rs `may_claim`.
+          'swClaim'              => lambda {
             next false unless Native.sw_may_claim(@sw_partition, handle)
 
             outbox << {handle: handle, kind: 'sw_claim'}
@@ -9525,42 +9534,48 @@ module Capybara
           },
           # Its Clients: the registry's clients of its origin as it sees them (sw_registry.rs — behind its lock, so read
           # from this worker's own thread), `[id, url, type, frame type, controlled by it, focused]` each.
-          client_record:  ->(client_id) { Native.sw_client(@sw_partition, handle, sw_origin, client_id.to_s)&.to_a },
-          match_clients:  ->(include_uncontrolled, type) { Native.sw_match_clients(@sw_partition, handle, sw_origin, !!include_uncontrolled, type.to_s).map(&:to_a) },
+          'swClientRecord'       => ->(client_id) { Native.sw_client(@sw_partition, handle, sw_origin, client_id.to_s)&.to_a },
+          'swMatchClients'       => ->(include_uncontrolled, type) { Native.sw_match_clients(@sw_partition, handle, sw_origin, !!include_uncontrolled, type.to_s).map(&:to_a) },
           # skipWaiting() — record the flag HERE, on the worker's own thread, before the
           # broadcast is even queued: the activation gate (sw_registry.rs `may_activate`) reads it
           # from the registry's worker, so a broadcast consumed before the registering realm built its
           # worker objects can no longer lose it (the skip-waiting.https TIMEOUT flake). The
           # outbox event's only remaining job is resuming a parked activation.
-          skip_waiting:   ->                  {
+          'swSkipWaitingRequest' => lambda {
             Native.sw_hold(@sw_partition, handle, 'skip_waiting', true)
             outbox << {handle: handle, kind: 'sw_skip_waiting'}
+            nil
           },
           # A race-network-and-fetch-handler route matched: run the network leg on a
           # host thread concurrently with the fetch-event dispatch the worker is
           # about to (possibly synchronously-blocking) run. See sw_race_network.
-          race_network:   ->(fetch_id, realm_id, request, client) { sw_race_network(fetch_id, realm_id, request, client) },
+          'swRaceNetwork'        => ->(fetch_id, realm_id, request, client) { sw_race_network(fetch_id, realm_id, request, client); nil },
           # The install handler registered Static Routing API rules (addRoutes) — the
           # rules themselves live in the worker isolate (evaluated at its dispatch
           # point); the host records only their EXISTENCE, which keeps a router SW
           # with no fetch handler dispatchable (sw_registry.rs `Worker::intercepts` consults it).
           # Recorded on the worker's own thread at post time, like skip_waiting.
-          router:         ->                  { Native.sw_set_worker_flag(@sw_partition, handle, 'router', true) },
+          'swNoteRouterRules'    => -> { Native.sw_set_worker_flag(@sw_partition, handle, 'router', true); nil },
           # …a Soft Update of its registration, come due (`sw_soft_update_later`).
-          soft_update:    ->                  { sw_run_here(Native.sw_soft_update(@sw_partition, handle)) },
+          'swSoftUpdate'         => -> { sw_run_here(Native.sw_soft_update(@sw_partition, handle)); nil },
           # An unsettled ExtendableMessageEvent.waitUntil EXTENDS this worker's lifetime:
           # while any are pending an installed successor keeps waiting (activation.https),
           # and the last hold let go re-runs try-activate to release it (sw_registry.rs "extended").
-          extended:       ->(on) {
+          'swExtended'           => lambda {|on|
             released = Native.sw_hold(@sw_partition, handle, 'extended', on == true)
             outbox << {handle: handle, kind: 'sw_try_activate'} if on != true && released
+            nil
           },
           # Its install or activate event's lifetime promises all settled (workers.js `swFireLifecycleEvent`): the marker
           # the host's step waits on, posted as it comes (sw_registry.rs `own_settled`) — the activate handler's side
           # effects (a clients.claim(), cache warm-up) already in the outbox AHEAD of it, so a page reading
           # `navigator.serviceWorker.controller` right after `wait_for_state(..., 'activated')` sees the claim.
-          event_settled:  ->(ok) { sw_post_own_marker(handle, Native.sw_own_settled(@sw_partition, handle, ok == true), outbox, settled: true) },
-          fetch_respond:  ->(fetch_id, resp, realm_id, spent = 0, took = 0) { sw_deliver_fetch_response(handle, fetch_id.to_i, resp.to_s, outbox, realm_id.to_i, spent.to_f, took.to_f) },
+          'swEventSettled'       => ->(ok) { sw_post_own_marker(handle, Native.sw_own_settled(@sw_partition, handle, ok == true), outbox, settled: true); nil },
+          # A controlled fetch's respondWith result.
+          'swFetchRespond'       => lambda {|fetch_id, resp, realm_id, spent = 0, took = 0|
+            sw_deliver_fetch_response(handle, fetch_id.to_i, resp.to_s, outbox, realm_id.to_i, spent.to_f, took.to_f)
+            nil
+          },
           # A streaming respondWith frame (start / chunk / close / error) for a controlled client's
           # fetch — rides the outbox in emission order so the client realm reassembles the body
           # stream incrementally (deliver_worker_messages). The request's fetch owed stays up
@@ -9573,7 +9588,7 @@ module Capybara
           # pending this stream never owned. `sw_race_dropped_streams` is
           # touched only on THIS worker's thread (the hook's caller), so it
           # needs no lock.
-          fetch_stream:   ->(fetch_id, kind, payload, realm_id, spent = 0, took = 0) {
+          'swFetchStream'        => lambda {|fetch_id, kind, payload, realm_id, spent = 0, took = 0|
             fid = fetch_id.to_i
             key = [realm_id.to_i, fid]
             if fid.positive?
@@ -9581,32 +9596,45 @@ module Capybara
                 if (win = @worker_host.race_winner(realm_id.to_i, fid, nil))
                   sw_race_dropped_streams[key] = true
                   sw_deliver_fetch_response(handle, fid, win, outbox, realm_id.to_i)
-                  next
+                  next nil
                 end
               elsif sw_race_dropped_streams[key]
                 sw_race_dropped_streams.delete(key) if %w[close error].include?(kind.to_s)
-                next
+                next nil
               end
             end
             sw_fetch_event_over(handle, realm_id.to_i, fid) if kind.to_s == 'start'
             outbox << {handle: handle, kind: "fr_#{kind}", fetch_id: fid, payload: payload.to_s, realm_id: realm_id.to_i, spent: spent.to_f, took: took.to_f}
+            nil
           },
           # Cross-isolate MessagePort channels: the ends this worker takes and gives up, and what its ports post, ride
           # the outbox (deliver_worker_messages relays them).
-          port_here:      ->(end_id)       { outbox << {handle: handle, kind: 'port_here', end: end_id.to_s} },
-          port_gone:      ->(end_id, held) { outbox << {handle: handle, kind: 'port_gone', end: end_id.to_s, held: Array(held).map(&:to_s)} },
-          port_closed:    ->(end_id)       { outbox << {handle: handle, kind: 'port_closed', end: end_id.to_s} },
-          port_redeliver: ->(end_id, data) { outbox << {handle: handle, kind: 'port_redeliver', end: end_id.to_s, data: data.to_s} },
-          port_post:      ->(end_id, data) { outbox << {handle: handle, kind: 'port_msg', end: end_id.to_s, data: data.to_s} },
-          # The BroadcastChannel names it listens on, by count (`broadcast_to_workers`).
-          bc_listen:      ->(name, delta) { @worker_host.bc_listen(handle, name.to_s, delta.to_i) }
+          'workerPortEndHere'    => ->(end_id) { outbox << {handle: handle, kind: 'port_here', end: end_id.to_s}; nil },
+          'workerPortEndGone'    => ->(end_id, held) { outbox << {handle: handle, kind: 'port_gone', end: end_id.to_s, held: Array(held).map(&:to_s)}; nil },
+          'workerPortEndClosed'  => ->(end_id) { outbox << {handle: handle, kind: 'port_closed', end: end_id.to_s}; nil },
+          'workerPortRedeliver'  => ->(end_id, data) { outbox << {handle: handle, kind: 'port_redeliver', end: end_id.to_s, data: data.to_s}; nil },
+          'workerPortPost'       => ->(end_id, data) { outbox << {handle: handle, kind: 'port_msg', end: end_id.to_s, data: data.to_s}; nil },
+          # A worker is a SEPARATE isolate: what it posts to a BroadcastChannel reaches its window's channels, the other
+          # windows' and the other workers' through the outbox (Browser#broadcast_from_worker) — the window's `broadcast`
+          # is its posts to its workers. Its own channels the engine reached in its isolate (broadcast_channels.rs `bcPost`).
+          'broadcast'            => lambda {|channel, data, origin|
+            outbox << {handle: handle, kind: 'broadcast', name: channel.to_s, data: data, origin: origin}
+            nil
+          },
+          # The BroadcastChannel names it listens on, by count (`broadcast_to_workers`), which a post of the window's asks it
+          # to take at its time.
+          'workerBcListen'       => ->(channel, delta) { @worker_host.bc_listen(handle, channel.to_s, delta.to_i); nil },
+          # Its timer table is its own: a window's `setTimersActive` would race the main isolate's polling? gate, dropping
+          # main-thread pending XHRs the moment the worker's queue empties. The settle loop polls `worker_pending?` for
+          # worker thread activity.
+          'setTimersActive'      => ->(_active) {}
         }
         worker_kind = if service then 'service' elsif shared then 'shared' else 'dedicated' end
         # (…no kill lands until the runtime is the `ensure`'s to dispose, and the session boundary's (`stop_worker_js`) to stop:
         # `stop_worker_wait` kills a worker with no runtime published, and an isolate a kill interrupted the making of is
         # no one's, 21-26 MB of it per reset)
         Thread.handle_interrupt(Object => :never) do
-          rt = V8Runtime.build_worker(self, post_back, broadcast_out, sw_hooks, kind: worker_kind, name: name, isolated: @worker_host.worker_isolated?(handle), secure: @worker_host.worker_secure?(handle))
+          rt = V8Runtime.build_worker(self, worker_fns, kind: worker_kind, name: name, isolated: @worker_host.worker_isolated?(handle), secure: @worker_host.worker_secure?(handle))
           record[:rt_lock].synchronize { record[:rt] = rt } if record
         end
         # …and how its clock moves on by `ms`, nothing of its run — the time a worker's answer took, which its script

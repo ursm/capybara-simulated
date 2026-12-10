@@ -9,7 +9,7 @@
 // processor, a network error, the controlling service worker, a keepalive request's own thread, or the network
 // (fetch_rules.rs `request_route`). The bindings keep what is a page's: the body, its stream, the promise or the events.
 
-use crate::dom::{dom, realm_id, register, RealmArena};
+use crate::dom::{dom, realm_id, record, register, RealmArena};
 use crate::fetch_rules::{ROUTE_NETWORK, ROUTE_SERVICE_WORKER};
 use crate::request_state::Request;
 use crate::sw_request::{byte_text, SwRequest};
@@ -36,17 +36,6 @@ fn request_client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// A record of `fields`, made as an object literal makes one (CreateDataProperty: no setter of the page's runs), its
-// names internalized, as a literal's are: no string of a name made anew per request.
-fn record<'s>(scope: &mut v8::PinScope<'s, '_>, fields: &[(&str, v8::Local<'s, v8::Value>)]) -> v8::Local<'s, v8::Object> {
-    let obj = v8::Object::new(scope);
-    for (name, value) in fields {
-        if let Some(name) = v8::String::new_from_one_byte(scope, name.as_bytes(), v8::NewStringType::Internalized) {
-            obj.create_data_property(scope, name.into(), *value);
-        }
-    }
-    obj
-}
 fn text<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> v8::Local<'s, v8::Value> {
     v8::String::new(scope, s).map_or_else(|| v8::undefined(scope).into(), Into::into)
 }
