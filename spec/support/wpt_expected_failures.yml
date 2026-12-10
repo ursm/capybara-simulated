@@ -2223,6 +2223,8 @@ dom/nodes/moveBefore/moveBefore-size-query.html:
 - moveBefore() between different size containers invalidates target
 dom/nodes/moveBefore/pointer-events.html:
 - Pointer capture should not be released when moving
+dom/nodes/moveBefore/preserve-render-blocking-script.html:
+- A moved script should keep its render-blocking state
 dom/nodes/moveBefore/preserve-render-blocking-style.html:
 - A moved script should keep its render-blocking state
 dom/nodes/moveBefore/relevant-mutations.html:
@@ -53598,8 +53600,6 @@ html/browsers/browsing-the-web/navigating-across-documents/012.html:
   href navigation '
 html/browsers/browsing-the-web/navigating-across-documents/014.html:
 - " Link with javascript onclick form submission script order "
-html/browsers/browsing-the-web/navigating-across-documents/abort-document-load.html:
-- Aborting a Document load
 html/browsers/browsing-the-web/navigating-across-documents/abort-document-window-stop.sub.window.js:
 - abort-document-window-stop
 html/browsers/browsing-the-web/navigating-across-documents/child-navigates-parent-cross-origin.window.js:
@@ -53714,11 +53714,6 @@ html/browsers/history/the-history-interface/002.html:
 - replaceState must not be allowed to create cross-origin URLs
 - security errors are expected to be thrown in the context of the document that owns
   the history object
-html/browsers/history/the-history-interface/007.html:
-- history.state should reflect the navigated state onload
-- popstate event should fire before onload fires
-- popstate event should not fire after onload fires
-- the correct state should be restored when navigating during initial load
 html/browsers/history/the-history-interface/history-state-after-bfcache.window.js:
 - history-state-after-bfcache
 html/browsers/history/the-history-interface/history_go_too_many_calls.optional.html:
@@ -56631,8 +56626,6 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha/base-u
 - Relative URL-like from cross origin classic <script> with crossorigin attribute
 - Relative URL-like from cross origin classic <script> without crossorigin attribute
 - Relative URL-like from same origin classic <script>
-html/semantics/scripting-1/the-script-element/module/dynamic-import/delay-load-event.html:
-- Dynamic imports don't delay the load event.
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html:
 - Cross-origin dynamic import from setTimeout(string) from classic script (crossOrigin=use-credentials)
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet.https.html:
@@ -56657,8 +56650,6 @@ html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html:
 - 'Test for the inline module script error that reports wrong line
 
   '
-html/semantics/scripting-1/the-script-element/module/inline-async-execorder.html:
-- Inline async module script execution order
 html/semantics/scripting-1/the-script-element/module/load-error-events-inline.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -56809,12 +56800,6 @@ import-maps/http-url-like-specifiers.sub.html:
   import"
 import-maps/multiple-import-maps/already-resolved-dropped.html:
 - Rules for already resolved modules are dropped
-import-maps/multiple-import-maps/resolution-consistency-in-module-tree-inline.html:
-- Module tree that started to download before a new import map should still take it
-  into account
-import-maps/multiple-import-maps/resolution-consistency-in-module-tree.html:
-- Module tree that started to download before a new import map should still take it
-  into account
 import-maps/not-overridden/dynamic.html:
 - Resolution after import map should not be redefined
 import-maps/not-overridden/external-script-descendent-with-scope.html:

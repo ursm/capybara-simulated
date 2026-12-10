@@ -76,15 +76,14 @@ pub(crate) struct RealmSheets {
 
 // The `@import`s a sheet owner's sheet `made` (its id and rev, sheet_feed.rs `make`) asked for, its whole tree as far as
 // it is known: those still under way, handed to the style engine — their rules applied — only as its owner's load task
-// lands them (`imports_land`), each level's own then asked for in turn; when the last of them comes in, at the latest
-// of their wptserve `trickle`s; whether one failed. In a document of mode `quirks`; none `made`, a CSSOM rule's or an
+// lands them (`imports_land`), each level's own then asked for in turn; when the last of them comes in, as late as their
+// servers took; whether one failed. In a document of mode `quirks`; none `made`, a CSSOM rule's or an
 // `<?xml-stylesheet?>`'s, handed over at once.
 pub(crate) struct ImportTree {
     made: Option<(u32, u32)>,
     quirks: bool,
     under_way: Vec<Import>,
     due_at: f64,
-    trickle: f64,
     failed: bool,
 }
 // …one of them: its request (url, referrer) — its key, where its fetch is a flight of its own — the environment it is
@@ -254,7 +253,7 @@ pub(crate) fn imports_forget(arena: &mut crate::dom::RealmArena, cid: i32, el: N
 pub(crate) fn imports_due(arena: &mut crate::dom::RealmArena, cid: i32, el: NodeId, made: (u32, u32)) -> f64 {
     let clock = arena.event_loop.clock;
     let Some(tree) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.trees.get(&el)).filter(|t| t.made == Some(made)) else { return -1.0 };
-    (tree.due_at - clock).max(tree.trickle).max(0.0)
+    (tree.due_at - clock).max(0.0)
 }
 // Whether the `<link>` `el`'s fetch of `url` begun as it was connected, its request `plan`, is in as its load task runs —
 // not where its document's abort cancelled it, a network error: its slot taken — its response the document's asset
@@ -752,7 +751,7 @@ pub(crate) fn resolve_imports(
     let arena = realm(scope, cid);
     let quirks = arena.document_mode(doc).0;
     let now_at = crate::script_fetch::began_at(arena, cid, false);
-    let mut tree = ImportTree { made: owner.map(|(_, made)| made), quirks, under_way: Vec::new(), due_at: now_at, trickle: 0.0, failed: false };
+    let mut tree = ImportTree { made: owner.map(|(_, made)| made), quirks, under_way: Vec::new(), due_at: now_at, failed: false };
     let imports = waiting.into_iter().map(|(url, referrer)| Import { url, referrer, key: None, env: environment.clone(), depth: 0, since: now_at }).collect();
     let Some((el, _)) = owner else {
         return hand_over(scope, cid, host, imports, false, &mut tree);
@@ -779,7 +778,6 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
             if !fetched.contains_key(&request) {
                 let arrives = if controlled { import.since } else { begin_import(scope, cid, host, &mut import)? };
                 tree.due_at = tree.due_at.max(arrives);
-                tree.trickle = tree.trickle.max(crate::url_ops::trickle_delay_ms(&import.url));
                 if defer {
                     tree.under_way.push(import);
                     continue;

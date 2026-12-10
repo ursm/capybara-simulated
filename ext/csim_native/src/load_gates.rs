@@ -6,8 +6,8 @@
 
 use crate::dom::{realm, realm_id, NodeId};
 
-// A gate: its number, the element whose work it is (none for one of no element), and whether it is late on purpose — a
-// resource wptserve was asked to TRICKLE (`?pipe=trickle(dN)` exists to be observed not yet loaded), which the flush
+// A gate: its number, the element whose work it is (none for one of no element), and whether it is late — a resource
+// whose server took its time (a test's own `?pipe=trickle(dN)` exists to be observed not yet loaded), which the flush
 // leaves to its own timer rather than collapse the delay it demonstrates.
 struct Gate {
     id: u32,
