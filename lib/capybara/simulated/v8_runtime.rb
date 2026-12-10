@@ -1103,7 +1103,8 @@ module Capybara
         @page_document  = false
       end
 
-      # A window realm's own state (`initRealm()`: its document, the Worker constructors) and the user agent a test
+      # A window realm's own state (`initRealm()`: its document skeleton, its Window's members, its lazily made element
+      # interfaces — bridge.entry.js `hostSteps.initRealm`) and the user agent a test
       # set, which its navigator answers — the top-level window's and every frame's and pop-up's alike.
       # …and whether it is cross-origin isolated: its top-level document's, which a frame's shares (its browsing context
       # group's, the browser's to leave for another as a document commits: Browser#leave_browsing_context_group).
@@ -1810,12 +1811,9 @@ module Capybara
         V8Runtime.engine_call(c, 'installRunScript', SCRIPT_CACHE_MIN_BYTES)
       end
 
-      # A fresh per-frame realm boots from the snapshot, so every
-      # `globalThis.…` assignment csim ran *post-snapshot* in `build_ctx` is
-      # missing (realm state). Re-seed the realm's own state
-      # (`initRealm()`: its document, the Worker
-      # constructors); the `runScript` dispatcher comes from
-      # `attach_run_script_with_cache` (realm-bound).
+      # A fresh per-frame realm boots from the snapshot, so the realm's own state is seeded as the page's is
+      # (`init_realm`), and its layout; the `runScript` dispatcher comes from `attach_run_script_with_cache`
+      # (realm-bound).
       def reseed_realm_js(c, group = nil)
         init_realm(c, group)
         seed_layout(c)
