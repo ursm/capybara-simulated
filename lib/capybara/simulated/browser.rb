@@ -3715,7 +3715,6 @@ module Capybara
         # next test back on the main document.
         reset_frame_scope
         @session_history.clear
-        @frame_leaving_entries = nil   # (…the entries the last test's frames were leaving: `leave_frame_entry`)
         @app_served_origins = nil      # (…the origins the app served the last test's documents at: `app_served`)
         @reaches_app_memo = nil
         @resolve_against_cache = nil   # (…the URLs the last test's documents resolved: `resolve_against`)
@@ -11233,19 +11232,20 @@ module Capybara
         return unless Native.history_recordable_url(url)
         return unless (history, id = frame_entry(realm_id))
 
-        history.set_url(id, url)
-        (@frame_leaving_entries ||= {})[realm_id] = [history, id]
+        history.leave_frame(realm_id, id, url)
       end
       # A frame's document unloaded (its pagehide and unload fired, its realm still alive): the history entry its
       # navigation is leaving takes its form state as its handlers left it.
       def frame_document_unloaded(realm_id)
-        history, id = @frame_leaving_entries&.delete(realm_id)
-        history&.update(id, {form_state: capture_frame_form_state(realm_id)})
+        return unless (history, = frame_entry(realm_id)) && (id = history.take_leaving_frame(realm_id))
+
+        history.update(id, {form_state: capture_frame_form_state(realm_id)})
       end
-      # …and, its realm disposed with no unload of it — its navigation made no document, a window of it closed — let go.
+      # …and its realm disposed: the slots of the fetches it made let go of. (The entry a document left with no unload of it
+      # — its navigation made no document, a window of it closed — stays noted under a realm number no realm has again,
+      # until the history is rebuilt or cleared: session_history.rs `leaving_frames`.)
       def frame_realm_disposed(realm_id)
         script_fetches_forget_realm(realm_id)
-        @frame_leaving_entries&.delete(realm_id)
       end
       # The referrer policy a response's `Referrer-Policy` header sets — its last valid token (Referrer Policy "parse a
       # referrer policy from a Referrer-Policy header") — nil for none: a redirect's for the next hop, a document's for its
@@ -12296,7 +12296,6 @@ module Capybara
         # Its frames are new navigables, which the nested histories its document state kept from before are not.
         reset_page_scope
         @session_history.rebuilt
-        @frame_leaving_entries = nil
         reset_timer_state
         # The response content type drives both the parser choice (XML vs HTML —
         # XHTML/XML/SVG parse case-sensitively, no html/head/body skeleton,

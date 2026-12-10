@@ -128,4 +128,32 @@ RSpec.describe 'persisted form state' do
     s.go_back
     expect(s.evaluate_script('[p.value, u.value]')).to eq(['from pagehide', 'from unload'])
   end
+
+  # …and a frame's entry likewise, its document unloaded as the frame's navigation commits the next.
+  it "keeps what a leaving frame document's pagehide handler wrote" do
+    doc = <<~HTML
+      <!DOCTYPE html>
+      <form><input id="p"><input id="u"></form>
+      <script>
+        addEventListener('pagehide', () => { p.value = 'from pagehide'; });
+        addEventListener('unload', () => { u.value = 'from unload'; });
+      </script>
+    HTML
+    app = lambda {|env|
+      body = case env['PATH_INFO']
+             when '/frame' then doc
+             when '/other' then '<p>other</p>'
+             else '<!DOCTYPE html><iframe id="f" src="/frame"></iframe>'
+             end
+      [200, {'content-type' => 'text/html'}, [body]]
+    }
+    s = simulated_session(app)
+    s.visit '/'
+    s.within_frame('f') { s.execute_script("p.value = 'typed'; u.value = 'typed'; location.href = '/other'") }
+    expect(s.evaluate_script("f.contentWindow.location.pathname")).to eq('/other')
+    s.execute_script('history.back()')
+    s.within_frame('f') do
+      expect(s.evaluate_script('document.readyState == "complete" && [p.value, u.value]')).to eq(['from pagehide', 'from unload'])
+    end
+  end
 end

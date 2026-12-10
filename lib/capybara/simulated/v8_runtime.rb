@@ -792,7 +792,7 @@ module Capybara
         # A dedicated worker is owned by the context that created it — discarding the context
         # terminates it (and unregisters its own client record).
         @browser.terminate_realm_workers(id) rescue nil
-        # …and the session history entry a navigation of it was leaving let go of (Browser#leave_frame_entry).
+        # …and the fetches it made let go of (Browser#frame_realm_disposed).
         @browser.frame_realm_disposed(id)
         @realm_module_tables&.delete(id)
         window_realms_changed if @window_realm_meta&.delete(id)

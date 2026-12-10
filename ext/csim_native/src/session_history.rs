@@ -386,8 +386,10 @@ struct Traversable {
     navigations: HashMap<u32, FrameNavigation>,
     navigation_tokens: u64,
     // The page's entry a navigation of its document leaves, noted as it commits another (navigation_commit.rs
-    // `set_leaving`), which takes that document's controls' state as it unloads (`#take_leaving`).
+    // `set_leaving`), which takes that document's controls' state as it unloads (`#take_leaving`) — and each of its
+    // frames' a navigation of its document leaves, by that document's realm (`#leave_frame`, `#take_leaving_frame`).
     leaving: Option<u64>,
+    leaving_frames: HashMap<i32, u64>,
     // Each navigable's ongoing navigation (HTML "set the ongoing navigation"), by its number — the one record of it, every
     // way a navigation begins writing it: a location, hyperlink or form navigation planned, a `javascript:` URL's
     // (navigation_plan.rs), a frame's `src` (frame_navigation.rs), the host's own (navigate.rs, `begin_navigation`) —
@@ -1382,6 +1384,7 @@ impl Traversable {
     fn rebuilt(&mut self) {
         self.build += 1;
         self.navigations.clear();
+        self.leaving_frames.clear();
         self.late.clear();
         self.state.held.clear();
         self.end_traversal();
@@ -1540,14 +1543,6 @@ impl SessionHistory {
     // for no such entry.
     pub(crate) fn replayed(&self, id: u64) -> Option<(String, Arc<Data>)> {
         self.lock().state.entry(id).map(|e| (e.url.clone(), e.data.clone()))
-    }
-    // #set_url(entry, url): its URL made `url` (a redirect's, a replaceState's).
-    fn set_url(&self, id: u64, url: String) {
-        let mut guard = self.lock();
-        let t = &mut *guard;
-        if let Some(e) = t.state.entry_mut(id) {
-            e.url = url;
-        }
     }
     // #entry(entry) -> {url:, body:, content_type:, origin:, referer:, referrer_policy:, referrer:, cross_site:, name:,
     // state:, form_state:} of those it has (`Data`; a POST's body and content type, the classic history API state and the form state binary
@@ -1879,6 +1874,22 @@ impl SessionHistory {
     fn take_leaving(&self) -> Option<u64> {
         self.lock().leaving.take()
     }
+    // #leave_frame(realm, entry, url): the document of frame realm `realm` leaving its entry, which keeps how it was
+    // reached and takes the URL the document is at now — and its controls' state as the document unloads
+    // (`#take_leaving_frame`).
+    fn leave_frame(&self, realm: i32, id: u64, url: String) {
+        let mut t = self.lock();
+        if let Some(e) = t.state.entry_mut(id) {
+            e.url = url;
+        }
+        t.leaving_frames.insert(realm, id);
+    }
+    // #take_leaving_frame(realm) -> the entry frame realm `realm`'s document leaves, taken as it unloads — nil for none.
+    // (One whose realm goes with no unload of it — its navigation made no document, a window of it closed — stays under a
+    // realm number no realm is given again, until the history is rebuilt or cleared.)
+    fn take_leaving_frame(&self, realm: i32) -> Option<u64> {
+        self.lock().leaving_frames.remove(&realm)
+    }
     // The navigation of frame `nav` of number `token` its document made, or none (`Traversable::commit_frame_navigation`,
     // `abandon_frame_navigation`): navigation_commit.rs `Commit`'s, as the host's fetch of it ends — and
     // #commit_frame_navigation(navigable, number) -> its entry, nil none / #abandon_frame_navigation(navigable, number):
@@ -1916,6 +1927,7 @@ impl SessionHistory {
         t.forget_applying();
         t.late.clear();
         t.leaving = None;
+        t.leaving_frames.clear();
         t.starting_state = None;
         t.navigations.clear();
         t.ongoing.clear();
@@ -2133,7 +2145,6 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("commit_javascript_document", method!(SessionHistory::commit_javascript_document, 1))?;
     class.define_method("active", method!(SessionHistory::active, 1))?;
     class.define_method("url", method!(SessionHistory::url, 1))?;
-    class.define_method("set_url", method!(SessionHistory::set_url, 2))?;
     class.define_method("entry", method!(SessionHistory::entry, 1))?;
     class.define_method("text", method!(SessionHistory::text, 2))?;
     class.define_method("update", method!(SessionHistory::update, 2))?;
@@ -2185,6 +2196,8 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_singleton_method("applying?", function!(SessionHistory::is_applying, 0))?;
     class.define_method("rebuilt", method!(SessionHistory::rebuilt, 0))?;
     class.define_method("take_leaving", method!(SessionHistory::take_leaving, 0))?;
+    class.define_method("leave_frame", method!(SessionHistory::leave_frame, 3))?;
+    class.define_method("take_leaving_frame", method!(SessionHistory::take_leaving_frame, 1))?;
     class.define_method("take_starting_state", method!(SessionHistory::take_starting_state, 0))?;
     class.define_method("commit_frame_navigation", method!(SessionHistory::commit_frame_navigation_for_ruby, 2))?;
     class.define_method("abandon_frame_navigation", method!(SessionHistory::abandon_frame_navigation, 2))?;
