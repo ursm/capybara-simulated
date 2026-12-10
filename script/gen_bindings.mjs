@@ -23,7 +23,8 @@ const OUT = join(ROOT, 'lib', 'capybara', 'simulated', 'js', 'src', 'generated',
 // …and the engine's side of it: the keyword tables of the enumerated attributes reflected (reflect.rs `reflectEnum`).
 const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
-// The interfaces generated, by spec. `install`: an interface whose objects a hand-written class makes, its members
+// The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
+// is made (`exposeInterface`). `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
 // makes stay the hand-written code's, which registers the test that tells its objects apart. `omit`: what another spec
 // adds to it that no implementation here answers yet, and why — a mixin it includes, by name; a partial interface of
@@ -898,7 +899,7 @@ const RUNTIME = [
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
   'NO_ARGUMENTS', 'pageList', 'defineConstants', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
   'defineLength', 'defineUnscopables', 'unforgeableMembers', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
-  'ceEnter', 'ceLeave', 'exposeNamespace'
+  'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace'
 ];
 
 const all = await parseAll();
@@ -1647,7 +1648,9 @@ function membersOf(def, omit = {}, omitMembers = {}, addedSecure = new Set()) {
     if (own && exposedIn && !exposedIn.some((g) => own.has(g))) return false;
     if (own && exposedIn && exposedIn.some((g) => !own.has(g))) {
       if (own.size !== 1 || !own.has('Window')) throw new Error(`${def.name}.${m.name}: a member exposed in fewer of its interface's globals is not generated yet`);
-      (windowOnlyMembers[def.name] ||= []).push(m.special === 'stringifier' && !m.name ? 'toString' : m.name);
+      // (…once: the members of an interface are listed every time a binding asks for them)
+      const list = (windowOnlyMembers[def.name] ||= []), member = m.special === 'stringifier' && !m.name ? 'toString' : m.name;
+      if (!list.includes(member)) list.push(member);
     }
     if (Object.hasOwn(omitMembers, m.name)) {
       omitted.add(m.name);
@@ -2124,6 +2127,7 @@ function generateInterface(def, options = {}) {
     : legacy
       ? `{ const o = ${made}; return legacyObject(o, slotsOf(o, KEY)); }`
       : made;
+  lines.push(`  exposeInterface('${name}', ${name});`);
   lines.push(`  return { interface: ${name}, create: (a, b, c, d, e, f) => ${make} };`);
   lines.push(`}`);
   return legacy ? `${legacy}\n${lines.join('\n')}` : lines.join('\n');
@@ -2222,6 +2226,9 @@ function installInterface(def, { shell, body, statics, unforgeables, checks, uns
   lines.push(`  defineLength(iface, ${length});`);
   lines.push(`  defineClassString(iface.prototype, '${name}');`);
   if (unscopables.length) lines.push(`  defineUnscopables(iface.prototype, ${JSON.stringify(unscopables)});`);
+  // (…the global's property of its name: an element interface's the realm's to define, as it makes it or as a page first
+  // reads it — `defineElementInterfaces`, `installLazyElementInterfaces` — and a [Global] interface's its global's)
+  if (!global && !isElementInterface(def)) lines.push(`  exposeInterface('${name}', iface);`);
   if (unforgeables.length) lines.push(`  class Unforgeables {`, ...unforgeables, `  }`);
   // (…its constructor's arguments, a shell's own class's to convert)
   if (!shell && constructors.length > 1) lines.unshift(overloadedConstructorArguments(name, constructors), '');
@@ -2428,6 +2435,7 @@ function eventInterface(def, { init, slots = {}, steps = [] }, { memberList, bod
   }
   lines.push(`  defineLength(${name}, ${required});`);
   lines.push(`  defineClassString(${name}.prototype, '${name}');`);
+  lines.push(`  exposeInterface('${name}', ${name});`);
   lines.push(`  return ${name};`);
   lines.push(`}`);
   return lines.join('\n');
@@ -2727,6 +2735,7 @@ function generateCallbackInterface(def) {
   if (constants.length) {
     lines.push(`  const ${name} = legacyCallbackInterfaceObject('${name}');`);
     lines.push(`  defineConstants(${name}, ${JSON.stringify(constants.map(([n]) => n))}, [${constants.map(([, v]) => v).join(', ')}]);`);
+    lines.push(`  exposeInterface('${name}', ${name});`);
   } else {
     lines.push(`  const ${name} = null;`);
   }
@@ -2761,19 +2770,36 @@ for (const [spec, name, options] of INTERFACES) {
   if (def.type === 'interface' && isElementInterface(def) && inheritsSVGElement(def)) lazyParts.set(name, code);
   else parts.push(code);
 }
-// The interfaces, of every spec, exposed in a Window alone — whose interface objects a worker's global has none of,
-// whoever made them (worker-globals.js).
-const windowOnly = [...definitions.values()].filter((d) => {
-  if (d.type !== 'interface' && d.type !== 'callback interface' && d.type !== 'namespace') return false;
-  const exposed = (d.extAttrs || []).find((e) => e.name === 'Exposed');
-  return exposed && exposed.rhs.type === 'identifier' && exposed.rhs.value === 'Window';
-}).map((d) => d.name);
-// …and an interface's [LegacyWindowAlias] names.
+// …and an interface's [LegacyWindowAlias] names — and Document's `HTMLDocument`, which HTML §3.1.1 makes a Window's
+// property "for historical reasons", its value the Document interface object, in prose rather than IDL. (Chrome and
+// Firefox make it an interface of its own, inheriting Document; the spec's alias here.)
+const PROSE_WINDOW_ALIASES = { Document: ['HTMLDocument'] };
 const legacyWindowAliases = Object.fromEntries([...definitions.values()].flatMap((d) => {
   const alias = d.type === 'interface' && (d.extAttrs || []).find((e) => e.name === 'LegacyWindowAlias');
-  if (!alias) return [];
-  return [[d.name, alias.rhs.type === 'identifier' ? [alias.rhs.value] : alias.rhs.value.map((v) => v.value)]];
+  const names = alias ? (alias.rhs.type === 'identifier' ? [alias.rhs.value] : alias.rhs.value.map((v) => v.value)) : [];
+  const all = [...names, ...(PROSE_WINDOW_ALIASES[d.name] || [])];
+  return all.length ? [[d.name, all]] : [];
 }).sort(([a], [b]) => (a < b ? -1 : 1)));
+// The interfaces of every spec that a global the bindings make — a Window, a worker's scope of each kind — is not
+// [Exposed] in, which it has no interface object of, whoever made it (window.js, worker-globals.js): an interface whose
+// binding is made in every realm exposes itself in each (`exposeInterface`), and goes again where it is not exposed.
+// Its [LegacyFactoryFunction]s with it (`Option`, `Image`, `Audio`: a Window's alone), and the aliases above a worker's.
+// Of the interfaces exposed in one of those globals at all; and a worker's as two lists, to keep the bundle small: those
+// exposed in no worker (`Worker`), and those of a worker that its kind is not (a service worker's FetchEvent, the
+// others' XMLHttpRequest).
+const MADE_GLOBALS = ['Window', ...WORKER_GLOBALS];
+const exposable = [...definitions.values()].filter((d) => d.type === 'interface' || d.type === 'callback interface' || d.type === 'namespace');
+const factoriesOf = (d) => (d.extAttrs || []).filter((e) => e.name === 'LegacyFactoryFunction').map((e) => e.rhs.value);
+const namesWhere = (test) => exposable.filter((d) => {
+  const set = exposureOf(d);
+  return set !== null && MADE_GLOBALS.some((g) => set.has(g)) && test(set);
+}).flatMap((d) => [d.name, ...factoriesOf(d)]).sort();
+const inAWorker = (set) => WORKER_GLOBALS.some((g) => set.has(g));
+const notExposedIn = {
+  Window: namesWhere((set) => !set.has('Window')),
+  Worker: [...namesWhere((set) => !inAWorker(set)), ...Object.values(legacyWindowAliases).flat()].sort(),
+  ...Object.fromEntries(WORKER_GLOBALS.map((global) => [global, namesWhere((set) => inAWorker(set) && !set.has(global))]))
+};
 // The element interface of each HTML element (HTML "element interface", DOM §4.9) — @webref/elements' of every spec, the
 // HTML ones and their extensions' (ruby's `rb` / `rtc`), an HTMLUnknownElement one left out: a name absent is one.
 // …but where @webref/elements says otherwise than the steps, each the steps' and why; one it has come to agree with is
@@ -2937,8 +2963,8 @@ ${body}
 // The interfaces the bindings take: each must be registered by the time the bundle has run.
 export const INTERFACES_TAKEN = ${JSON.stringify(taken)};
 
-// The interfaces exposed in a Window alone.
-export const WINDOW_ONLY_INTERFACES = ${JSON.stringify(windowOnly.sort())};
+// The interfaces each global is not exposed in, by the global — a worker's those of \`Worker\` and its kind's.
+export const NOT_EXPOSED_IN = ${JSON.stringify(notExposedIn)};
 
 // …and the members exposed in a Window alone, of an interface a worker has too.
 export const WINDOW_ONLY_MEMBERS = ${JSON.stringify(windowOnlyMembers)};

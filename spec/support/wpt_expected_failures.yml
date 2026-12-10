@@ -55238,8 +55238,6 @@ html/dom/idlharness.https.html:
 - 'VisibilityStateEntry interface: existence and properties of interface prototype
   object''s @@unscopables property'
 - 'Window interface: attribute navigation'
-- 'Window interface: existence and properties of interface object'
-- 'Window interface: existence and properties of interface prototype object'
 - 'Window interface: internal [[SetPrototypeOf]] method of global platform object
   - setting to a new value via Object.setPrototypeOf should throw a TypeError'
 - 'Window interface: internal [[SetPrototypeOf]] method of global platform object
