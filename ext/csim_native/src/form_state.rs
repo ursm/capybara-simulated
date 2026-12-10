@@ -211,7 +211,10 @@ fn restore_form_control(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         (PersistedState::Checked(on), PersistedState::Checked(_)) => {
             let was_checked = arena.is_checked(control);
             let had = arena.get(control).map_or(0, |n| n.state);
-            arena.set_state(control, had & !STATE_CHECKED | STATE_CHECKED_DIRTY | if on { STATE_CHECKED } else { 0 });
+            let next = had & !STATE_CHECKED | STATE_CHECKED_DIRTY | if on { STATE_CHECKED } else { 0 };
+            if next != had {
+                arena.set_state(control, next);
+            }
             if !was_checked && on {
                 arena.radio_steps(control);
             }
@@ -228,7 +231,9 @@ fn restore_form_control(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
             let (len, changed) = (next.len() as u32, next != old);
             let written = arena.write_live_value(control, Some(next.into_boxed_slice()));
             let had = arena.get(control).map_or(0, |n| n.state);
-            arena.set_state(control, had & !STATE_DIRTY_BY_USER);
+            if had & STATE_DIRTY_BY_USER != 0 {
+                arena.set_state(control, had & !STATE_DIRTY_BY_USER);
+            }
             let moved = changed && arena.set_text_selection(control, len, len, crate::text_selection::Direction::None);
             if written {
                 crate::node_handle::forget_live_value_of(scope, control);

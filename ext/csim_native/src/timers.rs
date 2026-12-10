@@ -548,6 +548,8 @@ impl RealmArena {
             *timers = Timers::default();
         }
         self.task_keys.realms.retain(|_, &mut c| c != cid);
+        // (…and the `selectionchange` tasks it had scheduled, whose flags would keep the next from being)
+        self.selection_change_scheduled.retain(|&(realm, _)| realm != cid);
     }
     // …or its context disposed: gone now, or — by a task of its own — its requests' tasks as the step under way ends
     // (`Timers::in_task`), the rest gone now (a frame's interval, and a message it posted itself, ran on to the end of
@@ -565,6 +567,7 @@ impl RealmArena {
             self.drop_timers(cid);
         } else if let Some(timers) = self.timers_of(cid) {
             timers.keep_network_tasks();
+            self.selection_change_scheduled.retain(|&(realm, _)| realm != cid);
         }
     }
     // …or begun anew, in a new context: it takes timers again.
@@ -586,14 +589,13 @@ impl RealmArena {
 }
 
 // (…and, as the agent's main realm begins anew, the event loop's steps run in a new context, with no rendering update
-// behind them: `EventLoop::rendered`)
+// behind them: `EventLoop::rendered` — its `active` kept, what the host was last told, which its next idle corrects)
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     if context_id == 0 {
         let event_loop = &mut dom(scope).arena.event_loop;
         event_loop.rendered = None;
         event_loop.renders.clear();
         event_loop.followed = None;
-        event_loop.active = false;
         event_loop.held = false;
         event_loop.asked = false;
     }
@@ -769,16 +771,19 @@ fn taken_idle(arena: &mut RealmArena, cid: i32, request: IdleRequest) -> v8::Glo
     }
     request.callback
 }
-// __dom.idleTake(handle) -> the calling realm's idle request callback of that handle, out of whichever list it is in
-// (cancelled, or timed out), or undefined for one that ran or never was — the host told where that was the event loop's
-// last work (`idle`).
+// __dom.idleTake(handle, cancelled) -> the calling realm's idle request callback of that handle, out of whichever list it
+// is in, or undefined for one that ran or never was — `cancelled`, the host told where that was the event loop's last
+// work (`idle`); a timed-out one's, run in the task that took it, which the loop's end tells.
 fn idle_take(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = args.get(0).uint32_value(scope) else { return };
+    let cancelled = args.get(1).is_true();
     let cid = realm_id(scope, &args);
     let arena = &mut dom(scope).arena;
     let Some(request) = arena.enter(cid).timers.take_idle(handle) else { return };
     let callback = taken_idle(arena, cid, request);
-    idle(scope, cid);
+    if cancelled {
+        idle(scope, cid);
+    }
     let callback = v8::Local::new(scope, callback);
     rv.set(callback);
 }
@@ -954,7 +959,7 @@ fn worker_asked(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 }
 
 // A task of the engine's own — an element task: a toggle event's, a dialog's `close` — queued on the event loop now, by
-// the bindings' step (timers.js `queueTask`, which keeps the loop told it has work): its key, which `cancel_task` takes
+// the bindings' step (timers.js `queueTask`; `timer_add` wakes the loop): its key, which `cancel_task` takes
 // back (None: no bindings to queue it, or a script was terminated).
 pub(crate) fn queue_task(scope: &mut v8::PinScope<'_, '_>, task: v8::Local<'_, v8::Function>) -> Option<i64> {
     queue_task_in(scope, task, 0.0)

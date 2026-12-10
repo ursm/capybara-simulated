@@ -1339,10 +1339,6 @@ impl RealmArena {
     }
 }
 
-// __dom.supersedeFrameNav(containerNid) — another navigation of the container's is its latest: the one under way
-// superseded, by a navigation of its own or a host's that committed first — and the element `load` it owed with it, the
-// latest one owing its own as it queues it.
-// (…and its child navigable's navigation begun, its ongoing one: session_history.rs `begin_navigation_of`)
 // HTML "destroy a child navigable" of a container removed from its document, in two steps around the destruction of its
 // documents, which is the bindings' (dom-nodes.js `destroyFrame`, deepest first over the nested tree).
 // __dom.containerDiscarding(containerNid) -> [realm, ancestorUnloading]: the realm of its document to destroy — and
@@ -1387,6 +1383,10 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
+// __dom.supersedeFrameNav(containerNid) — another navigation of the container's is its latest: the one under way
+// superseded, by a navigation of its own or a host's that committed first — and the element `load` it owed with it, the
+// latest one owing its own as it queues it.
+// (…and its child navigable's navigation begun, its ongoing one: session_history.rs `begin_navigation_of`)
 fn supersede_frame_nav(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let cid = realm_id(scope, &args);

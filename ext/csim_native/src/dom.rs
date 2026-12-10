@@ -1119,6 +1119,9 @@ pub(crate) struct RealmArena {
     // …and HTML `<title>` elements: none, and a document has no HTML title element without a walk of its tree
     // (`title_element`) — Capybara's `has_title?` polls `document.title`.
     pub(crate) title_elements: u32,
+    // …and HTML `<details>` elements: none, and no insertion has a details element's exclusivity to ensure
+    // (details.rs `detailsToClose`).
+    pub(crate) details_elements: u32,
     // …and what moves where a document's base element can have changed — a `<base>` linked, unlinked or freed, its
     // `href` written — and with nothing else: the base URL a page reads after every write is kept against it.
     pub(crate) base_epoch: u64,
@@ -1493,6 +1496,9 @@ impl RealmArena {
             self.direction_sources = false;
             self.inert_sources = false;
             self.forget_foreign_observations(None);
+            // (…and the selects whose `<selectedcontent>` waited for a microtask a navigation dropped: one stuck in the list
+            // would keep the next from being queued)
+            self.pending_selected_content.clear();
         }
     }
     pub(crate) fn is_dropped(&self, cid: i32) -> bool {
@@ -1582,6 +1588,9 @@ impl RealmArena {
                 }
                 if n.is_html_named("title") {
                     self.title_elements = self.title_elements.saturating_sub(1);
+                }
+                if n.is_html_named("details") {
+                    self.details_elements = self.details_elements.saturating_sub(1);
                 }
             }
             if slot.generation < GEN_MAX {
@@ -1739,6 +1748,9 @@ impl RealmArena {
         if data.is_html_named("title") {
             self.title_elements += 1;
         }
+        if data.is_html_named("details") {
+            self.details_elements += 1;
+        }
         self.external += NODE_WEIGHT;
         data.stamp.set(self.layout_epoch.get());
         let list = self.realm_nodes.entry(data.realm).or_default();
@@ -1796,6 +1808,9 @@ impl RealmArena {
         if self.get(id).is_some_and(|n| n.is_html_named("title")) {
             self.title_elements = self.title_elements.saturating_sub(1);
         }
+        if self.get(id).is_some_and(|n| n.is_html_named("details")) {
+            self.details_elements = self.details_elements.saturating_sub(1);
+        }
         self.id_index.get_mut().forget(id);
         self.ce_reactions.forget_node(id);
         // (…and what a focused text control armed for its blur)
@@ -1824,6 +1839,10 @@ impl RealmArena {
         }
         if !self.link_timings.is_empty() {
             self.link_timings.remove(&id);
+        }
+        // (…and a select whose `<selectedcontent>` waited for the agent's microtask)
+        if !self.pending_selected_content.is_empty() {
+            self.pending_selected_content.retain(|&n| n != id);
         }
         // (…and a `selectionchange` scheduled at it, whose task went with its realm)
         if !self.selection_change_scheduled.is_empty() {

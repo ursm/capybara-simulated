@@ -57,12 +57,19 @@ const OPENED: u32 = 0;
 const NAMED: u32 = 1;
 const INSERTED: u32 = 2;
 
-// __dom.detailsToClose([nid, …], how) -> the details elements whose `open` the steps `how` asks for remove, in the
+// __dom.detailsToClose([node, …], how) -> the details elements whose `open` the steps `how` asks for remove, in the
 // order they close (`OPENED`, `NAMED`, `INSERTED`), as `nodes_value` answers.
 fn details_to_close(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let nodes = crate::dom::nids_arg(scope, args.get(0));
     let how = args.get(1).uint32_value(scope).unwrap_or(OPENED);
     let cid = realm_id(scope, &args);
+    // (…none to look for where the isolate has no details element: what every insertion asks first)
+    if how == INSERTED && crate::dom::dom(scope).arena.details_elements == 0 {
+        return rv.set(v8::Array::new(scope, 0).into());
+    }
+    let nodes: Vec<NodeId> = match v8::Local::<v8::Array>::try_from(args.get(0)) {
+        Ok(list) => (0..list.length()).filter_map(|i| list.get_index(scope, i).and_then(|v| crate::node_handle::nid_of(scope, v))).collect(),
+        Err(_) => Vec::new(),
+    };
     let arena = realm(scope, cid);
     let mut closed = Vec::new();
     match how {
