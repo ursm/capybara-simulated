@@ -201,7 +201,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "sheetGen", sheet_gen_op, context_id);
     crate::dom::register(scope, ns, "takeStyleLoads", take_style_loads_op, context_id);
     crate::dom::register(scope, ns, "ownerSheetShown", owner_sheet_shown_op, context_id);
-    crate::dom::register(scope, ns, "forgetCascadeKey", forget_cascade_key_op, context_id);
 }
 
 
@@ -247,11 +246,9 @@ impl RealmArena {
     }
 }
 
-// __dom.forgetCascadeKey() — what the realm's style engine was last handed forgotten, its cascade stale: a new page's
-// cascade, and its shadow roots' sheets, are handed it whatever they are made of.
-fn forget_cascade_key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
+// What realm `cid`'s style engine was last handed forgotten, its cascade stale: a new document's cascade, and its shadow
+// roots' sheets, are handed it whatever they are made of (document_lifecycle.rs `docLoadBegin`).
+pub(crate) fn forget_cascade_key(arena: &mut crate::dom::RealmArena, cid: i32) {
     arena.cascade_key = None;
     arena.shadow_sheets_fed.clear();
     arena.stale_cascade(cid, false);

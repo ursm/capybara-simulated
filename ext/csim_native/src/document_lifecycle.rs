@@ -203,13 +203,15 @@ pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referr
     }
 }
 
-// __dom.docLoadBegin(docNid) -> the number of the document the calling realm's Document object begins to load (its
-// `Lifecycle::begin`): what the last document loaded into it had let go of — the realm's load delay, its load gates
-// (their elements belong to a document being replaced: left in, they would pile up one dead gate per navigation), its
-// preloads, its declarative refresh (it refreshes no more as its last did, and may again), its throw-on-dynamic-markup-
+// __dom.docLoadBegin(docNid, subresources) -> the number of the document the calling realm's Document object begins to
+// load (its `Lifecycle::begin`): what the last document loaded into it had let go of — the realm's load delay, its load
+// gates (their elements belong to a document being replaced: left in, they would pile up one dead gate per navigation),
+// its preloads, its declarative refresh (it refreshes no more as its last did, and may again), its throw-on-dynamic-markup-
 // insertion counter (a write() that V8 termination aborted skips the finally that brings it down, and every later write()
-// of a reused document would throw), the scroll offset its root kept (a full document load resets it, as a new tab is) —
-// and what it begins with taken (`pend_document`), none where none was told: no part of it a previous document's.
+// of a reused document would throw), the scroll offset its root kept (a full document load resets it, as a new tab is),
+// its hovered element (a stale one would keep matching `:hover` against detached nodes), what its style engine was handed
+// (sheet_owners.rs `forget_cascade_key`) and its font downloads under way (font_files.rs `drop_flights`) — and what it
+// begins with taken (`pend_document`), none where none was told: no part of it a previous document's.
 fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let cid = realm_id(scope, &args);
@@ -230,11 +232,17 @@ fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
     arena.document_states.set_text(doc, crate::document_state::TEXT_REFERRER, pending.referrer);
     crate::url_ops::inherit_referrer_policy(arena, doc, &pending.referrer_policy);
+    crate::pointer::set_hovered(arena, doc, None);
+    crate::sheet_owners::forget_cascade_key(arena, cid);
     let states = &mut arena.document_states;
     states.load_anew(doc, pending.last_modified);
     let generation = states.next_generation();
     states.lifecycle_mut(doc).begin(generation);
     rv.set_uint32(generation);
+    crate::font::forget_wanted(cid);
+    if let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) {
+        let _ = crate::font_files::drop_flights(scope, cid, host, false);
+    }
 }
 
 // The steps of dynamic markup insertion (HTML §8.4): the document open steps, the document write steps, the document close

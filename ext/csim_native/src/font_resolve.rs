@@ -68,7 +68,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "fontFetchLand", font_fetch_land, context_id);
     register(scope, ns, "fontFacesWanted", font_faces_wanted, context_id);
     register(scope, ns, "fontsDeclared", fonts_declared, context_id);
-    register(scope, ns, "fontFetchesForget", font_fetches_forget, context_id);
     register(scope, ns, "fontFetchesAbort", font_fetches_abort, context_id);
     register(scope, ns, "fontSetOfRealm", font_set_of_realm, context_id);
     register(scope, ns, "teachStyleFaces", teach_style_faces_op, context_id);
@@ -449,13 +448,6 @@ pub(crate) fn rule_status(scope: &mut v8::PinScope<'_, '_>, cid: i32, rule: Opti
     }
 }
 
-// __dom.fontFetchesForget(subresources) — the realm's downloads under way let go of: a new document begins in it.
-fn font_fetches_forget(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
-    crate::font::forget_wanted(cid);
-    let _ = crate::font_files::drop_flights(scope, cid, host, false);
-}
 // __dom.fontFetchesAbort(subresources) -> the numbers of the realm's downloads under way, cancelled by its document's abort
 // (HTML "abort a document": "cancel any instances of the fetch algorithm"): each to land at once as a network error, its
 // faces failed — in a task, as their load's completion is (Firefox `st1`: `loading` after `stop()`, `error` a task later;
