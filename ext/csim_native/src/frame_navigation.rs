@@ -405,6 +405,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "loadTaskOwes", load_task_owes, context_id);
     crate::dom::register(scope, ns, "loadTaskPays", load_task_pays, context_id);
     crate::dom::register(scope, ns, "supersedeFrameNav", supersede_frame_nav, context_id);
+    crate::dom::register(scope, ns, "containerDiscarding", container_discarding, context_id);
+    crate::dom::register(scope, ns, "containerDiscarded", container_discarded, context_id);
     crate::dom::register(scope, ns, "frameNavUrl", frame_nav_url, context_id);
     crate::dom::register(scope, ns, "setFrameNavUrl", set_frame_nav_url, context_id);
     crate::dom::register(scope, ns, "frameLoadFired", frame_load_fired, context_id);
@@ -893,11 +895,15 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 fn cancel_frame_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let cid = realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
-    arena.stop_attribute_navigation(container);
-    if let Some(nav) = arena.frame_navigations.0.get_mut(&container) {
-        nav.host = None;
-        nav.superseded = None;
+    crate::dom::realm(scope, cid).cancel_frame_navigation(container);
+}
+impl RealmArena {
+    fn cancel_frame_navigation(&mut self, container: NodeId) {
+        self.stop_attribute_navigation(container);
+        if let Some(nav) = self.frame_navigations.0.get_mut(&container) {
+            nav.host = None;
+            nav.superseded = None;
+        }
     }
 }
 
@@ -1131,14 +1137,15 @@ fn frame_loads_owed(arena: &RealmArena, cid: i32) -> bool {
 // which every one of those paths answers through — clearing its "is delaying load events" where no later navigation
 // of it is planned meanwhile (`delaying_load_events`).
 fn frame_navigation_finalized(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_int32(-1);
-    let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let arena = &crate::dom::dom(scope).arena;
-    if arena.frame_navigations.0.get(&container).is_some_and(FrameNavigation::delaying_load_events) {
-        return;
-    }
-    if let Some(node) = arena.get(container) {
-        rv.set_int32(node.realm);
+    let realm = nid_arg(scope, &args, 0).and_then(|container| crate::dom::dom(scope).arena.navigation_finalized(container));
+    rv.set_int32(realm.unwrap_or(-1));
+}
+impl RealmArena {
+    fn navigation_finalized(&self, container: NodeId) -> Option<i32> {
+        if self.frame_navigations.0.get(&container).is_some_and(FrameNavigation::delaying_load_events) {
+            return None;
+        }
+        self.get(container).map(|node| node.realm)
     }
 }
 impl FrameNavigation {
@@ -1329,6 +1336,50 @@ impl RealmArena {
 // superseded, by a navigation of its own or a host's that committed first — and the element `load` it owed with it, the
 // latest one owing its own as it queues it.
 // (…and its child navigable's navigation begun, its ongoing one: session_history.rs `begin_navigation_of`)
+// HTML "destroy a child navigable" of a container removed from its document, in two steps around the destruction of its
+// documents, which is the bindings' (dom-nodes.js `destroyFrame`, deepest first over the nested tree).
+// __dom.containerDiscarding(containerNid) -> [realm, ancestorUnloading]: the realm of its document to destroy — and
+// whether a document above it is being unloaded, a navigation away whose "unload a document and its descendants" fires
+// its pagehide and unload first — or null: no document, or one whose unloading is under way already (a teardown handler
+// of its own navigation removing it: that teardown's to finish; its own `beforeunload`: the prompt's to destroy once its
+// handlers are done, unload_walks.rs `end_walk`).
+fn container_discarding(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some(container) = nid_arg(scope, &args, 0) else { return };
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let Some(realm) = arena.frame_realm(container).filter(|&r| !arena.unloading(r)) else { return };
+    let above = arena.ancestor_unloading(realm);
+    let items = [v8::Integer::new(scope, realm).into(), v8::Boolean::new(scope, above).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// __dom.containerDiscarded(containerNid) -> [lostProxies, finalizedRealm]: …then its navigable destroyed — `frameElement`
+// none from then on, and, between two documents, the WindowProxies of it kept over the last one's window dropped with it
+// (`lostProxies`: navigables.rs `lost`) — so that a container inserted again gets a new one, navigated afresh (HTML's
+// insertion steps; Chrome), an atomic move, which runs no removal steps, keeping it: its navigation's state cleared (the
+// `load` the destroyed one's navigation queued fires for nothing, its browsing context none until the new one's
+// post-insertion step makes it — Chrome: a script inserted before it in the same batch reads a null `contentWindow`
+// again), its navigation superseded, the one planned of it cancelled and finalized — the realm whose document's load to
+// ask about again, or -1 (`frameNavigationFinalized`) — and the documents it carried, a `javascript:` URL's not yet
+// loaded and the one loaded last, gone with it: the new one loads its `src`.
+fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(container) = nid_arg(scope, &args, 0) else { return };
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let lost = arena.discard_navigable(container);
+    arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED | CONTEXT_READY | BUILD_QUEUED | COMMIT_PENDING | PROMPT_OWED, false);
+    arena.supersede_frame_nav(container);
+    crate::session_history::begin_navigation_of(arena, cid, Some(container));
+    arena.cancel_frame_navigation(container);
+    let finalized = arena.navigation_finalized(container).unwrap_or(-1);
+    if let Some(nav) = arena.frame_navigations.0.get_mut(&container) {
+        nav.contents[CONTENT_NAV] = None;
+        nav.contents[CONTENT_LOADED] = None;
+    }
+    let items = [v8::Boolean::new(scope, lost).into(), v8::Integer::new(scope, finalized).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+
 fn supersede_frame_nav(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let cid = realm_id(scope, &args);

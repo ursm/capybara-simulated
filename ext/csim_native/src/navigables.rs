@@ -1638,7 +1638,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "discardedRealmList", discarded_realm_list, context_id);
     crate::dom::register(scope, ns, "frameContainer", frame_container, context_id);
     crate::dom::register(scope, ns, "nested", nested, context_id);
-    crate::dom::register(scope, ns, "discardNavigable", discard_navigable, context_id);
     crate::dom::register(scope, ns, "parkedNavigable", parked_navigable, context_id);
     crate::dom::register(scope, ns, "parkedNavigableRealm", parked_navigable_realm, context_id);
     crate::dom::register(scope, ns, "takeLostNavigables", take_lost_navigables, context_id);
@@ -1681,7 +1680,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "disownChildOpener", disown_child_opener, context_id);
     crate::dom::register(scope, ns, "ownContainer", own_container, context_id);
     crate::dom::register(scope, ns, "unloading", unloading, context_id);
-    crate::dom::register(scope, ns, "ancestorUnloading", ancestor_unloading, context_id);
     crate::dom::register(scope, ns, "targetUnloading", target_unloading, context_id);
     let linked = crate::dom::dom(scope).arena.navigables.linked.store();
     crate::dom::view_word(scope, ns, "childFrames", linked);
@@ -1825,14 +1823,6 @@ fn discarded_realm_list(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCal
 pub(crate) fn realm_array<'s>(scope: &mut v8::PinScope<'s, '_>, realms: &[i32]) -> v8::Local<'s, v8::Value> {
     let items: Vec<v8::Local<'_, v8::Value>> = realms.iter().map(|&r| v8::Integer::new(scope, r).into()).collect();
     v8::Array::new_with_elements(scope, &items).into()
-}
-
-// __dom.discardNavigable(containerNid) -> whether that lost a navigable between two documents — the container's
-// navigable destroyed: it left its document.
-fn discard_navigable(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).discard_navigable(container));
 }
 
 // __dom.takeLostNavigables() -> the realms whose navigables were destroyed between two documents since last asked
@@ -2375,14 +2365,6 @@ fn target_unloading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let arena = crate::dom::realm(scope, cid);
     let realm = arena.chosen_realm(cid, arena.choose_navigable(cid, &target));
     rv.set_bool(realm.is_some_and(|realm| arena.unloading(realm)));
-}
-
-// __dom.ancestorUnloading(realm) -> whether an ancestor navigable's document is being unloaded now
-// (`RealmArena::ancestor_unloading`).
-fn ancestor_unloading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = args.get(0).int32_value(scope).unwrap_or(-1);
-    let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).ancestor_unloading(realm));
 }
 
 // __dom.browsingContextDiscarded() -> whether the realm's window's browsing context is discarded — a removed frame's
