@@ -221,12 +221,33 @@ RSpec.describe 'web fonts loading in parallel' do
         </script>
       HTML
       # A script's FontFace `load()`: `loading` until its download lands.
-      '/script.html' => head + <<~HTML
+      '/script.html' => head + <<~HTML,
         <span id="s" style="font: 20px B, monospace">abcd</span><script>
           var f = new FontFace('B', 'url(#{font(300)})');
           document.fonts.add(f);
           f.load().then(function () { L.push('loaded@' + t() + ':' + w()); });
           L.push('load():' + f.status + ':' + document.fonts.status + ':' + w());
+        </script>
+      HTML
+      # A loading cycle once the document's own is over — `ready` fulfilled, the set no longer pending on the environment,
+      # the task its switch to loaded queued run before this one: one face loads, a later one fails.
+      '/cycle.html' => head + <<~HTML
+        <span id="s">abcd</span><script>
+          document.fonts.ready.then(function () {
+            setTimeout(function () {
+              var fs = document.fonts;
+              fs.onloading = function () { L.push('loading:' + fs.status); };
+              fs.onloadingdone = function (e) { L.push('loadingdone:' + fs.status + ':' + e.fontfaces.length); };
+              fs.onloadingerror = function (e) { L.push('loadingerror:' + e.fontfaces.length); };
+              var ok = new FontFace('C', 'url(#{font(100)})'), bad = new FontFace('D', 'url(#{font(200, 'missing')})');
+              fs.add(ok);
+              fs.add(bad);
+              ok.load().then(function () { L.push('face'); });
+              bad.load().catch(function () { L.push('failed'); });
+              fs.ready.then(function () { L.push('ready'); });
+              L.push('sync:' + fs.status);
+            }, 0);
+          });
         </script>
       HTML
     }
@@ -375,5 +396,25 @@ RSpec.describe 'web fonts loading in parallel' do
     expect(first).to match(/\Aload\(\):loading:loading:\d+\z/)
     expect(first[/\d+\z/].to_i).not_to eq(80)
     expect(log(s)).to include(at('loaded', 300, 80))
+  end
+
+  # CSS Font Loading §3.1. "Switch the FontFaceSet to loading" sets `status` at once and queues the task that fires
+  # `loading`. "…to loaded" sets `status` and fulfils `ready` at once, then queues ONE task that fires `loadingdone` and
+  # then `loadingerror`, so `ready`'s reaction (a microtask) runs before either event. The spec's order. Chrome and
+  # Firefox each depart from it, in different ways, so they are no tiebreak here.
+  it 'goes through the FontFaceSet loading cycle in the spec order' do
+    s = visit('/cycle.html')
+    s.document.synchronize { raise Capybara::ExpectationNotMet unless log(s).any? {|e| e.start_with?('loadingerror') } }
+    expect(log(s).drop_while {|e| !e.start_with?('sync') }).to eq(
+      [
+        'sync:loading',
+        'loading:loading',
+        'face',
+        'failed',
+        'ready',
+        'loadingdone:loaded:1',
+        'loadingerror:1'
+      ]
+    )
   end
 end

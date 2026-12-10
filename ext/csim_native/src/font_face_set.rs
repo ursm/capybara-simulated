@@ -5,9 +5,9 @@
 // deleted or one of its descriptors is rewritten: what a document's face list keys on — on a handle the bindings'
 // object wraps (`__dom.FontFaceSetStateBase`) — and its loading cycle (§2.4, "switch the FontFaceSet to loading" /
 // "… to loaded"): its [[LoadingFonts]], [[LoadedFonts]] and [[FailedFonts]], its `status`, which [[ReadyPromise]] it has
-// and whether it is fulfilled, whether it is pending on its document's loading and stuck on it, and the tasks it owes. The
-// tasks themselves, the events they fire and the promises are the bindings' (font-face.js `setStepped`); the face's own
-// link to the sets that hold it, font_face_state.rs's.
+// and whether it is fulfilled, whether it is pending on its document's loading and stuck on it — and the realm whose event
+// loop its tasks are queued on as it switches (`queue_events`). The events those tasks fire and the promises are the
+// bindings' (font-face.js `fireFontLoadEvents`); the face's own link to the sets that hold it, font_face_state.rs's.
 
 use std::cell::{Cell, RefCell, UnsafeCell};
 
@@ -112,7 +112,8 @@ pub(crate) struct SetHandle {
     // Its loading cycle: [[LoadingFonts]], [[LoadedFonts]], [[FailedFonts]]; its `status` (`loading` or not); its
     // [[ReadyPromise]] — which one, by a number that moves as a fulfilled one is replaced, and whether it is fulfilled;
     // whether it is pending on the environment (§2.4: its document still loading — not yet completely loaded, Chrome
-    // `f2`: `loading` at the window's `load`, `ready` after it, `f13`) and stuck on it; and the tasks it owes (`OWE_*`).
+    // `f2`: `loading` at the window's `load`, `ready` after it, `f13`) and stuck on it. And the realm whose event loop
+    // its tasks are queued on, which made it.
     loading: Pairs,
     loaded: List,
     failed: List,
@@ -120,12 +121,12 @@ pub(crate) struct SetHandle {
     ready: Cell<(u32, bool)>,
     environment: Cell<bool>,
     stuck: Cell<bool>,
-    owed: Cell<u32>,
+    realm: i32,
 }
-// What a set owes its bindings (`fsOwed`): the task that fires `loading`, and the task that fires `loadingdone` and
+// The tasks a set queues (`queue_events`): the one that fires `loading`, and the one that fires `loadingdone` and
 // `loadingerror`.
-const OWE_LOADING_EVENT: u32 = 1;
-const OWE_DONE_EVENTS: u32 = 2;
+const LOADING_EVENT: u32 = 1;
+const DONE_EVENTS: u32 = 2;
 const NO_RULES: u64 = u64::MAX;
 
 unsafe impl GarbageCollected for SetHandle {
@@ -160,34 +161,38 @@ impl SetHandle {
     }
     // "Switch the FontFaceSet to loading": its status `loading` at once — whoever began the load, the layout or a script
     // (Chrome and Firefox, csim-bench rv `r12`, `r13`, `u1`) — its fulfilled [[ReadyPromise]] replaced by a pending one,
-    // and the task that fires `loading` owed.
-    fn switch_to_loading(&self) {
+    // and a task queued that fires `loading`.
+    fn switch_to_loading(&self, scope: &mut v8::PinScope<'_, '_>) {
         self.status_loading.set(true);
         let (epoch, fulfilled) = self.ready.get();
         if fulfilled {
             self.ready.set((epoch.wrapping_add(1), false));
         }
-        self.owe(OWE_LOADING_EVENT);
+        self.queue_events(scope, LOADING_EVENT);
     }
     // "Switch the FontFaceSet to loaded": stuck where it is pending on the environment, else its status `loaded`, its
-    // [[ReadyPromise]] fulfilled and the task that fires `loadingdone` / `loadingerror` owed.
-    fn switch_to_loaded(&self) {
+    // [[ReadyPromise]] fulfilled and a task queued that fires `loadingdone` / `loadingerror`.
+    fn switch_to_loaded(&self, scope: &mut v8::PinScope<'_, '_>) {
         if self.environment.get() {
             self.stuck.set(true);
             return;
         }
         self.status_loading.set(false);
         self.ready.set((self.ready.get().0, true));
-        self.owe(OWE_DONE_EVENTS);
+        self.queue_events(scope, DONE_EVENTS);
     }
-    fn owe(&self, what: u32) {
-        self.owed.set(self.owed.get() | what);
+    // …the task, on its realm's event loop: the bindings' `fireFontLoadEvents` (font-face.js), with the FontFaceSet and
+    // which events (CSS Font Loading "queue a task to fire a font load event").
+    fn queue_events(&self, scope: &mut v8::PinScope<'_, '_>, which: u32) {
+        let (Some(owner), Some(fire)) = (self.owner(scope), crate::dom::host_step(scope, "fireFontLoadEvents")) else { return };
+        let which = v8::Integer::new_from_unsigned(scope, which).into();
+        crate::timers::queue_task_at(scope, self.realm, fire, &[owner.into(), which]);
     }
     // …a face out of [[LoadingFonts]] (`face` a FontFace), the set switched to loaded where it was the last one there.
     fn not_loading(&self, scope: &mut v8::PinScope<'_, '_>, face: v8::Local<'_, v8::Object>) {
         let loading = self.loading.map(scope);
         if loading.delete(scope, face.into()) == Some(true) && loading.size() == 0 {
-            self.switch_to_loaded();
+            self.switch_to_loaded(scope);
         }
     }
     // Whether it holds the FontFace `face`: one of its CSS-connected faces, or one script added.
@@ -225,7 +230,7 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         ready: Cell::new((0, !environment)),
         environment: Cell::new(environment),
         stuck: Cell::new(environment),
-        owed: Cell::new(0),
+        realm: crate::dom::current_realm(scope).unwrap_or(-1),
     };
     if let Ok(owner) = v8::Local::<v8::Object>::try_from(args.get(0)) {
         handle.owner.set(scope, &[owner]);
@@ -282,7 +287,7 @@ fn add_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         let first = loading.size() == 0;
         loading.set(scope, face.into(), state.into());
         if first {
-            s.switch_to_loading();
+            s.switch_to_loading(scope);
         }
     }
     rv.set_bool(true);
@@ -319,7 +324,7 @@ fn clear_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let loading = s.loading.map(scope);
     if loading.size() > 0 {
         loading.clear();
-        s.switch_to_loaded();
+        s.switch_to_loaded(scope);
     }
     rv.set(v8::Array::new_with_elements(scope, &values(faces)).into());
 }
@@ -456,7 +461,7 @@ fn face_loading_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let first = loading.size() == 0;
     loading.set(scope, face.into(), state.into());
     if first {
-        s.switch_to_loading();
+        s.switch_to_loading(scope);
     }
 }
 
@@ -478,13 +483,8 @@ fn environment_settled_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let Some(s) = set(scope, args.get(0)) else { return };
     s.environment.set(false);
     if s.stuck.replace(false) && s.loading.len(scope) == 0 {
-        s.switch_to_loaded();
+        s.switch_to_loaded(scope);
     }
-}
-
-// __dom.fsOwed(set) -> the tasks the set owes its bindings now (`OWE_*`), owed no more.
-fn owed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_uint32(set(scope, args.get(0)).map_or(0, |s| s.owed.replace(0)));
 }
 
 // __dom.fsTakeDone(set) -> [loaded, failed]: its `loadingdone` task's [[LoadedFonts]] and [[FailedFonts]], those it holds
@@ -565,7 +565,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "fsFaceLoading", face_loading_op, context_id);
     crate::dom::register(scope, ns, "fsFaceSettled", face_settled_op, context_id);
     crate::dom::register(scope, ns, "fsEnvironmentSettled", environment_settled_op, context_id);
-    crate::dom::register(scope, ns, "fsOwed", owed_op, context_id);
     crate::dom::register(scope, ns, "fsTakeDone", take_done_op, context_id);
     crate::dom::register(scope, ns, "fsReady", ready_op, context_id);
     crate::dom::register(scope, ns, "fsLoading", loading_op, context_id);

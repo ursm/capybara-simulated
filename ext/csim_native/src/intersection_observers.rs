@@ -52,6 +52,8 @@ pub(crate) struct IntersectionObservers {
     // notify task: its notify list. An unobserve() or a disconnect() between the update and the task clears no entries
     // (the spec; Chrome drops them), so they are delivered then, never later with another update's.
     queued: Vec<(u32, Vec<Entry>)>,
+    // Its document's IntersectionObserverTaskQueued flag: a notify task queued, not yet run.
+    task_queued: bool,
 }
 
 impl IntersectionObservers {
@@ -71,12 +73,14 @@ impl RealmArena {
         let foreign = self.intersection_observers.observing.iter().any(|o| o.targets.iter().any(|(_, t, _)| self.get(t).is_some_and(|n| n.realm != cid)));
         self.note_foreign(cid, crate::foreign_observations::INTERSECTION, foreign);
     }
-    // Realm `cid`'s context disposed: its registrations' targets held no more, nor what they reach of its heap.
+    // Realm `cid`'s context disposed: its registrations' targets held no more, nor what they reach of its heap — and its
+    // notify task gone with its event loop.
     pub(crate) fn discard_intersection_observers(&mut self, cid: i32) {
         let observers = if cid == self.cur() { Some(&mut self.intersection_observers) } else { self.parked_state(cid).map(|s| &mut s.intersection_observers) };
         if let Some(observers) = observers {
             observers.observing.clear();
             observers.queued.clear();
+            observers.task_queued = false;
         }
     }
 }
@@ -185,9 +189,9 @@ fn io_disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     rv.set_bool(held);
 }
 
-// __dom.ioUpdate(time) -> `[queued, wait]`: whether it queued an entry — the notify task to queue, where it is not queued
-// already (§3.2.5 "queue an intersection observer task") — and, where it skipped a target for its observer's delay, how
-// long until the first such is due, one more update owed then (-1 for none): "run the update intersection observations steps" (§3.2.8) for the realm's document
+// __dom.ioUpdate(time) -> where it skipped a target for its observer's delay, how long until the first such is due, one
+// more update owed then (-1 for none) — and, where it queued an entry, the notify task queued, where it is not queued
+// already (`queue_notify_task`): "run the update intersection observations steps" (§3.2.8) for the realm's document
 // at `time`: each observer in creation order, each of its targets due — not updated within its delay — updated now,
 // measured in the layout of its document (each realm laid out first, `geometry::lay_out_realms_of`: a frame's target is
 // its document's) against the root's rectangle grown by the margin — a target in another document than its root's, or
@@ -218,9 +222,10 @@ fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     // (…and whether any target is another realm's node, whose changes its realm's then ask this one's update for)
     crate::dom::realm(scope, cid).note_intersection_foreign(cid);
     let wait = if wait.is_finite() { wait } else { -1.0 };
+    rv.set_double(wait);
     let mut queued = false;
     if due.is_empty() {
-        return rv.set(update_answer(scope, false, wait));
+        return;
     }
     // (…every document they are in laid out first: its realm's)
     let mut nodes: Vec<NodeId> = due.iter().flat_map(|(_, ts)| ts.iter().map(|(t, _)| *t)).collect();
@@ -257,12 +262,24 @@ fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             }
         }
     }
-    rv.set(update_answer(scope, queued, wait));
+    if queued {
+        queue_notify_task(scope, cid);
+    }
 }
 
-fn update_answer<'s>(scope: &mut v8::PinScope<'s, '_>, queued: bool, wait: f64) -> v8::Local<'s, v8::Value> {
-    let items = [v8::Boolean::new(scope, queued).into(), v8::Number::new(scope, wait).into()];
-    v8::Array::new_with_elements(scope, &items).into()
+// §3.2.5 "queue an intersection observer task" for realm `cid`'s document: where its IntersectionObserverTaskQueued flag
+// is not set, set, and a task queued on the intersection observer task source that notifies its observers (the bindings'
+// `notifyIntersectionObservers`, observers.js; `ioNotifyList` unsets the flag).
+fn queue_notify_task(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let observers = &mut crate::dom::realm(scope, cid).intersection_observers;
+    if observers.task_queued {
+        return;
+    }
+    observers.task_queued = true;
+    let queued = crate::dom::host_step(scope, "notifyIntersectionObservers").and_then(|notify| crate::timers::queue_task_at(scope, cid, notify, &[]));
+    if queued.is_none() {
+        crate::dom::realm(scope, cid).intersection_observers.task_queued = false;
+    }
 }
 
 // One target as an update measured it: its observation (intersection.rs), the root's rectangle it was measured against,
@@ -338,10 +355,12 @@ fn visible_targets(scope: &mut v8::PinScope<'_, '_>, targets: &[NodeId]) -> Vec<
     shown
 }
 
-// __dom.ioNotifyList() -> "notify intersection observers": the numbers of the observers with entries queued, in the order
-// they first queued one; each one's entries taken by `ioTakeRecords`, which takes it off the list.
+// __dom.ioNotifyList() -> "notify intersection observers": its document's IntersectionObserverTaskQueued flag unset, and
+// the numbers of the observers with entries queued, in the order they first queued one; each one's entries taken by
+// `ioTakeRecords`, which takes it off the list.
 fn io_notify_list(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
+    crate::dom::realm(scope, cid).intersection_observers.task_queued = false;
     let ids: Vec<u32> = crate::dom::realm(scope, cid).intersection_observers.queued.iter().map(|(id, _)| *id).collect();
     let ids: Vec<v8::Local<v8::Value>> = ids.into_iter().map(|id| v8::Integer::new_from_unsigned(scope, id).into()).collect();
     rv.set(v8::Array::new_with_elements(scope, &ids).into());
