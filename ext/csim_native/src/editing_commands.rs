@@ -19,6 +19,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "commandGesture", command_gesture_op, context_id);
     crate::dom::register(scope, ns, "commandNext", command_next_op, context_id);
     crate::dom::register(scope, ns, "commandAbort", command_abort_op, context_id);
+    crate::dom::register(scope, ns, "selectAllTarget", select_all_target_op, context_id);
+    crate::dom::register(scope, ns, "selectAllWhat", select_all_what_op, context_id);
     crate::dom::register(scope, ns, "clipboardMarkup", clipboard_markup_op, context_id);
     crate::dom::register(scope, ns, "editInsertFragment", edit_insert_fragment, context_id);
     crate::dom::register(scope, ns, "pasteRemovals", paste_removals_op, context_id);
@@ -430,6 +432,69 @@ fn edit(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, step: u32, node: No
     }
     cmd.steps.push_back(CommandStep::Edited(node, edited));
     cmd.answer = Some(true);
+}
+
+// "selectAll" — execCommand's and Ctrl+A's — of the node `node` (none: the page) in the document `doc`: a cancelable
+// `selectstart` first (`selectAllTarget`), and where none canceled it everything in it selected (`selectAllWhat`) — a
+// text control's value, else the element's content (an editing host's, the body's, the document element's), else
+// nothing, the selection emptied (the Editing draft's selectAll). As Chrome has it: the `selectstart` is at a page's body
+// (none with no body), at a text control itself, at an editing host in a shadow tree that tree's host; and what the
+// listener changed is what is selected — the page's body read again, a host or a control taken out of the document, or a
+// control no longer focused, selecting nothing. The bindings fire the event and select (dom-nodes.js `selectEverything`).
+fn select_all_page(arena: &RealmArena, doc: NodeId, node: Option<NodeId>) -> bool {
+    node.is_none_or(|n| Some(n) == arena.body_element(doc) || Some(n) == arena.first_element_child(doc))
+}
+fn select_all_control(arena: &RealmArena, node: NodeId) -> bool {
+    arena.get(node).is_some_and(|n| n.is_html_named("input") || n.is_html_named("textarea"))
+}
+// __dom.selectAllTarget(doc, node | -1, selection) -> `[target | null, subject | null]`: the element its `selectstart` is
+// fired at, null for none — none either where the document's selection is a range already, which this only extends
+// (Chrome and Firefox, WPT selection/onselectstart-on-key-in-contenteditable), but a text control's, whose selection is
+// its own — and what `selectAllWhat` is then asked of: the node, null for the page (its body or its document element
+// now, whatever the listener made of them).
+fn select_all_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let (Some(doc), node) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1)) else {
+        let none = v8::null(scope).into();
+        return rv.set(v8::Array::new_with_elements(scope, &[none, none]).into());
+    };
+    let cid = crate::dom::realm_id(scope, &args);
+    let arena = realm(scope, cid);
+    let page = select_all_page(arena, doc, node);
+    let control = !page && node.is_some_and(|n| select_all_control(arena, n));
+    let target = match node {
+        _ if page => arena.body_element(doc),
+        Some(n) if control => Some(n),
+        Some(n) => Some(arena.relative(arena.root_of(n), crate::dom::RELATIVE_HOST).unwrap_or(n)),
+        None => None,
+    };
+    let extends = !control && crate::selection::document_anchor(scope, cid, args.get(2)).is_some_and(|(_, collapsed)| !collapsed);
+    let items = [crate::dom::node_value(scope, target.filter(|_| !extends)), crate::dom::node_value(scope, node.filter(|_| !page))];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// …and, the event dispatched and not canceled, what is selected: `[SELECT_ALL_TEXT, control]` all of a text control's
+// value, `[SELECT_ALL_CONTENTS, element]` all of the element's content, `[SELECT_ALL_EMPTIED, null]` nothing — `[SELECT_ALL_NOTHING,
+// null]` leaving the selection as it is — the document's focused element given (`active`, -1 for none).
+const SELECT_ALL_NOTHING: u32 = 0;
+const SELECT_ALL_TEXT: u32 = 1;
+const SELECT_ALL_CONTENTS: u32 = 2;
+const SELECT_ALL_EMPTIED: u32 = 3;
+// __dom.selectAllWhat(doc, subject | -1, active | -1) -> `[how, node | null]`.
+fn select_all_what_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let (doc, node, active) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1), crate::dom::nid_arg(scope, &args, 2));
+    let cid = crate::dom::realm_id(scope, &args);
+    let arena = realm(scope, cid);
+    let (how, node) = match (doc, node) {
+        (Some(doc), None) => match arena.body_element(doc).or_else(|| arena.first_element_child(doc)) {
+            Some(n) => (SELECT_ALL_CONTENTS, Some(n)),
+            None => (SELECT_ALL_EMPTIED, None),
+        },
+        (Some(doc), Some(n)) if arena.shadow_including_root(n) != doc => (SELECT_ALL_NOTHING, None),
+        (Some(_), Some(n)) if select_all_control(arena, n) => if active == Some(n) { (SELECT_ALL_TEXT, Some(n)) } else { (SELECT_ALL_NOTHING, None) },
+        (Some(_), Some(n)) => (SELECT_ALL_CONTENTS, Some(n)),
+        _ => (SELECT_ALL_NOTHING, None),
+    };
+    let items = [v8::Integer::new_from_unsigned(scope, how).into(), crate::dom::node_value(scope, node)];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // A step as the bindings take it: `[CLIPBOARD_EVENT, kind, target | null]`; `[WRITE_SELECTION]`;
