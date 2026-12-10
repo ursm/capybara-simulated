@@ -2973,8 +2973,8 @@ module Capybara
 
       # Capybara polls find / has_? via `synchronize` while
       # `Driver#wait?` is true. We stay true while there's any scheduled
-      # timer (`@timers_active` is flipped by the JS bridge's
-      # `setTimersActive` callback), plus a sticky grace window after
+      # timer (`@timers_active` is flipped by the engine's `setTimersActive`
+      # call, timers.rs `EventLoop::active`), plus a sticky grace window after
       # the last timer fires so a `setTimeout` firing mid-loop doesn't
       # drop us off polling before Capybara's own retry deadline.
       #
@@ -3569,16 +3569,14 @@ module Capybara
         Thread.current.thread_variable_set(:csim_app_calls, calls)
       end
 
-      # Re-sync the Ruby-side timer mirror with a freshly-rebuilt JS
-      # context. Clear `@timers_active` and the `@polling_grace` grace
-      # window so the previous page's pending-timer state doesn't leak
-      # into the next test, leaving `Driver#wait?` true and dragging
-      # every failing matcher through the full `default_max_wait_time`
-      # retry loop.
+      # Re-sync the Ruby-side timer state with a freshly-rebuilt JS context: whether its event loop has work as the engine
+      # has it of the new context (timers.rs `EventLoop::active`), and the `@polling_grace` grace window cleared, so the
+      # previous page's pending-timer state doesn't leak into the next test, leaving `Driver#wait?` true and dragging
+      # every failing matcher through the full `default_max_wait_time` retry loop.
       def reset_timer_state
         @last_tick_ts       = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @wall_clock_last    = @last_tick_ts   # CSIM_CLOCK_WALL escape hatch: don't replay the prev page's gap
-        @timers_active      = false
+        @timers_active      = @runtime.call('timersActive') == true
         @polling_grace      = nil
         @last_polled_gens   = {}
         @idle_settle_polls  = 0
@@ -8267,7 +8265,6 @@ module Capybara
       # `discardRealms`) — the windows it made stepped by its event loop still.
       def destroy_page
         @runtime.call('discardRealms', @runtime.page_realm_tree)
-        @timers_active = false
       end
       # Whether its close ran, the window to be discarded.
       def discard_due? = @session_history.closed?

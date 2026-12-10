@@ -171,6 +171,15 @@ pub(crate) struct EventLoop {
     // The host's function told of each move of the clock (`move_clock`), where workers follow the window's clock
     // (`clockFollow`) — none since its main realm's context was made, as for `rendered`.
     followed: Option<v8::Global<v8::Function>>,
+    // Whether the host is told the event loop has work (its `setTimersActive`, which `Driver#wait?` reads): told as the
+    // first of it comes (`wake`) and as the last of it goes (`idle`) — and held as it is, told nothing, while a keyboard
+    // gesture runs the event loop between its tasks (`timersHold`, form-fields.js `play`): each key's task queues the next
+    // turn's work, which would have it told twice a key.
+    active: bool,
+    held: bool,
+    // Whether a task of the step running asked a worker something it answers on its own event loop (`workerAsk`), which
+    // the step ends at for the host to run the worker to now (timers.js `runLoopStepBody`).
+    asked: bool,
 }
 
 impl EventLoop {
@@ -584,12 +593,21 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
         event_loop.rendered = None;
         event_loop.renders.clear();
         event_loop.followed = None;
+        event_loop.active = false;
+        event_loop.held = false;
+        event_loop.asked = false;
     }
     register(scope, ns, "clockNow", clock_now, context_id);
     register(scope, ns, "clockTo", clock_to, context_id);
     register(scope, ns, "clockBy", clock_by, context_id);
     register(scope, ns, "clockFollow", clock_follow, context_id);
     register(scope, ns, "clockFollowed", clock_followed, context_id);
+    register(scope, ns, "timersWake", timers_wake, context_id);
+    register(scope, ns, "timersIdle", timers_idle, context_id);
+    register(scope, ns, "timersHold", timers_hold, context_id);
+    register(scope, ns, "timersActive", timers_active, context_id);
+    register(scope, ns, "workerAsk", worker_ask, context_id);
+    register(scope, ns, "workerAsked", worker_asked, context_id);
     register(scope, ns, "timerAdd", timer_add, context_id);
     register(scope, ns, "loadPlaceKeep", load_place_keep, context_id);
     register(scope, ns, "loadPlaceKept", load_place_kept, context_id);
@@ -643,10 +661,12 @@ fn frame_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let takes = arena.takes_timers(cid);
     let timers = &mut arena.enter(cid).timers;
     timers.last_frame += 1;
+    let id = timers.last_frame;
     if takes {
-        timers.frames.push_back((timers.last_frame, callback));
+        timers.frames.push_back((id, callback));
+        wake(scope);
     }
-    rv.set_uint32(timers.last_frame);
+    rv.set_uint32(id);
 }
 
 // __dom.frameCancel(id) — the calling realm's callback of that id cancelled, whether still to be run in this frame or
@@ -736,6 +756,7 @@ fn idle_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             key
         });
         arena.enter(cid).timers.idle.push_back(IdleRequest { handle, callback, timeout });
+        wake(scope);
     }
     rv.set_uint32(handle);
 }
@@ -749,13 +770,15 @@ fn taken_idle(arena: &mut RealmArena, cid: i32, request: IdleRequest) -> v8::Glo
     request.callback
 }
 // __dom.idleTake(handle) -> the calling realm's idle request callback of that handle, out of whichever list it is in
-// (cancelled, or timed out), or undefined for one that ran or never was.
+// (cancelled, or timed out), or undefined for one that ran or never was — the host told where that was the event loop's
+// last work (`idle`).
 fn idle_take(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = args.get(0).uint32_value(scope) else { return };
     let cid = realm_id(scope, &args);
     let arena = &mut dom(scope).arena;
     let Some(request) = arena.enter(cid).timers.take_idle(handle) else { return };
     let callback = taken_idle(arena, cid, request);
+    idle(scope, cid);
     let callback = v8::Local::new(scope, callback);
     rv.set(callback);
 }
@@ -861,6 +884,75 @@ fn clock_followed(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
     rv.set_bool(dom(scope).arena.event_loop.followed.is_some());
 }
 
+// The host told the event loop has work, where it was told it had none (`EventLoop::active`): a timer, a task, an
+// animation frame or idle callback added (`timerAdd`, `frameAdd`, `idleAdd`), or what another module keeps the loop
+// stepping for — an observation, a lazy image, an autofocus candidate, an animation a flush started (`timersWake`).
+pub(crate) fn wake(scope: &mut v8::PinScope<'_, '_>) {
+    if !dom(scope).arena.event_loop.active {
+        tell(scope, true);
+    }
+}
+// …and told it has none, unless it is held (`EventLoop::held`) or has work still: the calling realm, or any realm the
+// event loop steps from the main one down — its frames, the windows it opened, theirs. A frame's queue empty is not the
+// loop idle: the callback it just ran may have queued a task in its parent (a cross-realm `postMessage`), which the
+// driver would never have stepped to. (The calling realm first: its own work is the common answer, the walk the rare
+// one.)
+pub(crate) fn idle(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let event_loop = &dom(scope).arena.event_loop;
+    if !event_loop.active || event_loop.held || pending(scope, cid, false) || pending(scope, 0, true) {
+        return;
+    }
+    tell(scope, false);
+}
+// (…through the calling realm's bindings, which tell it where the host still hears that realm — a disposed frame's
+// window, whose functions a page kept, has none — and the flag as the host has it)
+fn tell(scope: &mut v8::PinScope<'_, '_>, active: bool) {
+    let flag = v8::Boolean::new(scope, active).into();
+    if crate::dom::call_host_step(scope, "tellTimersActive", &[flag]).is_some_and(|told| told.is_true()) {
+        dom(scope).arena.event_loop.active = active;
+    }
+}
+
+// __dom.timersWake() — the host told the event loop has work (`wake`).
+fn timers_wake(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    wake(scope);
+}
+// __dom.timersIdle() — …and told it has none, where it has none (`idle`): as a step of it ends, or a task it was to run
+// is gone.
+fn timers_idle(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    idle(scope, cid);
+}
+// __dom.timersHold(held) — the host's flag held as it is, or let go of (`EventLoop::held`): told then whether the loop
+// went idle meanwhile.
+fn timers_hold(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let held = args.get(0).is_true();
+    dom(scope).arena.event_loop.held = held;
+    if !held {
+        let cid = realm_id(scope, &args);
+        idle(scope, cid);
+    }
+}
+// __dom.timersActive() -> whether the host is told the event loop has work.
+fn timers_active(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(dom(scope).arena.event_loop.active);
+}
+// __dom.workerAsk() — a task asked a worker something it answers on its own event loop (`EventLoop::asked`): none of a
+// page whose workers do not follow its clock (`clockFollow`) — a BroadcastChannel among its frames alone ends no step.
+fn worker_ask(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let event_loop = &mut dom(scope).arena.event_loop;
+    event_loop.asked |= event_loop.followed.is_some();
+}
+// __dom.workerAsked(take) -> whether a task asked a worker something since it was last taken — taken, with `take`.
+fn worker_asked(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let take = args.get(0).is_true();
+    let event_loop = &mut dom(scope).arena.event_loop;
+    rv.set_bool(event_loop.asked);
+    if take {
+        event_loop.asked = false;
+    }
+}
+
 // A task of the engine's own — an element task: a toggle event's, a dialog's `close` — queued on the event loop now, by
 // the bindings' step (timers.js `queueTask`, which keeps the loop told it has work): its key, which `cancel_task` takes
 // back (None: no bindings to queue it, or a script was terminated).
@@ -946,6 +1038,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             let run = arena.event_loop.tasks_run;
             arena.event_loop.behind.push((run, cid, key));
         }
+        wake(scope);
     }
     rv.set_double(key as f64);
 }
@@ -981,6 +1074,9 @@ fn timer_clear(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let cid = if key < 0 { arena.task_keys.realms.remove(&key) } else { Some(caller) };
     arena.event_loop.changed();
     let cleared = cid.and_then(|cid| arena.timers_of(cid)).is_some_and(|timers| timers.clear(key));
+    if cleared {
+        idle(scope, caller);
+    }
     rv.set_bool(cleared);
 }
 
