@@ -53,7 +53,7 @@ RSpec.describe "the platform's functions" do
 
   it 'are named as Web IDL names them' do
     session.visit '/'
-    expect(read(<<~JS)).to eq(['get color', 'set color', 'get webkitAlignContent', 'get title', 'set title', %w[log debug error info warn], 'DateTimeFormat', 0, true])
+    expect(read(<<~JS)).to eq(['get color', 'set color', 'get webkitAlignContent', 'get title', 'set title', %w[log debug error info warn], 'DateTimeFormat', 0, true, [true, true, true]])
       (() => {
         const d = (o, k) => Object.getOwnPropertyDescriptor(o, k);
         const css = CSSStyleProperties.prototype;
@@ -61,7 +61,8 @@ RSpec.describe "the platform's functions" do
                 d(Document.prototype, 'title').get.name, d(Document.prototype, 'title').set.name,
                 ['log', 'debug', 'error', 'info', 'warn'].map((k) => console[k].name),
                 Intl.DateTimeFormat.name, Intl.DateTimeFormat.length,
-                new Intl.DateTimeFormat().constructor === Intl.DateTimeFormat];
+                new Intl.DateTimeFormat().constructor === Intl.DateTimeFormat,
+                (() => { class Mine extends Intl.DateTimeFormat {} return [new Mine() instanceof Mine, Intl.DateTimeFormat() instanceof Intl.DateTimeFormat, typeof new Mine().format(0)]; })().map((x) => x === true || x === 'string')];
       })()
     JS
   end
