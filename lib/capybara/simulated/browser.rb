@@ -6939,11 +6939,10 @@ module Capybara
       # navigation that makes a request is (navigate.rs, `run_navigation`): its referrer the container's document's —
       # a srcdoc one's its own container's — under the policy the container's `referrerpolicy` attribute sets, else that
       # document's (`realm_referrer`); a reload's by the document reloading, referred as its entry's document's request was
-      # (`entry_referrer`), another document's by that one under its own policy (Chrome: the container's attribute none of
-      # its). Its hops through a
-      # service worker that controls it where every ancestor is a secure context (`secure_ancestors`, the JS caller's
-      # chain), matched in the frame's container's top-level site. A request into the scope of a worker still activating
-      # waits for it — but a caller in a script (`defer_ok`: the iframe build) can't block for it, the settling message
+      # (`entry_referrer`), another document's by that one under its own policy (Chrome: the container's attribute none
+      # of its). Its hops through a service worker that controls it where every ancestor is a secure context
+      # (`secure_ancestors`, the JS caller's chain), matched in the frame's container's top-level site. A request into the
+      # scope of a worker still activating waits for it — but a caller in a script (`defer_ok`: the iframe build) can't block for it, the settling message
       # perhaps this very page's script's to send: `{'deferred' => true}`, the caller parking its build until the activated
       # marker makes it again (swRetryDeferredNavs). Returns rackFetch's response wire shape (the JS frame builder reads
       # body / headers / url / redirected / charset), `{'error' => true, 'url'}` for a failed navigation (respondWith network
@@ -11293,9 +11292,10 @@ module Capybara
         ancestors = client[:realm] ? @runtime.realm_direct_call(0, 'ancestorDocuments', client[:realm].to_i, true) || [] : []
         client.merge(ancestors: ancestors, realm: nil)
       end
-      # The document of realm `realm` (0 the page) as the initiator of a navigation of another window it begins, as its plan takes it (Driver#navigate_window,
-      # session_history.rs `Initiator`), read at once — the page's for a realm gone since, whose script began the navigation
-      # as the source snapshot names it: another window's plan is never left an address bar's, of no initiator.
+      # The document of realm `realm` (0 the page) as the initiator of a navigation of another window it begins, as its
+      # plan takes it (Driver#navigate_window, session_history.rs `Initiator`), read at once — the page's for a realm gone
+      # since, whose script began the navigation as the source snapshot names it: another window's plan is never left an
+      # address bar's, of no initiator.
       def navigation_initiator(realm) = navigation_source(realm) || navigation_source(0)
       def frame_realm_url(realm_id)
         return @runtime.loading_frame_realm_url(realm_id) unless @runtime.frame_realm_alive?(realm_id)
@@ -11889,14 +11889,14 @@ module Capybara
       # a traversal no document began (navigate.rs, session_history.rs `Initiator`), read at once: the URL its site and
       # origin are of — an about:blank one's creator's — whether that origin is opaque (a sandboxed document's: its Origin
       # `null`, of no site, cross-site to every URL, for Fetch Metadata and cookies alike), whether it has a cross-site
-      # ancestor (Fetch "determine the same-site mode" step 4, of the request's client), and its service worker client —
-      # none for a realm gone since.
+      # ancestor (Fetch "determine the same-site mode" step 4, of the request's client), its service worker client, and
+      # the realm it is (which the host's steps read; the engine none of) — none for a realm gone since.
       private def navigation_source(realm)
         realm = realm.to_i
         return unless realm.zero? || @runtime.frame_realm_present?(realm)
 
         url, _policy, opaque, _realm, _source, cross_site_ancestor = request_client(realm)
-        {url: url, opaque: opaque == true, cross_site_ancestor: cross_site_ancestor == true, client_id: sw_client_id(realm)}
+        {url: url, opaque: opaque == true, cross_site_ancestor: cross_site_ancestor == true, client_id: sw_client_id(realm), realm: realm}
       end
       # The document a navigation replaces, `[its client id, its origin]`: `event.replacesClientId`, HTML's "replaces client id",
       # for a request of its origin alone (w3c/ServiceWorker#1679 asks for that check, open: Chrome and Firefox expose none).
@@ -12074,13 +12074,12 @@ module Capybara
         # A URL that matches about:blank names an empty, network-less document (HTML "navigate": about:blank's navigation
         # params made with no fetch): its origin its initiator's (`type`), an opaque one for none (a visit's — HTML
         # "determine the origin", Chrome measured — or an opaque initiator's: a sandboxed document's), and its base URL that
-        # document's: the page's own where the page navigates itself, else the initiator's URL (its base URL not known
-        # here — a gap) — a replay's its entry's document state's (document_init.rs `about_origin`); its referrer the
-        # request's, under the initiator's policy — the initiator's, though the window be at its initial about:blank still
+        # document's: the page's own where the page's document navigates it (its realm, 0), else the initiator's URL (its
+        # base URL not known here — a gap) — a replay's its entry's document state's (document_init.rs `about_origin`); its
+        # referrer the request's, under the initiator's policy — the initiator's, though the window be at its initial about:blank still
         # (that one made with the window, its creator's: `open_initial_document`).
         when 'about_blank'
-          about = initiator&.fetch(:url)
-          base  = about == page_url ? {base_realm: 0} : {about_base: about.to_s}
+          base = initiator&.fetch(:realm, nil)&.zero? ? {base_realm: 0} : {about_base: initiator&.fetch(:url).to_s}
           self.page_url = url
           record_response(*ABOUT_BLANK_RESPONSE)
           boot_response_into_ctx('', coop: payload, initiator: source_policy_container(fetch), about_origin: type, replay: fetch.replays?, **base)
