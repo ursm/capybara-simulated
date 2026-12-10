@@ -12,7 +12,7 @@
 //
 // A sheet owner's request (`SheetRequest`) is the one of the sheet it obtains (`NodeData::sheet_gen`): its integrity as it
 // obtained it — a change of it after is no trigger to fetch again — and what its readers share. Kept by the owner
-// (`RealmArena::sheet_requests`) until it goes; a realm's own (`RealmSheets`) until its page goes (`sheetsForget`).
+// (`RealmArena::sheet_requests`) until it goes; a realm's own (`RealmSheets`) until its page goes (`forget`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -99,7 +99,6 @@ struct Import {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "sheetEncodingOf", sheet_encoding_of_op, context_id);
-    register(scope, ns, "sheetsForget", sheets_forget_op, context_id);
     register(scope, ns, "styleResolveImports", resolve_imports_op, context_id);
     register(scope, ns, "cssModuleText", css_module_text_op, context_id);
 }
@@ -933,10 +932,9 @@ fn file_import(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Functio
     call(scope, host, H_FILE, &[entry.into()]).map(drop)
 }
 
-// __dom.sheetsForget(): the realm's own let go of as its page goes (cascade.js `resetCascadeState`) — its owners' go with
+// The sheets realm `cid` fetched let go of as its page goes (document_lifecycle.rs `docLoadBegin`) — its owners' go with
 // them, a new page's owners new nodes — and the loads of its sheets with them (link_loads.rs `forget`).
-fn sheets_forget_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+pub(crate) fn forget(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let Some(s) = realm(scope, cid).realm_state_mut(cid) else { return };
     s.sheet_fetches = RealmSheets::default();
     for gid in s.link_loads.forget() {

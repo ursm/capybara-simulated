@@ -210,8 +210,9 @@ pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referr
 // insertion counter (a write() that V8 termination aborted skips the finally that brings it down, and every later write()
 // of a reused document would throw), the scroll offset its root kept (a full document load resets it, as a new tab is),
 // its hovered element (a stale one would keep matching `:hover` against detached nodes), what its style engine was handed
-// (sheet_owners.rs `forget_cascade_key`) and its font downloads under way (font_files.rs `drop_flights`) — and what it
-// begins with taken (`pend_document`), none where none was told: no part of it a previous document's.
+// (sheet_owners.rs `forget_cascade_key`), the sheets it fetched and their loads (sheet_fetch.rs `forget`) — its rule set's
+// generation moved past theirs — and its font downloads under way (font_files.rs `drop_flights`) — and what it begins
+// with taken (`pend_document`), none where none was told: no part of it a previous document's.
 fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let cid = realm_id(scope, &args);
@@ -234,11 +235,13 @@ fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     crate::url_ops::inherit_referrer_policy(arena, doc, &pending.referrer_policy);
     crate::pointer::set_hovered(arena, doc, None);
     crate::sheet_owners::forget_cascade_key(arena, cid);
+    arena.generations.bump(crate::dom::GEN_CASCADE);
     let states = &mut arena.document_states;
     states.load_anew(doc, pending.last_modified);
     let generation = states.next_generation();
     states.lifecycle_mut(doc).begin(generation);
     rv.set_uint32(generation);
+    crate::sheet_fetch::forget(scope, cid);
     crate::font::forget_wanted(cid);
     if let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) {
         let _ = crate::font_files::drop_flights(scope, cid, host, false);
