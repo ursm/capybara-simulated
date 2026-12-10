@@ -37,14 +37,15 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // — `host` the bindings' (subresource-host.js); `initial`, the build of its initial about:blank document, made as its
 // window is read before the navigation under way has its response, which this leaves to that navigation's build —
 // `[FRAME_DEFERRED]`, `[FRAME_KEPT]`, or `[FRAME_BUILD, {url, body, contentType, jsUrlSource, aboutBase, clientId,
-// referrer, docOrigin, locationOrigin, sandbox, response, source}]` — the realm load the host takes (`FRAME_LOAD`): the
-// document's URL as its location reports it (about:srcdoc, about:blank), its body (its bytes, a
+// referrer, docOrigin, locationOrigin, sandbox, response, source, keepsWindow}]` — the realm load the host takes
+// (`FRAME_LOAD`): the document's URL as its location reports it (about:srcdoc, about:blank), its body (its bytes, a
 // srcdoc's text), its type, the script a javascript: URL runs in it, the base URL an about: document inherits from its
 // creator, the client id its navigation reserved, the Referer its request sent (null for none), its origins
 // (`frame_origins`), its sandboxing flags, the fields of its response the document is made of — as the host's are read
 // (response_headers.rs `document_response`'s, its Content-Type the body's to say: `contentType`), document_init.rs
 // `documentInit`'s `response` — and, a document of a local URL's, the policy container `[referrer policy, csp]` of the
-// document that began its navigation where another than its container's did (null: that one), which it clones.
+// document that began its navigation where another than its container's did (null: that one), which it clones — and
+// whether the document keeps the Window of the one the frame is at (`keeps_window_of`).
 fn frame_response_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     // (…a container of no node, or no host: no document made, as for a build parked)
     let deferred = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>| {
@@ -264,6 +265,13 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             None => v8::null(scope).into(),
         },
     ];
+    // (…whether the document it makes keeps the Window of the one the frame is at: its initial about:blank's, of its
+    // origin — HTML "create and initialize a Document object", document_init.rs `keeps_window` — which the bindings load
+    // it into where its navigation commits, `reuseFrameRealm`)
+    let keeps = match realm(scope, cid).frame_realm(container) {
+        Some(active) => crate::realm_location::keeps_window_of(realm(scope, cid), active, &href, r.csp.as_deref(), created.document.as_deref()),
+        None => false,
+    };
     let values = [
         text(scope, &href),
         r.body,
@@ -284,6 +292,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             }
             None => v8::null(scope).into(),
         },
+        v8::Boolean::new(scope, keeps).into(),
     ];
     let keys: Vec<v8::Local<'_, v8::Name>> = FRAME_LOAD.iter().filter_map(|k| v8::String::new(scope, k).map(Into::into)).collect();
     let null = v8::null(scope).into();
@@ -293,7 +302,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
 }
 // The fields of the document a `FRAME_BUILD` answers, as the host's realm load takes them (v8_runtime.rb
 // `create_frame_realm`), in the order `frame_response` makes their values.
-const FRAME_LOAD: [&str; 12] = [
+const FRAME_LOAD: [&str; 13] = [
     "url",
     "body",
     "contentType",
@@ -306,6 +315,7 @@ const FRAME_LOAD: [&str; 12] = [
     "sandbox",
     "response",
     "source",
+    "keepsWindow",
 ];
 
 // The network's response to the frame's navigation — ONE host call owning the whole chain, a service worker's per hop

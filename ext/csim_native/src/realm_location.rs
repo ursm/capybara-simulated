@@ -462,12 +462,17 @@ fn keeps_window_for(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| (!args.get(i).is_null_or_undefined()).then(|| args.get(i).to_rust_string_lossy(scope));
     let url = text(scope, 0).unwrap_or_default();
     let csp = text(scope, 1);
-    let origin = text(scope, 2).or_else(|| crate::document_init::url_origin(&url));
+    let origin = text(scope, 2);
     let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
+    rv.set_bool(keeps_window_of(realm(scope, cid), cid, &url, csp.as_deref(), origin.as_deref()));
+}
+// …realm `cid`'s (frame_response.rs, a frame's build), `origin` none its URL's.
+pub(crate) fn keeps_window_of(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, csp: Option<&str>, origin: Option<&str>) -> bool {
+    let origin = origin.map(str::to_owned).or_else(|| crate::document_init::url_origin(url));
+    let arena = arena.enter(cid);
     let initial = arena.realm_document(cid).and_then(|d| arena.get(d)).is_some_and(|n| n.state & crate::dom::STATE_INITIAL_ABOUT_BLANK != 0);
     let location = &arena.location;
-    rv.set_bool(crate::document_init::keeps_window(initial, location.origin(), location.domain.is_some(), origin.as_deref(), csp.as_deref()));
+    crate::document_init::keeps_window(initial, location.origin(), location.domain.is_some(), origin.as_deref(), csp)
 }
 // __dom.originKey() -> the key the calling realm's origin is matched by (`RealmLocation::origin_key`).
 fn origin_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
