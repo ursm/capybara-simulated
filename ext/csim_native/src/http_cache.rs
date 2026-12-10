@@ -3,7 +3,7 @@
 // A private cache's view: this is a browser's, one profile's — a session's, its windows' and workers', never another
 // session's (the host owns one per driver).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
@@ -58,7 +58,7 @@ struct Directives {
 fn directives(value: Option<&str>) -> Directives {
     let mut d = Directives::default();
     let mut seen_max_age = false;
-    for part in value.unwrap_or("").split(',') {
+    for part in list_members(value.unwrap_or("")) {
         let (key, val) = match part.split_once('=') {
             Some((k, v)) => (k.trim(), Some(v.trim().trim_matches('"'))),
             None => (part.trim(), None),
@@ -76,6 +76,22 @@ fn directives(value: Option<&str>) -> Directives {
         }
     }
     d
+}
+// A list's members (RFC 9110 §5.6.1), split at the commas outside a quoted-string — `no-cache="a, no-store"` one member,
+// whose quoted commas name no directive.
+fn list_members(value: &str) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    let mut escaped = false;
+    value.split(move |c: char| {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => return true,
+            _ => {}
+        }
+        false
+    })
 }
 // §1.2.2 "delta-seconds": digits alone; one past what a cache can hold is the greatest it can; anything else 0.
 fn delta_seconds(v: &str) -> f64 {
@@ -286,6 +302,14 @@ pub(crate) fn combine(value: Value) -> Result<Option<Vec<u8>>, Error> {
 // Native.combined_field(value) -> `combine`'s, a binary String (nil for none).
 pub(crate) fn combined_field_for_ruby(ruby: &Ruby, value: Value) -> Result<Option<RString>, Error> {
     Ok(combine(value)?.map(|v| ruby.str_from_slice(&v)))
+}
+
+// Native.http_no_store(headers) -> whether a response of header map `headers` forbids being stored at all: its
+// Cache-Control's `no-store` (§5.2.2.5), read as the cache reads it (`directives`).
+pub(crate) fn no_store_for_ruby(headers: RHash) -> Result<bool, Error> {
+    let fields = header_fields(headers)?;
+    let control = fields.iter().find(|(name, _)| name == "cache-control").map(|(_, v)| String::from_utf8_lossy(v).into_owned());
+    Ok(directives(control.as_deref()).no_store)
 }
 
 // A header map's fields, by `combine`, each name lowercased (a Rack 2 app's may be mixed-case).
@@ -732,9 +756,77 @@ impl FontFiles {
     }
 }
 
+// A window's memory cache: what its last `DOCUMENTS` documents fetched, each a memo of its own by its token — the page's,
+// a frame's, an auxiliary window's (the bridge's `loadDocument` asks for one as it begins: handles.js `docToken`), so a
+// page's survives the frames it builds while it loads — one fetch per request per document, whatever the response's
+// freshness says (the cascade fetches a `<link>`'s sheet and its load task asks again; a response with no cache headers,
+// every asset of a Rails app in test, crossed Rack twice per page). What it keeps is the host's — `[text, meta, bytes]`
+// — by the host's key of the request (its destination, its mode, its credentials, its URL).
+const DOCUMENTS: usize = 16;
+#[derive(TypedData)]
+#[magnus(class = "Capybara::Simulated::Native::DocumentMemos", free_immediately, mark)]
+pub(crate) struct DocumentMemos(Mutex<Memos>);
+#[derive(Default)]
+struct Memos {
+    last: u64,
+    documents: VecDeque<(u64, HashMap<Vec<u8>, Opaque<Value>>)>,
+}
+
+impl DataTypeFunctions for DocumentMemos {
+    fn mark(&self, marker: &gc::Marker) {
+        for (_, memo) in &self.lock().documents {
+            memo.values().for_each(|kept| marker.mark(*kept));
+        }
+    }
+}
+
+impl DocumentMemos {
+    fn new() -> Self {
+        DocumentMemos(Mutex::default())
+    }
+    fn lock(&self) -> MutexGuard<'_, Memos> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    // #start -> the token of a document that starts loading, a memo of its own begun — the oldest let go of past
+    // `DOCUMENTS`.
+    fn start(&self) -> u64 {
+        let mut memos = self.lock();
+        while memos.documents.len() >= DOCUMENTS {
+            memos.documents.pop_front();
+        }
+        memos.last += 1;
+        let token = memos.last;
+        memos.documents.push_back((token, HashMap::new()));
+        token
+    }
+    // #[](document, key) -> what document `document`'s memo keeps for request `key`: nil for nothing, false where the memo
+    // itself is let go of (an asker then neither kept by it nor joined to a fetch of its document's).
+    fn get(ruby: &Ruby, rb_self: &Self, document: u64, key: RString) -> Value {
+        let key = crate::fetch_rules::ruby_bytes(key);
+        let memos = rb_self.lock();
+        match memos.documents.iter().find(|(t, _)| *t == document) {
+            None => ruby.qfalse().as_value(),
+            Some((_, memo)) => memo.get(&key).map_or_else(|| ruby.qnil().as_value(), |kept| ruby.get_inner(*kept)),
+        }
+    }
+    // #keep(document, key, answer) — `answer` kept for request `key` by document `document`'s memo, while it is kept.
+    fn keep(&self, document: u64, key: RString, answer: Value) {
+        let key = crate::fetch_rules::ruby_bytes(key);
+        if let Some((_, memo)) = self.lock().documents.iter_mut().find(|(t, _)| *t == document) {
+            memo.insert(key, answer.into());
+        }
+    }
+}
+
 pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> {
     use magnus::{function, method, Module, Object};
     native.define_module_function("combined_field", function!(combined_field_for_ruby, 1))?;
+    native.define_module_function("http_no_store", function!(no_store_for_ruby, 1))?;
+    let memos = native.define_class("DocumentMemos", ruby.class_object())?;
+    memos.define_singleton_method("new", function!(DocumentMemos::new, 0))?;
+    memos.define_method("start", method!(DocumentMemos::start, 0))?;
+    memos.define_method("[]", method!(DocumentMemos::get, 2))?;
+    memos.define_method("keep", method!(DocumentMemos::keep, 3))?;
     let class = native.define_class("HttpCache", ruby.class_object())?;
     class.define_singleton_method("new", function!(HttpCache::new, 0))?;
     class.define_method("lookup", method!(HttpCache::lookup, 1))?;
@@ -794,6 +886,13 @@ mod tests {
         assert_eq!(year("29-Oct-76"), Some(2076));
         assert_eq!(year("30-Oct-76"), Some(1976));
         assert_eq!(year("31-Dec-76"), Some(1976));
+    }
+
+    #[test]
+    fn a_directive_is_read_off_the_list_outside_its_quoted_strings() {
+        assert!(directives(Some("no-cache, No-Store")).no_store);
+        assert!(!directives(Some(r#"no-cache="a, no-store", max-age=5"#)).no_store);
+        assert_eq!(directives(Some(r#"private="x\", no-store", max-age=5"#)).max_age, Some(5.0));
     }
 
     #[test]

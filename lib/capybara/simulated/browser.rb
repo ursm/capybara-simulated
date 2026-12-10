@@ -491,6 +491,8 @@ module Capybara
         @script_fetch_seq   = 0
         @script_fetches     = {}
         @asset_flights      = {}
+        # The memory cache of its documents (http_cache.rs `DocumentMemos`): `asset_document_started`.
+        @asset_memos        = Native::DocumentMemos.new
         # …and of those a module graph began (`module_fetch_start`), what each one is: its URL, module type, integrity
         # metadata and its beginning on the page's clock.
         @module_fetches     = {}
@@ -3882,9 +3884,7 @@ module Capybara
         # `external_asset_response`), since the body alone is what the loader hands back.
         Thread.current[:csim_asset_meta] = result && Native.resource_timing_meta(result)
         # …and whether it forbids being stored at all, which `external_asset_response`'s per-document memo honours.
-        Thread.current[:csim_asset_no_store] = result && result['headers']&.any? {|k, v|
-          k.to_s.casecmp?('cache-control') && Array(v).join(',').match?(/(?:\A|,)\s*no-store\s*(?:,|\z)/i)
-        }
+        Thread.current[:csim_asset_no_store] = result && Native.http_no_store(result['headers'] || {})
         # …and its bytes where its text is not them (a byte-order mark taken off, an encoding other than UTF-8 decoded) —
         # elsewhere they are its text's UTF-8: what a script's integrity is a digest of and its source is decoded from
         # (`external_asset_response`).
@@ -4009,16 +4009,9 @@ module Capybara
       IMAGE_CACHE_MAX    = 512
 
       # A document starts loading — the page's, a frame's, an auxiliary window's (the bridge's `loadDocument` asks,
-      # and keeps the answer: handles.js `docToken`): a token of its own, naming its asset memo in `external_asset_response`.
-      # The last ASSET_DOCUMENTS documents' memos are kept, so a page's survives the frames it builds while it loads.
-      ASSET_DOCUMENTS = 16
-      def asset_document_started
-        @asset_document_seq = (@asset_document_seq || 0) + 1
-        memos = (@page_asset_src ||= {})
-        memos.shift while memos.size >= ASSET_DOCUMENTS
-        memos[@asset_document_seq] = {}
-        @asset_document_seq
-      end
+      # and keeps the answer: handles.js `docToken`): a token of its own, naming its memo of the window's memory cache in
+      # `external_asset_response` (http_cache.rs `DocumentMemos`).
+      def asset_document_started = @asset_memos.start
 
       # (…fetched, where no cache has it, as the document of realm `realm` (0 the page) requests it: its Referer that
       # document's URL under its policy — or the one its element's `referrerpolicy` sets, `policy` — or `referrer`, an
@@ -4060,7 +4053,7 @@ module Capybara
       # What an asset's request comes to before any fetch (`external_asset_response`): its answer from memory — the
       # document's memo of it, else the session's HTTP cache's — nil where its URL resolves to none, or the request to fetch
       # (`asset_fetch`).
-      AssetRequest = Struct.new(:key, :memo, :memo_key, :shared_key, :client, :realm, :policy, :referrer, :dest, :mode, :credentials)
+      AssetRequest = Struct.new(:key, :document, :memo_key, :shared_key, :client, :realm, :policy, :referrer, :dest, :mode, :credentials)
       # (…`joins` false: none of a fetch under way taken, its asker one to take it itself: `script_fetch_start`)
       private def asset_request(url, document, realm, policy, referrer:, dest:, mode:, credentials:, joins: true, waits: true)
         # A blob:/data:/about: document's location can't anchor an absolute-path
@@ -4078,15 +4071,16 @@ module Capybara
         # is the client's origin's — worked out only where that cache is asked)
         memo_key = mode ? "#{dest} #{mode} #{credentials} #{key}" : "#{dest} #{key}"
         # One fetch per URL per DOCUMENT (`document`, the asking realm's token), whatever the response's freshness says —
-        # a browser's memory cache: the cascade fetches a `<link>`'s sheet and its load task asks again, and a response
-        # with no cache headers (every asset of a Rails app in test) crossed Rack twice per page. `no-store` alone is fetched
-        # every time, and a document that loads again — a frame reloaded — has a memo of its own. A failed one is kept by
+        # a browser's memory cache (http_cache.rs `DocumentMemos`). `no-store` alone is fetched every time, and a document
+        # that loads again — a frame reloaded — has a memo of its own. A failed one is kept by
         # none (Chrome's memory cache keeps no error: a link inserted again fetches it again), but by the element whose
         # fetch it was, for the sheet it obtains (sheet_fetch.rs `asset`).
         # (A body served from memory carries the facts of the response it came from, for whoever files its Resource
         # Timing entry — `note_module_fetch` reads them where `rack_fetch_body` would have left them.)
-        memo = document && @page_asset_src&.[](document.to_i)
-        if memo && (e = memo[memo_key])
+        # (…a document whose memo is let go of — past the last 16 — none at all: `false`)
+        e = document && @asset_memos[document.to_i, memo_key]
+        document = e == false ? nil : document&.to_i
+        if e
           Thread.current[:csim_asset_meta] = e[1]
           return e
         end
@@ -4094,7 +4088,7 @@ module Capybara
         # map's entry being fetched is one, whoever asks next — a modulepreload, a module graph — what is left of its
         # server's time, past the clock now, the joiner's wait's, on the clock as a server's sleep in its own fetch would
         # be; none of it where it has passed)
-        if joins && memo && (slot = @asset_flights[document.to_i]&.[](memo_key))
+        if joins && document && (slot = @asset_flights[document]&.[](memo_key))
           left = slot[:began] + slot[:slept] - @runtime.realm_direct_call(0, 'virtualNow').to_f
           server_slept_ms(left) if waits && left.positive?
           return asset_answer(slot[:request], slot[:result]) if slot[:result]
@@ -4109,7 +4103,7 @@ module Capybara
           Thread.current[:csim_asset_meta] = kept[1]
           return kept
         end
-        AssetRequest.new(key, memo, memo_key, shared_key, client, realm.to_i, policy, referrer, dest, mode, credentials)
+        AssetRequest.new(key, document, memo_key, shared_key, client, realm.to_i, policy, referrer, dest, mode, credentials)
       end
       # …its fetch: `durable_source`'s spec-compliant fetch, with what the fetch left of the response beside the body.
       private def asset_fetch(request)
@@ -4132,7 +4126,7 @@ module Capybara
         # `rack_fetch_body`)
         text  = RuntimeShared.utf8_text(body)
         bytes = fetched[:bytes] || (body.b if text.b != body.b)
-        request.memo[request.memo_key] = [text, meta, bytes] if request.memo && !fetched[:no_store]
+        @asset_memos.keep(request.document, request.memo_key, [text, meta, bytes]) if request.document && !fetched[:no_store]
         # (…and by the cache, with the responses it stored for the fetch, where it stored every one: `durable_source`)
         @http_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list]) unless fetched[:no_store]
         [text, meta, bytes]
