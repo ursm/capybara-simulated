@@ -34,7 +34,7 @@ fn unfragmented(url: &[u16]) -> &[u16] {
 }
 
 // A document as bytes: its URL, its body, its content type.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Content {
     pub(crate) url: Vec<u16>,
     pub(crate) bytes: Vec<u8>,
@@ -442,7 +442,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "takeFrameNavigations", take_frame_navigations, context_id);
     crate::dom::register(scope, ns, "frameContent", frame_content, context_id);
     crate::dom::register(scope, ns, "setFrameContent", set_frame_content, context_id);
-    crate::dom::register(scope, ns, "frameContentHeld", frame_content_held, context_id);
     crate::dom::register(scope, ns, "frameBlobLoaded", frame_blob_loaded, context_id);
     crate::dom::register(scope, ns, "processFrameSrc", process_frame_src, context_id);
     crate::dom::register(scope, ns, "takeFrameSandbox", take_frame_sandbox, context_id);
@@ -595,16 +594,6 @@ fn frame_blob_loaded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set_uint32(answer);
 }
 
-// __dom.frameContentHeld(containerNid, slot) -> whether the navigation carries a document in `slot` (its bytes copied
-// nowhere).
-fn frame_content_held(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let slot = args.get(1).uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    let cid = realm_id(scope, &args);
-    let held = crate::dom::realm(scope, cid).frame_navigations.0.get(&container).and_then(|nav| nav.contents.get(slot)).is_some_and(Option::is_some);
-    rv.set_bool(held);
-}
-
 // __dom.frameContent(containerNid, slot, take) -> the document the navigation carries in `slot` — `[url,
 // bytes, contentType]`, its bytes a Uint8Array — or null for none; taken (`take`): carried no more.
 fn frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -621,6 +610,18 @@ fn frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let policy = utf16_value(scope, &content.policy);
     let csp = utf16_value(scope, &content.csp);
     rv.set(v8::Array::new_with_elements(scope, &[url, bytes, content_type, referrer, policy, csp]).into());
+}
+
+// The blob a navigation of container `container`'s navigable to a `blob:` URL took as it began, `(url, bytes, type)`,
+// carried as its pending blob (`CONTENT_PENDING_BLOB`) — none where it took none, an earlier one's dropped all the same
+// (blob_urls.rs `frameNavBlob`).
+pub(crate) fn carry_pending_blob(scope: &mut v8::PinScope<'_, '_>, container: NodeId, blob: Option<(String, Vec<u8>, String)>) {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let content = blob.map(|(url, bytes, ty)| Content { url: url.encode_utf16().collect(), bytes, content_type: ty.encode_utf16().collect(), ..Content::default() });
+    if content.is_none() && !arena.frame_navigations.0.contains_key(&container) {
+        return;
+    }
+    arena.frame_navigation(container).contents[CONTENT_PENDING_BLOB] = content;
 }
 
 // __dom.setFrameContent(containerNid, slot, url, bytes, contentType[, referrer[, policy[, csp]]]) — the document the

@@ -6,9 +6,16 @@ use std::collections::HashMap;
 
 use crate::dom::{dom, realm_id, register};
 
-// One entry a URL (§8.3: the blob and the environment that made it), whichever realm revokes it.
+// One entry a URL (§8.3: the blob and the environment that made it), whichever realm revokes it: the realm that made it,
+// the Blob, and its bytes object and type, which the engine reads the blob by (`resolve`).
+pub(crate) struct Entry {
+    realm: i32,
+    blob: v8::Global<v8::Object>,
+    bytes: v8::Global<v8::Value>,
+    ty: String,
+}
 #[derive(Default)]
-pub(crate) struct BlobUrls(HashMap<String, (i32, v8::Global<v8::Object>)>);
+pub(crate) struct BlobUrls(HashMap<String, Entry>);
 
 impl BlobUrls {
     // Whether realm `cid` made the blob URL `url` — the entry it resolves to (`entry_key`).
@@ -17,12 +24,12 @@ impl BlobUrls {
     }
     // …the realm that made the URL `key` (`entry_key`), None where none of the isolate's did.
     pub(crate) fn maker(&self, key: &str) -> Option<i32> {
-        self.0.get(key).map(|(realm, _)| *realm)
+        self.0.get(key).map(|e| e.realm)
     }
     // …of realm `cid` no more: its document went (a frame removed or navigated, its page torn down, a new one begun in
     // its context), and the URLs it made with it (url-lifetime: "Removing an iframe").
     pub(crate) fn forget_realm(&mut self, cid: i32) {
-        self.0.retain(|_, (realm, _)| *realm != cid);
+        self.0.retain(|_, e| e.realm != cid);
     }
 }
 
@@ -47,43 +54,92 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "blobUrlGet", blob_url_get, context_id);
     register(scope, ns, "blobUrlDelete", blob_url_delete, context_id);
     register(scope, ns, "blobResolve", blob_resolve, context_id);
+    register(scope, ns, "frameNavBlob", frame_nav_blob, context_id);
+}
+
+// What a `blob:` URL names, as window `window` knows it: a blob of this isolate's store — while the window's registry, the
+// cross-context authority on whether a revoke anywhere reached it, still has it — or of the registry (another of the
+// window's contexts made it); `Some(None)` none; None where neither knows it — which the host may, another window of the
+// session having made it (browser.rb `partition_blob`). `judge` the realm that resolves it to fetch it ("obtain a blob
+// object"), by a context of its storage key alone — a realm of another origin none, as it revokes none (blob_rules.rs
+// `usable`); none for the host's read of it for a window it opens, a download, a worker's script.
+enum Found {
+    Stored(v8::Global<v8::Object>, v8::Global<v8::Value>, String),
+    Registered(Option<std::sync::Arc<[u8]>>, String),
+}
+fn find(scope: &mut v8::PinScope<'_, '_>, window: u64, key: &str, judge: Option<i32>) -> Option<Option<Found>> {
+    if let Some(cid) = judge {
+        let arena = crate::dom::realm(scope, cid);
+        let site = crate::blob_registry::site_of(window, key);
+        if !crate::blob_rules::usable_by(arena, cid, key) || !crate::blob_rules::same_partition(arena, cid, site.as_deref()) {
+            return Some(None);
+        }
+    }
+    let entry = crate::blob_registry::lookup(window, key);
+    if let Some(e) = dom(scope).arena.blob_urls.0.get(key) {
+        return Some(entry.map(|_| Found::Stored(e.blob.clone(), e.bytes.clone(), e.ty.clone())));
+    }
+    entry.map(|(bytes, ty)| Some(Found::Registered(bytes, ty)))
 }
 
 // __dom.blobResolve(window, url, resolving) -> the blob the `blob:` URL `url` names (File API §8.3.4, its fragment no part
-// of it: `entry_key`) as window `window` knows it: a blob of this isolate's store — while the window's registry, the
-// cross-context authority on whether a revoke anywhere reached it, still has it — or `[bytes, type]` of the registry's
-// (another of the window's contexts made it); null for none; undefined where neither knows it — which the host may,
-// another window of the session having made it (`partition_blob`). `resolving`: as the calling realm resolves it to
-// fetch it ("obtain a blob object"), by a context of its storage key alone — a realm of another origin none, as it
-// revokes none (blob_rules.rs `usable`); not the host's read of it for a window it opens, a download, a worker's script.
+// of it: `entry_key`) as window `window` knows it (`find`): a Blob of this isolate's store, or `[bytes, type]` of the
+// registry's; null for none; undefined where neither knows it. `resolving`: judged by the calling realm (`find`'s
+// `judge`).
 fn blob_resolve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(window) = args.get(0).integer_value(scope).and_then(|w| u64::try_from(w).ok()) else { return rv.set_null() };
     let key = entry_key(&args.get(1).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
-    if args.get(2).is_true() {
-        let arena = crate::dom::realm(scope, cid);
-        let site = crate::blob_registry::site_of(window, &key);
-        if !crate::blob_rules::usable_by(arena, cid, &key) || !crate::blob_rules::same_partition(arena, cid, site.as_deref()) {
-            return rv.set_null();
-        }
-    }
-    let entry = crate::blob_registry::lookup(window, &key);
-    if let Some((_, blob)) = dom(scope).arena.blob_urls.0.get(&key) {
-        let blob = blob.clone();
-        return match entry {
-            Some(_) => rv.set(v8::Local::new(scope, blob).into()),
-            None => rv.set_null(),
-        };
-    }
-    match entry {
-        Some((Some(bytes), ty)) => {
+    let judge = args.get(2).is_true().then(|| realm_id(scope, &args));
+    match find(scope, window, &key, judge) {
+        Some(Some(Found::Stored(blob, ..))) => rv.set(v8::Local::new(scope, blob).into()),
+        Some(Some(Found::Registered(Some(bytes), ty))) => {
             let bytes = crate::blob_data::byte_array(scope, bytes.to_vec());
             let ty = v8::String::new(scope, &ty).map_or_else(|| v8::undefined(scope).into(), Into::into);
             rv.set(v8::Array::new_with_elements(scope, &[bytes, ty]).into());
         }
-        Some((None, _)) => rv.set_null(),
+        Some(_) => rv.set_null(),
         None => {}
     }
+}
+
+// __dom.frameNavBlob(containerNid, url, navigatorRealm, window) -> whether the navigation of container `containerNid`'s
+// navigable to `blob:` URL `url` took its blob as it began (HTML "navigate": the URL's blob URL entry, which a revoke
+// after it does not take back; File API "obtain a blob object"), carried as its pending blob (frame_navigation.rs
+// `CONTENT_PENDING_BLOB`) — resolved by the realm whose document navigates it, `navigatorRealm`, as window `window`
+// knows it (`find`): a URL that realm may not resolve an empty document's, one that names no blob none, the navigation
+// then loading what such a URL loads — false, none carried, where neither the isolate nor the registry knows it (the
+// bindings ask the host: another window of the session may have made it).
+fn frame_nav_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(true);
+    let Some(container) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let url = args.get(1).to_rust_string_lossy(scope);
+    let Some(navigator) = args.get(2).int32_value(scope) else { return };
+    let Some(window) = args.get(3).integer_value(scope).and_then(|w| u64::try_from(w).ok()) else { return };
+    let key = entry_key(&url);
+    // (…a navigator whose realm is gone — a script of a document navigated away since — judges nothing)
+    let site = crate::blob_registry::site_of(window, &key);
+    let usable = match crate::dom::dom(scope).arena.enter_known(navigator) {
+        Some(arena) => crate::blob_rules::usable_by(arena, navigator, &key) && crate::blob_rules::same_partition(arena, navigator, site.as_deref()),
+        None => true,
+    };
+    let blob = if usable {
+        match find(scope, window, &key, None) {
+            None => {
+                crate::frame_navigation::carry_pending_blob(scope, container, None);
+                return rv.set_bool(false);
+            }
+            Some(None) => None,
+            Some(Some(Found::Stored(_, bytes, ty))) => {
+                let bytes = v8::Local::new(scope, bytes);
+                crate::blob_data::readable(scope, bytes).map(|b| (b, ty))
+            }
+            Some(Some(Found::Registered(bytes, ty))) => bytes.map(|b| (b.to_vec(), ty)),
+        }
+    } else {
+        Some((Vec::new(), String::new()))
+    };
+    let blob = blob.map(|(bytes, ty)| (url, bytes, if ty.is_empty() { "text/html".to_owned() } else { ty }));
+    crate::frame_navigation::carry_pending_blob(scope, container, blob);
 }
 
 // __dom.blobUrlKey(url, revoking) -> `entry_key` — or, `revoking`, `revoked_key` — what the host's registry knows the
@@ -96,21 +152,23 @@ fn blob_url_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     }
 }
 
-// __dom.blobUrlSet(url, blob): `url` (its fragment excluded) names `blob`, made in the calling realm.
+// __dom.blobUrlSet(url, blob, bytes, type): `url` (its fragment excluded) names `blob`, made in the calling realm — its
+// bytes object and its type.
 fn blob_url_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(blob) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
     let url = entry_key(&args.get(0).to_rust_string_lossy(scope));
     let cid = realm_id(scope, &args);
-    let blob = v8::Global::new(scope, blob);
-    dom(scope).arena.blob_urls.0.insert(url, (cid, blob));
+    let (blob, bytes) = (v8::Global::new(scope, blob), v8::Global::new(scope, args.get(2)));
+    let ty = args.get(3).to_rust_string_lossy(scope);
+    dom(scope).arena.blob_urls.0.insert(url, Entry { realm: cid, blob, bytes, ty });
 }
 
 // __dom.blobUrlGet(url) -> the blob `url` resolves to (`entry_key`: its fragment excluded), whichever realm of the
 // isolate made it, or undefined for none.
 fn blob_url_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = entry_key(&args.get(0).to_rust_string_lossy(scope));
-    let Some((_, blob)) = dom(scope).arena.blob_urls.0.get(&url) else { return };
-    let blob = blob.clone();
+    let Some(entry) = dom(scope).arena.blob_urls.0.get(&url) else { return };
+    let blob = entry.blob.clone();
     rv.set(v8::Local::new(scope, blob).into());
 }
 
