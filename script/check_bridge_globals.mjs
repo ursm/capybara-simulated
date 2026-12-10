@@ -40,6 +40,11 @@ const sources = readdirSync(SRC, { recursive: true })
   .map(entry => ({ path: join(SRC, entry), text: readFileSync(join(SRC, entry), 'utf8') }));
 
 let failures = 0;
+// …and every host step registered once. The host and the engine call a step by name (engine.js `hostSteps`), so a second
+// `hostSteps.x = …` in another module silently replaces the first — the engine's `settleFontFace` task once ran
+// font-metrics.js's step instead of font-face.js's. A default a module sets only where none is registered
+// (`if (hostSteps.x === undefined) hostSteps.x = …`) is no registration.
+const stepSites = new Map();
 for (const { path, text } of sources) {
   let ast;
   try {
@@ -48,6 +53,11 @@ for (const { path, text } of sources) {
     console.error(`${path}: ${error.message}`);
     failures++;
     continue;
+  }
+  for (const [name, line] of [...hostOps(ast), ...hostStepAssignments(ast)]) {
+    const sites = stepSites.get(name) ?? [];
+    sites.push(`${path}:${line}`);
+    stepSites.set(name, sites);
   }
   const { globalScope } = analyze(ast, { ecmaVersion: SCOPE_VERSION, sourceType: 'module' });
   // `through` is every reference the analyzer could not bind to a declaration in any enclosing
@@ -61,6 +71,48 @@ for (const { path, text } of sources) {
                   'or a known global');
     failures++;
   }
+}
+
+for (const [name, sites] of stepSites) {
+  if (sites.length < 2) continue;
+  console.error(`\`hostSteps.${name}\` is registered ${sites.length} times: ${sites.join(', ')}`);
+  failures++;
+}
+
+// The `[name, line]` of each engine op the host calls as a step (engine.js `HOST_OPS`, registered by a computed key), which
+// a module's step of the name would replace.
+function hostOps(ast) {
+  for (const statement of ast.body) {
+    if (statement.type !== 'VariableDeclaration') continue;
+    const ops = statement.declarations.find((d) => d.id.type === 'Identifier' && d.id.name === 'HOST_OPS');
+    if (ops?.init?.type === 'ArrayExpression') {
+      return ops.init.elements.filter((e) => e?.type === 'Literal').map((e) => [e.value, e.loc.start.line]);
+    }
+  }
+  return [];
+}
+
+// The `[name, line]` of each `hostSteps.<name> = …` in `ast`, but one an `if` assigns only where the step is undefined.
+function hostStepAssignments(ast) {
+  const found = [];
+  const isStep = (node) => node?.type === 'MemberExpression' && !node.computed && node.object.type === 'Identifier' &&
+    node.object.name === 'hostSteps';
+  const isDefault = (test, name) => test.type === 'BinaryExpression' && test.operator === '===' && isStep(test.left) &&
+    test.left.property.name === name && test.right.type === 'Identifier' && test.right.name === 'undefined';
+  (function walk(node, guard) {
+    if (node === null || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach((n) => walk(n, guard)); return; }
+    if (typeof node.type !== 'string') return;
+    if (node.type === 'AssignmentExpression' && node.operator === '=' && isStep(node.left)) {
+      const name = node.left.property.name;
+      if (!(guard && isDefault(guard, name))) found.push([name, node.loc.start.line]);
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'loc' || key === 'range') continue;
+      walk(node[key], node.type === 'IfStatement' && key === 'consequent' ? node.test : guard);
+    }
+  })(ast, null);
+  return found;
 }
 
 // eslint-scope hands back the reference, not its parent, so ask the enclosing scope's AST for the
@@ -81,10 +133,11 @@ function isTypeofOperand(identifier, scope) {
 }
 
 if (failures) {
-  console.error(`\n${failures} undefined reference${failures === 1 ? '' : 's'} in ${SRC}.\n` +
+  console.error(`\n${failures} undefined reference${failures === 1 ? '' : 's'} or host step${failures === 1 ? '' : 's'} registered twice in ${SRC}.\n` +
                 'Import it, spell it `globalThis.X`, or — if it really is a bare global the bridge ' +
-                'installs — add it to BARE_GLOBALS in script/check_bridge_globals.mjs.');
+                'installs — add it to BARE_GLOBALS in script/check_bridge_globals.mjs. Name a host step ' +
+                'no other module registers.');
   process.exit(1);
 }
-console.log(`${sources.length} bridge sources: no undefined references ` +
+console.log(`${sources.length} bridge sources: no undefined references, ${stepSites.size} host steps each registered once ` +
             `(${builtins.length} builtins, ${BARE_GLOBALS.length} bare globals)`);
