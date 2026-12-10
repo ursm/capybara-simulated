@@ -897,15 +897,17 @@ fn text_current(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 fn caret_rect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(node) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
-    let upstream = args.get(2).is_true();
-    let boxed = args.get(3).is_true();
     let cid = crate::dom::realm_id(scope, &args);
-    let rect = with_text(scope, cid, |arena, g| {
-        arena.caret_rect(g, node, offset, upstream).or_else(|| boxed.then(|| arena.box_caret_rect(node, offset)).flatten())
-    });
-    if let Some(rect) = rect.flatten() {
+    if let Some(rect) = caret_rect_of(scope, cid, node, offset, args.get(2).is_true(), args.get(3).is_true()) {
         rv.set(crate::dom::f64_array(scope, &rect).into());
     }
+}
+// …of realm `cid`'s text as the last recording pass placed it.
+pub(crate) fn caret_rect_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: u32, upstream: bool, boxed: bool) -> Option<[f64; 4]> {
+    with_text(scope, cid, |arena, g| {
+        arena.caret_rect(g, node, offset, upstream).or_else(|| boxed.then(|| arena.box_caret_rect(node, offset)).flatten())
+    })
+    .flatten()
 }
 
 // Where the last line-wise move left the caret, and what its place alone does not say: the x a vertical move set out

@@ -299,6 +299,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "scrollIntoViewPlan", plan_op, context_id);
     crate::dom::register(scope, ns, "scrollFrameTargetPlan", frame_plan_op, context_id);
     crate::dom::register(scope, ns, "driverScrollPlan", driver_plan_op, context_id);
+    crate::dom::register(scope, ns, "caretRevealPlan", caret_reveal_plan_op, context_id);
 }
 
 // The moves of a plan as the bindings apply them: `[scroller nid, x, y, …]`.
@@ -334,6 +335,36 @@ fn plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let arena = crate::dom::realm(scope, cid);
     let plan = if if_needed { if_needed_plan(arena, id, inline == Align::Nearest) } else { cssom_plan(arena, id, block, inline) };
+    rv.set(plan_value(scope, plan).into());
+}
+
+// The move that shows a caret at `rect` (in the viewport) in `root` — a textarea, an editing host that scrolls — as an
+// editor follows its caret: the least move along the block axis that holds the caret's box in its scrollport (`nearest`,
+// Chrome: a 16px font's caret on 20px lines, 21 and then 41; a caret taller than the scrollport moved as `nearest`
+// moves a box larger than it); none where `root` is no scroll container or its scrollport has no height. The
+// rect mapped into `root`'s own frame, as `box_in` maps a target's: a transformed editor scrolls by its content.
+fn caret_reveal_plan(arena: &mut RealmArena, root: NodeId, rect: [f64; 4]) -> Vec<(NodeId, [f64; 2])> {
+    if !arena.get(root).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
+        return Vec::new();
+    }
+    let Some([_, top, _, height]) = scrollport(arena, root, false).filter(|p| p[3] > 0.0) else { return Vec::new() };
+    let Some(rect) = rect_in(arena, rect, root) else { return Vec::new() };
+    let dy = align_delta(rect[1] - top, rect[3], height, Align::Nearest);
+    let mut plan = Plan::default();
+    if dy != 0.0 {
+        plan.step(arena, root, [0.0, dy]);
+    }
+    plan.done(arena)
+}
+// __dom.caretRevealPlan(rootNid, nid, offset) -> Float64Array `[scroller nid, x, y]`, or empty: the move that shows the
+// caret at (`nid`, `offset`) — its rect as the last recording pass placed it, the box of what is there where the text
+// has none (text_geometry.rs `caret_rect_of`) — in `rootNid` (`caret_reveal_plan`).
+fn caret_reveal_plan_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope, &args);
+    let (Some(root), Some(node)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1)) else { return };
+    let offset = args.get(2).uint32_value(scope).unwrap_or(0);
+    let Some(rect) = crate::text_geometry::caret_rect_of(scope, cid, node, offset, false, true) else { return };
+    let plan = caret_reveal_plan(crate::dom::realm(scope, cid), root, rect);
     rv.set(plan_value(scope, plan).into());
 }
 

@@ -322,6 +322,25 @@ RSpec.describe 'stepping a caret by a character' do
     expect(s.evaluate_script('(() => { const s = getSelection(); return [s.focusNode.data + "@" + s.focusOffset, document.getElementById("e").scrollTop]; })()')).to eq(['cccc@2', 21])
   end
 
+  # …a transformed one too, by its content: a scroll offset is in the scroller's own frame, which a `scale(2)` draws twice
+  # the size but does not change (as `scrollIntoView` maps a target into a transformed scroller's frame).
+  it 'scrolls a transformed textarea to its caret by its content' do
+    s = session_for(<<~HTML)
+      <!DOCTYPE html><body style="margin:0;font:16px monospace"><textarea id=t style="font:16px monospace;width:300px;height:40px;line-height:20px;padding:0;border:0;display:block;transform:scale(2);transform-origin:0 0">line1
+      line2
+      line3
+      line4
+      line5</textarea>
+    HTML
+    t = s.find(:css, '#t')
+    t.click
+    s.execute_script('t.setSelectionRange(8, 8)')
+    t.send_keys(:down)
+    first = s.evaluate_script('[t.selectionStart, t.scrollTop]')
+    t.send_keys(:down)
+    expect([first, s.evaluate_script('[t.selectionStart, t.scrollTop]')]).to eq([[14, 21], [20, 41]])
+  end
+
   # Home / End go to the edges of the caret's LINE as it wraps — End on a wrapped line past the space it hangs, where the
   # next line starts — in an editing host and in a textarea alike (Chrome: 10, 20, 10, 20; a textarea's last line 25).
   it 'moves the caret to the edges of its wrapped line' do
