@@ -243,7 +243,7 @@ fn drop_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// The fields `wsField` reads and `wsSetField` writes, by number (websocket.js names them).
+// The fields `wsField` reads and `wsSetField` writes, by number (websocket.js imports them).
 const URL: u32 = 0;
 const ORIGIN: u32 = 1;
 const READY_STATE: u32 = 2;

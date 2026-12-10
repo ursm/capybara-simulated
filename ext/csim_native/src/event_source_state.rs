@@ -236,7 +236,7 @@ fn abort_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// The fields `esField` reads, by number (event-source.js names them).
+// The fields `esField` reads, by number (event-source.js imports them).
 const URL: u32 = 0;
 const ORIGIN: u32 = 1;
 const WITH_CREDENTIALS: u32 = 2;

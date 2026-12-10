@@ -180,7 +180,7 @@ fn element_reflection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     }
 }
 
-// The kinds, as reflect.js names them.
+// The kinds, which reflect.js imports.
 pub(crate) const LONG: u32 = 0; // `long`
 pub(crate) const LONG_NON_NEGATIVE: u32 = 1; // `long`, [ReflectNonNegative]
 pub(crate) const UNSIGNED: u32 = 2; // `unsigned long`

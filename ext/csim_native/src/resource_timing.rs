@@ -272,7 +272,7 @@ fn flag_of(scope: &mut v8::PinScope<'_, '_>, obj: Option<v8::Local<'_, v8::Objec
 }
 // The kinds of a fetch only a Resource Timing entry is filed for, which no consumer of the judge's or the plan's makes: a
 // frame's document; a dedicated worker's main script (`WORKER_MODULE` a module worker's); a `fetch()` (`FETCH_BEACON`
-// `sendBeacon`'s); an XMLHttpRequest; an EventSource's connection. (constants.js mirrors them.)
+// `sendBeacon`'s); an XMLHttpRequest; an EventSource's connection. (constants.js imports them.)
 pub(crate) const J_FRAME: u32 = 16;
 pub(crate) const J_WORKER_SCRIPT: u32 = 17;
 pub(crate) const J_FETCH: u32 = 18;
