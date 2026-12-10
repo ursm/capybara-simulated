@@ -1,8 +1,8 @@
 // Fetch's "data: URL processor" (§4.2): a `data:` URL's MIME type and body — percent-decoded, or forgiving-base64
 // decoded where its type ends in `;base64` — or none, where it has no comma or its base64 is no base64. The `data-url`
 // crate's (Servo's), which works from the URL's string as the processor does from the parsed URL. One answer for the
-// page (fetch, XHR, a frame's or a media element's source — data-url.js) and the host (a worker's script, a source map),
-// which each had its own. And its forgiving-base64 decoder is `atob`'s, beside the encoder `btoa`'s.
+// page (fetch, XHR, a frame's or a media element's source — `dataUrlResponse`; a CSS module script's — sheet_fetch.rs)
+// and the host (a worker's script, a source map), which each had its own. And its forgiving-base64 decoder is `atob`'s, beside the encoder `btoa`'s.
 
 // The MIME type, serialized, and the body's bytes.
 pub(crate) fn process(input: &str) -> Option<(String, Vec<u8>)> {
@@ -17,20 +17,11 @@ pub(crate) fn mime_type(input: &str) -> Option<String> {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "dataUrl", data_url_op, context_id);
     crate::dom::register(scope, ns, "dataUrlResponse", data_url_response_op, context_id);
     crate::dom::register(scope, ns, "base64Encode", base64_encode_op, context_id);
     crate::dom::register(scope, ns, "base64Decode", base64_decode_op, context_id);
     crate::dom::register(scope, ns, "bytesBase64", bytes_base64_op, context_id);
     crate::dom::register(scope, ns, "base64Bytes", base64_bytes_op, context_id);
-}
-// __dom.dataUrl(url) -> [mime type, its body's bytes (a Uint8Array)], or null for a failure.
-fn data_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let input = args.get(0).to_rust_string_lossy(scope);
-    let Some((mime, body)) = process(&input) else { return rv.set_null() };
-    let mime = v8::String::new(scope, &mime).map_or_else(|| v8::undefined(scope).into(), Into::into);
-    let body = crate::blob_data::byte_array(scope, body);
-    rv.set(v8::Array::new_with_elements(scope, &[mime, body]).into());
 }
 
 // __dom.dataUrlResponse(url, method) -> [content type, its body's bytes (a Uint8Array)]: Fetch's "scheme fetch" of a `data:` URL

@@ -159,16 +159,13 @@ pub(crate) fn judge(consumer: &Consumer<'_>, source: u32, facts: &Facts) -> u32 
     V_OK | V_FETCHED | cross_bit
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "subresourceJudge", judge_op, context_id);
-}
 // The member `key` of `obj`, None where it is null or undefined — its name internalized, as a property key is (every
 // script asks: the op is on the path of each).
 fn member<'s>(scope: &mut v8::PinScope<'s, '_>, obj: v8::Local<'_, v8::Object>, key: &str) -> Option<v8::Local<'s, v8::Value>> {
     let k = v8::String::new_from_one_byte(scope, key.as_bytes(), v8::NewStringType::Internalized)?;
     obj.get(scope, k.into()).filter(|v| !v.is_null_or_undefined())
 }
-// The facts of `resp` (`judge_op`'s), for a consumer of `kind` from `source` — a network error's for none.
+// The facts of `resp`, a response object the bindings or the host made, for a consumer of `kind` from `source` — a network error's for none.
 pub(crate) fn facts_of(scope: &mut v8::PinScope<'_, '_>, resp: Option<v8::Local<'_, v8::Object>>, kind: u32, source: u32) -> Facts {
     match resp {
         None => Facts { network_error: source & SRC_MASK != SRC_ASSET, ..Facts::default() },
@@ -206,54 +203,6 @@ pub(crate) fn facts_of(scope: &mut v8::PinScope<'_, '_>, resp: Option<v8::Local<
             }
         }
     }
-}
-// __dom.subresourceJudge(kind, mode, resp, source, doc, a, b, integrity, bytes) -> `judge` of `resp` — the
-// response as the host, a service worker or a scheme's processor gives it (its `status`, `type`, `redirected`, `tainted`,
-// `body_error`, its `headers`' Content-Type — else its `contentType` — and `X-Content-Type-Options`; `blocked` or
-// `__networkError` a network error, as no response at all is, but for an asset's, whose facts the host may not have
-// kept), its request made in `mode` (null for no-cors), in the document `doc`; `a` and `b` a link's destinations its
-// `as` named as it planned the fetch; `integrity` its request's metadata and `bytes` its response's (a Uint8Array, or a
-// string whose UTF-8 they are; none where it has no integrity) — as its verdict bits.
-fn judge_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let packed = args.get(0).uint32_value(scope).unwrap_or(0);
-    let (kind, obtains) = (packed & 0xff, packed >> 8);
-    let source = args.get(3).uint32_value(scope).unwrap_or(0);
-    let mode = if args.get(1).is_null_or_undefined() { "no-cors".to_owned() } else { args.get(1).to_rust_string_lossy(scope) };
-    let quirks = matches!(kind, J_SHEET | J_LINK) && {
-        let doc = crate::dom::nid_arg(scope, &args, 4);
-        let cid = crate::dom::realm_id(scope, &args);
-        crate::dom::realm(scope, cid).document_mode(doc).0
-    };
-    let facts = facts_of(scope, v8::Local::<v8::Object>::try_from(args.get(2)).ok(), kind, source);
-    let destination = |scope: &mut v8::PinScope<'_, '_>, i| {
-        let v = args.get(i);
-        if v.is_null_or_undefined() { String::new() } else { v.to_rust_string_lossy(scope) }
-    };
-    let (module_destination, preload_destination) = if kind == J_LINK { (destination(scope, 5), destination(scope, 6)) } else { Default::default() };
-    let integrity = destination(scope, 7);
-    let body = if integrity.is_empty() {
-        Vec::new()
-    } else {
-        match v8::Local::<v8::ArrayBufferView>::try_from(args.get(8)) {
-            Ok(view) => {
-                let mut bytes = vec![0u8; view.byte_length()];
-                view.copy_contents(&mut bytes);
-                bytes
-            }
-            Err(_) => args.get(8).to_rust_string_lossy(scope).into_bytes(),
-        }
-    };
-    let consumer = Consumer {
-        kind,
-        obtains,
-        module_destination: &module_destination,
-        preload_destination: &preload_destination,
-        integrity: &integrity,
-        body: &body,
-        mode: &mode,
-        quirks,
-    };
-    rv.set_uint32(judge(&consumer, source, &facts));
 }
 
 #[cfg(test)]

@@ -55,8 +55,8 @@ pub(crate) struct SheetRequest {
     pub(crate) read_unprocessed: bool,
 }
 
-// A realm's own: the encodings its sheets decoded in, by URL; an `@import`'s service worker answers, by controller and
-// request; an `@import`'s `blob:` sheets' texts.
+// A realm's own: the encodings its sheets decoded in, by URL; the service worker answers of an `@import` and of a CSS
+// module script (`css_module_text`, its answer's bytes), by controller and request; an `@import`'s `blob:` sheets' texts.
 #[derive(Default)]
 pub(crate) struct RealmSheets {
     // A `<link>`'s fetch of its sheet under way, begun as it was connected (`fetch_begin`): the host's slot, by owner —
@@ -695,8 +695,9 @@ pub(crate) fn owner_integrity(arena: &mut crate::dom::RealmArena, id: NodeId) ->
 // A CSS module script's text at `url` (HTML "fetch a single module script", destination `style`, mode `cors`): the sheet
 // a declarative shadow root's `shadowrootadoptedstylesheets` adopts — its response's body where it is a CSS module
 // script's (`judge`, J_CSS_MODULE: its MIME type `text/css` exactly, quirks mode or not), UTF-8-decoded whatever its
-// charset or `@charset` says. A `data:` URL's, a `blob:` URL's, a controlling service worker's answer (asked once per URL
-// in the realm, as the module map would: `worker_answer`), else the network's through the asset cache — None for none.
+// charset, `@charset` or a UTF-16 BOM says (Encoding's "UTF-8 decode", which removes a UTF-8 BOM alone). A `data:` URL's,
+// a `blob:` URL's, a controlling service worker's answer (asked once per URL in the realm, as the module map would:
+// `worker_answer`), else the network's through the asset cache — None for none.
 fn css_module_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str) -> Result<Option<String>, Terminated> {
     use crate::fetch_rules::{fetch_route, ROUTE_BLOB, ROUTE_DATA};
     let judged = |facts: &Facts, source: u32| judge(&Consumer { mode: "cors", ..Consumer::of(J_CSS_MODULE) }, source, facts) & V_OK != 0;
@@ -730,7 +731,7 @@ fn css_module_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
             }
         }
     };
-    Ok(bytes.map(|b| encoding_rs::UTF_8.decode(&b).0.into_owned()))
+    Ok(bytes.map(|b| encoding_rs::UTF_8.decode_with_bom_removal(&b).0.into_owned()))
 }
 // __dom.cssModuleText(url) -> `css_module_text`, null for none.
 fn css_module_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
