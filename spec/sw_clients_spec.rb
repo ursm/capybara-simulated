@@ -106,6 +106,8 @@ RSpec.describe 'Service Worker client enumeration' do
             self.onmessage = e => e.source.postMessage({early: self.__early});
           JS
         when '/scope/ping' then [200, {'content-type' => 'text/plain'}, ['from-network']]
+        # A document a sandbox gives an opaque origin, at a URL of the worker's.
+        when '/scope/sandboxed.html' then [200, {'content-type' => 'text/html', 'content-security-policy' => 'sandbox allow-scripts'}, ['<html><body>sandboxed</body></html>']]
         # Outside every scope used here — an UNCONTROLLED client.
         when '/outside.html' then [200, {'content-type' => 'text/html'}, ['<html><body>out</body></html>']]
         # A dedicated worker, in scope at /scope/ and out of it at the root. It relays anything
@@ -598,6 +600,37 @@ RSpec.describe 'Service Worker client enumeration' do
 
     expect(report['id']).to be_a(String)
     expect(live).to include(report['id'])
+  end
+
+  # …a client whose URL had no origin of its own — a srcdoc frame's — handed back all the same where it landed in the
+  # worker's origin: the result is judged by the service worker's origin, not the client's URL before (SW §4.2.10 step
+  # 7.7, sw_registry.rs `client_nav_visible`).
+  it 'resolves with a srcdoc client it navigated into its own origin' do
+    session = session_with_frames({'b' => '/scope/page.html#b'}, scope: '/')
+    session.execute_script(<<~JS)
+      const f = document.createElement('iframe');
+      f.srcdoc = 'srcdoc';
+      f.addEventListener('load', () => { globalThis.__srcdocLoaded = true; }, {once: true});
+      document.body.appendChild(f);
+    JS
+    poll_until { session.evaluate_script('globalThis.__srcdocLoaded === true') }
+    report = navigate_report(session, via: 'b', on: 'about:srcdoc', to: '/scope/page.html?navigated')
+
+    expect(report['found']).to be(true)
+    expect(report['resolved']).to be(true)
+    expect(report['isNull']).to be(false)
+    expect(report['url']).to end_with('/scope/page.html?navigated')
+  end
+
+  # …and judged by the DOCUMENT's origin, not its URL's: one a sandbox makes opaque at a URL of the worker's origin is
+  # another origin than the worker's, so navigate() resolves null (SW §4.2.10).
+  it 'resolves with null where the client landed in a document a sandbox made opaque' do
+    session = session_with_frames({'a' => '/scope/page.html#a', 'b' => '/scope/page.html#b'})
+    report  = navigate_report(session, via: 'b', on: '#a', to: '/scope/sandboxed.html')
+
+    expect(report['found']).to be(true)
+    expect(report['resolved']).to be(true)
+    expect(report['isNull']).to be(true)
   end
 
   # Only an HTTP(S) target may be navigated to: about:blank (a client may not be sent back to its

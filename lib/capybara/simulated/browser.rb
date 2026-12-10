@@ -6604,7 +6604,6 @@ module Capybara
         realm_id = sw_client_realm(client_id)
         return sw_navigate_reply(handle, nav_id, '', '', 'the client is not a navigable browsing context') if realm_id.nil?
 
-        from = client_realm_url(realm_id)
         return sw_navigate_reply(handle, nav_id, '', '', 'mixed content is not allowed') if @runtime.mixed_content_navigation?(realm_id, url)
 
         # Identify the browsing CONTEXT before navigating — a frame navigation rebuilds its realm,
@@ -6613,10 +6612,11 @@ module Capybara
         navigate_client_realm(realm_id, url)
         landed_realm = realm_id.zero? ? 0 : ((navigable_realm(nav) unless nav.zero?) || realm_id)
         landed       = client_realm_url(landed_realm)
-        # A cross-origin result is reported as "no client": the spec resolves navigate() with null
-        # rather than handing back a client this worker has no business seeing.
-        origin = url_origin(landed)
-        return sw_navigate_reply(handle, nav_id, '', '', nil) if landed.empty? || origin.nil? || origin != url_origin(from)
+        # A document of another origin than the worker's — an opaque one a sandbox makes too — is reported as "no client":
+        # the spec resolves navigate() with null rather than handing back a client this worker has no business seeing
+        # (sw_registry.rs `client_nav_visible`).
+        origin = document_origin(landed_realm)
+        return sw_navigate_reply(handle, nav_id, '', '', nil) unless Native.sw_client_nav_visible(@sw_partition, handle.to_i, origin == 'null' ? nil : origin)
 
         # The client id is realm-derived, so the rebuild MOVED it. Reply with the id of the context
         # as it is NOW — handing back the pre-navigation id would give the worker a client whose

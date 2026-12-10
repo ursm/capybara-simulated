@@ -657,6 +657,13 @@ pub(crate) fn queue_client_nav_for_ruby(partition: u64, handle: u32, id: String,
     p.client_navs.entry(window).or_default().push((handle, id, url, nav));
     Some(window)
 }
+// …and whether the client it navigated, its document's origin `origin` where it landed (None for an opaque one), is one
+// the worker `handle` is handed back (SW §4.2.10 `navigate(url)`: a document whose origin is not the service worker's
+// resolves null) — none for a worker gone.
+pub(crate) fn client_nav_visible_for_ruby(partition: u64, handle: u32, origin: Option<String>) -> bool {
+    let Some(origin) = origin else { return false };
+    lock().existing(partition).and_then(|p| p.workers.get(&handle)).is_some_and(|w| crate::document_init::url_origin(&w.script_url).as_deref() == Some(origin.as_str()))
+}
 // …whether any is queued for `window` (every window's, for none), and those queued for it, taken.
 pub(crate) fn client_navs_queued_for_ruby(partition: u64, window: Option<u32>) -> bool {
     lock().existing(partition).is_some_and(|p| match window {
@@ -1761,6 +1768,18 @@ mod tests {
         let r = reg.registered(p, "", &scope);
         r.serving = Some(handle);
         r.activating = None;
+    }
+
+    // A client `navigate()` landed in is handed back where its document's origin is the worker's — whatever the client's
+    // URL was before — and not where it is another's, an opaque one (a sandbox's), or the worker is gone.
+    #[test]
+    fn a_navigated_client_is_visible_where_it_landed_in_the_workers_origin() {
+        let p = partition_new_for_ruby();
+        worker_new(p, 4, String::new(), "https://a.test/sw.js".into(), "classic".into(), Vec::new(), 1);
+        assert!(client_nav_visible_for_ruby(p, 4, Some("https://a.test".into())));
+        assert!(!client_nav_visible_for_ruby(p, 4, Some("https://b.test".into())));
+        assert!(!client_nav_visible_for_ruby(p, 4, None));
+        assert!(!client_nav_visible_for_ruby(p, 5, Some("https://a.test".into())));
     }
 
     // A realm's session number says its window — a worker client's (a negative realm) too — and a window gone takes its

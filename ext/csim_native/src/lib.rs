@@ -432,6 +432,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_queue_client_nav", magnus::function!(sw_registry::queue_client_nav_for_ruby, 5))?;
     native.define_module_function("sw_client_navs_queued", magnus::function!(sw_registry::client_navs_queued_for_ruby, 2))?;
     native.define_module_function("sw_take_client_navs", magnus::function!(sw_registry::take_client_navs_for_ruby, 2))?;
+    native.define_module_function("sw_client_nav_visible", magnus::function!(sw_registry::client_nav_visible_for_ruby, 3))?;
     native.define_module_function("sw_realm_key", magnus::function!(sw_registry::realm_key_for_ruby, 2))?;
     native.define_module_function("sw_realm_owner", magnus::function!(sw_registry::realm_owner_for_ruby, 1))?;
     native.define_module_function("sw_set_active_window", magnus::function!(sw_registry::set_active_window_for_ruby, 2))?;
