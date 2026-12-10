@@ -138,6 +138,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "windowNamed", window_named, context_id);
     crate::dom::register(scope, ns, "namedIn", named_in, context_id);
     crate::dom::register(scope, ns, "namesIn", names_in, context_id);
+    crate::dom::register(scope, ns, "radioListValue", radio_list_value, context_id);
     crate::dom::register_fast(scope, ns, "namedGates", named_gates_op, NAMED_GATES_FAST, context_id);
 }
 
@@ -659,5 +660,28 @@ mod id_map_tests {
         assert_eq!(arena.element_by_id(doc, &"b".encode_utf16().collect::<Vec<_>>()), Some(b));
         arena.detach(b);
         assert_eq!(arena.element_by_id(doc, &"b".encode_utf16().collect::<Vec<_>>()), None);
+    }
+}
+
+// __dom.radioListValue(list, value) -> RadioNodeList's `value` (HTML §2.6.2.3) of the list's nodes: the value of the
+// first radio button among them that is checked, '' for none — or, given a `value` to set, the index in the list of the
+// first radio button of that value, to check, -1 for none. A radio button's value is its `value` attribute, "on"
+// without one (the value mode "default/on").
+fn radio_list_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(0)) else { return };
+    let set = (!args.get(1).is_undefined()).then(|| utf16_arg(scope, args.get(1)));
+    let ids: Vec<Option<NodeId>> = (0..list.length()).map(|i| list.get_index(scope, i).and_then(|v| crate::node_handle::nid_of(scope, v))).collect();
+    let cid = realm_id(scope, &args);
+    let arena: &RealmArena = crate::dom::dom(scope).arena.enter(cid);
+    let mut radios = ids.iter().enumerate().filter_map(|(i, id)| {
+        let n = arena.get((*id)?).filter(|n| n.is_html_named("input") && n.input_type() == "radio")?;
+        Some((i, (*id)?, n.plain_attr_units("value").unwrap_or_else(|| "on".encode_utf16().collect())))
+    });
+    match set {
+        Some(value) => rv.set_double(radios.find(|(_, _, v)| *v == value).map_or(-1.0, |(i, _, _)| i as f64)),
+        None => {
+            let value = radios.find(|&(_, id, _)| arena.is_checked(id)).map(|(_, _, v)| v).unwrap_or_default();
+            rv.set(crate::dom::utf16_value(scope, &value));
+        }
     }
 }
