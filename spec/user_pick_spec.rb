@@ -79,6 +79,13 @@ RSpec.describe 'User picks' do
     expect(session.evaluate_script('[r1.checked, r3.checked, document.activeElement.id]')).to eq([true, false, 'r1'])
   end
 
+  # …a radio button with a `list` too: a list applies to no radio button, so its arrows are its group's, no combobox's.
+  it 'moves in the group of a radio button with a list on ArrowDown' do
+    session.execute_script("for (const r of [r1, r2, r3]) r.setAttribute('list', 'd'); document.body.insertAdjacentHTML('beforeend', '<datalist id=d><option>x</datalist>')")
+    session.find('#r1').send_keys(:down)
+    expect(session.evaluate_script('[r1.checked, r3.checked, document.activeElement.id]')).to eq([false, true, 'r3'])
+  end
+
   it 'leaves a radio button unchecked where its click is canceled' do
     session.execute_script("r3.addEventListener('click', (e) => e.preventDefault())")
     session.find('#r1').send_keys(:right)

@@ -254,8 +254,7 @@ pub(crate) const INTERACTIVE: u32 = 1 << 3;
 pub(crate) const KEYPRESS: u32 = 1 << 4;
 // Escape's: a close request (HTML §6.10.1).
 pub(crate) const CLOSE_REQUEST: u32 = 1 << 5;
-// An arrow on a `<select>` or a radio: the adjacent option, the next or previous radio of its group — ArrowDown /
-// ArrowUp on an `<input list>`: its datalist shown (open-ui's customizable combobox).
+// An arrow on a `<select>` or a radio: the adjacent option, the next or previous radio of its group.
 pub(crate) const ARROW_CHOICE: u32 = 1 << 6;
 // ArrowUp / ArrowDown on a stepped `<input>` (number, range, date …) with no `readonly` or `disabled`: a step.
 pub(crate) const STEP: u32 = 1 << 7;
@@ -278,6 +277,9 @@ pub(crate) const PASTE: u32 = 1 << 15;
 // with picked (Chrome and Firefox). (Control / Meta + Z, Y — undo, redo — take no part: with no undo history kept there
 // is nothing to undo, where Chrome and Firefox fire neither `beforeinput` nor `input`.)
 pub(crate) const TYPEAHEAD: u32 = 1 << 16;
+// ArrowDown / ArrowUp on an `<input list>` of a type a list applies to: its datalist shown (open-ui's customizable
+// combobox) — `<input type=radio list>` none, whose arrows move in its group (`ARROW_CHOICE`).
+pub(crate) const COMBOBOX_SHOW: u32 = 1 << 17;
 // Control / Meta + B, I, U in an editing host: bold, italic, underline (Chrome).
 pub(crate) const FORMAT: u32 = 1 << 18;
 // The modifiers held, as `plan` takes them.
@@ -315,7 +317,8 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     set(CLOSE_REQUEST, is("Escape"));
     let arrow = is("ArrowDown") || is("ArrowUp") || is("ArrowLeft") || is("ArrowRight");
     let combobox = tag == "input" && n.input_has(crate::input_types::LIST) && n.plain_attr("list").is_some();
-    set(ARROW_CHOICE, arrow && (tag == "select" || input_type == "radio" || (combobox && (is("ArrowDown") || is("ArrowUp")))));
+    set(COMBOBOX_SHOW, combobox && (is("ArrowDown") || is("ArrowUp")));
+    set(ARROW_CHOICE, arrow && (tag == "select" || input_type == "radio"));
     set(STEP, (is("ArrowUp") || is("ArrowDown")) && tag == "input" && control && n.input_has(crate::input_types::NUMERIC));
     set(IMPLICIT_SUBMIT, is("Enter") && tag == "input" && !chord && !arena.is_actually_disabled(id));
     let link = tag == "a" && n.is_hyperlink();
@@ -760,6 +763,7 @@ enum Step {
     CaretLast(NodeId),
     CloseRequest(NodeId),
     Arrow(NodeId, Vec<u16>),
+    ComboboxShow(NodeId),
     StepValue(NodeId, bool),
     Commit(NodeId),
     Activate(NodeId, u32),
@@ -1295,6 +1299,13 @@ impl KeyGesture {
                 if p.plan & CLOSE_REQUEST != 0 {
                     self.tell(Step::CloseRequest(self.to));
                 }
+                // ArrowDown / ArrowUp on a combobox: its datalist shown, where it is not (dom-nodes.js
+                // `showComboboxDatalist`, as its focus shows it).
+                if p.plan & COMBOBOX_SHOW != 0 {
+                    self.tell(Step::ComboboxShow(self.to));
+                    p.at = PressAt::KeyUp;
+                    return;
+                }
                 // An arrow on a select or a radio button: the adjacent option picked, the next or previous radio button
                 // of its group focused and clicked (validity.rs `arrowDefault`).
                 if p.plan & ARROW_CHOICE != 0 {
@@ -1695,6 +1706,7 @@ const COMMAND: u32 = 25;
 const TURN: u32 = 26;
 const SET_EVENTS: u32 = 27;
 const SWITCH: u32 = 28;
+const COMBOBOX: u32 = 29;
 const CANCELABLE: u32 = 1;
 const TARGET_SELECTION: u32 = 2;
 const PLAIN: u32 = 4;
@@ -1739,6 +1751,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Local<'s,
         Step::CaretEnd(el) => vec![int(scope, CARET_END), node(scope, el)],
         Step::CaretLast(el) => vec![int(scope, CARET_LAST), node(scope, el)],
         Step::CloseRequest(el) => vec![int(scope, CLOSE), node(scope, el)],
+        Step::ComboboxShow(el) => vec![int(scope, COMBOBOX), node(scope, el)],
         Step::Arrow(el, key) => vec![int(scope, ARROW), node(scope, el), crate::dom::utf16_value(scope, &key)],
         Step::StepValue(el, up) => vec![int(scope, STEP_VALUE), node(scope, el), v8::Boolean::new(scope, up).into()],
         Step::Commit(el) => vec![int(scope, COMMIT), node(scope, el)],
