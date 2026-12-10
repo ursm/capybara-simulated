@@ -530,6 +530,26 @@ const INTERFACES = [
   ['clipboard-apis', 'ClipboardItem', { shell: true, platform: 1, slots: ['presentationStyle', 'types'] }],
   ['clipboard-apis', 'Clipboard', { shell: true }],
   ['screen-orientation', 'ScreenOrientation', { shell: true }],
+  ['html', 'UserActivation', { shell: true }],
+  ['netinfo', 'NetworkInformation', {
+    shell: true,
+    omitMembers: {
+      type: 'Chrome answers no connection type on a desktop, nor Firefox any NetworkInformation (measured)',
+      downlinkMax: 'Chrome answers no maximum downlink on a desktop, nor Firefox any NetworkInformation (measured)'
+    }
+  }],
+  ['mediacapture-streams', 'MediaDevices', {
+    shell: true,
+    omit: {
+      'audio-output': 'selectAudioOutput: audio output devices are not implemented',
+      'capture-handle-identity': 'setCaptureHandleConfig: Capture Handle is not implemented',
+      'mediacapture-viewport': 'getViewportMedia: viewport capture is not implemented',
+      'mediacapture-extensions': 'defaultSemantics: not implemented',
+      'mediacapture-handle-actions': 'setSupportedCaptureActions / oncaptureaction: not implemented',
+      'screen-capture': 'getDisplayMedia: screen capture is not implemented (its options name a CaptureController)'
+    }
+  }],
+  ['media-capabilities', 'MediaCapabilities', { shell: true }],
   ['html', 'MessageChannel', { shell: true, slots: ['port1', 'port2'] }],
   ['html', 'MessagePort', {
     shell: true, platform: 0,
