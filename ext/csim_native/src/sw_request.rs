@@ -232,31 +232,40 @@ fn request_of(ruby: &Ruby, params: RHash) -> Result<SwRequest, Error> {
 #[magnus::wrap(class = "Capybara::Simulated::Native::SwChain", free_immediately)]
 pub(crate) struct RbSwChain {
     chain: std::cell::RefCell<SwChain>,
-    binary: bool,
+    consumer: Consumer,
+}
+// Who takes a chain's answer (`RbSwChain::consumer_answer`): a subresource that reads its text, one that reads its bytes,
+// or a worker's `importScripts()`, which judges the response an opaque one hides itself (worker_import.rs).
+#[derive(Clone, Copy, PartialEq)]
+enum Consumer {
+    Text,
+    Binary,
+    Import,
 }
 impl RbSwChain {
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
         // (…its client `[URL, origin, ancestors' origins]`, the page's: fetch_request.rs `swRequestClient`)
         let client = Option::<(String, String, Vec<Option<String>>, Option<String>)>::try_convert(params.aref::<_, Value>(ruby.to_symbol("client"))?)?
             .map(|(url, origin, ancestors, _)| (url, origin, ancestors));
-        let binary = params.aref::<_, Value>(ruby.to_symbol("binary"))?.to_bool();
+        let consumer = if Option::<String>::try_convert(params.aref::<_, Value>(ruby.to_symbol("kind"))?)?.as_deref() == Some("import") {
+            Consumer::Import
+        } else if params.aref::<_, Value>(ruby.to_symbol("binary"))?.to_bool() {
+            Consumer::Binary
+        } else {
+            Consumer::Text
+        };
         let mut request = request_of(ruby, params)?;
         let origin = client.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         request.client = client;
-        Ok(RbSwChain { chain: std::cell::RefCell::new(SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None }), binary })
+        Ok(RbSwChain { chain: std::cell::RefCell::new(SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None }), consumer })
     }
     fn wire(&self) -> String {
         self.chain.borrow().request.wire()
     }
     // (…a reply that is none or no JSON as one that lets the request through: the worker gave no answer)
     fn take(ruby: &Ruby, rb_self: &Self, reply: Option<magnus::RString>) -> Result<Value, Error> {
-        // SAFETY: the bytes are parsed before any Ruby code runs.
-        let Some(reply) = reply.and_then(|r| serde_json::from_slice::<Json>(unsafe { r.as_slice() }).ok()) else { return Ok(ruby.qnil().as_value()) };
-        let given = |key: &str| reply.get(key).is_some_and(|v| !v.is_null() && *v != Json::Bool(false));
-        if given("fallthrough") {
-            return Ok(ruby.qnil().as_value());
-        }
-        if given("networkError") {
+        let Some(reply) = WireReply::of(reply).filter(|r| !r.given("fallthrough")) else { return Ok(ruby.qnil().as_value()) };
+        if reply.given("networkError") {
             return Ok(blocked(ruby)?.as_value());
         }
         let mut answer = WorkerAnswer::of_reply(ruby, &reply)?;
@@ -294,9 +303,14 @@ impl RbSwChain {
         }
         let bytes = |key: &str| -> Result<Option<Vec<u8>>, Error> { Ok(field(key)?.map(magnus::RString::try_convert).transpose()?.map(crate::fetch_rules::ruby_bytes)) };
         let url = field("url")?.map(String::try_convert).transpose()?.filter(|u| !u.is_empty());
+        let render_status = field("render_status")?.map(|s| s.funcall::<_, _, i64>("to_i", ())).transpose()?.map(|s| s as u32);
         let render = match bytes("opaque_render")? {
-            Some(render) => Some((render, field("render_status")?.map(|s| s.funcall::<_, _, i64>("to_i", ())).transpose()?.map(|s| s as u32))),
-            None => None,
+            render if render.is_some() || render_status.is_some() => Some(Render {
+                bytes: render.unwrap_or_default(),
+                status: render_status,
+                content_type: field("render_ct")?.map(String::try_convert).transpose()?,
+            }),
+            _ => None,
         };
         let answer = WorkerAnswer {
             status: Some(field("status")?.map_or(Ok(0), |s| s.funcall::<_, _, i64>("to_i", ()))? as u32),
@@ -324,6 +338,8 @@ impl RbSwChain {
     // integrity metadata `body_bytes`, the bytes a digest is of, and its `Referrer-Policy`, a style sheet's policy; its
     // URL ('' for a constructed one's), a style sheet's location. An opaque one's bytes those of the private render
     // channel, which a no-cors consumer executes, applies or paints.
+    // A worker's import takes the facts its own checks read of the response an opaque one hides — HTML "fetch a classic
+    // worker-imported script" judges the unsafe response: its status, its Content-Type alone of its headers — and its text.
     fn consumer_answer(&self, ruby: &Ruby, answer: WorkerAnswer) -> Result<RHash, Error> {
         let chain = self.chain.borrow();
         let (mode, destination, integrity) = (&chain.request.mode, &chain.request.destination, &chain.request.integrity);
@@ -333,9 +349,23 @@ impl RbSwChain {
         }
         let opaque = answer.response_type == "opaque";
         let status = if opaque { 0 } else { answer.status.unwrap_or(200) };
-        let unsafe_status = if opaque { answer.render.as_ref().and_then(|r| r.1).unwrap_or(200) } else { status };
+        let unsafe_status = if opaque { answer.render.as_ref().and_then(|r| r.status).unwrap_or(200) } else { status };
         let out = ruby.hash_new();
         out.aset("type", answer.response_type.as_str())?;
+        if self.consumer == Consumer::Import {
+            let (headers, bytes) = match answer.render {
+                Some(render) if opaque => {
+                    let headers = ruby.hash_new();
+                    headers.aset("content-type", render.content_type.unwrap_or_default())?;
+                    (headers, render.bytes)
+                }
+                _ => (answer.headers, answer.body),
+            };
+            out.aset("status", unsafe_status)?;
+            out.aset("headers", headers)?;
+            out.aset("body", String::from_utf8_lossy(&bytes).as_ref())?;
+            return Ok(out);
+        }
         out.aset("status", status)?;
         out.aset("contentType", header_text(answer.headers, "content-type")?.unwrap_or_default())?;
         out.aset("headers", answer.headers)?;
@@ -344,11 +374,11 @@ impl RbSwChain {
             return Ok(out);
         }
         let bytes = match answer.render {
-            Some((render, _)) if answer.body.is_empty() => render,
+            Some(render) if answer.body.is_empty() => render.bytes,
             _ => answer.body,
         };
         out.aset("url", answer.url)?;
-        if self.binary {
+        if self.consumer == Consumer::Binary {
             out.aset("bytes", ruby.str_from_slice(&bytes))?;
             return Ok(out);
         }
@@ -386,9 +416,68 @@ fn header_text(headers: RHash, name: &str) -> Result<Option<String>, Error> {
     })?;
     Ok(found)
 }
-// A worker's answer to a hop as the host reads it: its reply's JSON (response-wire.js `serializeResponseWire`) — or the
-// network's response at a hop it let through, in that shape: its status (none given: 200), type, URL, whether it was
-// redirected, its headers, its bytes, and an opaque one's real bytes and status on the private render channel.
+// A worker's reply to a fetch event as the host's waiter has it (response-wire.js `serializeResponseWire`, or a mark —
+// `fallthrough`, `networkError` — of no response), read once; none where no worker replied or the reply is no JSON.
+pub(crate) struct WireReply(Json);
+impl WireReply {
+    pub(crate) fn of(reply: Option<magnus::RString>) -> Option<Self> {
+        // SAFETY: the bytes are parsed before any Ruby code runs.
+        reply.and_then(|r| serde_json::from_slice::<Json>(unsafe { r.as_slice() }).ok()).map(WireReply)
+    }
+    // Whether it holds `key`, other than as null or false.
+    pub(crate) fn given(&self, key: &str) -> bool {
+        self.0.get(key).is_some_and(|v| !v.is_null() && *v != Json::Bool(false))
+    }
+    pub(crate) fn text(&self, key: &str) -> &str {
+        self.0.get(key).and_then(Json::as_str).unwrap_or_default()
+    }
+    pub(crate) fn number(&self, key: &str) -> Option<u32> {
+        self.0.get(key).and_then(Json::as_u64).map(|n| n as u32)
+    }
+    pub(crate) fn bytes(&self, key: &str) -> Option<Vec<u8>> {
+        self.0.get(key).and_then(Json::as_str).and_then(|b| data_url::forgiving_base64::decode_to_vec(b.as_bytes()).ok())
+    }
+    // Its type, `default` for none given (a constructed response's), and whether its URL list is more than one.
+    pub(crate) fn response_type(&self) -> &str {
+        Some(self.text("type")).filter(|t| !t.is_empty()).unwrap_or("default")
+    }
+    pub(crate) fn redirected(&self) -> bool {
+        self.0.get("redirected") == Some(&Json::Bool(true))
+    }
+    // Its distinct Location fields, as its header list has them field by field where a redirect's carries one
+    // (`header_list`), else of its combined headers.
+    pub(crate) fn locations(&self) -> Vec<Vec<u8>> {
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        let mut add = |value: &str| {
+            let field = value.as_bytes().to_vec();
+            if !out.contains(&field) {
+                out.push(field);
+            }
+        };
+        match (self.0.get("header_list"), self.0.get("headers")) {
+            (Some(Json::Array(list)), _) => {
+                for pair in list {
+                    if let Some([Json::String(name), Json::String(value)]) = pair.as_array().map(Vec::as_slice) {
+                        if name.eq_ignore_ascii_case("location") {
+                            add(value);
+                        }
+                    }
+                }
+            }
+            (_, Some(Json::Object(headers))) => {
+                if let Some((_, Json::String(value))) = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("location")) {
+                    add(value);
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+// A worker's answer to a hop as the host reads it: its reply (`WireReply`) — or the network's response at a hop it let
+// through, in that shape: its status (none given: 200), type, URL, whether it was redirected, its headers, its bytes,
+// and an opaque one's on the private render channel.
 struct WorkerAnswer {
     status: Option<u32>,
     response_type: String,
@@ -396,15 +485,18 @@ struct WorkerAnswer {
     redirected: bool,
     headers: RHash,
     body: Vec<u8>,
-    render: Option<(Vec<u8>, Option<u32>)>,
+    render: Option<Render>,
+}
+// …an opaque response's real bytes, status and Content-Type.
+struct Render {
+    bytes: Vec<u8>,
+    status: Option<u32>,
+    content_type: Option<String>,
 }
 impl WorkerAnswer {
-    fn of_reply(ruby: &Ruby, reply: &Json) -> Result<Self, Error> {
-        let text = |key: &str| reply.get(key).and_then(Json::as_str).unwrap_or_default().to_owned();
-        let number = |key: &str| reply.get(key).and_then(Json::as_u64).map(|n| n as u32);
-        let bytes = |key: &str| reply.get(key).and_then(Json::as_str).and_then(|b| data_url::forgiving_base64::decode_to_vec(b.as_bytes()).ok());
+    fn of_reply(ruby: &Ruby, reply: &WireReply) -> Result<Self, Error> {
         let headers = ruby.hash_new();
-        if let Some(Json::Object(given)) = reply.get("headers") {
+        if let Some(Json::Object(given)) = reply.0.get("headers") {
             for (name, value) in given {
                 match value {
                     Json::String(value) => headers.aset(name.as_str(), value.as_str())?,
@@ -413,17 +505,153 @@ impl WorkerAnswer {
             }
         }
         Ok(WorkerAnswer {
-            status: number("status"),
-            response_type: text("type"),
-            url: text("url"),
-            redirected: reply.get("redirected") == Some(&Json::Bool(true)),
+            status: reply.number("status"),
+            response_type: reply.text("type").to_owned(),
+            url: reply.text("url").to_owned(),
+            redirected: reply.redirected(),
             headers,
-            body: bytes("body_b64").unwrap_or_default(),
-            render: bytes("render_b64").map(|render| (render, number("render_status"))),
+            body: reply.bytes("body_b64").unwrap_or_default(),
+            // (…an empty body's none of bytes, but its status still)
+            render: (reply.given("render_b64") || reply.given("render_status")).then(|| Render {
+                bytes: reply.bytes("render_b64").unwrap_or_default(),
+                status: reply.number("render_status"),
+                content_type: Some(reply.text("render_ct").to_owned()),
+            }),
         })
     }
 }
+// Capybara::Simulated::Native.sw_navigation_answer(reply, from_network) -> what a navigation takes of its service
+// worker's reply `reply` (its JSON) — or of the network leg a race-network-and-fetch-handler route won with
+// (`from_network`): nil where the worker let the request through, or gave no reply that is JSON (the navigation's own
+// network fetch then); `{networkError: true}` for a network error — `Response.error()`, or a response HTTP fetch does not
+// let answer a request of mode `navigate` and redirect mode `manual` (step 5.5: an opaque one, a redirected one; the
+// network leg is the network's own answer, which followed its own redirects); else the reply as a Hash, an
+// opaque-redirect's real redirect — which its filtered surface hides, carried on the private wire fields (response_wire.rs
+// `opaque_redirect_wire`) — written in: its status and Location, which the navigation follows as any redirect, through
+// interception again; or, a redirect status with no Location, its body, which commits as the document at the request's
+// URL (Chrome's: navigation-redirect "No location redirect").
+pub(crate) fn navigation_answer_for_ruby(ruby: &Ruby, reply: Option<magnus::RString>, from_network: bool) -> Result<Value, Error> {
+    let Some(reply) = WireReply::of(reply) else { return Ok(ruby.qnil().as_value()) };
+    if !from_network && reply.given("fallthrough") {
+        return Ok(ruby.qnil().as_value());
+    }
+    if reply.given("networkError") || !from_network && !crate::fetch_rules::service_worker_response_allowed("navigate", "manual", reply.response_type(), reply.redirected()) {
+        let out = ruby.hash_new();
+        out.aset("networkError", true)?;
+        return Ok(out.as_value());
+    }
+    let WireReply(mut wire) = reply;
+    if let Some(o) = wire.as_object_mut().filter(|o| o.get("type").and_then(Json::as_str) == Some("opaqueredirect")) {
+        o.remove("header_list");
+        let status = o.get("redirect_status").and_then(Json::as_u64).unwrap_or(0);
+        o.insert("status".into(), Json::from(status));
+        match o.get("redirect_loc").and_then(Json::as_str).filter(|l| !l.is_empty()).map(str::to_owned) {
+            Some(location) => {
+                o.insert("headers".into(), serde_json::json!({"location": location}));
+            }
+            None => {
+                let content_type = o.get("redirect_ct").and_then(Json::as_str).unwrap_or_default().to_owned();
+                o.insert("headers".into(), serde_json::json!({"content-type": content_type}));
+                let body = o.get("render_b64").and_then(Json::as_str).unwrap_or_default().to_owned();
+                o.insert("body_b64".into(), Json::from(body));
+            }
+        }
+    }
+    ruby_of(ruby, &wire)
+}
+
+// Capybara::Simulated::Native.race_leg_wire(response) -> the network leg of a race-network-and-fetch-handler route
+// (`rack_fetch`'s Hash) as a worker's reply carries a response, JSON (response-wire.js `rawFromWire` takes it back): its
+// fields as they are, its bytes base64 — its text's where the Hash holds no bytes beside it (a pure-ASCII text body) —
+// an opaque one's real bytes on the private render channel, its type `basic` where it names none.
+pub(crate) fn race_leg_wire_for_ruby(response: RHash) -> Result<String, Error> {
+    let mut o = Map::new();
+    let (mut bytes, mut text, mut render) = (None, None, None);
+    response.foreach(|key: Value, value: Value| {
+        let key: String = key.funcall("to_s", ())?;
+        match key.as_str() {
+            "body_bytes" if !value.is_nil() => bytes = Some(crate::fetch_rules::ruby_bytes(magnus::RString::try_convert(value)?)),
+            "opaque_render" if !value.is_nil() => render = Some(crate::fetch_rules::ruby_bytes(magnus::RString::try_convert(value)?)),
+            "body_bytes" | "opaque_render" => {}
+            _ => {
+                if key == "body" {
+                    text = Some(crate::fetch_rules::ruby_bytes(value.funcall("to_s", ())?));
+                }
+                o.insert(key, json_of(value)?);
+            }
+        }
+        Ok(ForEach::Continue)
+    })?;
+    if o.get("type").is_none_or(Json::is_null) {
+        o.insert("type".into(), Json::from("basic"));
+    }
+    o.insert("body_b64".into(), Json::from(crate::data_url::base64_encode(&bytes.or(text).unwrap_or_default())));
+    if let Some(render) = render {
+        o.insert("render_b64".into(), Json::from(crate::data_url::base64_encode(&render)));
+    }
+    Ok(Json::Object(o).to_string())
+}
+
+// A Ruby value as JSON: a Hash an object of its keys' texts, an Array an array, a String its text (its bytes UTF-8 decoded),
+// a Symbol its name, a number, true, false or nil as itself.
+fn json_of(value: Value) -> Result<Json, Error> {
+    if value.is_nil() {
+        return Ok(Json::Null);
+    }
+    if magnus::value::Qtrue::from_value(value).is_some() || magnus::value::Qfalse::from_value(value).is_some() {
+        return Ok(Json::Bool(value.to_bool()));
+    }
+    if let Some(hash) = RHash::from_value(value) {
+        let mut o = Map::new();
+        hash.foreach(|k: Value, v: Value| {
+            o.insert(k.funcall("to_s", ())?, json_of(v)?);
+            Ok(ForEach::Continue)
+        })?;
+        return Ok(Json::Object(o));
+    }
+    if let Some(list) = magnus::RArray::from_value(value) {
+        return Ok(Json::Array(list.into_iter().map(json_of).collect::<Result<_, _>>()?));
+    }
+    if let Some(n) = magnus::Integer::from_value(value) {
+        return Ok(Json::from(n.to_i64()?));
+    }
+    if let Some(f) = magnus::Float::from_value(value) {
+        return Ok(Json::from(f.to_f64()));
+    }
+    let text = crate::fetch_rules::ruby_bytes(value.funcall("to_s", ())?);
+    Ok(Json::from(String::from_utf8_lossy(&text).into_owned()))
+}
+// …and JSON as a Ruby value: an object a Hash of String keys, an array an Array, a string a UTF-8 String, a number an
+// Integer where it is one, else a Float.
+fn ruby_of(ruby: &Ruby, json: &Json) -> Result<Value, Error> {
+    Ok(match json {
+        Json::Null => ruby.qnil().as_value(),
+        Json::Bool(b) => b.into_value_with(ruby),
+        Json::Number(n) => match n.as_i64() {
+            Some(i) => i.into_value_with(ruby),
+            None => n.as_f64().unwrap_or_default().into_value_with(ruby),
+        },
+        Json::String(s) => ruby.str_new(s).as_value(),
+        Json::Array(list) => {
+            let out = ruby.ary_new_capa(list.len());
+            for item in list {
+                out.push(ruby_of(ruby, item)?)?;
+            }
+            out.as_value()
+        }
+        Json::Object(o) => {
+            let out = ruby.hash_new();
+            for (k, v) in o {
+                out.aset(k.as_str(), ruby_of(ruby, v)?)?;
+            }
+            out.as_value()
+        }
+    })
+}
+
 pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> {
+    native.define_module_function("sw_navigation_answer", magnus::function!(navigation_answer_for_ruby, 2))?;
+    native.define_module_function("race_leg_wire", magnus::function!(race_leg_wire_for_ruby, 1))?;
     let class = native.define_class("SwChain", ruby.class_object())?;
     class.define_singleton_method("new", magnus::function!(RbSwChain::new, 1))?;
     class.define_method("wire", magnus::method!(RbSwChain::wire, 0))?;

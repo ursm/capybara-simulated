@@ -4,7 +4,7 @@
 // still answer its next hop — each through the one whose scope it is in until a hop has gone to the network, from which
 // on none sees the chain (Service Workers "Handle Fetch": the request's service-workers mode `none`;
 // worker-interception-redirect). The host keeps the transport, the service workers' round trips and the script it
-// starts the worker with; it asks this twice a hop (`begin_hop`, `response`).
+// starts the worker with; it asks this twice a hop (`begin_hop`, then `response` — or `worker_reply`, a service worker's).
 
 use std::cell::RefCell;
 
@@ -93,6 +93,23 @@ impl WorkerScriptFetch {
         Ok(self.step(status, &locations, url, from_network).name())
     }
 
+    // #worker_reply(reply) -> what a service worker's reply to the hop (its JSON) makes of the fetch: nil where it let the
+    // hop through, or gave no reply (the network's to answer then); ['fail', nil] for a network error — `Response.error()`,
+    // or a response HTTP fetch does not let answer a request of mode `same-origin` (step 5.5: an opaque one, an opaque
+    // redirect), which fails the worker's start, never falling back to the network (worker-interception "cors/no-cors …
+    // fails worker start"); else [step, body] as `response` has it of the reply's status, Location fields and URL — the
+    // script's bytes `body` where the step is 'script' (an ok status whoever made the response: a worker's 404 page fails
+    // the load, a clean `error` event, not a worker that evaluates HTML).
+    fn worker_reply(ruby: &Ruby, rb_self: &Self, reply: Option<RString>) -> Result<Option<(&'static str, Option<RString>)>, Error> {
+        let Some(reply) = crate::sw_request::WireReply::of(reply).filter(|r| !r.given("fallthrough")) else { return Ok(None) };
+        if reply.given("networkError") || !crate::fetch_rules::service_worker_response_allowed("same-origin", "follow", reply.response_type(), reply.redirected()) {
+            return Ok(Some((Step::Fail.name(), None)));
+        }
+        let step = rb_self.step(reply.number("status").unwrap_or(200), &reply.locations(), Some(reply.text("url").to_owned()), false);
+        let body = (step == Step::Script).then(|| ruby.str_from_slice(&reply.bytes("body_b64").unwrap_or_default()));
+        Ok(Some((step.name(), body)))
+    }
+
     fn step(&self, status: u32, locations: &[Vec<u8>], url: Option<String>, from_network: bool) -> Step {
         let mut st = self.st.borrow_mut();
         if let Some(url) = url.filter(|u| !u.is_empty()) {
@@ -136,6 +153,7 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_singleton_method("new", function!(WorkerScriptFetch::new, 1))?;
     class.define_method("begin_hop", method!(WorkerScriptFetch::begin_hop, 0))?;
     class.define_method("response", method!(WorkerScriptFetch::response, 4))?;
+    class.define_method("worker_reply", method!(WorkerScriptFetch::worker_reply, 1))?;
     class.define_method("target", method!(WorkerScriptFetch::target, 0))?;
     class.define_method("redirected?", method!(WorkerScriptFetch::redirected, 0))?;
     Ok(())

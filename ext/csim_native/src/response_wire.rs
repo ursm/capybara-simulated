@@ -381,11 +381,54 @@ pub(crate) fn resource_timing_meta(ruby: &Ruby, wire: RHash) -> Result<RHash, Er
     Ok(out)
 }
 
+// Capybara::Simulated::Native.preload_response_wire(status, headers, body, url, status_text, cut_short) -> a Navigation
+// Preload response as a service worker's fetch event carries it (`event.preloadResponse`: sw_request.rs `preload`), JSON:
+// the network's response's status, its status message and its headers as script reads them — less the forbidden
+// response-header names no script sees (Set-Cookie, which Rack 2 joins with a newline) — its URL, type `basic`, its
+// bytes (already decoded of their content codings), and a body the wire cut short marked so (what came, then a network
+// error as the worker reads it); nil for a network error: a NUL in a header's value or in its reason phrase.
+pub(crate) fn preload_response_wire(status: i64, headers: Value, body: RString, url: String, status_text: Option<RString>, cut_short: bool) -> Result<Option<String>, Error> {
+    let ruby = Ruby::get().expect("called from Ruby");
+    let reason = status_text.map(ruby_bytes);
+    if reason.as_deref().is_some_and(|r| r.contains(&0)) {
+        return Ok(None);
+    }
+    let mut shown = serde_json::Map::new();
+    let mut network_error = false;
+    crate::response_headers::header_map(&ruby, headers)?.foreach(|name: Value, value: Value| {
+        let name = ruby_bytes(name.funcall("to_s", ())?);
+        let text = header_text(value)?;
+        network_error |= text.contains('\0');
+        if !crate::fetch_rules::forbidden_response_header(&name) {
+            shown.insert(isomorphic_decode(&name), serde_json::Value::from(text));
+        }
+        Ok(ForEach::Continue)
+    })?;
+    if network_error {
+        return Ok(None);
+    }
+    // SAFETY: the bytes are read here, no Ruby code running meanwhile to move or free them.
+    let bytes = unsafe { body.as_slice() };
+    let mut out = serde_json::json!({
+        "status": status,
+        "statusText": status_message(status, reason.map(|r| isomorphic_decode(&r))),
+        "headers": shown,
+        "url": url,
+        "type": "basic",
+        "body_b64": crate::data_url::base64_encode(bytes)
+    });
+    if cut_short {
+        out["body_error"] = serde_json::Value::Bool(true);
+    }
+    Ok(Some(out.to_string()))
+}
+
 pub(crate) fn define(native: magnus::RModule) -> Result<(), Error> {
     use magnus::function;
     native.define_module_function("response_wire", function!(response_wire, 5))?;
     native.define_module_function("opaque_response_wire", function!(opaque_response_wire, 6))?;
     native.define_module_function("opaque_redirect_wire", function!(opaque_redirect_wire, 4))?;
+    native.define_module_function("preload_response_wire", function!(preload_response_wire, 6))?;
     native.define_module_function("resource_timing_meta", function!(resource_timing_meta, 1))?;
     Ok(())
 }

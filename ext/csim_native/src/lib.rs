@@ -397,7 +397,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // Whether a response downloads, and the name it is saved under (downloads.rs).
     native.define_module_function("download_filename", magnus::function!(downloads::filename_for_ruby, 4))?;
     native.define_module_function("link_noreferrer", magnus::function!(token_list::noreferrer_for_ruby, 1))?;
-    native.define_module_function("service_worker_response_allowed", magnus::function!(fetch_rules::service_worker_response_allowed_for_ruby, 4))?;
     native.define_module_function("default_accept", magnus::function!(fetch_rules::default_accept_for_ruby, 1))?;
     // The request a service worker's fetch event is made of, the host's (sw_request.rs).
     native.define_module_function("content_decoded", magnus::function!(content_coding::decoded_for_ruby, 2))?;

@@ -589,9 +589,6 @@ pub(crate) fn ruby_bytes(s: magnus::RString) -> Vec<u8> {
     // SAFETY: copied at once, before anything could run Ruby code that moves or frees it.
     unsafe { s.as_slice() }.to_vec()
 }
-pub(crate) fn service_worker_response_allowed_for_ruby(mode: String, redirect: String, response_type: String, redirected: bool) -> bool {
-    service_worker_response_allowed(&mode, &redirect, &response_type, redirected)
-}
 pub(crate) fn cors_safelisted_request_header_for_ruby(name: magnus::RString, value: magnus::RString) -> bool {
     cors_safelisted_request_header(&ruby_bytes(name), &ruby_bytes(value))
 }

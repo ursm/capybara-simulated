@@ -5203,9 +5203,9 @@ module Capybara
       # where a synchronous wait for an async respondWith deadlocks (the documented worker-interception lesson); a worker
       # thread parking for its reply is free. The reply bypasses the outbox→main-thread route entirely
       # (`WorkerHost#await_reply`, answered by sw_deliver_fetch_response), so delivery needs no main-thread drain;
-      # sw_direct_fetch still counts the park as a fetch owed so the main thread HOLDS THE VIRTUAL CLOCK over the round trip
-      # (see its comment). The raw wire hash, or nil when the SW never answered within budget (treated as fall-through);
-      # validation and the redirect chain live in worker_main_script_fetch.
+      # sw_direct_reply still counts the park as a fetch owed so the main thread HOLDS THE VIRTUAL CLOCK over the round trip
+      # (see its comment). The reply's JSON, or nil where no worker answered (treated as fall-through); validation and the
+      # redirect chain live in worker_main_script_fetch.
       private def sw_script_fetch_event(sw_handle, url, client_handle, shared:, creator_client:)
         sw_host.sw_soft_update_later(sw_handle)
         # The main-script request's CLIENT is the CREATING document (the page that called `new Worker` —
@@ -5222,7 +5222,7 @@ module Capybara
       # …a worker client's request, `client_handle` this window's worker's: the host's to dispatch, the worker its
       # number for it (`sw_realm_key`, a worker's the negative of its handle).
       private def sw_worker_client_fetch(sw_handle, req_json, client_handle)
-        sw_host.sw_direct_fetch(sw_handle, req_json, sw_realm_key(-client_handle.to_i))
+        sw_host.sw_direct_reply(sw_handle, req_json, sw_realm_key(-client_handle.to_i))
       end
 
       # A controlled worker's MAIN SCRIPT fetch, hop by hop as the engine has it (worker_script_fetch.rs
@@ -5253,27 +5253,12 @@ module Capybara
           sw = sw_controller_for_navigation(current, site) if fetch.redirected? && workers_may_answer
           if workers_may_answer && sw
             last_sw = sw
-            r = sw_script_fetch_event(sw, current, client_handle, shared:, creator_client:)
-            if r && !r['fallthrough']
-              # Handle Fetch response validation for the script's 'same-origin'-mode request: a
-              # network-error respondWith, or a response its type forbids, is a NETWORK ERROR — the
-              # worker must FAIL TO START (worker-interception "cors/no-cors … fails worker start").
-              return :error if r['networkError'] || !sw_response_allowed?(r, 'same-origin')
+            # (…the worker's answer judged by the engine: `WorkerScriptFetch#worker_reply`, nil where it let the hop through,
+            # or gave none — the network's for THIS hop then)
+            step, body = fetch.worker_reply(sw_script_fetch_event(sw, current, client_handle, shared:, creator_client:))
+            next if step == 'follow'
 
-              # (…"fetch a classic worker script" requires an ok status whoever produced the response — an SW
-              # respondWith'ing its 404 page fails the load, a clean `error` event, not a worker that evals HTML)
-              step = fetch.response(r['status'].to_i, wire_location_fields(r), r['url'].to_s, false)
-              next if step == 'follow'
-
-              return worker_script_answer(step) {
-                {
-                  body:       Base64.decode64(r['body_b64'].to_s),
-                  url:        fetch.target,
-                  controller: last_sw
-                }
-              }
-            end
-            # No respondWith (or no answer): fall back to the network for THIS hop.
+            return worker_script_answer(step) { {body: body, url: fetch.target, controller: last_sw} } if step
           end
           res = rack_fetch('GET', current, '', {}, 'manual')
           return :error unless resource_loaded?(res)
@@ -5385,36 +5370,38 @@ module Capybara
 
       # A controlled worker's `importScripts(url)`, routed through its SW's fetch event —
       # same synchronous direct-reply shape as the main-script fetch (the CALLING worker's
-      # thread parks; never the main thread). Returns nil to fall through to the network,
-      # {'blocked' => true} when the respondWith is a network error / a type the request's
-      # same-origin mode forbids (importScripts then throws NetworkError), or a
-      # resp-shaped hash ({'status', 'headers', 'body'}) the JS MIME-check + eval path
-      # consumes exactly like a network response.
+      # thread parks; never the main thread) — hop by hop as a subresource's (`sw_script_subresource_fetch`).
+      # Returns nil to fall through to the network at its first hop, else the answer the import takes
+      # (sw_request.rs `SwChain#take`): {'blocked' => true} when the respondWith is a network error / a type the
+      # request's mode forbids (importScripts then throws NetworkError), or the response's status, type, headers and
+      # text, which the engine's MIME check and eval consume exactly as a network response's (worker_import.rs).
       def sw_import_script_fetch(sw_handle, url, client_handle)
         # (…a no-cors request, as HTML "fetch a classic worker-imported script" leaves it: an opaque answer runs, its errors
-        # muted — its type handed on for that, its real bytes riding the private render channel — a SUBRESOURCE of the
-        # worker, the worker itself its client)
-        req = Native.sw_request(kind: 'import', url: url.to_s, client_id: sw_worker_client_id(client_handle))
-        r = sw_worker_client_fetch(sw_handle, req, client_handle) or return nil
-        return nil if r['fallthrough']
-        return {'blocked' => true} if r['networkError'] || !sw_response_allowed?(r, 'no-cors')
-
-        # (…an opaque one's status, headers and bytes those it hides, which the import is made of — the private render
-        # channel's)
-        opaque   = r['type'].to_s == 'opaque'
-        body_b64 = opaque && r['render_b64'] ? r['render_b64'].to_s : r['body_b64'].to_s
-        {
-          'status'  => (opaque ? r['render_status'] : r['status'] || 200).to_i,
-          'type'    => r['type'].to_s,
-          'headers' => opaque ? {'content-type' => r['render_ct'].to_s} : r['headers'] || {},
-          'body'    => RuntimeShared.utf8_text(Base64.decode64(body_b64))
-        }
+        # muted — its type handed on for that, its real status, MIME type and bytes riding the private render channel — a
+        # SUBRESOURCE of the worker, the worker itself its client)
+        sw_worker_chain(sw_handle, client_handle, kind: 'import', url: url.to_s) {|request| import_fetch(request) }
       end
 
-      # One synchronous fetch through a service worker, awaited on the CALLING worker's
-      # own thread (`WorkerHost#await_reply` — sw_deliver_fetch_response hands the reply over
-      # before any outbox routing, so delivery needs no main-thread drain).
-      # Returns the parsed wire hash, or nil when the SW never answered within budget.
+      # …a worker's request through its controller `sw_handle`, hop by hop (`Native::SwChain`, `params` its request's):
+      # the answer its consumer takes, or nil where the worker let its first hop through — a later one's the network's,
+      # the request as it stands at it fetched by the block.
+      private def sw_worker_chain(sw_handle, client_handle, **params)
+        chain = Native::SwChain.new(params.merge(client_id: sw_worker_client_id(client_handle)))
+        step  = chain.wire
+        step  = chain.take(sw_worker_client_fetch(sw_handle, step, client_handle)) while step.is_a?(String)
+        return step if step
+
+        at = chain.fallthrough or return nil
+        chain.network(yield(JSON.parse(at)))
+      end
+
+      # One synchronous fetch through a service worker, awaited on the CALLING thread — a worker's, or the window's
+      # (`WorkerHost#await_reply` — sw_deliver_fetch_response hands the reply over before any outbox routing, so delivery
+      # needs no main-thread drain): its reply as the wire carries it, JSON — a network error's where none came
+      # (WORKER_ANSWER_GUARD), a timeout's where `timeout_ms` of the worker's time passed first (a sync XHR's `timeout`) —
+      # or nil for a worker gone.
+      # (…`realm` the client's as the host knows it: a worker's the negative of its handle; `follower` the window whose
+      # thread waits, whose clock follows the awaited worker's: `window_follows_awaited_worker`)
       #
       # Counted as a fetch owed for the whole park: it IS a controlled fetch awaiting
       # a respondWith, so the main thread's clock hold (hold_for_sw_fetch) applies — the
@@ -5424,19 +5411,9 @@ module Capybara
       # release are both here (the direct reply never rides the outbox, so the
       # deliver_worker_messages decrement can't double-count it), self-balancing under
       # `ensure`.
-      # (…`realm` the client's as the host knows it: a worker's the negative of its handle)
-      def sw_direct_fetch(sw_handle, req_json, realm, follower: self)
-        resp = sw_direct_reply(sw_handle, req_json, realm, follower:)
-        resp && JSON.parse(resp)
-      rescue JSON::ParserError
-        nil
-      end
-      # …its reply as the wire carries it, JSON — a network error's where none came (WORKER_ANSWER_GUARD), a timeout's where
-      # `timeout_ms` of the worker's time passed first (a sync XHR's `timeout`). (…`follower` the window whose thread waits,
-      # whose clock follows the awaited worker's: `window_follows_awaited_worker`)
       NETWORK_ERROR_REPLY = '{"networkError":true}'
       TIMEOUT_REPLY       = '{"timeout":true}'
-      private def sw_direct_reply(sw_handle, req_json, realm, follower: self, timeout_ms: 0)
+      def sw_direct_reply(sw_handle, req_json, realm, follower: self, timeout_ms: 0)
         w = @workers[sw_handle.to_i] or return nil
         fid   = @worker_host.await_direct
         epoch = @worker_host.owe(WorkerHost::FETCH, 1)
@@ -5706,7 +5683,7 @@ module Capybara
         }
         return unless r && (200..299).cover?(r['status'].to_i)
 
-        @worker_host.race_leg(fid.negative? ? 0 : realm_id.to_i, fid, JSON.generate(sw_race_wire(r)), slept)
+        @worker_host.race_leg(fid.negative? ? 0 : realm_id.to_i, fid, Native.race_leg_wire(r), slept)
         nil
       end
 
@@ -5773,23 +5750,8 @@ module Capybara
         end
       end
 
-      # rack_fetch's hash as the SW respondWith wire, which travels as JSON text: its
-      # bytes become the wire's base64 fields (`rawFromWire` turns them back), and the
-      # body is always there — rack_fetch omits `body_bytes` for pure-ASCII text, where
-      # `body` IS the bytes.
-      private def sw_race_wire(r)
-        bytes  = r['body_bytes'] || r['body'].to_s.b
-        render = r['opaque_render']
-        r = r.except('body_bytes', 'opaque_render').merge(
-          'type'     => r['type'] || 'basic',
-          'body_b64' => Base64.strict_encode64(bytes)
-        )
-        r['render_b64'] = Base64.strict_encode64(render) if render
-        r
-      end
-
       # A SW `fetch` event's respondWith result (or its fallthrough). A reply a thread waits for in place — a NAVIGATION
-      # fetch's (negative id — see service_worker_navigation_fetch), a controlled worker's main script's (sw_direct_fetch)
+      # fetch's (negative id — see service_worker_navigation_fetch), a controlled worker's main script's (sw_direct_reply)
       # — is handed straight to it (`WorkerHost#answer`), off the general outbox, so it never interleaves with the
       # client-fetch / message reply protocol; one whose waiter already gave up is DROPPED — outboxing it would release a
       # fetch owed it never counted, eating another fetch's settle barrier. A client fetch (positive id) rides the outbox,
@@ -5850,11 +5812,6 @@ module Capybara
       # out the storage key it would match by, rule 3)
       private def sw_registered? = Native.sw_any(@sw_partition)
 
-      # Whether a service worker's response `r` (its wire form) may answer a request in `mode` with `redirect` (Fetch
-      # "HTTP fetch" step 5.5 — the engine's).
-      private def sw_response_allowed?(r, mode, redirect = 'follow')
-        Native.service_worker_response_allowed(mode.to_s, redirect, (r['type'] || 'default').to_s, r['redirected'] == true)
-      end
 
       # The registration map as a client of `origin` reads it — `[id, scope]` of each registration, in the order made —
       # the registration `url` matches there (its longest scope covering it), `[id, scope]` or nil, and the number of the
@@ -7322,7 +7279,7 @@ module Capybara
           resulting_client_id:   resulting_client_id,
           # The Navigation Preload response (nil unless preload is enabled), surfaced to the handler as
           # `event.preloadResponse`.
-          preload:               (JSON.generate(preload) if preload)
+          preload:               preload
         )
         fetch_id = @worker_host.await_navigation
         reply    = begin
@@ -7335,51 +7292,10 @@ module Capybara
         # A race-network-and-fetch-handler route's pre-fetched network leg (the worker fetched it just before dispatching
         # the handler — see sw_race_network) wins where the time its server took undercuts the handler's measured span,
         # or the handler fell through; one the SW never answered within budget is the network's answer already in hand
-        # (otherwise nil → the caller loads from the network itself).
-        if (leg = @worker_host.race_winner(0, fetch_id, reply || WorkerHost::FALLTHROUGH))
-          resp         = JSON.parse(leg)
-          from_network = true
-        else
-          return nil unless reply
-
-          resp         = JSON.parse(reply)
-          from_network = false
-        end
-        return nil                        if !from_network && resp['fallthrough']   # no respondWith → load from the network
-        return {'networkError' => true}   if resp['networkError']   # respondWith(Response.error()) → failed navigation
-        # Response-to-request validity applies to a respondWith, NOT to the race
-        # NETWORK leg — that is the network's own answer: it followed its
-        # redirects itself and commits at the final URL like any network nav.
-        unless from_network
-          # HTTP fetch response-to-request validity for a navigation request — mode 'navigate',
-          # redirect 'manual': an OPAQUE response (a document never commits from a no-cors
-          # response) or a REDIRECTED one (the SW re-fetched with 'follow' and a redirect occurred)
-          # is a network error; only an opaqueredirect (below) may carry a redirect to a nav.
-          return {'networkError' => true} unless sw_response_allowed?(resp, 'navigate', 'manual')
-        end
-        # An opaque-REDIRECT respondWith: the navigation processes the real redirect the
-        # filtered surface (status 0 / empty headers) hides, carried on the private wire
-        # fields (response_wire.rs `opaque_redirect_wire`). Rewrite the real values in, so every caller's
-        # existing redirect-follow / document-commit pipeline works unchanged: a Location →
-        # the chain re-enters interception at it (real status drives the 307/308 re-POST
-        # split); a redirect status with NO Location → the body commits as the document at
-        # the request URL (Chrome's behavior — navigation-redirect "No location redirect").
-        if resp['type'] == 'opaqueredirect'
-          resp = resp.except('header_list')
-          resp = if resp['redirect_loc'].nil? || resp['redirect_loc'] == ''
-            resp.merge(
-              'status'   => resp['redirect_status'].to_i,
-              'headers'  => {'content-type' => resp['redirect_ct'].to_s},
-              'body_b64' => resp['render_b64'].to_s
-            )
-          else
-            resp.merge(
-              'status'  => resp['redirect_status'].to_i,
-              'headers' => {'location' => resp['redirect_loc']}
-            )
-          end
-        end
-        resp
+        # (otherwise nil → the caller loads from the network itself). What the navigation takes of either — a network
+        # error, an opaque redirect's real redirect written in — the engine's (`Native.sw_navigation_answer`).
+        leg = @worker_host.race_winner(0, fetch_id, reply || WorkerHost::FALLTHROUGH)
+        Native.sw_navigation_answer(leg || reply, !leg.nil?)
       end
 
       def worker_terminate(handle)
@@ -9970,21 +9886,20 @@ module Capybara
 
             next [bytes, abs, mime.to_s]
           end
+          # (…its controller's answer first, hop by hop — the engine's to judge: one of no ok status none to use — the
+          # network's where it lets the first through)
           if controller.positive? && http_url?(abs)
-            req = Native.sw_request(kind: 'module', url: abs, destination: dest, client_id: sw_worker_client_id(handle))
-            r   = sw_worker_client_fetch(controller, req, handle)
+            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: dest) {|request| rack_fetch_request(request, '') }
           end
-          if r && !r['fallthrough']
-            raise ModuleScriptUnavailable, abs if r['networkError'] || !sw_response_allowed?(r, 'cors')
+          if answer
+            raise ModuleScriptUnavailable, abs if answer['blocked']
 
-            r = {'status' => r['status'], 'headers' => r['headers'] || {}, 'body' => Base64.decode64(r['body_b64'].to_s), 'url' => r['url']}
-          else
-            r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', client_url: worker_url, dest: dest)
-            raise ModuleScriptUnavailable, abs unless resource_loaded?(r)
+            next [answer['body'].to_s, answer['url'].to_s.empty? ? abs : answer['url'].to_s, answer['contentType'].to_s]
           end
+          r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', client_url: worker_url, dest: dest)
+          raise ModuleScriptUnavailable, abs unless resource_loaded?(r) && (200..299).cover?(r['status'].to_i)
+
           ct = r['headers'].find {|k, _| k.to_s.casecmp('content-type').zero? }&.last
-          raise ModuleScriptUnavailable, abs unless (200..299).cover?(r['status'].to_i)
-
           [r['body'].to_s, r['url'].to_s.empty? ? abs : r['url'].to_s, ct.to_s]
         end
       end
@@ -12610,7 +12525,7 @@ module Capybara
       # would) plus the `Service-Worker-Navigation-Preload` header carrying the registration's header
       # value, its Set-Cookie stored in the hop's `cookie_context`. The SW intercepts the FINAL URL (a
       # pre-SW network redirect already happened), so this is a single hop — no redirect loop. Returns
-      # the response wire hash for the fetch-event JSON, or `PRELOAD_NETWORK_ERROR` on a network error.
+      # the response as the fetch event's JSON carries it (`Native.preload_response_wire`), or a network error's.
       def navigation_preload_response(url, network_headers, header_value, cookie_context:)
         response = dispatch_navigation_hop(
           url,
@@ -12618,32 +12533,18 @@ module Capybara
           network_headers,
           extra_headers:  {'HTTP_SERVICE_WORKER_NAVIGATION_PRELOAD' => header_value.to_s},
           cookie_context: cookie_context
-        ) or return PRELOAD_NETWORK_ERROR
+        ) or return NETWORK_ERROR_REPLY
         status, headers, resp_body, reason = response
         store_set_cookies(headers, url, cookie_context)
         cut_short = resp_body.is_a?(CutShortBody)
         # The UA transparently decodes a Content-Encoding'd body before the SW's `event.preloadResponse.text()` sees it —
-        # the header stays, the bytes are inflated (as the regular fetch path does), one that fails a network error.
-        body = decode_content_encoding(read_rack_body(resp_body), headers) or return PRELOAD_NETWORK_ERROR
-        # A network response's status message and headers as every other's cross (response_wire.rs) — a NUL in a
-        # header a network error — less the forbidden response headers no script sees (set-cookie / set-cookie2 —
-        # which Rack 2 joins with a newline).
-        wire = Native.response_wire(status.to_i, headers, '', url, status_text: reason) or return PRELOAD_NETWORK_ERROR
-        {
-          'status'     => status,
-          'statusText' => wire['statusText'],
-          'headers'    => wire['headers'].reject {|k, _| Native.forbidden_response_header(k) },
-          'url'        => url,
-          'type'       => 'basic',
-          'body_b64'   => Base64.strict_encode64(body),
-          # (…a body the wire cut short: what came, and then a network error as the SW reads it)
-          'body_error' => (true if cut_short)
-        }.compact
+        # the header stays, the bytes are inflated (as the regular fetch path does), one that fails a network error, as
+        # a preload that fails is: `event.preloadResponse` rejects (Service Workers "Handle Fetch").
+        body = decode_content_encoding(read_rack_body(resp_body), headers) or return NETWORK_ERROR_REPLY
+        Native.preload_response_wire(status.to_i, headers, body, url.to_s, reason, cut_short) || NETWORK_ERROR_REPLY
       rescue StandardError
-        PRELOAD_NETWORK_ERROR
+        NETWORK_ERROR_REPLY
       end
-      # A preload that failed: `event.preloadResponse` rejects (Service Workers "Handle Fetch").
-      PRELOAD_NETWORK_ERROR = {'networkError' => true}.freeze
 
       # A frame's navigation that FAILED — a network error: the frame commits an error document at the target URL (an empty
       # one, as a failed `src` does), not keeping the document it unloaded — one of inline content, made with no reserved
@@ -13038,10 +12939,6 @@ module Capybara
         Native.combined_field(value).to_s.b.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
       end
 
-      # A service worker's response's distinct Location fields, field by field as its header list has them, which the wire
-      # carries beside the combined headers that would make two Locations one (response-wire.js `header_list`): the
-      # engine's (response_headers.rs `location_fields`), as every response's are read.
-      def wire_location_fields(wire) = Native.location_fields(wire['header_list'] || wire['headers'])
 
       # …parsed as the page parses a URL (url_ops.rs): Ruby's URI refused what the URL Standard keeps, and the URL came
       # back unresolved (`location.href = '/a|b'` left `current_url` the bare path).
