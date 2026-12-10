@@ -2,6 +2,7 @@ require_relative 'spec_helper'
 require 'zlib'
 require 'tmpdir'
 require_relative 'support/session_teardown'
+require_relative 'support/poll_until'
 
 # A response's content codings are undone before any consumer reads its body (Fetch "handle content codings",
 # content_coding.rs): Brotli as gzip and deflate are, codings stacked in a header undone last first, one not decoded here
@@ -80,5 +81,51 @@ RSpec.describe 'content codings' do
       expect(session).to have_no_css('#got')
       expect(session.evaluate_script('[location.pathname, origin]')).to eq(['/broken', 'null'])
     end
+  end
+
+  # An event stream's body is decoded as it comes, each event dispatched as its bytes arrive, not once the stream ends
+  # (Chrome: a gzip `text/event-stream` flushed event by event delivers each at once); and a hijacked response's body is
+  # decoded as any response's is.
+  ContentCodingStreamBody = Struct.new(:release) {
+    def each
+      gz = Zlib::Deflate.new(Zlib::DEFAULT_COMPRESSION, 16 + Zlib::MAX_WBITS)
+      yield gz.deflate("data: one\n\n", Zlib::SYNC_FLUSH)
+      release.pop
+      yield gz.deflate("data: two\n\n", Zlib::FINISH)
+    end
+  }
+
+  it "decodes an event stream's body as it comes, and a hijacked response's" do
+    release = Queue.new
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/stream'
+        [200, {'content-type' => 'text/event-stream', 'content-encoding' => 'gzip'}, ContentCodingStreamBody.new(release)]
+      when '/poll'
+        next [200, {}, ['']] unless env['rack.hijack?']
+        io   = env['rack.hijack'].call
+        body = Zlib.gzip('held')
+        Thread.new do
+          io.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}")
+          io.close
+        end
+        [-1, {}, []]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><html><body></body></html>']]
+      end
+    })
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.__got = [];
+      const source = new EventSource('/stream');
+      source.onmessage = (e) => { __got.push(e.data); if (e.data === 'two') source.close(); };
+      const x = new XMLHttpRequest();
+      x.open('GET', '/poll');
+      x.onload = () => __got.push('xhr:' + x.responseText);
+      x.send();
+    JS
+    expect(poll_until { session.evaluate_script('__got.slice().sort()').then {|got| got if got.size == 2 } }).to eq(%w[one xhr:held])
+    release << true
+    expect(poll_until { session.evaluate_script('__got.length == 3') }).to be(true)
+    expect(session.evaluate_script('__got[2]')).to eq('two')
   end
 end

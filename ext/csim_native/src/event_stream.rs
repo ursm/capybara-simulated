@@ -125,32 +125,36 @@ fn event_stream_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// A live stream's parsers, the host's, by the number it reads each by.
-static PARSERS: std::sync::LazyLock<std::sync::Mutex<(u64, std::collections::HashMap<u64, Parser>)>> = std::sync::LazyLock::new(Default::default);
-fn parsers() -> std::sync::MutexGuard<'static, (u64, std::collections::HashMap<u64, Parser>)> {
+// A live stream's parsers, the host's, by the number it reads each by — each with the decoder its body's content codings
+// are undone by as it comes (content_coding.rs: Fetch decodes a body before any reader sees it).
+static PARSERS: std::sync::LazyLock<std::sync::Mutex<(u64, std::collections::HashMap<u64, (Parser, crate::content_coding::Decoder)>)>> =
+    std::sync::LazyLock::new(Default::default);
+fn parsers() -> std::sync::MutexGuard<'static, (u64, std::collections::HashMap<u64, (Parser, crate::content_coding::Decoder)>)> {
     PARSERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
-// Capybara::Simulated::Native.event_stream_open(last_event_id) -> a new stream's parser's number, of a source whose last
-// event ID string is `last_event_id` (`resumed`).
-pub(crate) fn open_for_ruby(last_event_id: String) -> u64 {
+// Capybara::Simulated::Native.event_stream_open(last_event_id, content_encoding) -> a new stream's parser's number, of a
+// source whose last event ID string is `last_event_id` (`resumed`), its response's Content-Encoding `content_encoding`
+// ('' for none).
+pub(crate) fn open_for_ruby(last_event_id: String, content_encoding: String) -> u64 {
     let mut p = parsers();
     p.0 += 1;
     let id = p.0;
-    p.1.insert(id, Parser::resumed(last_event_id));
+    p.1.insert(id, (Parser::resumed(last_event_id), crate::content_coding::Decoder::new(&content_encoding)));
     id
 }
 // Capybara::Simulated::Native.event_stream_feed(parser, bytes) -> [[type, data, lastEventId], …]: the events the stream's
-// next bytes dispatch.
-pub(crate) fn feed_for_ruby(id: u64, bytes: magnus::RString) -> Vec<(String, String, String)> {
-    // SAFETY: copied at once, before anything could run Ruby code that moves or frees it.
-    let bytes = unsafe { bytes.as_slice() }.to_vec();
-    let events = parsers().1.get_mut(&id).map(|p| p.feed(&bytes)).unwrap_or_default();
-    events.into_iter().map(|e| (e.kind, e.data, e.last_event_id)).collect()
+// next bytes dispatch — nil where they fail to decode, which ends the stream as a network error does.
+pub(crate) fn feed_for_ruby(id: u64, bytes: magnus::RString) -> Option<Vec<(String, String, String)>> {
+    let mut p = parsers();
+    let Some((parser, decoder)) = p.1.get_mut(&id) else { return Some(Vec::new()) };
+    // SAFETY: the bytes are read here, no Ruby code running meanwhile to move or free them.
+    let decoded = decoder.feed(unsafe { bytes.as_slice() })?;
+    Some(parser.feed(&decoded).into_iter().map(|e| (e.kind, e.data, e.last_event_id)).collect())
 }
 // Capybara::Simulated::Native.event_stream_reconnection(parser) -> [lastEventIdString, retry or nil]: what a reconnection
 // after the stream asks with (`reconnection`).
 pub(crate) fn reconnection_for_ruby(id: u64) -> (String, Option<u64>) {
-    parsers().1.get(&id).map(Parser::reconnection).unwrap_or_default()
+    parsers().1.get(&id).map(|(p, _)| p.reconnection()).unwrap_or_default()
 }
 // Capybara::Simulated::Native.event_stream_close(parser): the stream is done with.
 pub(crate) fn close_for_ruby(id: u64) {

@@ -4214,11 +4214,15 @@ module Capybara
             return
           end
           queue << {id: id, type: '__open', url: url}
-          # (…its stream of the last event ID string the source had: a reconnection's request says it)
-          parser = Native.event_stream_open(request.dig('headers', 'Last-Event-ID').to_s)
+          # (…its stream of the last event ID string the source had: a reconnection's request says it — its body decoded of
+          # its content codings as it comes)
+          coding = header_field(headers, 'content-encoding')
+          parser = Native.event_stream_open(request.dig('headers', 'Last-Event-ID').to_s, coding ? header_text(coding) : '')
           begin
             body.each do |chunk|
-              Native.event_stream_feed(parser, chunk).each do |type, data, event_id|
+              # (…bytes that fail to decode a network error, which ends it)
+              events = Native.event_stream_feed(parser, chunk) or break
+              events.each do |type, data, event_id|
                 queue << {id: id, type: type, data: data, lastEventId: event_id}
               end
             end
@@ -4832,7 +4836,9 @@ module Capybara
           response =
             unless r['error']
               store_set_cookies(r['headers'], context[:url], context[:cookie_context])
-              Native.response_wire(r['status'].to_i, r['headers'], r['body'].to_s, context[:url], redirected: context[:redirected], status_text: r['status_text'])
+              # (…its body decoded of its content codings as any response's is — one that fails to, a network error)
+              body = decode_content_encoding(r['body'].to_s, r['headers'])
+              body && Native.response_wire(r['status'].to_i, r['headers'], body, context[:url], redirected: context[:redirected], status_text: r['status_text'], encoded: r['body'].to_s.bytesize)
             end
           by_realm[context[:realm]] << {'handle' => r['handle'], 'response' => response}
         end
