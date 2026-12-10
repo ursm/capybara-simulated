@@ -153,12 +153,14 @@ end
 RSpec.describe 'a worker made while its service worker activates' do
   include PollUntil
 
-  [0, 300].each do |delay|
-    it "waits for the activation, #{delay} ms of its handler's" do
+  [100, 300].each do |delay|
+    # (…and its timers as late as that, no later: before the page's timer 50 ms past the activation its script runs, before
+    # the one 150 ms past it its timer of 100 ms fires)
+    it "waits for the activation, #{delay} ms of its handler's, its script running at the time it came" do
       worker = <<~JS
         addEventListener('install', () => skipWaiting());
         addEventListener('activate', (e) => e.waitUntil(clients.claim().then(() => new Promise((r) => setTimeout(r, #{delay})))));
-        addEventListener('fetch', (e) => { if (e.request.url.endsWith('/scope/w.js')) e.respondWith(new Response('postMessage("worker")', {headers: {'content-type': 'text/javascript'}})); });
+        addEventListener('fetch', (e) => { if (e.request.url.endsWith('/scope/w.js')) e.respondWith(new Response('postMessage(["worker", Date.now()]); setTimeout(() => postMessage(["t100", Date.now()]), 100)', {headers: {'content-type': 'text/javascript'}})); });
       JS
       js = {'content-type' => 'text/javascript'}
       session = simulated_session(lambda {|env|
@@ -173,14 +175,20 @@ RSpec.describe 'a worker made while its service worker activates' do
         globalThis.__out = [];
         navigator.serviceWorker.oncontrollerchange = () => {
           __out.push(navigator.serviceWorker.controller.state);
-          const w = new Worker('/scope/w.js');
-          w.onmessage = (e) => __out.push(e.data);
+          const made = Date.now(), w = new Worker('/scope/w.js');
+          w.onmessage = (e) => __out.push([e.data[0], e.data[1] - made]);
           w.onerror = () => __out.push('error');
+          for (const at of [#{delay} + 50, #{delay} + 150]) setTimeout(() => __out.push(['page', at]), at);
         };
         navigator.serviceWorker.register('/sw.js', {scope: '/scope/'});
       JS
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      expect(poll_until { session.evaluate_script('__out.length == 2 && __out') }).to eq(%w[activating worker])
+      state, *events = poll_until { session.evaluate_script('__out.length == 5 && __out') }
+      expect(state).to eq('activating')
+      expect(events.map(&:first)).to eq(%w[worker page t100 page])
+      # (…the activation's time gone by as the script runs, no more — none of the real time the wait took — and no less)
+      expect(events[0][1]).to be_between(delay, delay + 50)
+      expect(events[2][1]).to be_between(delay + 100, delay + 150)
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 5
     end
   end

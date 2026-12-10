@@ -116,6 +116,7 @@ pub(crate) struct Record {
     blocked: u32,
     resuming: bool,
     awaiting: Option<i64>,
+    activating: Option<i64>,
     thread_started: bool,
     running_since: Option<Instant>,
     // ── Handle Fetch's waits in place ──
@@ -266,6 +267,7 @@ impl WorkerHost {
             blocked: 0,
             resuming: false,
             awaiting: None,
+            activating: None,
             thread_started: false,
             running_since: None,
             took: HashMap::new(),
@@ -701,8 +703,50 @@ impl WorkerHost {
     fn worker_unblocked(&self, handle: i64) {
         self.stir(handle, (), |r| {
             r.awaiting = None;
+            r.activating = None;
             r.blocked = r.blocked.saturating_sub(1);
         });
+    }
+    // #worker_awaits_activation(handle, sw) — …or for service worker `sw`'s activation, its main script's hop being into
+    // that worker's scope (Handle Fetch: "wait for activeWorker's state to become activated"): blocked the same, until
+    // #worker_unblocked.
+    fn worker_awaits_activation(&self, handle: i64, sw: i64) {
+        self.stir(handle, (), |r| {
+            r.blocked += 1;
+            r.resuming = false;
+            r.activating = Some(sw);
+        });
+    }
+    // #activation_out(sw) — service worker `sw` is activated, at a step of the window's: every worker waiting on it let go
+    // on (`resuming`), which the window's next step waits for — its script fetched and run at the time the activation
+    // came, before the window's time goes past it.
+    fn activation_out(&self, sw: i64) {
+        let mut records = self.records();
+        for r in records.map.values_mut() {
+            if r.activating == Some(sw) {
+                r.resuming = true;
+            }
+        }
+        drop(records);
+        self.stirred.notify_all();
+    }
+    // #await_resumed(handle, seconds) -> whether worker `handle` was let go on (`resuming`), its thread waiting at most
+    // `seconds` for it with the GVL released.
+    fn await_resumed(&self, handle: i64, seconds: f64) -> bool {
+        let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
+        crate::image_decode::without_gvl(|| {
+            let mut records = self.records();
+            loop {
+                if records.map.get(&handle).is_none_or(|r| r.resuming) {
+                    return true;
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return false;
+                }
+                records = self.stirred.wait_timeout(records, left).unwrap_or_else(PoisonError::into_inner).0;
+            }
+        })
     }
     // #resume_awaiting(fetch_id) — the answer to `fetch_id` is out: the worker waiting on it let go on (`resuming`), which a
     // step of the window's waits for.
@@ -948,6 +992,9 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_blocked", method!(WorkerHost::worker_blocked, 2))?;
     class.define_method("worker_unblocked", method!(WorkerHost::worker_unblocked, 1))?;
     class.define_method("resume_awaiting", method!(WorkerHost::resume_awaiting, 1))?;
+    class.define_method("worker_awaits_activation", method!(WorkerHost::worker_awaits_activation, 2))?;
+    class.define_method("activation_out", method!(WorkerHost::activation_out, 1))?;
+    class.define_method("await_resumed", method!(WorkerHost::await_resumed, 2))?;
     class.define_method("worker_thread_started", method!(WorkerHost::worker_thread_started, 1))?;
     class.define_method("await_thread_started", method!(WorkerHost::await_thread_started, 2))?;
     class.define_method("wait_begin", method!(WorkerHost::wait_begin, 4))?;
@@ -1039,6 +1086,14 @@ mod tests {
         assert!(!host.is_resuming());
         host.worker_thread_started(1);
         assert!(host.with(1, false, |r| r.thread_started));
+        // (…and one waiting on a service worker's activation let go on by that one's alone)
+        host.worker_awaits_activation(1, 7);
+        host.activation_out(8);
+        assert!(!host.is_resuming());
+        host.activation_out(7);
+        assert!(host.is_resuming());
+        host.worker_unblocked(1);
+        assert!(!host.awaits_worker());
     }
 
     #[test]

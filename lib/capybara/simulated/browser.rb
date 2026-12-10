@@ -5243,16 +5243,23 @@ module Capybara
 
       # …the service worker whose scope a hop of it is in, nil for none: Handle Fetch's, one still activating waited for ("If
       # activeWorker's state is "activating", wait for activeWorker's state to become "activated"") — on this thread, the
-      # window's event loop going on meanwhile, which the activating worker's clock follows: this one blocked, no worker
-      # its steps wait on (worker_records.rs `blocked`, as for a service worker's answer: `await_worker_reply`) — for as
-      # long as SW_ACTIVATION_HANG_GUARD of wall time while it is not asked to stop, then the next worker's, or the
-      # network's.
+      # event loop of the service workers' host (`sw_host`) going on meanwhile, which the activating worker's clock
+      # follows: this one blocked, no worker the window's steps wait on (worker_records.rs `blocked`, as for a service
+      # worker's answer: `await_worker_reply`), until the step that makes it activated lets it go on (`activation_out`,
+      # `apply_sw_phases`) — and holds that window for it, its script fetched and run at the time the activation came, as
+      # a browser's would be, before the window's timers past it. For as long as SW_ACTIVATION_HANG_GUARD of wall time,
+      # while it is not asked to stop — no virtual-time or stall exit as a navigation's wait has (`sw_activation_awaited`),
+      # which steps the host's loop itself and so knows when it cannot move: this thread steps nothing — then the next
+      # worker's, or the network's. (No `sleep`, which SleepHook counts as the time of the server whose fetch this is
+      # inside: `server_timed_sleeps`.)
       private def worker_hop_controller(url, site, handle)
-        if sw_activating_controller_for(url, site)
-          @worker_host.worker_blocked(handle, 0)
+        if (activating = sw_activating_controller_for(url, site))
+          @worker_host.worker_awaits_activation(handle, activating.to_i)
           begin
             guard = Process.clock_gettime(Process::CLOCK_MONOTONIC) + SW_ACTIVATION_HANG_GUARD
-            sleep WORKER_POLL_INTERVAL while sw_activating_controller_for(url, site) && !@worker_host.worker_stopping?(handle) && Process.clock_gettime(Process::CLOCK_MONOTONIC) < guard
+            while sw_activating_controller_for(url, site) && !@worker_host.worker_stopping?(handle) && Process.clock_gettime(Process::CLOCK_MONOTONIC) < guard
+              @worker_host.await_resumed(handle, WORKER_POLL_INTERVAL)
+            end
           ensure
             @worker_host.worker_unblocked(handle)
           end
@@ -5813,8 +5820,10 @@ module Capybara
         outbox << {handle: handle, kind: 'fetch_response', fetch_id: fetch_id, resp: resp, realm_id: realm_id, spent: spent, took: took}
       end
 
-      # …a worker of this window's waiting in place on the answer to `fetch_id` let go on.
+      # …a worker of this window's waiting in place on the answer to `fetch_id` let go on — or on service worker `sw`'s
+      # activation.
       def worker_answer_out(fetch_id) = @worker_host.resume_awaiting(fetch_id)
+      def worker_activation_out(sw) = @worker_host.activation_out(sw)
 
       # A fetch event the worker `handle` holds as it takes it, until it answers (its response's head, for a stream) or the
       # request gives up on it, by the registry (`fetch_event`): an event pending, which holds a successor at Try Activate and
@@ -7734,6 +7743,8 @@ module Capybara
         sw_phases.each do |h, phase, _ok|
           next unless phase == 'activated'
 
+          # (…a worker's script waiting on it let go on — whichever window's worker it is: `worker_hop_controller`)
+          sw_browsers.each {|b| b.worker_activation_out(h) }
           flush_sw_deferred_fetches(h)
           retry_deferred_navigations
         end
@@ -9356,9 +9367,13 @@ module Capybara
           rt.call('installServiceWorkerScope')
         end
         # An HTTP(S) main script, fetched NOW, on this worker's own thread (worker_script_fetch) — through its service
-        # worker hop by hop, network fall-back included — its server's sleeps counted, run on no event loop.
+        # worker hop by hop, network fall-back included — its server's sleeps counted, run on no event loop; and the time
+        # its window's clock went on meanwhile, as it does while a service worker activates or answers (this worker
+        # blocked, out of the lockstep: worker_records.rs `blocked`), which the fetch took no less.
+        took  = 0.0
         slept = 0.0
         if body.nil? && script_fetch
+          fetch_began = worker_now.call
           fetched, slept = server_timed_sleeps {
             worker_script_fetch(url, handle, site: @worker_host.worker_partition(handle).to_s, shared: shared, creator_client: creator_client, credentials: credentials, **script_fetch)
           }
@@ -9371,6 +9386,7 @@ module Capybara
           # The script runs at the time its response came, the window's now — the time the wait took no time of the
           # script's own: a timer it sets starts from there, not owed the wait.
           worker_clock_step.call(window_clock.now)
+          took = slept + window_clock.now - fetch_began
           body = RuntimeShared.utf8_text(fetched[:body])
           # Across a redirect chain the worker's identity moves: its location becomes the
           # FINAL RESPONSE URL (the base importScripts()/fetch() resolve against), and its
@@ -9401,9 +9417,14 @@ module Capybara
         # made and its scope installed, which its window's clock does not go on through — a worker read its window's
         # `Date` that far ahead for good, 25 ms on a loaded machine (agent_clock.rs).
         rt.call('setClockEpoch', time_origin[0], WORKER_START_MS, time_origin[1], time_origin[2]) if time_origin
-        # (…as late as its script's server took: what it does first, its messages' times, observe it — HTML fetches a
-        # worker's script in parallel, its creator going on meanwhile: Chrome and Firefox `t100 c:ran` for a 200 ms script)
-        record[:clock_moved_by].call(slept) if record && slept.positive?
+        # (…as late as its script's fetch took, its server's sleeps and its window's time: what it does first, its messages'
+        # times, observe it — HTML fetches a worker's script in parallel, its creator going on meanwhile: Chrome and Firefox
+        # `t100 c:ran` for a 200 ms script)
+        # (…its record where the window's time it took has put it already, its server's sleeps past it)
+        if record && took.positive?
+          worker_clock_step.call(worker_now.call + slept)
+          rt.call('clockMovedBy', took)
+        end
         if service
           # A SERVICE worker's registration is GATED on its script actually evaluating
           # ("Run Service Worker": an importScripts that 404s, a top-level throw, a
