@@ -227,7 +227,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "moduleGraphResult", module_graph_result_op, context_id);
     register(scope, ns, "moduleImportBegin", module_import_begin_op, context_id);
     register(scope, ns, "moduleGraphFetched", module_graph_fetched_op, context_id);
-    register(scope, ns, "referringScript", referring_script_op, context_id);
     register(scope, ns, "activeScript", active_script_op, context_id);
     register(scope, ns, "noteReferringScript", note_referring_script_op, context_id);
     register(scope, ns, "moduleGraphBegin", module_graph_begin_op, context_id);
@@ -422,20 +421,16 @@ fn referring_script(number: i64) -> Option<(u32, String)> {
 pub(crate) fn referring_number_for_ruby(plan: u32, base: String) -> i64 {
     referring_number(plan, &base)
 }
-// __dom.referringScript(el, url) -> the number the classic script `el` from `url` (null: an inline one), about to run, is
-// compiled with for the `import()`s it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch
-// options (its `crossorigin`'s credentials mode, its `referrerpolicy`) and its base URL — its URL, an inline one's its
-// document's as it runs.
-fn referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_double(0.0);
-    let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let url = string_arg(scope, args.get(1));
-    let cid = realm_id(scope, &args);
+// The number the classic script `el` of realm `cid` from `url` (None: an inline one), about to run, is compiled with for
+// the `import()`s it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its
+// `crossorigin`'s credentials mode, its `referrerpolicy`) and its base URL — its URL, an inline one's its document's as it
+// runs (script.rs `scriptEnter`).
+pub(crate) fn classic_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: crate::dom::NodeId, url: Option<&str>) -> i64 {
     let doc = crate::node_handle::node_document_of(scope, el);
     let arena = realm(scope, cid);
     let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, Some(el), doc, None);
-    let Some(base) = url.or_else(|| doc.map(|doc| arena.document_base_url(doc))) else { return };
-    rv.set_double(referring_number(plan, &base) as f64);
+    let Some(base) = url.map(str::to_owned).or_else(|| doc.map(|doc| arena.document_base_url(doc))) else { return 0 };
+    referring_number(plan, &base)
 }
 // __dom.activeScript() -> `[name, referring]`: HTML's active script — the page's script the topmost frame not the driver's
 // is of, code an `eval` or a `Function` made looked through to the script that made it (script.rs `page_frame`) — by

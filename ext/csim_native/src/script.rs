@@ -336,12 +336,77 @@ fn document_line(url: &str, line: u32) -> u32 {
     start.map_or(line, |s| line + s.saturating_sub(1))
 }
 
-// __dom.takeScriptLine(nid) -> the line of its document the script the parser made begins on (`script_lines`), 0 for a
-// script it did not make — taken, as it runs once.
-fn take_script_line_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
+// __dom.scriptEnter(el, body, url) -> `[label, referring, map]`: HTML "execute the script element" for the classic script
+// `el` whose source text is `body`, about to run — `url` the URL of the external file it came from (null: an inline one).
+// What it runs as (`label`): its URL, an inline one's `inline://<hash>` — named by its text, hashed for it alone: an
+// external one's, a bundle of megabytes, is its URL — with the line of its document its text begins on where the parser
+// made it, which its errors are counted from (`script_lines`, taken: it runs once; `exceptionSite`); the referring script
+// number an `import()` it makes is of (module_map.rs `classic_referring`) where its text may make one — an external one's
+// whatever its text, unscanned; and the URL its text's `sourceMappingURL` comment names, an external one's (`mapping_url`),
+// else null.
+fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some(el) = nid_arg(scope, &args, 0) else { return };
     let cid = crate::dom::realm_id(scope, &args);
-    rv.set_uint32(crate::dom::realm(scope, cid).script_lines.remove(&id).unwrap_or(0));
+    let Ok(body) = v8::Local::<v8::String>::try_from(args.get(1)) else { return };
+    let url = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
+    let (label, referring, map) = match url {
+        Some(url) => {
+            let units = body.length().min(MAPPING_TAIL);
+            let mut tail = vec![0u16; units];
+            body.write_v2(scope, (body.length() - units) as u32, &mut tail, v8::WriteFlags::empty());
+            let referring = crate::module_map::classic_referring(scope, cid, el, Some(&url));
+            (url, referring, mapping_url(&tail))
+        }
+        None => {
+            let text = crate::dom::utf16_arg(scope, body.into());
+            let line = crate::dom::realm(scope, cid).script_lines.remove(&el).unwrap_or(0);
+            let label = format!("inline://{:x}{}", text_hash(&text), if line > 1 { format!("@{line}") } else { String::new() });
+            let referring = if may_import(&text) { crate::module_map::classic_referring(scope, cid, el, None) } else { 0 };
+            (label, referring, None)
+        }
+    };
+    let label = v8::String::new(scope, &label).unwrap().into();
+    let referring = v8::Number::new(scope, referring as f64).into();
+    let map = map.map_or_else(|| v8::null(scope).into(), |m| v8::String::new_from_two_byte(scope, &m, v8::NewStringType::Normal).unwrap().into());
+    rv.set(v8::Array::new_with_elements(scope, &[label, referring, map]).into());
+}
+// An inline script's text's hash, what its label names it by: djb2 over its UTF-16 code units.
+fn text_hash(text: &[u16]) -> u32 {
+    text.iter().fold(5381u32, |h, &c| h.wrapping_shl(5).wrapping_add(h).wrapping_add(u32::from(c)))
+}
+// Whether a script's text may make an `import()` — `import` as a word, white space, then `(` (or a comment's `/` there):
+// one that cannot is compiled with no referring script.
+fn may_import(text: &[u16]) -> bool {
+    const IMPORT: [u16; 6] = [b'i' as u16, b'm' as u16, b'p' as u16, b'o' as u16, b'r' as u16, b't' as u16];
+    let word = |c: u16| c < 0x80 && (c as u8).is_ascii_alphanumeric() || c == u16::from(b'_');
+    text.windows(IMPORT.len()).enumerate().any(|(at, w)| {
+        w == IMPORT
+            && (at == 0 || !word(text[at - 1]))
+            && text[at + IMPORT.len()..].iter().find(|&&c| !js_space(c)).is_some_and(|&c| c == u16::from(b'(') || c == u16::from(b'/'))
+    })
+}
+// ECMAScript WhiteSpace and LineTerminator: what `\s` is.
+fn js_space(c: u16) -> bool {
+    matches!(c, 0x09..=0x0d | 0x20 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff)
+}
+// How much of a script's text closing it a `sourceMappingURL` comment is looked for in: a read of that tail alone, an inline
+// data: map, which would cost a scan of the whole text, never one.
+const MAPPING_TAIL: usize = 512;
+// The URL the `sourceMappingURL` comment (`//# …`, or the older `//@ …`) closing `tail` names — with nothing but white space
+// after it — or None; never a data: one (the host's twin, for a module: stack_resolver.rb `StackResolver.mapping_url`).
+fn mapping_url(tail: &[u16]) -> Option<Vec<u16>> {
+    const KEY: &str = "sourceMappingURL=";
+    let key: Vec<u16> = KEY.encode_utf16().collect();
+    let end = tail.len() - tail.iter().rev().take_while(|&&c| js_space(c)).count();
+    let token = tail[..end].iter().rposition(|&c| js_space(c)).map_or(0, |at| at + 1);
+    (0..end.saturating_sub(2)).find_map(|at| {
+        let slashes = tail[at] == u16::from(b'/') && tail[at + 1] == u16::from(b'/') && matches!(tail[at + 2], 0x23 | 0x40);
+        let from = at + 3 + tail[(at + 3).min(end)..end].iter().take_while(|&&c| js_space(c)).count();
+        let url = from + key.len();
+        (slashes && tail[from.min(end)..end].starts_with(&key) && url < end && url >= token).then(|| tail[url..end].to_vec())
+    })
+    .filter(|url| !url.starts_with(&"data:".encode_utf16().collect::<Vec<_>>()))
 }
 
 // src/v8_shim.cc: the function a bound function calls.
@@ -555,7 +620,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "exceptionSite", exception_site_op, context_id);
     crate::dom::register(scope, ns, "isNativeError", is_native_error_op, context_id);
     crate::dom::register(scope, ns, "thrownText", thrown_text_op, context_id);
-    crate::dom::register(scope, ns, "takeScriptLine", take_script_line_op, context_id);
+    crate::dom::register(scope, ns, "scriptEnter", script_enter_op, context_id);
     crate::dom::register(scope, ns, "runningScriptMuted", running_script_muted_op, context_id);
     crate::dom::register(scope, ns, "scriptMuted", script_muted_op, context_id);
     crate::dom::register(scope, ns, "scriptOnStack", script_on_stack_op, context_id);
@@ -913,5 +978,39 @@ mod tests {
         assert!(ok("text/javascript", "") && ok("text/plain", "") && ok("", ""));
         assert!(!ok("image/png", "") && !ok("text/csv", "") && !ok("video/mp4; codecs=x", ""));
         assert!(!ok("text/plain", "nosniff") && !ok("", "NoSniff, x") && ok("application/javascript", "nosniff"));
+    }
+    fn u(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+    fn map(s: &str) -> Option<String> {
+        mapping_url(&u(s)).map(|m| String::from_utf16_lossy(&m))
+    }
+
+    #[test]
+    fn hash_is_djb2_of_the_code_units() {
+        assert_eq!(text_hash(&u("")), 5381);
+        assert_eq!(format!("{:x}", text_hash(&u("a"))), "2b606");
+    }
+
+    #[test]
+    fn an_import_call_is_one_a_word_ending_in_import_is_not() {
+        assert!(may_import(&u("import('./x.js')")));
+        assert!(may_import(&u("x; import\n (y)")));
+        assert!(may_import(&u("import/**/('y')")));
+        assert!(!may_import(&u("reimport('y')")));
+        assert!(!may_import(&u("import x from 'y'")));
+        assert!(!may_import(&u("important(1)")));
+    }
+
+    #[test]
+    fn the_closing_comment_names_the_map() {
+        assert_eq!(map("f()\n//# sourceMappingURL=app.js.map\n"), Some("app.js.map".into()));
+        assert_eq!(map("//@ sourceMappingURL=a.map"), Some("a.map".into()));
+        assert_eq!(map("//#sourceMappingURL=a.map  "), Some("a.map".into()));
+        assert_eq!(map("//# sourceMappingURL=a.map\nmore()"), None);
+        assert_eq!(map("//# sourceMappingURL=a b"), None);
+        assert_eq!(map("//# sourceMappingURL=data:application/json,{}"), None);
+        assert_eq!(map("//# sourceMappingURL="), None);
+        assert_eq!(map("x//# sourceMappingURL=http://h//#sourceMappingURL=y"), Some("http://h//#sourceMappingURL=y".into()));
     }
 }
