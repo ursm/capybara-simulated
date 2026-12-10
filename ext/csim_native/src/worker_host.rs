@@ -9,7 +9,7 @@
 // - the streamed responses still open, by the worker that streams each — so a worker that dies mid-body errors its
 //   client's stream and lets go of what each held;
 // - a race-network-and-fetch-handler route's network leg, fetched before the fetch event is dispatched, which wins where
-//   the server's modeled delay is shorter than the handler's dispatch took (Service Workers "race-network-and-fetch-
+//   the time its server took (its counted sleeps) is shorter than the handler's dispatch took (Service Workers "race-network-and-fetch-
 //   handler": the first to answer);
 // - the replies a thread waits for in place, off the event loop — a controlled worker's main script's fetch, a
 //   navigation's (`await_reply`), which the worker's thread hands over as it answers;
@@ -279,7 +279,7 @@ impl WorkerHost {
         state.raced.insert((realm, fetch_id), Leg { response, server_ms, started: Instant::now() });
     }
     // #race_winner(realm, fetch_id, handler_response) -> the network leg's response where it wins over the handler's —
-    // the handler fell through, or the server's modeled delay is shorter than the handler's dispatch took — nil where
+    // the handler fell through, or the time its server took is shorter than the handler's dispatch took — nil where
     // the handler's stands or no leg ran. The leg is let go of either way: the race is decided once.
     fn race_winner(&self, realm: i64, fetch_id: i64, handler_response: Option<String>) -> Option<String> {
         let leg = self.lock().raced.remove(&(realm, fetch_id))?;

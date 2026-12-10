@@ -23,12 +23,20 @@ module Capybara
     module SleepHook
       def sleep(seconds = nil)
         return super if seconds.nil?
+
         n = super
+        SleepHook.slept(seconds)
+        n
+      end
+
+      # What `seconds` slept on this thread is: a server's time, or a test's pacing. Called by a sleep once it is over, and
+      # by a server that models one without running it (the WPT harness's handlers' `time.sleep`, its `trickle` pipe).
+      def self.slept(seconds)
         # (…inside a fetch whose server's time is counted, whatever its length — a script's, which lands that far after it
-        # began by, a frame navigation's: Browser#script_fetch_start, #server_timed)
+        # began by, an XMLHttpRequest's, a frame navigation's: Browser#script_fetch_start, #server_timed)
         if (slept = Thread.current.thread_variable_get(:csim_server_slept))
           slept[:slept] += (seconds.to_f * 1000).round(3)
-          return n
+          return
         end
         # Broadcast to every Driver constructed on the current thread. Background threads (`MessageBus::TimerThread`, etc.)
         # sleep too, but their Drivers — if any — were registered under a different thread, so they skip; the filter is
@@ -49,7 +57,7 @@ module Capybara
             end
           }
         end
-        n
+        nil
       end
     end
     Kernel.prepend(SleepHook)

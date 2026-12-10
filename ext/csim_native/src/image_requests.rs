@@ -862,18 +862,14 @@ fn url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>
 
 // Request `load` of the image `el`'s for `src`, begun at `start` on the page's clock, answered by the host with the record
 // `r` (subresource_obtain.rs `image_from_network`, `imageFetchLand`): landed (`land_record`) as far after it began as its
-// server took — its sleeps (`slept`, which the host counts as a script fetch's: Browser#image_fetch_start) and its
-// modeled delay (`meta.delayMs`, a WPT handler's virtualized `time.sleep`), virtual ms on the event loop's clock from
-// `began` (its flight's, for one that joined another's: none of it before now) — a load gate whose due a visit steps to,
-// its entry filed as it lands (`file_image`; at once for one due now).
+// server took — its sleeps (`slept`, which the host counts as a script fetch's: Browser#image_fetch_start), virtual ms on
+// the event loop's clock from `began` (its flight's, for one that joined another's: none of it before now) — a load gate
+// whose due a visit steps to, its entry filed as it lands (`file_image`; at once for one due now).
 pub(crate) fn land_fetched(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, load: u32, src: &str, start: f64, r: Option<v8::Local<'_, v8::Object>>) -> Result<(), crate::font_files::Terminated> {
-    let ms = |scope: &mut v8::PinScope<'_, '_>, obj: Option<v8::Local<'_, v8::Object>>, k: &str| {
-        obj.and_then(|o| crate::dom::member(scope, o, k)).and_then(|v| v.number_value(scope)).filter(|v| v.is_finite()).unwrap_or(0.0)
-    };
-    let meta = r.and_then(|r| crate::dom::member(scope, r, "meta")).and_then(|m| v8::Local::<v8::Object>::try_from(m).ok());
     let clock = crate::dom::dom(scope).arena.event_loop.clock;
     let began = r.and_then(|o| crate::dom::member(scope, o, "began")).and_then(|v| v.number_value(scope)).unwrap_or(clock);
-    let due = (began + ms(scope, r, "slept") + ms(scope, meta, "delayMs") - clock).max(0.0);
+    let slept = r.and_then(|o| crate::dom::member(scope, o, "slept")).and_then(|v| v.number_value(scope)).filter(|v| v.is_finite()).unwrap_or(0.0);
+    let due = (began + slept - clock).max(0.0);
     if due <= 0.0 {
         crate::subresource_obtain::file_image(scope, host, el, src, start, r)?;
     } else {

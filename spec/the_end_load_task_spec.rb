@@ -10,6 +10,7 @@ RSpec.describe 'the load "the end" queues' do
   def session_for(pages)
     simulated_session(lambda {|env|
       body = pages.fetch(env['PATH_INFO']) { next [404, {'content-type' => 'text/plain'}, ['']] }
+      body = body.call if body.is_a?(Proc)
       next body if body.is_a?(Array)
 
       type = env['PATH_INFO'].end_with?('.js') ? 'text/javascript' : 'text/html'
@@ -196,7 +197,10 @@ RSpec.describe 'the load "the end" queues' do
             addEventListener('load', () => log.push('load'));
           </script>#{img}
         HTML
-        '/i.png' => [200, {'content-type' => 'image/png', 'x-csim-server-delay-ms' => '300'}, [png]]
+        '/i.png' => lambda {
+          sleep 0.3
+          [200, {'content-type' => 'image/png'}, [png]]
+        }
       )
       s.visit '/'
       s.document.synchronize(3) { raise Capybara::ExpectationNotMet if s.evaluate_script('log.length') < 2 }

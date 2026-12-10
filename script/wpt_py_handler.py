@@ -657,8 +657,10 @@ def handle(handler_path, method, url, headers, doc_root, body):
     # A handler that `time.sleep`s to delay/trickle its response (delay.py, trickle.py) would block
     # the runner for REAL wall-time AND never advance the driver's VIRTUAL clock — so an async XHR's
     # timeout (also virtual) could never fire. Intercept sleep: accumulate the requested seconds and
-    # emit them as `X-Csim-Server-Delay-Ms`; the async XHR defers delivery by that many VIRTUAL ms, so
-    # a shorter x.timeout wins the race (xhr timeout cluster). The handler returns immediately.
+    # answer them as the meta's `slept`, which the runner hands the driver as the server's sleep
+    # (wpt_runner.rb `run_py_handler`, SleepHook.slept) — an async XHR's response then comes in that
+    # many VIRTUAL ms later, so a shorter x.timeout wins the race (xhr timeout cluster). The handler
+    # returns immediately.
     _accum_sleep = [0.0]
     def _virtual_sleep(s=0):
         _accum_sleep[0] += float(s) if s else 0.0
@@ -758,16 +760,12 @@ def handle(handler_path, method, url, headers, doc_root, body):
         if b'content-length' not in have:
             hdrs.append((b'Content-Length', str(len(out_body)).encode('latin-1')))
 
-    # Surface the handler's accumulated `time.sleep` as a virtual server delay (see the sleep
-    # interception above). The async XHR reads this, defers delivery, and strips it before script sees it.
-    if _accum_sleep[0] > 0:
-        hdrs.append((b'X-Csim-Server-Delay-Ms', str(int(round(_accum_sleep[0] * 1000))).encode('latin-1')))
-
     meta = {
         'status': status,
         'status_text': status_reason,
         'headers': [[k.decode('latin-1'), v.decode('latin-1')] for k, v in hdrs],
         'body_len': len(out_body),
+        'slept': _accum_sleep[0],
     }
     return meta, out_body
 

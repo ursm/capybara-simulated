@@ -352,6 +352,8 @@ module WptRunner
     # A custom HTTP reason phrase (status.py's `status = (code, "text")`): what the response's status line would read,
     # which the driver takes from the request's env (Browser::REASON_PHRASE_ENV).
     req.env[REASON_PHRASE_ENV] ||= meta['status_text'].to_s if meta['status_text']
+    # (…the time its `time.sleep`s modeled the server's, as an app's sleep is)
+    Capybara::Simulated::SleepHook.slept(meta['slept'].to_f) if meta['slept'].to_f.positive?
     [meta['status'].to_i, hdrs, [rbody]]
   rescue StandardError, JSON::ParserError
     nil
@@ -1012,8 +1014,8 @@ module WptRunner
         # wptserve `?pipe=` response transforms: support the ones the corpus uses on a static
         # file — `header(name,value[,append])` (set a response header; the CORS tests inject
         # Access-Control-Allow-Origin this way), `status(code)`, and `trickle(...)`'s `d<seconds>`
-        # delay components (as a virtual server delay the async XHR defers on — abort-after-timeout
-        # uses `trickle(d1)`; the chunk-size streaming components aren't modeled). gzip / slice are
+        # delay components (the server's sleep, as an app's — an async XHR's response comes in that far
+        # later: abort-after-timeout uses `trickle(d1)`; the chunk-size streaming components aren't modeled). gzip / slice are
         # ignored. Pipe functions are `|`-separated but a plain `header(a,b)header(c,d)` run also
         # occurs, so scan every `fn(args)`.
         status_code = 200
@@ -1021,7 +1023,7 @@ module WptRunner
           case fn
           when 'trickle'
             delay = args.split(':').sum {|c| c =~ /\Ad([\d.]+)\z/ ? $1.to_f : 0.0 }
-            resp_headers['X-Csim-Server-Delay-Ms'] = (delay * 1000).round.to_s if delay > 0
+            Capybara::Simulated::SleepHook.slept(delay) if delay.positive?
           when 'header'
             WptRunner.pipe_header(resp_headers, args)
           when 'status' then status_code = args.to_i if args.to_i.positive?

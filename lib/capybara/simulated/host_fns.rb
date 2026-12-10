@@ -13,7 +13,7 @@ module Capybara
     # a body is the host's, not the script's: `browser` wraps each in `safe_call`, nil its answer.
     module HostFns
       BROWSER = {
-        'rackFetch'                    => ->(b, request, body) { b.rack_fetch_request(request, body) },
+        'rackFetch'                    => ->(b, request, body) { b.realm_fetch_request(request, body) },
         # A worker's import from the network (`importScripts`): Browser#import_fetch.
         'importFetch'                  => ->(b, request) { b.import_fetch(request) },
         # …and a worker's clock moved on by `ms` as its script waits (a service worker's module graph coming in).

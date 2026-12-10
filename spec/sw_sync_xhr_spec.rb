@@ -73,9 +73,12 @@ RSpec.describe 'a controlled client’s synchronous XHR', engine_global: true do
       when '/imp.js'    then [200, {'content-type' => 'text/javascript'}, ['self.imp = "network"']]
       when '/data.txt'  then [200, {'content-type' => 'text/plain'}, ['network']]
       when '/delayed.txt'
-        # (…a server that takes real time, and a modeled delay of its own: X-Csim-Server-Delay-Ms, a time.sleep's)
-        sleep 0.03
-        [200, {'content-type' => 'text/plain', 'x-csim-server-delay-ms' => '95'}, ['delayed']]
+        # (…a server that takes real time — 30 ms of work, no sleep — and reports a sleep of 95 ms, as the WPT harness's
+        # `time.sleep` is reported: the time it took, whatever the real time its answer took)
+        busy = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.03
+        nil while Process.clock_gettime(Process::CLOCK_MONOTONIC) < busy
+        Capybara::Simulated::SleepHook.slept(0.095)
+        [200, {'content-type' => 'text/plain'}, ['delayed']]
       else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
       end
     }
@@ -198,9 +201,9 @@ RSpec.describe 'a controlled client’s synchronous XHR', engine_global: true do
     got.each_slice(2).map(&:last).zip([100, 300, 100, 240]) {|ms, want| expect(ms).to be_within(40).of(want) }
   end
 
-  # …judged on the model's time alone — the server's modeled delay, which the waiting script's clock moves by — never the
+  # …judged on the model's time alone — the server's sleeps, which the waiting script's clock moves by — never the
   # real time the app took to answer, which would time a request out by how fast this machine runs its server.
-  it "times a worker's sync XHR out by the server's modeled delay, not the app's real time" do
+  it "times a worker's sync XHR out by the server's sleeps, not the app's real time" do
     session = controlled_session
     session.execute_script(<<~JS)
       window.got = null;

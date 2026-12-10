@@ -4,17 +4,20 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 
-# An `<img>` whose server delays its response (a WPT handler's virtualized `time.sleep`: X-Csim-Server-Delay-Ms) arrives
-# that many virtual ms later — and, like every image fetch, delays the document's load event until it does.
+# An `<img>` whose server delays its response (its `sleep`, which the driver counts rather than runs on the event loop)
+# arrives that many virtual ms later — and, like every image fetch, delays the document's load event until it does.
 RSpec.describe 'an image its server delays' do
   include PollUntil
 
   png = File.binread(File.join(__dir__, 'wpt/images/anim-gr.png'))
-  delayed_png = [200, {'content-type' => 'image/png', 'x-csim-server-delay-ms' => '500'}, [png]]
+  delayed_png = lambda {
+    sleep 0.5
+    [200, {'content-type' => 'image/png'}, [png]]
+  }
 
   it 'holds the window load event until the image arrives' do
     app = lambda {|env|
-      next delayed_png if env['PATH_INFO'] == '/i.png'
+      next delayed_png.call if env['PATH_INFO'] == '/i.png'
 
       [200, {'content-type' => 'text/html'}, [<<~HTML]]
         <!DOCTYPE html><meta charset="utf-8"><body><img id="i" src="/i.png">
@@ -38,7 +41,7 @@ RSpec.describe 'an image its server delays' do
   it 'delays the load event no more once a later load supersedes it' do
     app = lambda {|env|
       case env['PATH_INFO']
-      when '/i.png'    then delayed_png
+      when '/i.png'    then delayed_png.call
       when '/fast.png' then [200, {'content-type' => 'image/png'}, [png]]
       else
         [200, {'content-type' => 'text/html'}, [<<~HTML]]
@@ -63,7 +66,7 @@ RSpec.describe 'an image its server delays' do
   it 'pins no bitmap when its page navigates away before it arrives' do
     app = lambda {|env|
       case env['PATH_INFO']
-      when '/i.png' then delayed_png
+      when '/i.png' then delayed_png.call
       when '/next'  then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><p>next']]
       else
         [200, {'content-type' => 'text/html'}, [<<~HTML]]
@@ -92,7 +95,7 @@ RSpec.describe 'an image its server delays' do
     frame = '<!DOCTYPE html><meta charset="utf-8"><img id="i" src="/i.png"><script>' \
             'onload = () => top.log.push("frame " + i.complete + " " + i.naturalWidth); i.onload = () => top.log.push("image")</script>'
     app = lambda {|env|
-      next delayed_png if env['PATH_INFO'] == '/i.png'
+      next delayed_png.call if env['PATH_INFO'] == '/i.png'
       next [200, {'content-type' => 'text/html'}, [frame]] if env['PATH_INFO'] == '/f'
 
       [200, {'content-type' => 'text/html'}, [<<~HTML]]
@@ -111,7 +114,7 @@ RSpec.describe 'an image its server delays' do
   it 'fires the page load once a frame whose image delayed it is removed' do
     frame = '<!DOCTYPE html><meta charset="utf-8"><img src="/i.png">'
     app = lambda {|env|
-      next delayed_png if env['PATH_INFO'] == '/i.png'
+      next delayed_png.call if env['PATH_INFO'] == '/i.png'
       next [200, {'content-type' => 'text/html'}, [frame]] if env['PATH_INFO'] == '/f'
 
       [200, {'content-type' => 'text/html'}, [<<~HTML]]

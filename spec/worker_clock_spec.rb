@@ -161,7 +161,8 @@ RSpec.describe 'Worker clock', engine_global: true do
     HTML
     session = simulated_session(lambda {|env|
       if env['PATH_INFO'] == '/slow'
-        [200, {'content-type' => 'text/plain', 'x-csim-server-delay-ms' => '300'}, ['slow']]
+        sleep 0.3
+        [200, {'content-type' => 'text/plain'}, ['slow']]
       else
         [200, {'content-type' => 'text/html'}, [html]]
       end

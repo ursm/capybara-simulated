@@ -1,9 +1,8 @@
 // A fetch the host makes, hop by hop (Fetch "main fetch" → "HTTP fetch" → "HTTP-network-or-cache fetch", with
 // "HTTP-redirect fetch" between hops): the request as it stands — its method, URL, header list, whether its body is gone —
 // and the chain's latches — whether it has been at another origin than its client's, its origin tainted, its referrer
-// source and policy, the server delay its hops accumulated — and, at each hop, what comes next: an answer from the HTTP
-// cache, the request to dispatch (and the CORS-preflight to send first), a network error, a redirect followed, or the
-// response. The host keeps the transport — the Rack env, the dispatch, the bodies, the stored responses, the cookie
+// source and policy — and, at each hop, what comes next: an answer from the HTTP cache, the request to dispatch (and the
+// CORS-preflight to send first), a network error, a redirect followed, or the response. The host keeps the transport — the Rack env, the dispatch, the bodies, the stored responses, the cookie
 // store's writes — and asks this at each step, three times a hop at most (`begin_hop`, `preflight_answer`, `response`).
 
 use std::cell::RefCell;
@@ -34,7 +33,6 @@ struct State {
     chain: RequestChain,
     crossed: bool,
     tainted: bool,
-    delay_ms: i64,
     // This hop's: the Referer it sent, whether it is a CORS hop to another origin, whether it sent cookies, whether it
     // revalidates a stored response, whether it answered a challenge.
     referer: Option<String>,
@@ -233,7 +231,6 @@ impl FetchPlan {
                 },
                 crossed: false,
                 tainted: false,
-                delay_ms: 0,
                 referer: None,
                 cross_origin: false,
                 send_cookies: false,
@@ -397,12 +394,11 @@ impl FetchPlan {
     }
 
     // #preflight_answer(response, now) -> whether the CORS-preflight's response ([status, its Access-Control-Allow-*
-    // and -Max-Age values, its server delay]) grants the request — its grant stored in the preflight cache; a refusal lets
+    // and -Max-Age values]) grants the request — its grant stored in the preflight cache; a refusal lets
     // the cache's entries for the request's origin and URL go (Fetch "clear cache entries").
-    fn preflight_answer(&self, response: (u32, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64), now: f64) -> bool {
-        let mut st = self.st.borrow_mut();
-        let (status, acao, acac, methods, headers, max_age, delay) = response;
-        st.delay_ms += delay;
+    fn preflight_answer(&self, response: (u32, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>), now: f64) -> bool {
+        let st = self.st.borrow();
+        let (status, acao, acac, methods, headers, max_age) = response;
         let origin = st.chain.effective_origin.clone().unwrap_or_default();
         let names = self.unsafe_request(&st).unwrap_or_default();
         let granted = crate::cors::grant_preflight(
@@ -423,8 +419,7 @@ impl FetchPlan {
     }
 
     // #response(status, fields, sent_authorization) -> what the hop's response makes of the chain, its `fields`
-    // [WWW-Authenticate, Access-Control-Allow-Origin, -Credentials, Referrer-Policy (parsed), server delay, Location
-    // fields]:
+    // [WWW-Authenticate, Access-Control-Allow-Origin, -Credentials, Referrer-Policy (parsed), Location fields]:
     // - ['retry_auth', authorization] — a Basic challenge answered: the host sends the request again with it, and asks
     //   again;
     // - ['revalidated', expose, tainted] — a 304 that revalidates the stored response, the host's to refresh and answer
@@ -434,12 +429,11 @@ impl FetchPlan {
     // - ['follow', store, to_get] — the next hop (`store` whether the redirect response is stored first, `to_get`
     //   whether the request's body goes);
     // - ['error', nil, store] — a redirect that fails to be followed (`store` whether it is stored all the same);
-    // - ['final', type, null body, store, expose, server delay, tainted] — the response.
+    // - ['final', type, null body, store, expose, tainted] — the response.
     fn response(ruby: &Ruby, rb_self: &Self, status: u32, fields: RArray, sent_authorization: bool) -> Result<RArray, Error> {
         let plan = rb_self;
         let mut st = plan.st.borrow_mut();
-        let (www, acao, acac, policy, delay, locations): (Option<String>, Option<String>, Option<String>, Option<String>, i64, RArray) = TryConvert::try_convert(fields.as_value())?;
-        st.delay_ms += delay;
+        let (www, acao, acac, policy, locations): (Option<String>, Option<String>, Option<String>, Option<String>, RArray) = TryConvert::try_convert(fields.as_value())?;
         // Transparent HTTP Basic authentication (http_auth.rs `answers_challenge`): answered once.
         if !st.answered && crate::http_auth::answers_challenge(status, plan.challenge.is_some(), plan.cors && st.crossed, st.send_cookies, sent_authorization, www.as_deref()) {
             st.answered = true;
@@ -506,7 +500,6 @@ impl FetchPlan {
                 null_body.into_value_with(ruby),
                 store.into_value_with(ruby),
                 expose.into_value_with(ruby),
-                st.delay_ms.into_value_with(ruby),
                 tainted.into_value_with(ruby),
             ],
         ))

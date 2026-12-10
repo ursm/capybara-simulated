@@ -4853,8 +4853,9 @@ module Capybara
           }
         }
         begin
-          # (…a CORS request as an XHR's is, by its client)
-          resp = rack_fetch_request(request, body, env_extras: env_extras)
+          # (…a CORS request as an XHR's is, by its client — its server's sleeps counted, as a realm's fetch's are:
+          # `realm_fetch_request`)
+          resp = server_timed { rack_fetch_request(request, body, env_extras: env_extras) }
           # (…nil, a network error, as `rack_fetch` answers one)
           return resp unless hijacked
 
@@ -5846,23 +5847,24 @@ module Capybara
       end
 
       # Run the NETWORK LEG of a race-network-and-fetch-handler route — called by the worker (its own thread) just before
-      # dispatching the fetch event, the leg run synchronously right here; the winner is decided later by the modeled-delay
-      # comparison (`WorkerHost#race_winner`): the server's MODELED delay against the handler's measured dispatch time —
-      # deterministic under any scheduler, where a first-delivery-wins thread race lost the "server faster" leg whenever a
-      # saturated runner starved the leg thread past the handler's 200 ms busy-wait. Sequential-on-one-thread makes the
-      # race scheduling-independent; simultaneity is restored at DECISION time: the leg's cost is the server's MODELED
-      # delay (the wpt py shim virtualizes `time.sleep` and surfaces the total as X-Csim-Server-Delay-Ms; a response
-      # without the header modeled no delay), the handler's cost is its real dispatch-to-respondWith span, and whichever is
-      # smaller wins (sw_deliver_fetch_response / the fetch_stream hook / the parked nav loop all ask the same
-      # `race_winner`). For a NAVIGATION (negative id) the parked nav thread decides as its reply comes in (its leg by
-      # realm 0). Direct-reply fids (worker main-script fetches) are not raced.
+      # dispatching the fetch event, the leg run synchronously right here; the winner is decided later by comparing the
+      # time its server took (`WorkerHost#race_winner`) against the handler's measured dispatch time — deterministic under
+      # any scheduler, where a first-delivery-wins thread race lost the "server faster" leg whenever a saturated runner
+      # starved the leg thread past the handler's 200 ms busy-wait. Sequential-on-one-thread makes the race
+      # scheduling-independent; simultaneity is restored at DECISION time: the leg's cost is its server's sleeps, counted
+      # (`server_timed_sleeps`, as a script's fetch counts them: an app's `sleep`, a WPT handler's modeled `time.sleep`),
+      # the handler's its real dispatch-to-respondWith span, and whichever is smaller wins (sw_deliver_fetch_response / the
+      # fetch_stream hook / the parked nav loop all ask the same `race_winner`). For a NAVIGATION (negative id) the parked
+      # nav thread decides as its reply comes in (its leg by realm 0). Direct-reply fids (worker main-script fetches) are
+      # not raced.
       # The leg is Handle Fetch's "fetch given request": `request` the request itself as the network takes it
       # (fetch_request.rs `fetchRequest` of the worker's `event.request`) — its method, headers, credentials, mode,
-      # referrer — and a response of no ok status records nothing: the handler serves alone ("server faster, but not
-      # found" uses the handler's 200). Its client the request's (`client`: the page's URL, origin and ancestors, which its
-      # cookies and Fetch Metadata are judged by — sw_request.rs), not the worker realm the request was described in; a
-      # navigation's none, whose verdicts it carries. A navigation's redirect (its mode `manual`, Fetch hands it to the
-      # navigation) is no ok status: the handler's answer is the one the navigation takes, as any.
+      # referrer, and no body: only a GET is raced (sw_router.rs `route`) — and a response of no ok status records nothing:
+      # the handler serves alone ("server faster, but not found" uses the handler's 200). Its client the request's
+      # (`client`: the page's URL, origin and ancestors, which its cookies and Fetch Metadata are judged by —
+      # sw_request.rs), not the worker realm the request was described in; a navigation's none, whose verdicts it carries.
+      # A navigation's redirect (its mode `manual`, Fetch hands it to the navigation) is no ok status: the handler's answer
+      # is the one the navigation takes, as any.
       private def sw_race_network(fetch_id, realm_id, request, client)
         fid = fetch_id.to_i
         return if WorkerHost.direct?(fid)
@@ -5871,29 +5873,17 @@ module Capybara
         if (client = client&.to_h)
           request = request.merge('clientUrl' => client['url'], 'clientOrigin' => client['origin'], 'ancestors' => client['ancestors'] || [])
         end
-        r = begin
-          rack_fetch_request(request, '')
-        rescue StandardError
-          nil
-        end
+        r, slept = server_timed_sleeps {
+          begin
+            rack_fetch_request(request, '')
+          rescue StandardError
+            nil
+          end
+        }
         return unless r && (200..299).cover?(r['status'].to_i)
 
-        @worker_host.race_leg(fid.negative? ? 0 : realm_id.to_i, fid, JSON.generate(sw_race_wire(r)), sw_server_delay_ms(r))
+        @worker_host.race_leg(fid.negative? ? 0 : realm_id.to_i, fid, JSON.generate(sw_race_wire(r)), slept)
         nil
-      end
-
-      # The MODELED delay of a rack response: the wpt py shim accumulates the
-      # handler's virtualized `time.sleep` calls into X-Csim-Server-Delay-Ms
-      # (script/wpt_py_handler.py). Absent header → 0, DELIBERATELY: the leg
-      # is not run under `server_timed`, so an app server's own sleeps
-      # (`SleepHook`) are no delay of it, and for a non-shim (app) server the race source resolves to the network
-      # side whenever the handler takes any real time. That bias is the model,
-      # not an accident — revisit only if an app depends on a warm handler
-      # beating its own server.
-      private def sw_server_delay_ms(r)
-        return 0.0 unless r
-        h = (r['headers'] || {}).find {|k, _| k.to_s.casecmp('x-csim-server-delay-ms').zero? }
-        h ? h.last.to_f : 0.0
       end
 
       # `fetch(…, {keepalive: true})`: the request is dispatched EAGERLY on a detached
@@ -5962,8 +5952,7 @@ module Capybara
       # rack_fetch's hash as the SW respondWith wire, which travels as JSON text: its
       # bytes become the wire's base64 fields (`rawFromWire` turns them back), and the
       # body is always there — rack_fetch omits `body_bytes` for pure-ASCII text, where
-      # `body` IS the bytes. The shim's internal delay header must not leak to script
-      # on a network win.
+      # `body` IS the bytes.
       private def sw_race_wire(r)
         bytes  = r['body_bytes'] || r['body'].to_s.b
         render = r['opaque_render']
@@ -5972,9 +5961,6 @@ module Capybara
           'body_b64' => Base64.strict_encode64(bytes)
         )
         r['render_b64'] = Base64.strict_encode64(render) if render
-        if r['headers'].is_a?(Hash) && (k = r['headers'].keys.find {|h| h.to_s.casecmp('x-csim-server-delay-ms').zero? })
-          r['headers'] = r['headers'].reject {|h, _| h == k }
-        end
         r
       end
 
@@ -5985,7 +5971,7 @@ module Capybara
       # fetch owed it never counted, eating another fetch's settle barrier. A client fetch (positive id) rides the outbox,
       # tagged with the originating realm.
       # A RACED client fetch resolves exactly once, HERE, at the handler's arrival (`WorkerHost#race_winner`): the
-      # pre-fetched network leg wins when the server's modeled delay undercuts the handler's measured dispatch span, or
+      # pre-fetched network leg wins when the time its server took undercuts the handler's measured dispatch span, or
       # the handler fell through — its wire replaces the handler's. The leg is consumed either way, so nothing lingers
       # and a later fetch reusing this per-VM id is safe. (A navigation's waiter decides its own, as its reply comes in.)
       # KNOWN LIMIT (deliberate): the decision happens at HANDLER-outcome time, so a respondWith promise that never
@@ -7575,7 +7561,7 @@ module Capybara
           sw_fetch_event_over(handle, 0, fetch_id)
         end
         # A race-network-and-fetch-handler route's pre-fetched network leg (the worker fetched it just before dispatching
-        # the handler — see sw_race_network) wins where the server's modeled delay undercuts the handler's measured span,
+        # the handler — see sw_race_network) wins where the time its server took undercuts the handler's measured span,
         # or the handler fell through; one the SW never answered within budget is the network's answer already in hand
         # (otherwise nil → the caller loads from the network itself).
         if (leg = @worker_host.race_winner(0, fetch_id, reply || WorkerHost::FALLTHROUGH))
@@ -9002,7 +8988,7 @@ module Capybara
           # "origin-clean"), whatever origin its URL is of — a CORS one that got here passed the check.
           # (…the facts its Resource Timing entry reads, as every other kind's: `resource_timing_meta`)
           if result
-            Thread.current[:csim_image_meta] = Native.resource_timing_meta(result).merge('delayMs' => server_delay_ms_of(result['headers']))
+            Thread.current[:csim_image_meta] = Native.resource_timing_meta(result)
           end
           # (…its status no part of whether it is an image: HTML "update the image data" — an image an error response
           # carries is shown, Chrome's too; a body that decodes to none is a broken one)
@@ -10392,9 +10378,11 @@ module Capybara
       DEFAULT_REFERRER_POLICY = Native.default_referrer_policy.freeze
 
       # A request a realm's script makes the host fetch (`rackFetch(request, body)`: fetch(), an XMLHttpRequest, a
-      # worker's imported script), described by name (fetch_request.rs `fetchRequest` / `importScriptRequest`) — its
-      # client the realm's own document, its frame's ancestors given — and `body` its bytes.
-      # (…`transport` and `stream` as `rack_fetch` takes them)
+      # service worker's network fall-through), described by name (fetch_request.rs `fetchRequest`) — its client the
+      # realm's own document, its frame's ancestors given — and `body` its bytes: the response, its server's sleeps
+      # counted rather than run on the event loop (`server_timed`), as long as they came to its `'slept'` — the virtual
+      # ms an XMLHttpRequest's lands after it was made, its timeout racing them.
+      def realm_fetch_request(request, body) = server_timed { rack_fetch_request(request, body) }
       # A worker's import from the network (`importScripts`, subresource-host.js `H_IMPORT_NETWORK`), on its thread: its
       # server's sleeps counted, run on no event loop, and the worker's clock moved on by them as its script waits inside it
       # (`clock_moved_by`, as a sync XHR's answer moves it) — what it does next, its messages' times, observing them: the
@@ -10404,6 +10392,7 @@ module Capybara
         Thread.current[:csim_worker_record]&.[](:clock_moved_by)&.call(slept) if slept.positive?
         response
       end
+      # …the request made, as `rack_fetch` takes one (`importScriptRequest`'s too) — `transport` and `stream` as it does.
       def rack_fetch_request(request, body, env_extras: nil, transport: nil, stream: false)
         r = request.to_h
         rack_fetch(
@@ -10575,7 +10564,7 @@ module Capybara
           if preflight
             unsafe, preflight_origin = preflight
             status, ph = cors_run_preflight(target, method, unsafe, preflight_origin, hop_referer)
-            answer = [status.to_i, *PREFLIGHT_RESPONSE_HEADERS.map {|name| cors_value(ph, name) }, server_delay_ms_of(ph)]
+            answer = [status.to_i, *PREFLIGHT_RESPONSE_HEADERS.map {|name| cors_value(ph, name) }]
             return nil unless plan.preflight_answer(answer, Process.clock_gettime(Process::CLOCK_MONOTONIC))
           end
           if env_extras
@@ -10642,7 +10631,7 @@ module Capybara
             close_rack_body(resp_body)
             next
           end
-          kind, null_body, store, expose, total_delay, tainted = args
+          kind, null_body, store, expose, tainted = args
           if stream
             trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, false)
             return [status.to_i, expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose), resp_body, target]
@@ -10660,13 +10649,8 @@ module Capybara
           encoded_size = body_str.bytesize
           body_str     = decode_content_encoding(body_str, resp_headers)
           # A cross-origin response only EXPOSES the CORS-safelisted response headers plus those its
-          # Access-Control-Expose-Headers names (`*` all); trace, Set-Cookie and the cache see the full set. The virtual
-          # server delay (a handler's `time.sleep`, wpt_py_handler.py) the preflight and every hop accumulated is the
-          # client's alone — its `timeout` spans them all (timeout-multiple-fetches) — never cached or replayed: stripped
-          # from the traced and stored response, the total added after the CORS filter.
-          resp_headers    = resp_headers.reject {|k, _| k.to_s.casecmp?('x-csim-server-delay-ms') }
+          # Access-Control-Expose-Headers names (`*` all); trace, Set-Cookie and the cache see the full set.
           exposed_headers = expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose)
-          exposed_headers = exposed_headers.merge('X-Csim-Server-Delay-Ms' => total_delay.to_s) if total_delay.positive?
           trace_network(method, target, status, hop_headers, body, resp_headers, body_str, t0, false)
           @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size) if store && !cut_short
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
@@ -13430,17 +13414,10 @@ module Capybara
         [status, ph]
       end
 
-      # The virtual server delay a response carries (X-Csim-Server-Delay-Ms, ms), 0 if none.
-      def server_delay_ms_of(headers)
-        return 0 unless headers.is_a?(Hash)
-        pair = headers.find {|k, _| k.to_s.casecmp?('x-csim-server-delay-ms') }
-        pair ? header_text(pair.last).to_i : 0
-      end
-
       # A request's author headers as [name, value] pairs, the plan's to carry across its hops (fetch_plan.rs).
       def request_header_pairs(headers) = headers.is_a?(Hash) ? headers.map {|k, v| [k.to_s, v.to_s] } : []
       # …and the fields of a hop's response it reads: WWW-Authenticate, Access-Control-Allow-Origin and -Credentials,
-      # Referrer-Policy (parsed), the virtual server delay, and the Location fields.
+      # Referrer-Policy (parsed) and the Location fields.
       def response_fields(headers)
         www = header_field(headers, 'www-authenticate')
         [
@@ -13448,7 +13425,6 @@ module Capybara
           cors_value(headers, 'access-control-allow-origin'),
           cors_value(headers, 'access-control-allow-credentials'),
           referrer_policy_header(headers),
-          server_delay_ms_of(headers),
           Native.location_fields(headers)
         ]
       end
