@@ -1215,19 +1215,29 @@ fn ce_registry_for(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // finds for the element in its registry — an HTML element, by its local name and is value — or undefined.
 fn ce_definition_for(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let Some(handle) = crate::node_handle::handle_of(scope, args.get(0)) else { return };
-    // SAFETY: as above.
-    let Some(id) = unsafe { handle.as_ref() }.nid() else { return };
-    let Some(code) = registry_for(scope, cid, args.get(0)) else { return };
-    let d = dom(scope);
-    let Some(n) = d.arena.get(id).filter(|n| n.kind == crate::dom::NodeKind::Element && n.is_html()) else { return };
-    // (…its local name as the arena has it, with no copy — but exactly where it carries a lone surrogate)
-    let is = n.is_value.as_deref().map(name_key);
-    let reactions = &d.arena.ce_reactions;
-    let found = reactions.look_up(code, &exact_local_name(n), is.as_deref()).and_then(|d| reactions.definition_object(d));
+    let def = definition_for(scope, cid, args.get(0));
+    let found = def.and_then(|d| dom(scope).arena.ce_reactions.definition_object(d));
     if let Some(object) = weak_local(scope, found) {
         rv.set(object);
     }
+}
+// …the definition's number, of the element `value` (its object).
+fn definition_for(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'_, v8::Value>) -> Option<u32> {
+    let handle = crate::node_handle::handle_of(scope, value)?;
+    // SAFETY: the handle lives while its object, an argument, does.
+    let id = unsafe { handle.as_ref() }.nid()?;
+    let code = registry_for(scope, cid, value)?;
+    let d = dom(scope);
+    let n = d.arena.get(id).filter(|n| n.kind == crate::dom::NodeKind::Element && n.is_html())?;
+    // (…its local name as the arena has it, with no copy — but exactly where it carries a lone surrogate)
+    let is = n.is_value.as_deref().map(name_key);
+    d.arena.ce_reactions.look_up(code, &exact_local_name(n), is.as_deref())
+}
+// Whether the definition the element `value` (its object) looks up disables a shadow root (`disabledFeatures`' "shadow",
+// as define() read it).
+pub(crate) fn shadow_disabled(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'_, v8::Value>) -> bool {
+    let Some(def) = definition_for(scope, cid, value) else { return false };
+    dom(scope).arena.ce_reactions.definitions.get(def as usize).and_then(Option::as_ref).is_some_and(|d| d.flags & DEFINE_DISABLE_SHADOW != 0)
 }
 
 // The registry objects the handles `registry_insertion_steps` took a registry away from held no longer — a node pinned to

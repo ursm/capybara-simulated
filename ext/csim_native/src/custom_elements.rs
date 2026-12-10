@@ -44,13 +44,13 @@ impl RealmArena {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "validCustomElementName", valid_custom_element_name, context_id);
     crate::dom::register(scope, ns, "customElementsIn", custom_elements_in, context_id);
-    crate::dom::register(scope, ns, "shadowHostKind", shadow_host_kind_op, context_id);
+    crate::dom::register(scope, ns, "attachShadowPlan", attach_shadow_plan, context_id);
 }
 
-// What an element's local name makes of it as a shadow host (DOM `attachShadow` step 2, "valid shadow host name"): none
-// (0) — another namespace's element, or a name neither listed nor a valid custom element name (`font-face` and the
-// other reserved hyphenated names are none: Chrome's NotSupportedError) — one of the listed elements (`HOST_LISTED`), or
-// a custom element's name (`HOST_CUSTOM`), whose definition may disable a shadow root (the bindings').
+// What an element's local name makes of it as a shadow host (DOM "attach a shadow root" step 2, "valid shadow host
+// name"): none (0) — another namespace's element, or a name neither listed nor a valid custom element name (`font-face`
+// and the other reserved hyphenated names are none: Chrome's NotSupportedError) — one of the listed elements
+// (`HOST_LISTED`), or a custom element's name (`HOST_CUSTOM`), whose definition may disable a shadow root.
 const HOST_LISTED: u32 = 1;
 const HOST_CUSTOM: u32 = 2;
 const SHADOW_HOSTS: [&str; 18] = [
@@ -69,10 +69,38 @@ pub(crate) fn shadow_host_kind(node: &crate::dom::NodeData) -> u32 {
         0
     }
 }
-// __dom.shadowHostKind(nid) -> `shadow_host_kind`.
-fn shadow_host_kind_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
-    rv.set_uint32(crate::dom::dom(scope).arena.get(id).map_or(0, shadow_host_kind));
+// DOM "attach a shadow root" of an element, as `attachShadowPlan` answers it: refused — not a valid shadow host (step 2),
+// or its definition, a custom element name's or an is value's, disables shadow roots (step 3): "does not support" — or,
+// the element a shadow host already (step 4), refused unless its root is declarative and of the mode asked — "already
+// hosts" — and else that root reused, its children replaced with none and its declarative flag cleared by the bindings
+// (its other members kept as they were: whatwg/dom#1246); else a new root (steps 5-…), its flags the ones asked with
+// "available to element internals" where the element is custom or precustomized — packed `flags << 2 | ATTACH_NEW`.
+const ATTACH_UNSUPPORTED: u32 = 0;
+const ATTACH_HOSTS: u32 = 1;
+const ATTACH_REUSE: u32 = 2;
+const ATTACH_NEW: u32 = 3;
+// __dom.attachShadowPlan(host, flags) -> what attaching a shadow root of the SHADOW_* `flags` (dom.rs) to the element
+// `host` (its object) comes to.
+fn attach_shadow_plan(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    use crate::dom::{SHADOW_CLOSED, SHADOW_DECLARATIVE, SHADOW_INTERNALS, STATE_PRECUSTOMIZED};
+    rv.set_uint32(ATTACH_UNSUPPORTED);
+    let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
+    let flags = args.get(1).uint32_value(scope).unwrap_or(0) as u8;
+    let cid = realm_id(scope, &args);
+    let Some(n) = crate::dom::dom(scope).arena.get(id) else { return };
+    let kind = shadow_host_kind(n);
+    let defined = kind == HOST_CUSTOM || n.is_value.is_some();
+    if kind == 0 || (defined && crate::ce_reactions::shadow_disabled(scope, cid, args.get(0))) {
+        return;
+    }
+    let arena = &crate::dom::dom(scope).arena;
+    let Some(n) = arena.get(id) else { return };
+    if let Some(root) = n.shadow_root.and_then(|r| arena.get(r)) {
+        let reused = root.shadow_init & SHADOW_DECLARATIVE != 0 && root.shadow_init & SHADOW_CLOSED == flags & SHADOW_CLOSED;
+        return rv.set_uint32(if reused { ATTACH_REUSE } else { ATTACH_HOSTS });
+    }
+    let internals = if n.state & (STATE_CUSTOM | STATE_PRECUSTOMIZED) != 0 { SHADOW_INTERNALS } else { 0 };
+    rv.set_uint32(u32::from(flags | internals) << 2 | ATTACH_NEW);
 }
 
 // __dom.customElementsIn(rootNid) -> the custom elements of its subtree (`custom_elements_in`), as `nodes_value` answers.
