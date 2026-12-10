@@ -144,4 +144,26 @@ RSpec.describe 'MutationObserver bindings' do
       nil
     ])
   end
+
+  # DOM "queue a mutation observer microtask" queues one only where none is: an event dispatched after a change queues
+  # none of its own, so the records an observer's callback makes are delivered by the microtask their change queued,
+  # after a promise reaction the callback queued before it.
+  it 'delivers the records a callback makes after what it queued before them, an event dispatched or not' do
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], d = document.getElementById('d'), log = [];
+      let calls = 0;
+      new MutationObserver((records) => {
+        log.push(records.map((r) => r.attributeName).join());
+        if (calls++ === 0) {
+          Promise.resolve().then(() => log.push('reaction'));
+          d.setAttribute('b', '1');
+        }
+      }).observe(d, { attributes: true });
+      d.setAttribute('a', '1');
+      d.dispatchEvent(new Event('x'));
+      setTimeout(() => done(log), 0);
+    JS
+    expect(got).to eq(%w[a reaction b])
+  end
 end
