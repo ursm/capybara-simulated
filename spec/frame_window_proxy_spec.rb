@@ -75,4 +75,29 @@ RSpec.describe "a frame's WindowProxy across its navigations" do
     session.execute_script('window.fw = frames[0]; document.querySelector("iframe").remove()')
     expect(session.evaluate_script('[fw.closed, fw.parent, fw.top, fw.frameElement, fw.opener]')).to eq([true, nil, nil, nil, nil])
   end
+
+  # …its timers, animation frame callbacks and microtasks set through its own functions — which stay its own, as in Chrome
+  # and Firefox — never run, none of them throwing: its document is no longer fully active
+  # (html/webappapis/timers/settimeout-detached-iframe.html).
+  it "runs nothing a removed frame's window queues, its functions its own" do
+    session.visit '/'
+    expect(poll_until { session.evaluate_script('frames[0].document.title') == 'A' }).to be(true)
+    session.execute_script(<<~JS)
+      window.fw = frames[0];
+      window.own = [fw.setTimeout, fw.setInterval, fw.clearTimeout, fw.requestAnimationFrame, fw.queueMicrotask];
+      window.ran = [];
+      document.querySelector('iframe').remove();
+      fw.setTimeout(() => ran.push('timeout'), 0);
+      fw.setInterval(() => ran.push('interval'), 10);
+      fw.requestAnimationFrame(() => ran.push('frame'));
+      fw.queueMicrotask(() => ran.push('microtask'));
+      fw.clearTimeout(1);
+      fw.cancelAnimationFrame(1);
+    JS
+    session.execute_script('setTimeout(() => window.waited = true, 50)')
+    expect(poll_until { session.evaluate_script('window.waited') == true }).to be(true)
+    expect(session.evaluate_script(<<~JS)).to eq([true, []])
+      [[fw.setTimeout, fw.setInterval, fw.clearTimeout, fw.requestAnimationFrame, fw.queueMicrotask].every((f, i) => f === own[i]), ran]
+    JS
+  end
 end
