@@ -76,6 +76,56 @@ impl Step {
     fn makes_document(&self) -> bool {
         !matches!(self, Step::Fetch | Step::Blob | Step::None | Step::Download(..))
     }
+
+    // What the document a top-level navigation (the page's, `page`; a window's) makes in it is made of besides its
+    // response — HTML "create and initialize a Document object"'s inputs as its outcome gives them (`Made`) — `replays`
+    // whether it makes an entry's document again (a reload's, a traversal's), `fetched_type` the type the host's response's
+    // body said (`Document(None)`'s).
+    pub(crate) fn made(&self, page: bool, replays: bool, fetched_type: Option<&str>) -> Made {
+        match self {
+            // (…a network error an error document of a new opaque origin; a PDF its viewer's for inline content, of no
+            // policy its response sets but the opener policy a blob's inherits — HTML "create a document for inline
+            // content that doesn't have a DOM")
+            Step::Error => Made { inline: true, opaque: true, ..Made::default() },
+            Step::Inline(_, coop) => Made { inline: true, opaque: true, coop: coop.clone(), ..Made::default() },
+            // (…about:blank an empty `text/html` one of its initiator's origin — a new opaque one for none: the user's —
+            // the page's by the origin the step serialized, a window's by its initiator's realm, which the host names, but
+            // a replay's its entry's document state's, whoever asked for it — and of its initiator's policy container)
+            Step::AboutBlank(origin, coop) => {
+                let about = page || (replays && origin.is_some());
+                Made {
+                    opaque: true,
+                    coop: Some(coop.clone()),
+                    content_type: Some("text/html".to_owned()),
+                    initiator: true,
+                    about_origin: about.then(|| origin.clone()),
+                    replay: about && replays,
+                    ..Made::default()
+                }
+            }
+            Step::BlobDocument(ty, coop) => Made { coop: Some(coop.clone()), content_type: Some(ty.clone()), initiator: true, ..Made::default() },
+            // (…a `data:` URL's of a new opaque origin and its initiator's policy container; the host's response's its own)
+            Step::Document(Some((ty, _))) => Made { opaque: true, content_type: Some(ty.clone()), initiator: true, ..Made::default() },
+            Step::Document(None) => Made { content_type: fetched_type.map(str::to_owned), ..Made::default() },
+            Step::Fetch | Step::Blob | Step::None | Step::Download(..) => Made::default(),
+        }
+    }
+}
+
+// `Step::made`: what the host hands document_init.rs `documentInit` by name — whether it is an inline content
+// document's (`inline`), of a new opaque origin (`opaque`: `origin` 'null'), the opener policy a local scheme's takes
+// (`coop`), the type it is made as (`content_type`), whether its policy container is its initiator's (`initiator`,
+// cloned: the navigation's source policy container), the initiator origin an about:blank one is of (`about_origin`, none
+// an opaque one), whether that is its entry's (`replay`).
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Made {
+    pub(crate) inline: bool,
+    pub(crate) opaque: bool,
+    pub(crate) coop: Option<String>,
+    pub(crate) content_type: Option<String>,
+    pub(crate) initiator: bool,
+    pub(crate) about_origin: Option<Option<String>>,
+    pub(crate) replay: bool,
 }
 
 pub(crate) struct Commit {
@@ -392,6 +442,23 @@ mod tests {
         let mut commit = Commit::new(SessionHistory::of(history.id()).unwrap(), handling, Some(Data::default()), Some("http://a.test".into()), false);
         commit.begin(url);
         commit
+    }
+
+    #[test]
+    fn what_a_document_is_made_of_is_its_steps() {
+        let blank = |origin: Option<&str>| Step::AboutBlank(origin.map(str::to_owned), "unsafe-none".into());
+        let a = Some(Some("http://a.test".to_owned()));
+        assert_eq!(blank(Some("http://a.test")).made(true, false, None).about_origin, a);
+        assert_eq!(blank(None).made(true, false, None).about_origin, Some(None));
+        assert_eq!(blank(Some("http://a.test")).made(false, false, None).about_origin, None);
+        let replayed = blank(Some("http://a.test")).made(false, true, None);
+        assert_eq!((replayed.about_origin, replayed.replay, replayed.opaque, replayed.initiator), (a, true, true, true));
+        assert_eq!(blank(None).made(false, true, None).about_origin, None);
+        assert_eq!(Step::Document(None).made(false, false, Some("text/xml")), Made { content_type: Some("text/xml".into()), ..Made::default() });
+        let data = Step::Document(Some(("text/plain".into(), Vec::new()))).made(true, false, None);
+        assert!(data.opaque && data.initiator && !data.inline);
+        assert_eq!(Step::Inline(None, Some("same-origin".into())).made(true, false, None).coop.as_deref(), Some("same-origin"));
+        assert!(Step::Error.made(false, false, None).inline);
     }
 
     #[test]

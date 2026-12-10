@@ -35,7 +35,7 @@ use std::cell::RefCell;
 use magnus::{function, method, prelude::*, Error, IntoValue, RArray, RHash, RModule, RString, Ruby, TryConvert, Value};
 
 use crate::navigation_commit::{Commit, Handling, Step};
-use crate::navigation_fetch::{blob_load, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
+use crate::navigation_fetch::{blob_load, made_for_ruby, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
 use crate::referrer::http_origin;
 use crate::response_headers::ResponseFields;
 use crate::session_history::{Data, Initiator, SessionHistory};
@@ -782,13 +782,16 @@ impl Machine {
         Some(cmd(ruby, "discard_client", &[rid.into_value_with(ruby)]))
     }
     // The step the host takes: ['commit', step, its reserved client id (a document's), the type its body said, a `blob:`
-    // URL's blob [type, bytes]].
+    // URL's blob [type, bytes], what a top-level one's document is made of besides its response (`made_for_ruby`)].
     fn commit(&mut self, ruby: &Ruby, step: Step) -> Cmd {
         self.phase = Phase::Done;
         let keeps = matches!(step, Step::Document(None) | Step::Inline(None, None));
         let rid = if keeps { self.rid.take() } else { None };
         let blob = self.blob.take().map(|(t, b)| ruby.ary_from_iter([t.into_value_with(ruby), ruby.str_from_slice(&b).as_value()]).as_value());
-        cmd(ruby, "commit", &[step_for_ruby(ruby, step).as_value(), rid.into_value_with(ruby), self.document_type.clone().into_value_with(ruby), blob.into_value_with(ruby)])
+        let made = self.kind.top_level().then(|| step.made(self.kind == Kind::Page, self.replays(), self.document_type.as_deref()));
+        let made = made.map(|m| made_for_ruby(ruby, m, self.source_policy.clone()));
+        let payload = [step_for_ruby(ruby, step).as_value(), rid.into_value_with(ruby), self.document_type.clone().into_value_with(ruby), blob.into_value_with(ruby), made.into_value_with(ruby)];
+        cmd(ruby, "commit", &payload)
     }
 }
 
@@ -825,8 +828,9 @@ impl Navigation {
     //   network error; ['read_body'] -> the response's body, its content codings undone — false where they fail to
     //   decode; ['coop_facts'] -> [origin, initial about:blank, popup
     //   sandboxing flags] of the document it leaves; ['discard_client', id]: a reserved client let go;
-    // - ['superseded', client id], ['unmodeled'], ['commit', step, client id, document type, blob] (the step:
-    //   navigation_fetch.rs `step_for_ruby`; a `blob:` URL's blob [type, bytes]): its end.
+    // - ['superseded', client id], ['unmodeled'], ['commit', step, client id, document type, blob, made] (the step:
+    //   navigation_fetch.rs `step_for_ruby`; a `blob:` URL's blob [type, bytes]; what a top-level one's document is made of
+    //   besides its response, `made_for_ruby`): its end.
     fn next(ruby: &Ruby, rb_self: &Self, answer: Value, now: f64) -> Result<Option<RArray>, Error> {
         let answer = if answer.is_nil() {
             Answer::Nothing
@@ -870,17 +874,6 @@ impl Navigation {
     fn superseded(&self) -> bool {
         self.0.borrow().superseded
     }
-    // #replays? -> whether it makes an entry's document again, a reload's or a traversal's: what that one's document state
-    // keeps is its document's (document_init.rs `documentInit`'s `replay`, navigation_commit.rs `replayed_origin`).
-    fn replays_entry(&self) -> bool {
-        self.0.borrow().replays()
-    }
-    // #source_policy -> `[referrer policy, CSP list]` of the policy container of the document that initiated it as it began
-    // (`Machine::source_policy`): the one a document of a local URL it makes clones (document_init.rs `policy_container`)
-    // — none for one no document initiated, the user's.
-    fn source_policy(&self) -> Option<(String, Option<String>)> {
-        self.0.borrow().source_policy.clone()
-    }
     // #resume: a parked navigation (`defer`) taken again — #next goes on with it, its wait asked anew.
     fn resume(&self) {
         self.0.borrow_mut().deferred = false;
@@ -899,8 +892,6 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("coop_switch?", method!(Navigation::coop_switch, 0))?;
     class.define_method("deferred?", method!(Navigation::deferred, 0))?;
     class.define_method("superseded?", method!(Navigation::superseded, 0))?;
-    class.define_method("replays?", method!(Navigation::replays_entry, 0))?;
-    class.define_method("source_policy", method!(Navigation::source_policy, 0))?;
     class.define_method("resume", method!(Navigation::resume, 0))?;
     Ok(())
 }

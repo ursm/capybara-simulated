@@ -766,6 +766,38 @@ pub(crate) fn step_for_ruby(ruby: &Ruby, step: Step) -> RArray {
     }
 }
 
+// …and what the document it makes is made of besides its response (`Step::made`), as the host hands it document_init.rs
+// `documentInit` — a key each that is set: `inline`, `origin` ('null'), `coop`, `content_type`, `initiator` (`source`,
+// `[referrer policy, CSP list]`, nil for none), `about_origin` (nil an opaque one), `replay`.
+pub(crate) fn made_for_ruby(ruby: &Ruby, made: crate::navigation_commit::Made, source: Option<(String, Option<String>)>) -> magnus::RHash {
+    let hash = ruby.hash_new();
+    let mut set = |k: &str, v: Value| {
+        let _ = hash.aset(ruby.to_symbol(k), v);
+    };
+    if made.inline {
+        set("inline", ruby.qtrue().as_value());
+    }
+    if made.opaque {
+        set("origin", "null".into_value_with(ruby));
+    }
+    if let Some(coop) = made.coop {
+        set("coop", coop.into_value_with(ruby));
+    }
+    if let Some(ty) = made.content_type {
+        set("content_type", ty.into_value_with(ruby));
+    }
+    if made.initiator {
+        set("initiator", source.into_value_with(ruby));
+    }
+    if let Some(origin) = made.about_origin {
+        set("about_origin", origin.into_value_with(ruby));
+    }
+    if made.replay {
+        set("replay", ruby.qtrue().as_value());
+    }
+    hash
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

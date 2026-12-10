@@ -2258,12 +2258,8 @@ module Capybara
       # …and its top-level traversable, whose session history it is (session_history.rs): whether it closed, and what was
       # asked of it (the navigation it was opened for, its close).
       def traversable = @session_history
-      # The policy container of the document that initiated navigation `navigation` as it began, `[referrer policy,
-      # Content-Security-Policy]` (HTML's source snapshot params' source policy container: navigate.rs `source_policy`) —
-      # the one a document of a local URL it makes clones (document_init.rs `policy_container`) — none for one no document
-      # initiated.
-      private def source_policy_container(navigation) = navigation.source_policy
-      # …that of realm `realm`'s document (0 the page) now: what a navigation it begins snapshots — none of a realm gone.
+      # The policy container of realm `realm`'s document (0 the page) now: what a navigation it begins snapshots — none
+      # of a realm gone.
       def policy_container(realm)
         realm = realm.to_i
         return nil unless realm.zero? || @runtime.frame_realm_present?(realm)
@@ -7046,7 +7042,7 @@ module Capybara
         when 'commit'
           step, hop.client_id, type, = args
           hop.document_type = type if type
-          host.result = navigation_committed(navigation, host, step, args[3])
+          host.result = navigation_committed(navigation, host, step, args[3], args[4])
           # (…its body the commit's, read or saved: closed by it)
           hop.rack_body = nil
           nil
@@ -7141,8 +7137,9 @@ module Capybara
         end
       end
       # …and the step it ends in (navigation_commit.rs `Step`), taken: the document it makes, a download, none — its last
-      # hop's response, where it made one (`blob` a local scheme's `[type, bytes]` where it is a blob's).
-      private def navigation_committed(navigation, host, step, blob)
+      # hop's response, where it made one (`blob` a local scheme's `[type, bytes]` where it is a blob's; `made` what a
+      # top-level one's document is made of besides its response, `Step::made`).
+      private def navigation_committed(navigation, host, step, blob, made)
         name, = step
         hop = host.hop if host.hop&.status
         if hop&.rack_body && !%w[document download].include?(name)
@@ -7154,8 +7151,8 @@ module Capybara
         blob &&= {type: blob[0], bytes: blob[1]}
         case host.kind
         when :page
-          commit_page_navigation(navigation, step, hop, document, blob, host.initiator)
-        when :window then commit_window_navigation(navigation, host, step, hop, document, blob)
+          commit_page_navigation(navigation, step, hop, document, blob, made, host.initiator)
+        when :window then commit_window_navigation(navigation, host, step, hop, document, blob, made)
         when :frame then commit_frame_navigation(host.realm, navigation, step, hop, document, host.restored, replay: !host.replayed.nil?)
         when :container then container_response(navigation, host, step, hop, document)
         end
@@ -10669,13 +10666,12 @@ module Capybara
       # its body), of a local scheme's (a `blob:` URL's `blob`, about:blank of its initiator's origins and its referrer
       # — document_init.rs `creator`, `window_about_blank_referrer` — none the user's) — or none, a download saved by
       # the document of realm `source`. What the document is made of the engine's (document_init.rs, as the page's:
-      # `boot_response_into_ctx`): `made` what the navigation makes of it besides its response — a local scheme's its
-      # initiator's policy container, an error document's and a `data:` URL's a new opaque origin.
-      private def commit_window_navigation(fetch, host, (step, type, payload), hop, document, blob)
+      # `boot_response_into_ctx`): `made` what the navigation makes of it besides its response (navigation_commit.rs
+      # `Step::made`), to which the host adds what it names of its realms and its response.
+      private def commit_window_navigation(fetch, host, (step, type, payload), hop, document, blob, made)
         realm_id, history, kind = host.realm, host.history, host.plan[:kind]
         source = host.initiator || realm_id
         url  = fetch.target
-        initiator = source_policy_container(fetch)
         referrer  = fetch.referrer
         case step
         when 'none'
@@ -10684,38 +10680,29 @@ module Capybara
           headers, body = hop ? [hop.headers, hop.rack_body || [hop.document]] : [{'content-type' => type.to_s}, [(payload || blob[:bytes]).to_s]]
           from_document(source) { save_downloaded_response(url, headers, body) }
           return
-        # (…a network error an error document at the URL it failed at, of a new opaque origin, as the page's is:
-        # `commit_error_document`)
+        # (…a network error an error document at the URL it failed at, as the page's is: `commit_error_document`)
         when 'error'
-          body, response, made = '', [0, {'content-type' => 'text/html'}], {inline: true, origin: 'null'}
-        # (…a PDF its viewer's document for inline content, of no policy its response sets: `commit_page_navigation`)
+          body, response = '', [0, {'content-type' => 'text/html'}]
         when 'inline'
-          body, made = '', {inline: true, origin: 'null', coop: payload}
+          body = ''
         # (…about:blank a new empty document — HTML "navigate" to a URL matching about:blank, its reload too, which Chrome
         # measured makes a new one, its writes gone — of the initiator's origin and base URL, referred by the initiator as
-        # its policy says (Chrome: its origin), its policy container the initiator's — a reload as the document it replaces
-        # was, HTML's reload reusing its document state's referrer; the user's of a new opaque origin, no referrer)
+        # its policy says (Chrome: its origin) — a reload as the document it replaces was, HTML's reload reusing its
+        # document state's referrer; the user's of a new opaque origin, no referrer)
         when 'about_blank'
-          body, made = '', {content_type: 'text/html', coop: payload, origin: 'null', initiator: initiator}
+          body = ''
           unless host.by_user && kind != 'traverse'
             made[:creator] = [source, realm_id]
             # (…a reload's referrer the document's it replaces, the engine's to read: document_init.rs `reload_referrer`)
             made[:reload_referrer] = realm_id if kind == 'reload'
             referrer = window_about_blank_referrer(kind, source, host.source, host.plan[:policy], host.plan[:referred], url) unless kind == 'reload'
           end
-          # (…a replay's origin and base URL its entry's document state's — navigation_commit.rs `replayed_origin`, the step's
-          # — whoever asked for it: document_init.rs `about_origin`)
-          made.update(about_origin: type, replay: true) if type && fetch.replays?
         when 'blob_document'
-          body, made = document_payload(blob[:bytes]), {content_type: type, coop: payload, initiator: initiator}
-        # (…the document of its response, the Referer it sent its referrer, its reserved client its own — a `data:` URL's
-        # of a new opaque origin)
+          body = document_payload(blob[:bytes])
+        # (…the document of its response, the Referer it sent its referrer, its reserved client its own)
         when 'document'
-          if hop
-            body, made = document_payload(document), {headers: hop.headers, content_type: hop.document_type}
-          else
-            body, made = document_payload(payload), {content_type: type, origin: 'null', initiator: initiator}
-          end
+          body = document_payload(hop ? document : payload)
+          made[:headers] = hop.headers if hop
         end
         response ||= [hop.status, hop.headers] if hop
         sw  = [@sw_partition, Native.site(url).to_s] if hop && http_url?(url) && sw_registered?
@@ -11886,7 +11873,7 @@ module Capybara
       # The page's navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that
       # says): the document it makes committed — of its last hop `hop`'s response (`document` its body), or of a local
       # scheme's (a `blob:` URL's `blob`, about:blank of initiator `initiator`'s origin) — or none.
-      private def commit_page_navigation(fetch, (step, type, payload), hop, document, blob, initiator)
+      private def commit_page_navigation(fetch, (step, type, payload), hop, document, blob, made, initiator)
         url = fetch.target
         # (…the document's referrer the request's, the last hop's: a redirect determines it anew)
         referrer = fetch.referrer
@@ -11908,7 +11895,7 @@ module Capybara
         when 'inline'
           self.page_url = url
           response = hop ? [hop.status, hop.headers] : [200, {'content-type' => type}]
-          boot_response_into_ctx('', response, referrer: referrer, coop_switch: fetch.coop_switch?, client_id: hop&.client_id, inline: true, origin: 'null', coop: payload)
+          boot_response_into_ctx('', response, referrer: referrer, coop_switch: fetch.coop_switch?, client_id: hop&.client_id, **made)
         # A URL that matches about:blank names an empty, network-less document (HTML "navigate": about:blank's navigation
         # params made with no fetch): its origin its initiator's (`type`), an opaque one for none (a visit's — HTML
         # "determine the origin", Chrome measured — or an opaque initiator's: a sandboxed document's), and its base URL that
@@ -11921,9 +11908,9 @@ module Capybara
           realm = initiator&.fetch(:realm, nil)
           base = realm && (realm.zero? || @runtime.frame_realm_alive?(realm)) ? {base_realm: realm} : {about_base: initiator&.fetch(:url).to_s}
           self.page_url = url
-          boot_response_into_ctx('', ABOUT_BLANK_RESPONSE, referrer: referrer, coop: payload, initiator: source_policy_container(fetch), about_origin: type, replay: fetch.replays?, **base)
+          boot_response_into_ctx('', ABOUT_BLANK_RESPONSE, referrer: referrer, **made, **base)
         when 'blob_document'
-          boot_blob_document(url, blob[:bytes], type, flushed: true, referrer: referrer, coop: payload, initiator: source_policy_container(fetch))
+          boot_blob_document(url, blob[:bytes], type, flushed: true, referrer: referrer, **made)
         # Full-reload navigation rebuilds the JS Context from the warm
         # snapshot. Per-visit fresh VM avoids partial-reset drift
         # (jQuery `.ready`, rails-ujs `_rails_loaded`, accumulated
@@ -11933,9 +11920,9 @@ module Capybara
         when 'document'
           self.page_url = url
           if hop
-            boot_response_into_ctx(document, [hop.status, hop.headers], referrer: referrer, coop_switch: fetch.coop_switch?, client_id: hop.client_id, content_type: hop.document_type)
+            boot_response_into_ctx(document, [hop.status, hop.headers], referrer: referrer, coop_switch: fetch.coop_switch?, client_id: hop.client_id, **made)
           else
-            boot_response_into_ctx(payload, [200, {'content-type' => type}], referrer: referrer, origin: 'null', initiator: source_policy_container(fetch))
+            boot_response_into_ctx(payload, [200, {'content-type' => type}], referrer: referrer, **made)
           end
         end
       end
