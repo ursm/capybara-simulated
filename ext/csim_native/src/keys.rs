@@ -1960,6 +1960,28 @@ fn next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     answer_next(scope, &args, rv, outcome);
 }
 
+// __dom.keySelection(n, selectionState) -> `SELECTION_*`: the selection a key edits in editing host `n` — the
+// document's, as its state `selectionState` holds it — none where it is out of the document or starts anywhere but in
+// an editable part of `n` (an editing host nested in it the one edited), else whether it is collapsed: its range as it
+// is, not retargeted out of a shadow tree as the Selection's members are.
+fn selection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_uint32(SELECTION_NONE);
+    let Some(n) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
+    let cid = crate::dom::realm_id(scope, &args);
+    let (_, connected) = crate::selection::caret_points(scope, cid, args.get(1));
+    let Some([start, end]) = connected else { return };
+    let arena = crate::dom::realm(scope, cid);
+    let at = match arena.get(start.0) {
+        Some(node) if node.kind == crate::dom::NodeKind::Element => Some(start.0),
+        Some(node) => arena.parent_of(start.0).or(node.host),
+        None => None,
+    };
+    let Some(at) = at.filter(|&at| arena.get(at).is_some_and(|a| a.kind == crate::dom::NodeKind::Element) && arena.is_editable(at)) else { return };
+    if crate::ranges::contains(arena, n, at) {
+        rv.set_uint32(if start == end { SELECTION_COLLAPSED } else { SELECTION_RANGE });
+    }
+}
+
 // __dom.keyAbort(): the gesture under way dropped — its player left it by a throw — so the one it was nested in goes on.
 fn abort_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     crate::dom::dom(scope).keyboard.gestures.pop();
@@ -1999,6 +2021,7 @@ fn own_property<'s>(scope: &mut v8::PinScope<'s, '_>, obj: v8::Local<'s, v8::Obj
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "keyGesture", gesture_op, context_id);
     crate::dom::register(scope, ns, "keyNext", next_op, context_id);
+    crate::dom::register(scope, ns, "keySelection", selection_op, context_id);
     crate::dom::register(scope, ns, "keyAbort", abort_op, context_id);
     crate::dom::register(scope, ns, "keysHeld", held_op, context_id);
     crate::dom::register(scope, ns, "keyModifiers", modifiers_op, context_id);
