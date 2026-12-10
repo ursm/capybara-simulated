@@ -36,6 +36,10 @@ pub(crate) struct Media {
     // the position takes once there is some (HTML §4.8.11.8) — what `currentTime` reads meanwhile, where it is not 0.
     current_time: f64,
     default_start: f64,
+    // The seeks under way (HTML §4.8.11.9 "seek"): each begun — `seeking` true from then — and not yet past its stable
+    // state (`SEEK_STABLE`), the last of which sets `seeking` false; an earlier one a later one aborted (step 3) ends
+    // there, its `timeupdate` and `seeked` not fired.
+    seeks: u32,
     // NaN with no media data.
     duration: f64,
     playing: bool,
@@ -83,6 +87,7 @@ static INITIAL: Media = Media {
     current_src: String::new(),
     current_time: 0.0,
     default_start: 0.0,
+    seeks: 0,
     duration: f64::NAN,
     playing: false,
     default_rate: 1.0,
@@ -274,6 +279,7 @@ const VIDEO_HEIGHT: u32 = 11;
 const CURRENT_SRC: u32 = 12;
 const ERROR: u32 = 13;
 const ENDED: u32 = 14;
+const SEEKING: u32 = 15;
 
 fn element(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<NodeId> {
     crate::node_handle::nid_of(scope, value)
@@ -303,6 +309,7 @@ fn media_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         VIDEO_WIDTH => rv.set_uint32(m.video_size[0]),
         VIDEO_HEIGHT => rv.set_uint32(m.video_size[1]),
         ERROR => rv.set_uint32(if m.error == 0 { 0 } else { m.failures }),
+        SEEKING => rv.set_bool(m.seeks > 0),
         ENDED => {
             let looping = looping(&crate::dom::dom(scope).arena, id);
             rv.set_bool(crate::dom::dom(scope).arena.media(id).ended(looping));
@@ -317,9 +324,9 @@ const OUT_OF_RANGE: u32 = 2;
 
 // __dom.mediaSet(media, member, value) -> `DONE` or `OUT_OF_RANGE`: the member set — a rate, the volume (0 to 1),
 // mutedness or pitch preservation, its event (`ratechange`, `volumechange`: §4.8.11.8, §4.8.11.13) queued only where
-// what it reads changed; the current time — a seek, its `seeking`, `timeupdate` and `seeked` queued, where there is media
-// data, else the default playback start position, which reads back (-0 as 0). A value that reads the same is not written:
-// -0 for 0 reads back 0.
+// what it reads changed; the current time — a seek, `seeking` true from now, its `seeking`, `timeupdate` and `seeked`
+// queued, where there is media data, else the default playback start position, which reads back. A value that reads the
+// same is not written: -0 for 0 reads back 0.
 fn media_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(DONE);
     let Some(id) = element(scope, args.get(0)) else { return };
@@ -352,7 +359,8 @@ fn media_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         // (…the new position no later than the end of the resource and no earlier than its start: the seek's steps 8-9)
         CURRENT_TIME => {
             m.current_time = number.min(m.duration).max(0.0) + 0.0;
-            &["seeking", "timeupdate", "seeked"]
+            m.seeks += 1;
+            &SEEK
         }
         _ => &[],
     };
@@ -429,6 +437,8 @@ fn media_load(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         m.current_time = 0.0;
         m.duration = f64::NAN;
     }
+    // (…no seek under way: what one had queued is the earlier load's)
+    m.seeks = 0;
     m.error = 0;
     m.rate = m.default_rate;
     m.deferred = false;
@@ -691,9 +701,10 @@ fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let rewound = m.ended(looped);
     if rewound {
         m.current_time = 0.0;
+        m.seeks += 1;
     }
     let has_data = m.ready > HAVE_CURRENT_DATA;
-    let mut events: Vec<&str> = if rewound { vec!["seeking"] } else { vec![] };
+    let mut events: Vec<&str> = if rewound { vec![SEEK[0]] } else { vec![] };
     if !m.playing {
         m.playing = true;
         events.extend(if has_data { &["play", "playing", RESOLVE][..] } else { &["play", "waiting"][..] });
@@ -701,7 +712,7 @@ fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         events.push(RESOLVE);
     }
     if rewound {
-        events.extend(["timeupdate", "seeked"]);
+        events.extend(&SEEK[1..]);
     }
     if !events.is_empty() {
         queue_events(scope, id, &events);
@@ -844,6 +855,13 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         match ty.as_str() {
             RESOLVE => settle_play(scope, el, PLAYED),
             ABORT_PLAY => settle_play(scope, el, ABORTED),
+            SEEK_STABLE => {
+                let m = crate::dom::dom(scope).arena.media_mut(id);
+                m.seeks = m.seeks.saturating_sub(1);
+                if m.seeks > 0 {
+                    break;
+                }
+            }
             _ => fire(scope, el, ty),
         }
     }
@@ -855,9 +873,14 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     }
 }
 // What an event list may hold beside events: its pending play promises resolved ("notify about playing"), or rejected
-// with an AbortError (paused first).
+// with an AbortError (paused first); and a seek's stable state (HTML "seek" steps 14-15), `seeking` false after the last
+// seek under way — an earlier one, aborted by a later one, ending there.
 const RESOLVE: &str = "!resolve";
 const ABORT_PLAY: &str = "!abort";
+const SEEK_STABLE: &str = "!stable";
+// …and a seek's: its `seeking`, then — past its stable state — `timeupdate` and `seeked` (steps 11, 14-18), each in the
+// task that queues the seek's events, the media data there as it is asked (nothing streams).
+const SEEK: [&str; 4] = ["seeking", SEEK_STABLE, "timeupdate", "seeked"];
 // …settled by the bindings (media.js `settlePlayPromises`): `PLAYED` resolved, else rejected — `ABORTED` with an
 // AbortError, `NOT_SUPPORTED` with a NotSupportedError.
 const ABORTED: u32 = 3;
@@ -912,7 +935,8 @@ fn loop_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
         return Vec::new();
     }
     m.current_time = 0.0;
-    vec!["seeking", "timeupdate", "seeked"]
+    m.seeks += 1;
+    SEEK.to_vec()
 }
 // The resource's metadata (§4.8.11.5 "media data processing", §4.8.11.7): its duration — a video's decoded, an audio's
 // its container's — a video's size and taint, HAVE_METADATA, and the seek to the default
@@ -937,6 +961,7 @@ fn metadata_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
     let seeked = start > 0.0;
     if seeked {
         m.current_time = if duration.is_finite() { start.min(duration) } else { start };
+        m.seeks += 1;
     }
     let mut events = Vec::new();
     if !same_number(had, duration) {
@@ -947,7 +972,7 @@ fn metadata_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
     }
     events.push("loadedmetadata");
     if seeked {
-        events.extend(["seeking", "timeupdate", "seeked"]);
+        events.extend(SEEK);
     }
     events
 }

@@ -103,6 +103,38 @@ RSpec.describe 'Media element state' do
     expect(s.evaluate_script('[v.currentTime, v.ended]')).to eq([0, false])
   end
 
+  # `seeking` is true from a seek until its stable state (HTML §4.8.11.9 "seek" steps 5, 14-15): in the script that seeks,
+  # its microtasks and its `seeking` event, false by its `timeupdate` and `seeked`; a seek asked while one is under way
+  # aborts that one (step 3), whose `timeupdate` and `seeked` don't fire. Chrome and Firefox (csim-bench gen49 `seek`):
+  # 'sync:true micro:true seeking:true timeupdate:false seeked:false', then 'seeking:true seeking:true timeupdate:false
+  # seeked:false' for two seeks in a row (Firefox; Chrome had not ended the second within its time budget).
+  it 'is seeking from a seek until its stable state' do
+    video = File.binread(File.expand_path('fixtures/media/full.mp4', __dir__))
+    app = lambda {|env|
+      next [200, {'content-type' => 'video/mp4'}, [video]] if env['PATH_INFO'] == '/m.mp4'
+
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+    }
+    s = simulated_session(app).tap {|session| session.visit '/' }
+    s.execute_script(<<~'JS')
+      window.v = document.createElement('video');
+      v.src = 'm.mp4';
+    JS
+    expect(s.evaluate_script('[v.readyState, v.seeking]')).to eq([4, false])
+    s.execute_script(<<~'JS')
+      window.log = [];
+      for (const t of ['seeking', 'timeupdate', 'seeked']) v.addEventListener(t, () => log.push(t + ':' + v.seeking));
+      v.currentTime = 0.5;
+      log.push('sync:' + v.seeking);
+      queueMicrotask(() => log.push('micro:' + v.seeking));
+    JS
+    expect(s.evaluate_script('log.join(" ")')).to eq('sync:true micro:true seeking:true timeupdate:false seeked:false')
+    s.execute_script('log = []; v.currentTime = 0.25; v.currentTime = 0.3; log.push("sync:" + v.seeking)')
+    expect(s.evaluate_script('[log.join(" "), v.seeking, v.currentTime]')).to eq(['sync:true seeking:true seeking:true timeupdate:false seeked:false', false, 0.3])
+    s.execute_script('v.currentTime = 0.1; v.load()')
+    expect(s.evaluate_script('v.seeking')).to be(false)
+  end
+
   # play() on an element that has ended playback seeks to the start first (HTML §4.8.11.8 "internal play steps" step 2):
   # its `seeking` queued as the seek begins, before the play steps' `play` / `playing`, its `timeupdate` and `seeked` after.
   it 'plays an element that has ended playback from the start' do
