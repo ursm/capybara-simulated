@@ -466,9 +466,12 @@ module Capybara
         # - each version's lifecycle: whose next step is queued, what a step it took waits for (`step`);
         # - the registrations unregistered whose Clear Registration waits (`unregister`);
         # - whether a frame navigation waits on an activating registration (`retry_navs`).)
-        # keepalive_start machinery: detached request results, and each request's reservation of its fetch group's 64 KiB
-        # in-flight payload quota (keepalive.rs, this window's session of it). Survives per-visit rebuilds by design.
-        @keepalive_results = {}
+        # keepalive_start machinery: each request under way — its fetch group, a realm's or a worker's (negated) — and the
+        # answers come for a realm's, `[id, realm, answer]`, until the window delivers them (`deliver_keepalives`); each
+        # request's reservation of its fetch group's 64 KiB in-flight payload quota (keepalive.rs, this window's session of
+        # it). Survives per-visit rebuilds by design.
+        @keepalive_live    = {}
+        @keepalive_done    = []
         @keepalive_seq     = 0
         @keepalive_lock    = Mutex.new
         @keepalive_session = Native.keepalive_session_new
@@ -1150,7 +1153,7 @@ module Capybara
       # drain that channel, without paying an unconditional drain on
       # timer-driven runloop pages.
       def async_io_pending?
-        worker_pending? || event_source_pending? || hijack_fetch_pending? || window_message_pending? || websocket_pending? ||
+        worker_pending? || event_source_pending? || hijack_fetch_pending? || keepalive_pending? || window_message_pending? || websocket_pending? ||
           image_fetches_pending? || window_tasks_takeable? || agent_notices_pending? || sw_host_work_pending?
       end
       # …of those of this window's own, the ones that are work under way, which its own step delivers whichever window is
@@ -1158,8 +1161,8 @@ module Capybara
       # may never answer), what its event streams and its hijacked fetches have read (not a long poll still open), its
       # cross-window inboxes, its WebSockets', its images'.
       def own_work_pending?
-        worker_drive_pending? || event_source_pending? || !@hijack_fetch_queue.empty? || window_message_pending? || websocket_pending? ||
-          image_fetches_pending?
+        worker_drive_pending? || event_source_pending? || !@hijack_fetch_queue.empty? || !@keepalive_done.empty? || window_message_pending? ||
+          websocket_pending? || image_fetches_pending?
       end
 
       # The engine registries' notices (agents.rs — IndexedDB's, Web Locks') for this window's realms, taken — each realm
@@ -2951,7 +2954,8 @@ module Capybara
         # a frame's, whose container's `load` a wait is for, a pop-up's, whose `w.onload` its opener's is (`imagesHoldLoad`).
         # (…a worker's work under way, not a message posted to one that may never answer: a worker that only listens kept every
         # failing matcher waiting out its wait)
-        return true if worker_drive_pending? || event_source_pending? || hijack_fetch_pending? || window_message_pending? || window_tasks_takeable? || websocket_pending?
+        return true if worker_drive_pending? || event_source_pending? || hijack_fetch_pending? || keepalive_pending? || window_message_pending? || window_tasks_takeable? ||
+                       websocket_pending?
         return true if image_fetches_pending? && @runtime.call('imagesHoldLoad') == true
         # …and a worker whose own timers are still to fire counts as the page's own do: it runs on its own thread and
         # clock, and what it posts when they fire is what a wait is for — `setTimeout(() => postMessage('w2'), 300)`
@@ -3391,13 +3395,14 @@ module Capybara
         own_planned.anybits?(~OWN_TRAVERSAL)
       end
 
-      # Every background async channel's deliveries (EventSource / Worker / hijacked fetch / postMessage / WebSocket /
+      # Every background async channel's deliveries (EventSource / Worker / hijacked fetch / keepalive / postMessage / WebSocket /
       # image / agent notices), the service worker host's work and the navigations a worker asked of the session's other
       # windows, taken into JS state — a settle's, a poll's, a background window's step's alike: how many there were.
       ASYNC_CHANNEL_DELIVERIES = %i[
         deliver_event_source_events
         deliver_worker_messages
         deliver_hijacked_fetches
+        deliver_keepalives
         deliver_window_messages
         deliver_websocket_events
         deliver_image_fetches
@@ -3441,7 +3446,7 @@ module Capybara
         end
         # (1) Background async (cheap Ruby-side checks, no V8 crossing) we must let
         #     land before jumping the clock: advance one fixed step, reset the guard.
-        if worker_pending? || event_source_pending? || hijack_fetch_pending? || websocket_pending? || image_fetches_pending? || agent_notices_pending?
+        if worker_pending? || event_source_pending? || hijack_fetch_pending? || keepalive_pending? || websocket_pending? || image_fetches_pending? || agent_notices_pending?
           @ff_transient_polls = 0
           return POLL_TICK_STEP_MS
         end
@@ -5691,8 +5696,8 @@ module Capybara
       # host thread at fetch() time, so it survives the death of the realm that issued
       # it (the whole point — an unload/pagehide handler's beacon must reach the server
       # after its iframe is removed; the WPT keepalive family stashes a token the NEXT
-      # page polls for). The issuing realm, if it stays alive, collects the result by
-      # polling keepalive_take on its normal deferred tick. Threads are NOT killed on
+      # page polls for). Its answer is delivered to the issuing realm as it comes, if that realm is still there — a
+      # window's by the window's drain (`deliver_keepalives`), a worker's by its inbox. Threads are NOT killed on
       # per-visit rebuild — surviving navigation is the contract — only at session
       # reset (reset_workers), when the Rack app itself goes away. The Fetch keepalive
       # quota — 64 KiB of in-flight request payload, each fetch group's: its client's document's (keepalive.rs) — is
@@ -5711,7 +5716,7 @@ module Capybara
           ticket = Native.keepalive_reserve(@keepalive_session, group, size) or return -1
 
           id = (@keepalive_seq += 1)
-          @keepalive_results[id] = :pending
+          @keepalive_live[id] = group
           spawn_app_request_thread do
             r = nil
             begin
@@ -5723,30 +5728,64 @@ module Capybara
                 nil
               end
             ensure
-              # Release + finalize under `ensure`: an escaping non-StandardError (or a
+              # Release + answer under `ensure`: an escaping non-StandardError (or a
               # kill) must not strand the reservation for the session, nor leave a
-              # live page's poll parked on :pending forever. The ticket makes the
+              # live page's promise unanswered forever. The ticket makes the
               # release GENERATION-SAFE: one reset_workers cleared, or of a document
               # its realm no longer shows, lets nothing of the quota now go.
               Native.keepalive_release(ticket)
-              @keepalive_lock.synchronize do
-                @keepalive_results[id] = r if @keepalive_results[id] == :pending
-              end
+              keepalive_answered(id, r)
             end
           end
         end
         id
       end
-
-      # One-shot: {pending: true} while the thread runs; the response wire hash (or
-      # nil = network error) once done, deleting the slot.
-      def keepalive_take(id)
+      # …its answer come (`r`, rack_fetch's, nil a network error): a worker's into its inbox, a realm's for the window's
+      # next drain — none of a request the session let go of meanwhile (a reset's).
+      private def keepalive_answered(id, r)
         @keepalive_lock.synchronize do
-          r = @keepalive_results[id.to_i]
-          return {'pending' => true} if r == :pending
+          group = @keepalive_live.delete(id) or return
+          if group.negative?
+            @workers.dig(-group, :inbox)&.push({kind: 'keepalive', id: id, response: r})
+          else
+            @keepalive_done << [id, group, r]
+          end
+        end
+      end
+      # …whether one is answered, or under way for a client still there to take its answer, which a settle waits for: the
+      # page's document that made it, a frame's — loading or loaded — or a worker's. (The map read empty without the lock,
+      # as a worker thread's `keepalive_start` may add to it: what is in it, under it.)
+      def keepalive_pending?
+        return true unless @keepalive_done.empty?
+        return false if @keepalive_live.empty?
 
-          @keepalive_results.delete(id.to_i)
-          r
+        @keepalive_lock.synchronize { @keepalive_live.each_value.any? {|group| keepalive_client_there?(group) } }
+      end
+      private def keepalive_client_there?(group)
+        return false if group.nil?
+        return true if group.zero?
+
+        group.positive? ? @runtime.frame_realm_present?(group) : @workers.key?(-group)
+      end
+      # …and the answers come, each to its realm on a task of its own (fetch.js `deliverKeepalive`) — one of a frame still
+      # loading kept until its document is there to take it, one of a realm gone dropped: how many delivered.
+      def deliver_keepalives
+        return 0 if @keepalive_done.empty?
+
+        done = @keepalive_lock.synchronize { @keepalive_done.slice!(0..) }
+        later, done = done.partition {|_, realm, _| !realm.zero? && !@runtime.frame_realm_alive?(realm) && @runtime.frame_realm_present?(realm) }
+        @keepalive_lock.synchronize { @keepalive_done.unshift(*later) } unless later.empty?
+        done.each do |id, realm, r|
+          @runtime.realm_call(realm, 'deliverKeepalive', id, r) if realm.zero? || @runtime.frame_realm_alive?(realm)
+        end
+        done.size
+      end
+      # …the page's document gone, and its frames with it: what they have under way answers no one, and nothing waits for
+      # it — whatever numbers the next document's realms take.
+      private def keepalive_document_gone
+        @keepalive_lock.synchronize do
+          @keepalive_live.transform_values! {|group| group && group >= 0 ? nil : group }
+          @keepalive_done.reject! {|_, realm, _| realm >= 0 }
         end
       end
 
@@ -8839,7 +8878,10 @@ module Capybara
         # dispose/reset! drain them (join, so the beacon still lands) via
         # drain_app_request_threads before this runs. A late release is generation-safe against this clear regardless
         # (keepalive.rs).
-        @keepalive_lock.synchronize { @keepalive_results.clear }
+        @keepalive_lock.synchronize do
+          @keepalive_live.clear
+          @keepalive_done.clear
+        end
         Native.keepalive_clear(@keepalive_session)
         # (…the session's MessagePort channels its host's to clear: port_channels.rs)
         Native.port_channels_clear(@session_partition) if sw_host?
@@ -9659,6 +9701,10 @@ module Capybara
               # The outcome of a WindowClient.navigate() this worker is awaiting — settles the
               # promise it is holding (js/src/workers.js swClientNavigateResult).
               rt.call('swClientNavigateResult', msg[:nav_id], msg[:url], msg[:client], msg[:error])
+            elsif msg.is_a?(Hash) && msg[:kind] == 'keepalive'
+              # A keepalive request of this worker's answered (`keepalive_answered`): its fetch's promise settled on a task
+              # of its own (fetch.js `deliverKeepalive`).
+              rt.call('deliverKeepalive', msg[:id], msg[:response])
             elsif msg.is_a?(Hash) && msg[:kind] == 'sw_client_settled'
               # A reserved client execution ready, or discarded: the `clients.get` of it this worker waits on settled
               # (js/src/workers.js), its continuation drained as an unregister result's is.
@@ -12085,6 +12131,7 @@ module Capybara
         )
         # (…the page's next document a fetch group of its own: its keepalive quota anew — keepalive.rs `retire`)
         Native.keepalive_retire(@keepalive_session, 0)
+        keepalive_document_gone
         # (…its time origin now, as `Date` reads it: the wall clock's, as its server's `Time.now` is — not where the last
         # page's `Date` had gone on to, however far its virtual clock ran ahead of real time: a page's `Date` 30 s ahead of
         # its server's misreads every "x minutes ago", every expiry it is sent. A document's own clock is the one that

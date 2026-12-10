@@ -27,7 +27,6 @@ module Capybara
         'assetDocumentStarted'         => ->(b) { b.asset_document_started },
         # fetch(…, {keepalive}) — eager detached-thread dispatch + one-shot result poll.
         'keepaliveStart'               => ->(b, request, body) { b.keepalive_start(request, body) },
-        'keepaliveTake'                => ->(b, id) { b.keepalive_take(id) },
         # A controlled document's subresource → its controller's fetch event, synchronously, its request the plan's (its
         # destination too). See sw_script_subresource_fetch.
         'swScriptFetch'                => lambda {|b, r|
