@@ -1865,38 +1865,15 @@ module Capybara
       # its name (`:enter`, `:f5`) — a modifier's held for every key after it, to the end or `:null` (Selenium's
       # `send_keys(:shift, 'a', 'b')` types `AB`); an Array a chord, its parts pressed in turn and every modifier then
       # released. Each is handed over as an atom; the engine presses them (keys.rs `KeyGesture`) and refuses a name that
-      # names no key, which raises here as Selenium raises.
+      # names no key, which raises here as Selenium raises. One gesture for them all: a microtask checkpoint follows each
+      # listener and the event loop runs at each key's task boundary (`play_keys`), so an editor that reconciles its view
+      # as each key lands (ProseMirror, Trix) sees them one at a time, as in a browser.
       def send_keys(handle, keys)
         mark_action_baseline
         tick_real_time
         invalidate_find_cache
         ensure_alive_after_tick(handle)
-        atoms = keys.map {|k| key_atom(k) }
-        # Contenteditable hosts (ProseMirror, Trix, Tiptap) reconcile
-        # their view between chars; a batched `sendKeys` queues
-        # all `beforeinput` events on the same microtask round and PM
-        # nukes the editor wrapper when its reconciler can't apply
-        # them in order. Split multi-char text atoms into per-char
-        # calls with a `settle` between so PM commits each transaction
-        # before the next char arrives. Plain `<input>` / `<textarea>`
-        # don't need this — keep the single batched call there. (…text
-        # alone: a symbol's modifier held over the text is one call's)
-        has_multichar_text = atoms.any? {|a| a['kind'] == 'text' && a['value'].to_s.length > 1 }
-        if has_multichar_text && atoms.all? {|a| a['kind'] == 'text' } && dom_call('isContentEditable', handle)
-          per_char = atoms.flat_map {|a|
-            next a unless a['kind'] == 'text' && a['value'].to_s.length > 1
-            a['value'].to_s.each_char.map {|c| {'kind' => 'text', 'value' => c} }
-          }
-          head, *tail = per_char
-          play_keys('sendKeys', handle, [head])
-          tail.each {|atom|
-            tick_real_time
-            play_keys('sendKeys', handle, [atom])
-            settle
-          }
-        else
-          play_keys('sendKeys', handle, atoms)
-        end
+        play_keys('sendKeys', handle, keys.map {|k| key_atom(k) })
         drain_after_user_action
       end
 
