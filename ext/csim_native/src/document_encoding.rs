@@ -13,16 +13,15 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "decodeDocument", decode_document_op, context_id);
 }
 
-// __dom.decodeDocument(bytes, contentType, parentEncoding, xhr) -> [text, encoding name]; `parentEncoding` null where
-// the document inherits none (no parent document, or one of another origin); `xhr` an XHR document response.
+// __dom.decodeDocument(bytes, contentType, xhr) -> [text, encoding name]: the calling realm's document's, which a frame's
+// container document's encoding is inherited by (`inherited`) — or, `xhr`, an XHR document response.
 fn decode_document_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(args.get(0)) else { return };
     let mut bytes = vec![0u8; view.byte_length()];
     view.copy_contents(&mut bytes);
     let content_type = args.get(1).to_rust_string_lossy(scope);
-    let parent = args.get(2);
-    let parent = (!parent.is_null_or_undefined()).then(|| parent.to_rust_string_lossy(scope)).and_then(|label| Encoding::for_label(label.as_bytes()));
-    let reading = if args.get(3).is_true() { Reading::Xhr } else { Reading::Navigation(parent) };
+    let cid = crate::dom::realm_id(scope, &args);
+    let reading = if args.get(2).is_true() { Reading::Xhr } else { Reading::Navigation(inherited(scope, cid)) };
     let (text, used, _) = sniff(&bytes, &content_type, reading).decode(&bytes);
     let (Some(text), Some(name)) = (v8::String::new(scope, &text), v8::String::new(scope, used.name())) else { return };
     let pair: [v8::Local<v8::Value>; 2] = [text.into(), name.into()];
@@ -30,6 +29,16 @@ fn decode_document_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     rv.set(pair.into());
 }
 
+// The encoding realm `cid`'s document inherits (HTML encoding sniffing, its container document step): its container
+// document's — a frame's parent realm's document's, a top-level one none — where that is of its origin.
+fn inherited(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<&'static Encoding> {
+    let parent = crate::dom::realm(scope, cid).parent_realm(cid)?;
+    if !crate::realm_location::realms_same_origin(scope, parent, cid) {
+        return None;
+    }
+    let arena = &crate::dom::dom(scope).arena;
+    Encoding::for_label(arena.document_states.encoding(arena.realm_document(parent)?).as_bytes())
+}
 
 // Which document is being read: a navigation's — a frame's with its PARENT's encoding to inherit, if same-origin —
 // or an XHR "document response", which prescans no further than the first 1024 bytes, inherits nothing, and is UTF-8

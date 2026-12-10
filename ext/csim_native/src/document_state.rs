@@ -112,7 +112,7 @@ impl DocumentStates {
         self.0.is_empty() && self.1.is_empty()
     }
     // `doc`'s character encoding, UTF-8 until one is set.
-    fn encoding(&self, doc: NodeId) -> &str {
+    pub(crate) fn encoding(&self, doc: NodeId) -> &str {
         self.1.get(&doc).and_then(|t| t.texts[TEXT_ENCODING].as_deref()).filter(|e| !e.is_empty()).unwrap_or("UTF-8")
     }
     // `doc`'s referrer (`document.referrer`), none until its load gave it one.
