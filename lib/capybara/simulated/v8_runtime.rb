@@ -339,6 +339,10 @@ module Capybara
       def initialize(browser)
         @browser = browser
         @ctx     = nil
+        # The window's clock as its event loop tells it, at each move and each step's end, for any thread of the host to
+        # read — a worker's following it among them — and the host's clock's offset its documents take (agent_clock.rs
+        # `WindowClock`): told to each isolate as its page's realm is made (`init_page_realm`).
+        @window_clock = Native::WindowClock.new
         # Every context is built from the base snapshot (bridge +
         # vendor bundle). Library scripts (`<script src>`) get evaluated
         # per-visit just like a real browser does on page navigation.
@@ -507,9 +511,6 @@ module Capybara
           # event loop's (timers.js `runTaskIn`): their fired/dirtied are in the result.
           r = @browser.running_event_loop { stepping { walks_guarded { V8Runtime.engine_call(ctx, 'runLoopStep', (cut || left), max_iter.to_i, !!yield_on_gen) } } }
           r = { 'fired' => 0, 'gen' => 0, 'dirtied' => false } unless r.is_a?(Hash)
-          @clock = r['now'].to_f if r['now']
-          @clock_date = r['date'].to_f if r['date']
-          @clock_held = r['held'].to_f if r['held']
           out = out ? out.merge(r, 'fired' => out['fired'].to_i + r['fired'].to_i, 'dirtied' => out['dirtied'] || r['dirtied']) : r
           # (…and a step over at the navigation turn, what it made due taken — off the stack, none from inside a call of the
           # host's into the window, whose caller's drain takes it — before what is due after it runs)
@@ -540,9 +541,9 @@ module Capybara
       # run first, in the order of their times — none from inside a call of the host's into the window, which a step must
       # not nest in.
       def run_due_by(at)
-        return if @call_depth.to_i.positive? || @stepping || !@clock || at >= @clock
+        return if @call_depth.to_i.positive? || @stepping || at >= clock
 
-        run_loop_step((at - @clock).floor)
+        run_loop_step((at - clock).floor)
       end
 
       # (…a step under way, which a host fn a task of it calls must not nest another in: `run_due_by`)
@@ -553,27 +554,16 @@ module Capybara
         @stepping = was
       end
 
-      # The window's virtual clock as its last event-loop step left it (ms), which a worker's clock follows — read from
-      # the worker's own thread (Browser#run_worker).
-      def clock = @clock || 0.0
-      # …as a spin inside a host call left it, which no step's result told (Browser#spin_serve_workers).
-      def clock_at(now) = (@clock = now.to_f)
-      # …and what its `Date` read then, before any offset — its own time, which a worker catching up with it takes, and
-      # where it was held (timers.js `clockAtLeast`), which the worker's is held at with it (Browser#run_worker) — on the
-      # agent's `Date` scale, the one every message's time is on (timers.js `agentShift`).
-      def clock_date = @clock_date || 0.0
-      def clock_held = @clock_held || 0.0
-
-      # …or as the step has moved it since, where the tab has a worker to follow it (timers.rs `move_clock`): a worker
-      # reads the time a message posted in the middle of a step was sent at, and not the time before it. Its `Date` on
-      # with it, which a worker catches up to at that time: a window's moved on 3 s by a sync XHR's wait read 3 s back.
-      def clock_at_least(ms)
-        ms = ms.to_f
-        return unless ms > clock
-
-        @clock_date += ms - clock if @clock_date
-        @clock = ms
-      end
+      # The window's virtual clock (ms) as its event loop last told it — as a step moved it, so a worker reads the time a
+      # message posted in the middle of a step was sent at, and not the time before it — which a worker's clock follows,
+      # read from the worker's own thread (Browser#run_worker).
+      def clock = @window_clock.now
+      # …and what its `Date` read as its last step left it, before any offset — its own time, which a worker catching up
+      # with it takes (`window_clock`'s `catch_up`), on with each move of the clock since: a window's moved on 3 s by a
+      # sync XHR's wait read 3 s back — on the agent's `Date` scale, the one every message's time is on (agent_clock.rs
+      # `agent_shift_of`).
+      def clock_date = @window_clock.date
+      attr_reader :window_clock
 
       # Per-iframe realms (`Isolate#create_context`): a separate V8 context —
       # own global + intrinsics (Function/Error/DOMParser/onerror) — per
@@ -853,9 +843,10 @@ module Capybara
         @page_document  = document
         # (…a new page's `Date` and hold not where the last page's left them — the next document's from its first step, as its
         # time origin is its own; the event loop's virtual clock runs on under it, which the windows it opened and the
-        # workers following it outlive it on: `@clock` is the engine's from here, read before any step — a worker's clock,
-        # which followed a clock read as 0 until then, went back with it and jumped on by the whole session's time)
-        @clock_date = @clock_held = nil
+        # workers following it outlive it on: the engine's, told as the realm is made — a worker's clock, which followed a
+        # clock read as 0 until then, went back with it and jumped on by the whole session's time — its `Date` none from here,
+        # before the realm is: a worker's thread reads it meanwhile, the old page's no longer its window's)
+        @window_clock.document_begins
         # Produce any queued bytecode-cache blobs while every queued target
         # (frame realms included) is still alive — a job queued by the last
         # activity of a test (e.g. a timer-fired dynamic import in a lazy
@@ -904,7 +895,6 @@ module Capybara
             relieve_heap_pressure
             attach_host_fns(@ctx)
             init_page_realm(@ctx)
-            @clock = V8Runtime.engine_call(@ctx, 'virtualNow').to_f
             # (…the WindowProxies of the page's navigable the windows it kept hold — their `opener` — over its new
             # document's window, as a navigable's are over each document it goes on to; none where the page left their
             # browsing context group for another, its new document a new browsing context's, whose WindowProxy no window
@@ -939,8 +929,6 @@ module Capybara
         # (…a new isolate's clock, its event loop's, starting at 0: the one way the window's clock goes back, which its
         # workers follow it back on — Browser#run_worker's `worker_clock_step`)
         @ctx = build_and_track_ctx
-        @clock = V8Runtime.engine_call(@ctx, 'virtualNow').to_f
-        @ctx
       end
 
       # Capybara calls `Driver#reset!` between tests; Browser delegates
@@ -1093,6 +1081,7 @@ module Capybara
       # false — the initial about:blank a browsing context is made with: HTML "create a new browsing context and
       # document", URL about:blank, mode "quirks", as its response is `ABOUT_BLANK_RESPONSE`)
       def init_page_realm(c)
+        V8Runtime.engine_call(c, 'clockTell', @window_clock.id)
         init_realm(c)
         # (…the keyboard's held modifiers and keys down forgotten with the page they were pressed on — a session's input
         # state begins anew with each top-level document, as `reset!` begins one: keys.rs `RELEASE`)
@@ -1146,8 +1135,6 @@ module Capybara
 
       def attach_host_fns(c)
         self.class.attach_host_fns(c, @browser)
-        # The window's clock as a step moves it, where the tab has a worker to follow it (`clock_at_least`).
-        c.attach('@windowClockAt', ->(ms) { clock_at_least(ms); nil })
         attach_run_script_with_cache(c)
         attach_module_steps(c)
         attach_dynamic_imports(c)

@@ -343,6 +343,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     coop::define(native, ruby)?;
     unload_walks::define(native)?;
     realm_location::define(native)?;
+    agent_clock::define(native, ruby)?;
     window_mail::define(native, ruby)?;
     http_cache::define(native, ruby)?;
     // A fetch the host makes, step by step: its hops, their headers and cookie site (fetch_plan.rs, fetch_hop.rs), its

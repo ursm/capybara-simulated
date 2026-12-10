@@ -5,7 +5,7 @@ require 'json'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 
-# A message leaving a window carries the time of the agent's `Date` scale, not its document's (timers.js `agentShift`):
+# A message leaving a window carries the time of the agent's `Date` scale, not its document's (agent_clock.rs `wireNow`):
 # a next page's `Date` begins again at the wall clock, behind where the last page's had gone after a fast-forward, while
 # a pop-up's document — and the workers it made — go on from where they were. The page, its frames and the pop-ups of
 # one agent convert at the boundary, so a worker reads every document's messages on one scale.

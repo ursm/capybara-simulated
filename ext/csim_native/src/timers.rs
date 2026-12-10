@@ -144,7 +144,7 @@ impl Source {
 pub(crate) struct EventLoop {
     pub(crate) clock: f64,
     // The agent's `Date` scale — what its first document's `Date` read at clock 0 and no script time, which runs on with
-    // the clock and the script time whatever document comes after (agent_clock.rs `agentShift`): the time every message
+    // the clock and the script time whatever document comes after (agent_clock.rs `agent_shift_of`): the time every message
     // that leaves the agent carries.
     pub(crate) agent_epoch: Option<f64>,
     seq: u64,
@@ -171,9 +171,13 @@ pub(crate) struct EventLoop {
     rendered: Option<f64>,
     // The rendering updates under way, the one begun last on top (`renderBegins`).
     renders: Vec<RenderUpdate>,
-    // The host's function told of each move of the clock (`move_clock`), where workers follow the window's clock
-    // (`clockFollow`) — none since its main realm's context was made, as for `rendered`.
-    followed: Option<v8::Global<v8::Function>>,
+    // Whether workers follow the window's clock (`clockFollow`) — none since its main realm's context was made, as for
+    // `rendered`.
+    followed: bool,
+    // The host's window clock it tells each move of its clock and the end of each step (agent_clock.rs `WindowClock`),
+    // which any of the host's threads reads — a worker's following it: the isolate's, kept across its main realm's
+    // contexts, which the host tells it again (`clockTell`).
+    pub(crate) told: Option<std::sync::Arc<crate::agent_clock::WindowClock>>,
     // Whether the host is told the event loop has work (its `setTimersActive`, which `Driver#wait?` reads): told as the
     // first of it comes (`wake`) and as the last of it goes (`idle`) — and held as it is, told nothing, while a keyboard
     // gesture runs the event loop between its tasks (`timersHold`, form-fields.js `play`): each key's task queues the next
@@ -631,7 +635,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
         let event_loop = &mut dom(scope).arena.event_loop;
         event_loop.rendered = None;
         event_loop.renders.clear();
-        event_loop.followed = None;
+        event_loop.followed = false;
         event_loop.held = false;
         event_loop.asked = false;
     }
@@ -639,7 +643,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clockTo", clock_to, context_id);
     register(scope, ns, "clockBy", clock_by, context_id);
     register(scope, ns, "clockFollow", clock_follow, context_id);
-    register(scope, ns, "clockFollowed", clock_followed, context_id);
     register(scope, ns, "timersWake", timers_wake, context_id);
     register(scope, ns, "timersIdle", timers_idle, context_id);
     register(scope, ns, "timersHold", timers_hold, context_id);
@@ -872,21 +875,17 @@ fn clock_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgume
     rv.set_double(dom(scope).arena.event_loop.clock);
 }
 
-// The event loop's clock on to `to`, where it stands before it — whether it moved — and the host told, where the window's
-// workers follow its clock (`EventLoop::followed`): a task in the middle of a step that posts to a worker posts at its
-// own time, and the worker must not read the time the step began at (Browser#run_worker). Every move of the clock is
-// this one, whichever op makes it.
+// The event loop's clock on to `to`, where it stands before it — whether it moved — and the host's window clock told
+// (`EventLoop::told`): a task in the middle of a step that posts to a worker posts at its own time, and the worker must
+// not read the time the step began at (Browser#run_worker). Every move of the clock is this one, whichever op makes it.
 pub(crate) fn move_clock(scope: &mut v8::PinScope<'_, '_>, to: f64) -> bool {
     let event_loop = &mut dom(scope).arena.event_loop;
     if !(to > event_loop.clock) || !to.is_finite() {
         return false;
     }
     event_loop.clock = to;
-    let tell = event_loop.followed.clone();
-    if let Some(tell) = tell.map(|f| v8::Local::new(scope, f)) {
-        let receiver = v8::undefined(scope).into();
-        let at = v8::Number::new(scope, to).into();
-        tell.call(scope, receiver, &[at]);
+    if let Some(told) = &event_loop.told {
+        told.moved(to);
     }
     true
 }
@@ -910,17 +909,10 @@ fn clock_by(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     }
 }
 
-// __dom.clockFollow(tell) — the window's workers follow its clock from now (a worker, a service worker or a remote port
-// made, in any realm of the agent): each move of it is told to the host through `tell` (`move_clock`).
-fn clock_follow(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Ok(tell) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let tell = v8::Global::new(scope, tell);
-    dom(scope).arena.event_loop.followed = Some(tell);
-}
-
-// __dom.clockFollowed() -> whether the window's workers follow its clock (`clockFollow`).
-fn clock_followed(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_bool(dom(scope).arena.event_loop.followed.is_some());
+// __dom.clockFollow() — the window's workers follow its clock from now (a worker, a service worker or a remote port
+// made, in any realm of the agent): a task that asks one something ends its step (`workerAsk`).
+fn clock_follow(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    dom(scope).arena.event_loop.followed = true;
 }
 
 // The host told the event loop has work, where it was told it had none (`EventLoop::active`): a timer, a task, an
@@ -980,7 +972,7 @@ fn timers_active(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackAr
 // page whose workers do not follow its clock (`clockFollow`) — a BroadcastChannel among its frames alone ends no step.
 fn worker_ask(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let event_loop = &mut dom(scope).arena.event_loop;
-    event_loop.asked |= event_loop.followed.is_some();
+    event_loop.asked |= event_loop.followed;
 }
 // __dom.workerAsked(take) -> whether a task asked a worker something since it was last taken — taken, with `take`.
 fn worker_asked(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1322,7 +1314,7 @@ struct CrossingKey {
 }
 
 // __dom.crossingAdd(key, at, id) -> what to run now, as `crossingNext` answers it: crossing `id`, sent by `key`'s sender at
-// `at` (on the agent's `Date` scale, as a message's wire carries it — agent_clock.rs `agentShift` — 0 for no time), put
+// `at` (on the agent's `Date` scale, as a message's wire carries it — agent_clock.rs `agent_shift_of` — 0 for no time), put
 // in the calling realm's crossing queue — nothing while a turn of it is queued, which runs it in its order.
 fn crossing_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let mut at = args.get(1).number_value(scope).unwrap_or(0.0);

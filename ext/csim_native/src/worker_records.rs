@@ -100,9 +100,9 @@ pub(crate) struct Record {
     // isolate) taking it back too
     now: f64,
     window_was: f64,
-    // its time origin as it was made — its maker's `Date` then (none where the window had none), the agent `Date` scale's
-    // shift its maker's, and the host's clock offset its maker's (agent_clock.rs)
-    epoch: Option<f64>,
+    // its time origin as it was made — its maker's `Date` then, the agent `Date` scale's shift its maker's, and the host's
+    // clock offset its maker's (agent_clock.rs `workerOrigin`)
+    epoch: f64,
     shift: f64,
     travel: f64,
     // the ms from its clock to its next timer, as it last said (negative for none; none said yet), and when that is on the
@@ -241,10 +241,10 @@ impl WorkerHost {
     // #worker_new(handle, kind, parent, realm, url, at, window, epoch, shift, travel) — a worker made: `kind` "dedicated",
     // "shared" or "service", its parent worker (nil for none) and making realm, its URL, the window's time it was made at
     // (its clock starts there, and it is due then: a booting worker runs its script before the window steps past it) and
-    // the window's clock as its last step left it (which `at`, a task's time, may be ahead of: no going back), and its time
-    // origin's epoch (nil for none), shift and travel.
+    // the window's clock as the host read it (which `at`, a nested worker's maker's read of it on another thread, may be
+    // ahead of: no going back), and its time origin's epoch, shift and travel.
     #[allow(clippy::too_many_arguments)]
-    fn worker_new(&self, handle: i64, kind: String, parent: Option<i64>, realm: i64, url: String, at: f64, window: f64, epoch: Option<f64>, shift: f64, travel: f64) {
+    fn worker_new(&self, handle: i64, kind: String, parent: Option<i64>, realm: i64, url: String, at: f64, window: f64, epoch: f64, shift: f64, travel: f64) {
         let record = Record {
             kind: Kind::parse(&kind),
             parent,
@@ -419,9 +419,9 @@ impl WorkerHost {
     fn worker_url_set(&self, handle: i64, url: String) {
         self.with(handle, (), |r| r.url = url);
     }
-    // #worker_epoch(handle) -> its time origin as it was made, `[epoch, shift, travel]`; nil for one with no epoch.
+    // #worker_epoch(handle) -> its time origin as it was made, `[epoch, shift, travel]`; nil for one gone.
     fn worker_epoch(&self, handle: i64) -> Option<(f64, f64, f64)> {
-        self.with(handle, None, |r| r.epoch.map(|e| (e, r.shift, r.travel)))
+        self.with(handle, None, |r| Some((r.epoch, r.shift, r.travel)))
     }
 
     // ── Its thread ──
@@ -954,15 +954,15 @@ mod tests {
 
     fn host_with(kind: &str) -> WorkerHost {
         let host = WorkerHost::new();
-        host.worker_new(1, kind.into(), None, 0, "https://a.test/w.js".into(), 100.0, 100.0, None, 0.0, 0.0);
+        host.worker_new(1, kind.into(), None, 0, "https://a.test/w.js".into(), 100.0, 100.0, 0.0, 0.0, 0.0);
         host
     }
 
     #[test]
     fn a_worker_s_clock_follows_the_window_s_and_goes_back_only_with_it() {
         let host = host_with("dedicated");
-        // (…made at a task's time ahead of the window's last step: no going back to that step)
-        host.worker_new(2, "dedicated".into(), None, 0, "u".into(), 120.0, 100.0, None, 0.0, 0.0);
+        // (…made at a time ahead of the window's clock as the host read it: no going back to that read)
+        host.worker_new(2, "dedicated".into(), None, 0, "u".into(), 120.0, 100.0, 0.0, 0.0, 0.0);
         assert_eq!(host.worker_clock_step(2, 100.0, 100.0), 0.0);
         assert_eq!(host.worker_now(2), Some(120.0));
         assert_eq!(host.worker_clock_step(1, 150.0, 150.0), 50.0);
@@ -1142,7 +1142,7 @@ mod tests {
     #[test]
     fn the_soonest_timer_is_of_the_workers_not_stopping() {
         let host = host_with("service");
-        host.worker_new(2, "dedicated".into(), Some(1), 0, "u".into(), 0.0, 0.0, None, 0.0, 0.0);
+        host.worker_new(2, "dedicated".into(), Some(1), 0, "u".into(), 0.0, 0.0, 0.0, 0.0, 0.0);
         host.worker_timers_left(1, 20.0, false);
         host.worker_timers_left(2, 10.0, false);
         assert_eq!(host.worker_next_timer(), 10.0);

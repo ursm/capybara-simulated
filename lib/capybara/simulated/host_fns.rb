@@ -112,10 +112,7 @@ module Capybara
             name:              r['name'].to_s,
             cluster_key:       r['cluster'],
             isolated:          r['isolated'] == true,
-            at:                r['at'],
-            epoch_at:          r['epochAt'],
-            shift:             r['shift'],
-            travel:            r['travel'],
+            origin:            r['origin'],
             credentials:       r['credentials'],
             secure:            r['secure'] == true
           )
@@ -226,7 +223,7 @@ module Capybara
         },
         'scriptFetchForget'            => ->(b, id) { b.script_fetch_forget(id) },
         'scriptFetchesForgetRealm'     => ->(b, realm) { b.script_fetches_forget_realm(realm) },
-        'spinServeWorkers'             => ->(b, ms) { b.spin_serve_workers(ms); nil },
+        'spinServeWorkers'             => ->(b) { b.spin_serve_workers; nil },
         # …and the server's time a parser-blocking script's fetch took past its date, the event loop run on for it.
         'serverSlept'                  => ->(b, ms) { b.server_slept_ms(ms.to_f); nil },
         'blobWindow'                   => ->(b) { b.blob_window },

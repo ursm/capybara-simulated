@@ -4919,7 +4919,7 @@ module Capybara
       # (…`secure` whether the context that creates it is a secure context, which a dedicated or shared one is as its owner is
       # — HTML "is a secure context", of its owner set[0] — and a service worker always)
       def worker_spawn(url, shared: false, service: false, creator_key: nil, realm_id: 0, controller_handle: 0, sw_scope: nil, sw_registration: 0, script_type: nil, update_via_cache: nil, name: '', cluster_key: nil, credentials: nil,
-                       sw_body: nil, sw_imports: nil, site: nil, isolated: false, secure: true, at: nil, epoch_at: nil, shift: nil, travel: nil)
+                       sw_body: nil, sw_imports: nil, site: nil, isolated: false, secure: true, origin: nil)
         # A NEGATIVE realm_id is the worker-parent convention (a NESTED worker — `new
         # Worker` inside a worker isolate tags -(its own handle)): the spawn runs on the
         # PARENT WORKER's thread, so record the creator, route the child's messages back
@@ -5022,19 +5022,14 @@ module Capybara
         # browsing context that created it (a dedicated worker belongs to it and is terminated when it is discarded:
         # terminate_realm_workers), its URL (its script's, after redirects, which a nested worker's script fetch is judged
         # against) — and its clock, which starts at the window's virtual time it was made at — `new Worker()`'s, else the
-        # window's last step's — and is due then: a booting worker runs its script before the window steps past it.
+        # window's now — and is due then: a booting worker runs its script before the window steps past it.
         # Its time origin with it, what its `Date` reads as it is made: its creator's at that time — `new Worker()`'s, else
-        # the window's as its last step left it, its scripts' time among it, where it was held at least — and how far the
-        # agent's `Date` scale, which every message's time is on, stands ahead of its maker's `Date` (its creator's
-        # document's, else the page's: agent_clock.rs `WorkerClock::anchor_shift`), and the host's clock offset its
-        # maker's time origin holds (`travel_to`'s: agent_clock.rs `TimeOrigin`).
-        origin = at ? at.to_f : @runtime.clock
-        shift  = shift ? shift.to_f : @runtime.call('agentShift').to_f
-        epoch  = if epoch_at then epoch_at.to_f
-                 elsif @runtime.clock_date.positive? then [@runtime.clock_date + origin - @runtime.clock, @runtime.clock_held].max - shift
-                 elsif @clock_epoch_ms then @clock_epoch_ms + origin - @clock_epoch_at.to_f
-                 end
-        travel = travel ? travel.to_f : @runtime.call('timeTravel').to_f
+        # the page's now, its scripts' time among it, where it was held at least — and how far the agent's `Date` scale,
+        # which every message's time is on, stands ahead of its maker's `Date` (agent_clock.rs `WorkerClock::anchor_shift`),
+        # and the host's clock offset its maker's time origin holds (`travel_to`'s: agent_clock.rs `TimeOrigin`) — the
+        # engine's (agent_clock.rs `workerOrigin`); a nested one's virtual time the window's.
+        at, epoch, shift, travel = origin || @runtime.call('workerOrigin')
+        at = at ? at.to_f : @runtime.clock
         kind   = if service then 'service' elsif shared then 'shared' else 'dedicated' end
         # The host's own record of it, its host I/O: its thread, its inbox, and its own runtime, published by its thread
         # once built, so the session boundary can stop the JS half without waiting for it (see `stop_worker_js`). The
@@ -5055,7 +5050,7 @@ module Capybara
           end
         creator_client = parent_worker ? sw_worker_client_id(parent_worker) : sw_client_id(realm_id.to_i)
         uvc            = service ? update_via_cache || sw_scope_update_via_cache(sw_scope, site) : nil
-        window_clock   = @runtime.clock
+        window_now     = @runtime.clock
         # Made at once or not at all: its records, its registry entry and its thread with no interrupt between them
         # (Timeout, Thread#raise), and on a raise among them none of it left — a record with no thread is a worker a window's
         # step waits a boot guard for, and one a SharedWorker connects to — nor the boot it was owed.
@@ -5065,7 +5060,7 @@ module Capybara
             # Pending until the worker's initial script has run (see `WorkerHost::BOOTING`).
             @worker_host.owe(WorkerHost::BOOTING, 1)
             owed = true
-            @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, origin, window_clock, epoch, shift, travel)
+            @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, at, window_now, epoch.to_f, shift.to_f, travel.to_f)
             @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, @browsing_context_group.name, !service && isolated == true, service || secure == true)
             # …and the registry's worker, its script URL and TYPE what every realm's ServiceWorker of it reflects (an
             # update()/re-register from any realm parse-checks and respawns as its newest worker's type).
@@ -6200,11 +6195,9 @@ module Capybara
       # (`worker_due_within`'s `waited`) — a booting worker's none of it.
       # (…`start` when the wait began: a pass of several runs one wait — `worker_due_within`)
       # …those a task of a spin of the event loop asked something — "the end"'s wait on a deferred script (timers.js
-      # `spinUntil`) — run to `now`, the clock the spin moved on to, as a step's caller runs them (V8Runtime#run_loop_step).
-      def spin_serve_workers(now)
-        @runtime.clock_at(now)
-        run_workers_due
-      end
+      # `spinUntil`) — run to the window's time now, the clock the spin moved on to, as a step's caller runs them
+      # (V8Runtime#run_loop_step).
+      def spin_serve_workers = run_workers_due
       def run_workers_due(start = Process.clock_gettime(Process::CLOCK_MONOTONIC))
         now = @runtime.clock
         due = @worker_host.lockstep_due(now)
@@ -6317,15 +6310,16 @@ module Capybara
 
       # A message's wire from window `from` — its own, or a worker's of it — with its time (workers.js `encodeMessage`'s
       # `a`, the last of it) moved onto this window's `Date`: each window's runs on a virtual clock of its own, which may
-      # stand far from another's, so a time crosses by the distance between the two as their last steps left them — the
-      # engine's (window_mail.rs `restamped`). A service worker's answer carries no time at all, but the lengths of it
-      # (timers.rs `swAnswered`).
+      # stand far from another's, so a time crosses by the distance between the two as their last steps and the moves of
+      # their clocks since left them — the engine's (window_mail.rs `restamped`). A service worker's answer carries no time
+      # at all, but the lengths of it (timers.rs `swAnswered`).
       def restamped(data, from)
         return data if from.nil? || from.equal?(self) || !data.is_a?(String)
 
         Native.message_restamped(data, from.clock_date, clock_date)
       end
-      # This window's `Date` as its last step left it, before any offset (V8Runtime#clock_date).
+      # This window's `Date` as its last step and the moves of its clock since left it, before any offset
+      # (V8Runtime#clock_date).
       def clock_date = @runtime ? @runtime.clock_date : 0.0
 
       # Call a host fn in realm `realm` of this window (0: its page), where it is still alive — what the session's service
@@ -6651,30 +6645,13 @@ module Capybara
         nil
       end
 
-      # How far the host's clock (`Time.now`, which a test's `travel_to` moves) stands off the real one, in milliseconds —
-      # the real one read as `real_ms`, the same read the document's time origin is taken from: what a window's document's
-      # time origin holds as the host boots it (agent_clock.rs `TimeOrigin`). (Read apart, the work between them — the
-      # realm's rebuild, tens of ms under load — set the page's `Date` that far behind the host's clock.) Fractional, as
-      # the epoch it is added to is: `Date` floors their sum once (agent_clock.rs `date_now`) — the offset truncated to
-      # whole milliseconds first read up to 1 ms below a frozen time's own millisecond.
-      def time_travel_offset_ms(real_ms)
-        @travel_sample = Time.now.to_f
-        @travel_offset = @travel_sample * 1000 - real_ms
-      end
-
-      # …and what a document this isolate loads into a window the page opened holds, beside a live opener whose `Date` the
-      # offset was taken for: that same offset, for as long as the host's clock has not moved — a frozen `Time.now` reads
-      # the same, and the offset only shrinks with real time, which read afresh put a pop-up a second behind its opener;
-      # a clock travelling at real time reads the same offset, but for the jitter of the two reads — and a new one where it
-      # has (a `travel_back`, another `travel_to`): the document's `Date` what its server just rendered it with.
-      TRAVEL_JITTER_MS = 100
-      def window_travel_offset_ms
-        now    = Time.now.to_f
-        offset = (now - Process.clock_gettime(Process::CLOCK_REALTIME)) * 1000
-        kept = @travel_sample && (now == @travel_sample || (offset - @travel_offset).abs <= TRAVEL_JITTER_MS)
-        @travel_sample = now
-        kept ? @travel_offset : (@travel_offset = offset)
-      end
+      # How far the host's clock (`Time.now`, which a test's `travel_to` moves) stands off the real one, read as `real_ms`
+      # — the same read the document's time origin is taken from — in milliseconds: what a window's document's time origin
+      # holds as the host boots it (agent_clock.rs `WindowClock#travel_taken`).
+      def time_travel_offset_ms(real_ms) = @runtime.window_clock.travel_taken(Time.now.to_f, real_ms)
+      # …and what a document this isolate loads into a window the page opened holds: its opener's offset, where the host's
+      # clock has not moved since (`WindowClock#travel_kept`).
+      def window_travel_offset_ms = @runtime.window_clock.travel_kept(Time.now.to_f, Process.clock_gettime(Process::CLOCK_REALTIME, :float_millisecond))
 
       # A document loaded, its client reported: the reserved client its navigation made of it let go of where the report
       # made it none — a document of an opaque origin (a CSP-sandboxed one) is no client — `clients.get` of it then none.
@@ -9137,14 +9114,14 @@ module Capybara
         rt = nil
         # The worker's clock is the window's virtual time (one agent cluster's time): where on the window's clock it stands —
         # the time it was made at to begin with — moved to `to` (a tick's, which the window asks for at its own time, its
-        # timers due: `run_workers_due`; else the window's clock now, never ahead of the window's last step) and never back:
+        # timers due: `run_workers_due`; else the window's clock now, as its event loop last told it) and never back:
         # a window fast-forwarding to its next timer moves the worker's timers with it, and the worker's are the window's to
         # step to (`worker_due_within`), in the same order every run. The window's clock is its event loop's, which a
         # navigation's page runs on, and goes back only with its isolate (a refused context reset's new one,
         # V8Runtime#rebuild_ctx), taking the worker's back with it (worker_records.rs `worker_clock_step`). What it moved.
-        window_clock      = -> { @runtime ? @runtime.clock : 0.0 }
-        worker_clock_step = ->(to) { @worker_host.worker_clock_step(handle, to, window_clock.call) }
-        worker_now        = -> { @worker_host.worker_now(handle) || window_clock.call }
+        window_clock      = @runtime.window_clock
+        worker_clock_step = ->(to) { @worker_host.worker_clock_step(handle, to, window_clock.now) }
+        worker_now        = -> { @worker_host.worker_now(handle) || window_clock.now }
         # "Has the session boundary asked this worker to stop?" — the Ruby-side half of that ask
         # (`stop_worker_js` sets the flag; `terminate` handles the JS already in flight) — or has it left the window's
         # registry. Read where the tick could otherwise commit to another long call.
@@ -9160,10 +9137,9 @@ module Capybara
           next if stopping.call
           # (…a worker with nothing to run its clock moved all the same, no step of its loop: what its `Date` and
           # `performance.now()` read next — a message's handler's — is the window's time, not the time it last ran at)
-          # (…to the window's time then, where it is the window's last step's — what a message it posts carries from there:
+          # (…to the window's time then, where it is the window's clock now — what a message it posts carries from there:
           # timers.js `caughtUp` — and held where the window's is, whatever time it is caught up to)
-          date = @runtime && to == @runtime.clock ? @runtime.clock_date : 0
-          held = @runtime ? @runtime.clock_held : 0
+          date, held = window_clock.catch_up(to)
           if rt.call('nextTimerDelay').to_f < 0 && !(Native.agent_notices_pending(@session_partition) && rt.call('agentsPending'))
             rt.call('caughtUp', step, true, date, held) if step.positive? || date.positive? || held.positive?
             next
@@ -9408,7 +9384,7 @@ module Capybara
 
           # The script runs at the time its response came, the window's now — the time the wait took no time of the
           # script's own: a timer it sets starts from there, not owed the wait.
-          worker_clock_step.call(window_clock.call)
+          worker_clock_step.call(window_clock.now)
           body = RuntimeShared.utf8_text(fetched[:body])
           # Across a redirect chain the worker's identity moves: its location becomes the
           # FINAL RESPONSE URL (the base importScripts()/fetch() resolve against), and its
@@ -9591,8 +9567,8 @@ module Capybara
             # it — by design, its sender's step over — and an idle poll catches the worker up to it, never ahead)
             # (…worker_records.rs `idle_to`)
             to = if msg.is_a?(Hash) && msg[:kind] == 'tick' then msg[:to].to_f
-                 elsif msg.nil? then @worker_host.worker_idle_to(handle, @runtime.clock)
-                 else @runtime.clock
+                 elsif msg.nil? then @worker_host.worker_idle_to(handle, window_clock.now)
+                 else window_clock.now
                  end
             run_worker_timers.call(to)
             # (…a tick the window asked of it, its timers due at the window's time now run just above: `run_workers_due`)
@@ -9612,7 +9588,7 @@ module Capybara
               begin
                 rt.call('bcReceive', msg[:name], msg[:data], msg[:origin])
                 # (…the window's now, by design: the broadcast's handler ran at the time the window reached as it was taken)
-                run_worker_timers.call(@runtime.clock)
+                run_worker_timers.call(window_clock.now)
               ensure
                 outbox << {handle: handle, kind: 'bcack'}
               end
@@ -9783,7 +9759,7 @@ module Capybara
             # (…a quiet tick's once: a second run at the same instant fired the 0 ms task a timer of the first queued — a
             # network response, a fetch's or an XHR's, at the time it was sent, which no network answers in)
             # (…on to the window's now, by design: what the message's handler set runs from the time it ran at)
-            run_worker_timers.call(@runtime.clock) if msg
+            run_worker_timers.call(window_clock.now) if msg
             # Whether the worker has a timer left, after the message, is told to the main thread, whose waits go on
             # while it does (`polling?`) — and how soon, for the window's event loop, whose page waits on it
             # (`worker_next_timer`).
@@ -12133,14 +12109,11 @@ module Capybara
         # page's `Date` had gone on to, however far its virtual clock ran ahead of real time: a page's `Date` 30 s ahead of
         # its server's misreads every "x minutes ago", every expiry it is sent. A document's own clock is the one that
         # never goes back, `performance.now()` its own from 0 — agent_clock.rs)
-        @clock_epoch_ms = Process.clock_gettime(Process::CLOCK_REALTIME, :float_millisecond)
+        clock_epoch_ms = Process.clock_gettime(Process::CLOCK_REALTIME, :float_millisecond)
         # (…and the host's clock's offset from it, of the same read)
-        epoch_offset_ms = time_travel_offset_ms(@clock_epoch_ms)
+        epoch_offset_ms = time_travel_offset_ms(clock_epoch_ms)
         # (…a new environment, as every document is, though its realm is the last one's: V8Runtime#init_page_realm)
         @runtime.rebuild_ctx(client_id: client_id)
-        # (…and the event loop's virtual time it is taken at, which runs on from the last page's: a worker made at a later
-        # one reads its `Date` that much past it — a service worker made 30 s into a session read 30 s ahead of its page)
-        @clock_epoch_at = @runtime.clock
         # (…and what the caller's new page holds before its document loads: a blob: document's copy of its own bytes)
         yield if block_given?
         # The lifecycle steps queued on the outgoing page's event loop are the new page's to run.
@@ -12166,7 +12139,7 @@ module Capybara
           'traceActive'        => !@trace.nil?,
           'timezone'           => ENV['TZ'].to_s,
           'timeTravelOffsetMs' => epoch_offset_ms,
-          'clockEpochMs'       => @clock_epoch_ms,
+          'clockEpochMs'       => clock_epoch_ms,
           'init'               => init,
           'html'               => document_payload(html)
         }

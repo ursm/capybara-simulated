@@ -23,6 +23,8 @@
 // long fast-forward the next document's `Date` falls back to the wall clock, behind where the last one's had gone: a
 // page's `Date` minutes ahead of its server misreads every "x minutes ago" and every expiry. Its `performance.now()`
 // begins at 0, and neither goes back within it.
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::dom::{dom, realm_id, register, register_fast, Dom, RealmArena, RealmState};
@@ -154,7 +156,7 @@ struct WorkerClock {
     // The time it has read beneath the window's hold, never back; and where the window's clock is held.
     last: f64,
     held: f64,
-    // How far the agent's `Date` scale — the time every message's wire carries (`agentShift`) — stood ahead of its
+    // How far the agent's `Date` scale — the time every message's wire carries (`agent_shift_of`) — stood ahead of its
     // maker's document's `Date` as it began (`clockEpochSet`): the worker's `Date` stands that far behind it, whatever
     // documents come after. A next page's `Date` begins again at the wall clock; on the agent's scale, a service worker's
     // tick count after a 20 s page landed at the next page's own time, not 18.8 s on — and a pop-up's worker, whose opener
@@ -280,22 +282,22 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register_fast(scope, ns, "hrNow", hr_now, HR_NOW_FAST, context_id);
     register_fast(scope, ns, "dateNow", date_now, DATE_NOW_FAST, context_id);
     register(scope, ns, "realmTime", realm_time, context_id);
+    register(scope, ns, "workerOrigin", worker_origin, context_id);
     register(scope, ns, "wireNow", wire_now, context_id);
     register(scope, ns, "windowTimeHere", window_time_here, context_id);
     register(scope, ns, "spentSince", spent_since, context_id);
     register(scope, ns, "timeOrigin", time_origin, context_id);
     register(scope, ns, "clockAtLeast", clock_at_least, context_id);
     register(scope, ns, "caughtUp", caught_up, context_id);
-    register(scope, ns, "stepDate", step_date_op, context_id);
+    register(scope, ns, "clockTell", clock_tell, context_id);
+    register(scope, ns, "clockPublish", clock_publish, context_id);
     register(scope, ns, "clockEpochSet", clock_epoch_set, context_id);
     register(scope, ns, "clockWorkerRealm", clock_worker_realm, context_id);
-    register(scope, ns, "timeTravel", time_travel, context_id);
     register(scope, ns, "timeTravelSet", time_travel_set, context_id);
     register(scope, ns, "timeTravelFrom", time_travel_from, context_id);
     register(scope, ns, "agentWait", agent_wait, context_id);
     register(scope, ns, "agentExcuse", agent_excuse, context_id);
     register(scope, ns, "agentIdle", agent_idle, context_id);
-    register(scope, ns, "agentShift", agent_shift, context_id);
     // SAFETY: a live context's handle, which the shim reads its microtask queue from.
     unsafe { csim_watch_checkpoints(scope.as_raw_isolate_ptr(), &*context) };
     if context_id != 0 {
@@ -355,12 +357,30 @@ fn date_of(mut read: Read<'_>) -> f64 {
     (origin + read.hr_now()).floor()
 }
 
-// __dom.realmTime() -> the calling realm's time, in milliseconds since the epoch, before its host's offset: its `Date`'s —
-// a worker's time origin as a window makes it (workers.js).
+// __dom.realmTime() -> the calling realm's time, in milliseconds since the epoch, before its host's offset: its `Date`'s.
 fn realm_time(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let mut read = read(dom(scope), cid, true);
     rv.set_double(read.epoch + read.hr_now());
+}
+
+// __dom.workerOrigin(open) -> `[at, date, shift, travel]`: what a worker the calling realm makes now begins its clock
+// with (Browser#worker_spawn, worker_records.rs) — the event loop's virtual time, a window's (null for a worker's realm:
+// its window's clock, which the host reads), and the realm's time origin's reading of now, before any offset (its
+// `Date`'s, a worker's on its window's clock); how far the agent's `Date` scale stands ahead of it (`agent_shift_of`);
+// and the host's offset its time origin holds (`TimeOrigin::travel`). A read that opens the agent's script turn where
+// `open` — a page's script's, `new Worker()`'s — and none for the host's, a service worker's its job makes between tasks.
+fn worker_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let open = args.get(0).is_true();
+    let cid = realm_id(scope, &args);
+    let d = dom(scope);
+    let virtual_now = d.arena.event_loop.clock;
+    let mut read = read(d, cid, open);
+    let (date, travel, worker) = (read.epoch + read.hr_now(), read.travel, read.clock.worker);
+    let shift = agent_shift_of(d, cid);
+    let at: v8::Local<'_, v8::Value> = if worker { v8::null(scope).into() } else { v8::Number::new(scope, virtual_now).into() };
+    let items = [at, v8::Number::new(scope, date).into(), v8::Number::new(scope, shift).into(), v8::Number::new(scope, travel).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // Realm `cid`'s own time, no hold of a message's in it (`Read::own`).
@@ -481,14 +501,6 @@ pub(crate) fn step_date(d: &mut Dom, cid: i32) -> (f64, f64) {
     let shift = agent_shift_of(d, cid);
     (own + shift, if held_until > own { held_until + shift } else { 0.0 })
 }
-// __dom.stepDate() -> `[date, held]`: `step_date` of the calling realm, read by the host.
-fn step_date_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let (date, held) = step_date(dom(scope), cid);
-    let items = [v8::Number::new(scope, date).into(), v8::Number::new(scope, held).into()];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
-
 // __dom.clockEpochSet(ms, since, shift, travel) — the calling realm's time origin, which its `Date` reads as `ms`, was
 // `since` ms of real time ago: a window's as the host boots its document (now), a worker's at the time it was made, its
 // start since then — the script fetched, the isolate made — the first of its high resolution time, as a browser's worker
@@ -524,13 +536,6 @@ fn clock_worker_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     state_of(&mut d.arena, cid, script).clock.worker = true;
 }
 
-// __dom.timeTravel() -> the host's offset the calling realm's time origin holds (`TimeOrigin::travel`): what a worker it
-// makes takes for its own.
-fn time_travel(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_double(read(dom(scope), cid, false).travel);
-}
-
 // __dom.timeTravelSet(ms) — the calling realm's time origin holds the host's offset `ms`: a window's realm, its document
 // loading, whatever it took from its main realm as it was made (`TimeOrigin`). No other realm's moves.
 fn time_travel_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -554,12 +559,6 @@ fn time_travel_from(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     if let Some(origin) = state_of(&mut d.arena, cid, script).time_origin.as_mut() {
         origin.travel = travel;
     }
-}
-
-// __dom.agentShift() -> how far the agent's `Date` scale stands ahead of the calling realm's `Date` (`agent_shift_of`).
-fn agent_shift(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_double(agent_shift_of(dom(scope), cid));
 }
 
 // __dom.agentWait(begins, whole) — a script of the calling agent's begins to wait inside a synchronous host call (true),
@@ -643,6 +642,159 @@ fn agent_idle(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgum
 }
 
 
+// ── The window's clock, for the host ─────────────────────────────────────────────────────────────────────────────────
+// What a window's event loop's clock read as it last told the host — at each move of it (timers.rs `move_clock`) and as
+// each step ends (`clockPublish`) — for any thread of the host to read: a worker's, whose clock follows its window's
+// (Browser#run_worker), as much as the window's own. Its virtual time; its main realm's own time then, its `Date`'s before
+// any offset, on the agent's `Date` scale (`step_date`) — none (0) from a document's start until a step of it ends,
+// carried on with each move of the clock since — and where that is held (0 for nowhere ahead of it). One lock: a worker
+// catching up reads the three as one step of the window's left them, not the time of one with the `Date` of the last.
+#[derive(Clone, Copy, Default)]
+struct Told {
+    now: f64,
+    date: f64,
+    held: f64,
+}
+
+// …and, beside it, the host's clock's offset off the real one (a test's `travel_to`) as the host last took it for one of
+// the window's documents (`TimeOrigin::travel`): the host's time as it read it, in seconds, and the offset.
+pub(crate) struct WindowClock {
+    id: u64,
+    told: Mutex<Told>,
+    travel: Mutex<Option<(f64, f64)>>,
+}
+
+impl WindowClock {
+    fn told(&self) -> MutexGuard<'_, Told> {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    // The clock moved on to `to` (timers.rs `move_clock`): its main realm's `Date` on with it.
+    pub(crate) fn moved(&self, to: f64) {
+        let mut told = self.told();
+        if told.date > 0.0 {
+            told.date += to - told.now;
+        }
+        told.now = to;
+    }
+}
+
+#[derive(Default)]
+struct Clocks {
+    next: u64,
+    of: HashMap<u64, Weak<WindowClock>>,
+}
+static CLOCKS: LazyLock<Mutex<Clocks>> = LazyLock::new(Default::default);
+fn clocks() -> MutexGuard<'static, Clocks> {
+    CLOCKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// __dom.clockTell(id) — the isolate's event loop tells its clock to the host's window clock of number `id`
+// (`WindowClock#id`), from now: its virtual time as it stands, no `Date` of the new document's until a step of it ends.
+fn clock_tell(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let id = args.get(0).number_value(scope).map_or(0, |n| n as u64);
+    let event_loop = &mut dom(scope).arena.event_loop;
+    if event_loop.told.as_ref().is_none_or(|c| c.id != id) {
+        event_loop.told = clocks().of.get(&id).and_then(Weak::upgrade);
+    }
+    if let Some(clock) = &event_loop.told {
+        *clock.told() = Told { now: event_loop.clock, ..Told::default() };
+    }
+}
+
+// __dom.clockPublish() — an event loop step is over: what its clock reads told the host, where it has a window clock
+// (`clockTell`) — the calling realm's own time as the step leaves it, and where it is held (`step_date`).
+fn clock_publish(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let d = dom(scope);
+    let (date, held) = step_date(d, cid);
+    if let Some(clock) = &d.arena.event_loop.told {
+        *clock.told() = Told { now: d.arena.event_loop.clock, date, held };
+    }
+}
+
+// How far apart two reads of a host's clock travelling at real time may put its offset and still be the one offset.
+const TRAVEL_JITTER_MS: f64 = 100.0;
+
+#[magnus::wrap(class = "Capybara::Simulated::Native::WindowClock", free_immediately)]
+pub(crate) struct HostWindowClock(Arc<WindowClock>);
+impl HostWindowClock {
+    // .new — a window's, which its isolate is told of (`clockTell`).
+    fn new() -> Self {
+        let mut reg = clocks();
+        reg.next += 1;
+        let clock = Arc::new(WindowClock { id: reg.next, told: Mutex::default(), travel: Mutex::default() });
+        // (…the clocks of windows gone since let go of, as one is made)
+        reg.of.retain(|_, c| c.strong_count() > 0);
+        reg.of.insert(clock.id, Arc::downgrade(&clock));
+        HostWindowClock(clock)
+    }
+    fn id(&self) -> u64 {
+        self.0.id
+    }
+    // #now -> the window's virtual time, as its event loop last told it.
+    fn now(&self) -> f64 {
+        self.0.told().now
+    }
+    // #date -> its main realm's own time as its last step left it, on the agent's `Date` scale (0 for none since its
+    // document began).
+    fn date(&self) -> f64 {
+        self.0.told().date
+    }
+    // #catch_up(to) -> `[date, held]`: what a worker catching up with the window at its time `to` takes (agent_clock.rs
+    // `caughtUp`) — the window's `Date` where `to` is its time now (0 else), and where that is held.
+    fn catch_up(&self, to: f64) -> (f64, f64) {
+        let told = *self.0.told();
+        (if to == told.now { told.date } else { 0.0 }, told.held)
+    }
+    // #document_begins — a new document of the window's: its `Date` none until a step of it ends (V8Runtime#rebuild_ctx).
+    fn document_begins(&self) {
+        let mut told = self.0.told();
+        told.date = 0.0;
+        told.held = 0.0;
+    }
+    // #travel_taken(host, real_ms) -> how far the host's clock (`host`, its `Time.now` in seconds, which a test's
+    // `travel_to` moves) stands off the real one (`real_ms`, the same read a document's time origin is taken from), in
+    // milliseconds: what a window's document's time origin holds as the host boots it (`TimeOrigin::travel`). (Read apart,
+    // the work between them — the realm's rebuild, tens of ms under load — set the page's `Date` that far behind the
+    // host's clock.) Fractional, as the epoch it is added to is: `Date` floors their sum once (`date_now`) — the offset
+    // truncated to whole milliseconds first read up to 1 ms below a frozen time's own millisecond.
+    fn travel_taken(&self, host: f64, real_ms: f64) -> f64 {
+        let offset = host * 1000.0 - real_ms;
+        *self.travel() = Some((host, offset));
+        offset
+    }
+    // #travel_kept(host, real_ms) -> …and what a document this isolate loads into a window the page opened holds, beside a
+    // live opener whose `Date` the offset was taken for: that same offset, for as long as the host's clock has not moved —
+    // a frozen `Time.now` reads the same, and the offset only shrinks with real time, which read afresh put a pop-up a
+    // second behind its opener; a clock travelling at real time reads the same offset, but for the jitter of the two reads
+    // (`TRAVEL_JITTER_MS`) — and a new one where it has (a `travel_back`, another `travel_to`): the document's `Date` what
+    // its server just rendered it with.
+    fn travel_kept(&self, host: f64, real_ms: f64) -> f64 {
+        let offset = host * 1000.0 - real_ms;
+        let mut travel = self.travel();
+        let kept = travel.filter(|&(sample, was)| host == sample || (offset - was).abs() <= TRAVEL_JITTER_MS).map(|(_, was)| was);
+        let offset = kept.unwrap_or(offset);
+        *travel = Some((host, offset));
+        offset
+    }
+    fn travel(&self) -> MutexGuard<'_, Option<(f64, f64)>> {
+        self.0.travel.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(), magnus::Error> {
+    use magnus::{function, method, Module, Object};
+    let class = native.define_class("WindowClock", ruby.class_object())?;
+    class.define_singleton_method("new", function!(HostWindowClock::new, 0))?;
+    class.define_method("id", method!(HostWindowClock::id, 0))?;
+    class.define_method("now", method!(HostWindowClock::now, 0))?;
+    class.define_method("date", method!(HostWindowClock::date, 0))?;
+    class.define_method("catch_up", method!(HostWindowClock::catch_up, 1))?;
+    class.define_method("document_begins", method!(HostWindowClock::document_begins, 0))?;
+    class.define_method("travel_taken", method!(HostWindowClock::travel_taken, 2))?;
+    class.define_method("travel_kept", method!(HostWindowClock::travel_kept, 2))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -677,6 +829,37 @@ mod tests {
         assert!((time.now(ms(40)) - 10.0).abs() < 1e-6, "{}", time.now(ms(40)));
         time.excuse(500.0, ms(50));
         assert!(time.now(ms(50)).abs() < 1e-6, "{}", time.now(ms(50)));
+    }
+
+    // The window's `Date` goes on with each move of its clock, but none before a step of its document has told one; a worker
+    // catching up takes it at the window's time now alone.
+    #[test]
+    fn a_window_clock_carries_its_date_with_its_moves() {
+        let clock = HostWindowClock::new();
+        clock.0.moved(50.0);
+        assert_eq!((clock.now(), clock.date()), (50.0, 0.0));
+        *clock.0.told() = Told { now: 100.0, date: 1_000.0, held: 1_200.0 };
+        clock.0.moved(130.0);
+        assert_eq!((clock.now(), clock.date()), (130.0, 1_030.0));
+        assert_eq!(clock.catch_up(130.0), (1_030.0, 1_200.0));
+        assert_eq!(clock.catch_up(120.0), (0.0, 1_200.0));
+        clock.document_begins();
+        assert_eq!((clock.now(), clock.catch_up(130.0)), (130.0, (0.0, 0.0)));
+    }
+
+    // A pop-up's document keeps its opener's offset while the host's clock has not moved — frozen, or travelling at real
+    // time within the jitter of two reads — and takes a new one where it has.
+    #[test]
+    fn a_window_clock_keeps_its_travel_offset_until_the_host_clock_moves() {
+        let clock = HostWindowClock::new();
+        assert_eq!(clock.travel_kept(1_000.0, 900_000.0), 100_000.0);
+        assert_eq!(clock.travel_taken(2_000.0, 1_000_000.0), 1_000_000.0);
+        // (…frozen: the same host time, read later)
+        assert_eq!(clock.travel_kept(2_000.0, 1_005_000.0), 1_000_000.0);
+        // (…travelling at real time, 50 ms of jitter)
+        assert_eq!(clock.travel_kept(2_010.0, 1_010_050.0), 1_000_000.0);
+        // (…moved: a `travel_back`)
+        assert_eq!(clock.travel_kept(1_020.0, 1_020_000.0), 0.0);
     }
 
     // A failed entry ends the waits begun since it was made, not one an outer entry began and is still inside.
