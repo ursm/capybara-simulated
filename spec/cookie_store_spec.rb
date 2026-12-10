@@ -22,6 +22,8 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
       when '/sandboxed-worker'
         [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><iframe sandbox="allow-scripts" srcdoc="<script>const w = new Worker(\'http://www.example.com/w.js\'); w.onerror = () => parent.postMessage(\'error\', \'*\');</script>"></iframe><script>window.onmessage = (e) => { window.got = e.data; };</script>']]
       when '/w.js'
+        [200, {'content-type' => 'text/javascript'}, [req.query_string == 'classic' ? '' : "import '/imp.js?#{req.query_string}';"]]
+      when '/imp.js'
         [200, {'content-type' => 'text/javascript'}, ['']]
       when '/sandboxed'
         [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><iframe sandbox="allow-scripts" srcdoc="<script>try { document.cookie; parent.postMessage(\'read\', \'*\'); } catch (e) { parent.postMessage(e.name, \'*\'); }</script>"></iframe><script>window.onmessage = (e) => { window.got = e.data; };</script>']]
@@ -64,8 +66,9 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
   end
 
   # A worker's script is requested as its credentials mode says: a classic worker's `same-origin` whatever its options say,
-  # a module worker's its options' `credentials` (HTML "fetch a module worker script graph"), `omit` sending none.
-  it "sends a module worker's script the cookies its credentials mode lets go" do
+  # a module worker's its options' `credentials` (HTML "fetch a module worker script graph"), its imports' too, `omit`
+  # sending none.
+  it "sends a module worker's scripts the cookies its credentials mode lets go" do
     s = simulated_session(app)
     s.visit 'http://www.example.com/set'
     s.execute_script(<<~JS)
@@ -73,8 +76,14 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
       new Worker('/w.js?module', {type: 'module'});
       new Worker('/w.js?omit', {type: 'module', credentials: 'omit'});
     JS
-    sent = poll_until { (got = seen.select {|_, path| path == '/w.js' }).size == 3 && got }
-    expect(sent.map(&:last)).to contain_exactly('shared=1; here=2; secret=4', 'shared=1; here=2; secret=4', '')
+    sent = poll_until { (got = seen.select {|_, path| %w[/w.js /imp.js].include?(path) }).size == 5 && got }
+    expect(sent.map {|_, path, cookies| [path, cookies] }).to contain_exactly(
+      ['/w.js', 'shared=1; here=2; secret=4'],
+      ['/w.js', 'shared=1; here=2; secret=4'],
+      ['/w.js', ''],
+      ['/imp.js', 'shared=1; here=2; secret=4'],
+      ['/imp.js', '']
+    )
   end
 
   # A document of an opaque origin has no cookies: a SecurityError (HTML, Chrome).

@@ -3831,10 +3831,8 @@ module Capybara
                           initiator: nil, dest: nil)
         result = rack_fetch('GET', url, '', {}, 'follow', cors_mode, credentials: credentials, client_url: client_url, client_origin: client_origin, referrer: referrer,
                                                                      referrer_policy: referrer_policy, client_realm: client_realm, initiator: initiator, dest: dest)
-        # …the URL it was fetched from at last, its redirects followed (a worker's global scope takes it: HTML "run a worker"
-        # sets its url to the response's)…
-        Thread.current[:csim_asset_url] = result && result['url']
-        # (…and the URLs its redirects went through before it, whose stored responses what is made of it is kept with)
+        # The URLs its redirects went through and the one it came from at last, whose stored responses what is made of it
+        # is kept with (`durable_source`).
         Thread.current[:csim_asset_url_list] = result && result['url_list']
         # What the asset's Resource Timing entry reports — kept beside the cached body (see
         # `external_asset_response`), since the body alone is what the loader hands back.
@@ -4901,7 +4899,8 @@ module Capybara
       # `agent_cluster_key`)
       # (…`isolated` whether the context that creates it is cross-origin isolated, which a dedicated or shared one is too:
       # its realm's own — a window's of a browsing context group its page left keeping its group's)
-      # (…`credentials` a shared one's credentials mode, which another connecting to it must be of)
+      # (…`credentials` the credentials mode its options name: a module worker's script and imports are fetched by it, and
+      # a shared one's is the mode another connecting to it must be of; a classic one's script is `same-origin`'s)
       # (…`secure` whether the context that creates it is a secure context, which a dedicated or shared one is as its owner is
       # — HTML "is a secure context", of its owner set[0] — and a service worker always)
       def worker_spawn(url, shared: false, service: false, creator_key: nil, realm_id: 0, controller_handle: 0, sw_scope: nil, sw_registration: 0, script_type: nil, update_via_cache: nil, name: '', cluster_key: nil, credentials: nil,
@@ -7772,8 +7771,8 @@ module Capybara
       def worker_message_reply_pending? = @worker_host.owed?(OWED_MESSAGES)
 
       # Worker work that must keep a drain loop ALIVE (run_event_loop_frame's `async`),
-      # invisible to the JS event-loop probe: a worker mid-boot (incl. the deferred
-      # SW-served main-script fetch) or mid-handler, contractual replies owed, anything
+      # invisible to the JS event-loop probe: a worker mid-boot (its main script's fetch
+      # included) or mid-handler, contractual replies owed, anything
       # already in the outbox, and — the race the counters alone miss — a delivered-but-
       # not-yet-processed message sitting in a live worker's INBOX (its thread needs a
       # GVL slice; between the delivery decrementing the pending counter and the worker
@@ -12684,6 +12683,9 @@ module Capybara
         return response if headers.respond_to?(:each) && (body.respond_to?(:each) || body.respond_to?(:call))
 
         unwritable = headers.respond_to?(:each) ? body : headers
+        # (…its body closed all the same, as a server does every body it is done with — Rack SPEC; the error's backtrace
+        # none, which Puma's has, the error raised by no code of the app's)
+        body.close if body.respond_to?(:close)
         puma_error_response(NoMethodError.new("undefined method 'each' for #{unwritable.inspect}", :each, receiver: unwritable))
       end
       private def puma_error_response(e)
