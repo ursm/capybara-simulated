@@ -51,7 +51,7 @@ impl Default for DocumentState {
     }
 }
 
-// The fields, as the bindings number them (`DOC_*`, dom-nodes.js).
+// The fields, as the bindings number them (`DOC_*`, document-state.js).
 const MODE: u32 = 0;
 const READY: u32 = 1;
 const FLAGS: u32 = 2;
@@ -121,7 +121,7 @@ impl DocumentStates {
         self.1.get(&doc).and_then(|t| t.texts[TEXT_REFERRER].as_deref())
     }
     // Whether `doc` has a browsing context — the realm's document and a frame's, not a `createHTMLDocument` /
-    // DOMParser / XHR one (the bindings' flag, dom-nodes.js `DOC_NO_BROWSING_CONTEXT`).
+    // DOMParser / XHR one (`NO_BROWSING_CONTEXT`, document-state.js `DOC_NO_BROWSING_CONTEXT`).
     // A document's mode: 0 no-quirks, 1 limited-quirks, 2 quirks.
     // An `execCommand` of `doc`'s begins: whether it may, none running. …and ends.
     pub(crate) fn command_begin(&mut self, doc: NodeId) -> bool {

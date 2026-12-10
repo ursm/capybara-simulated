@@ -3134,7 +3134,7 @@ module Capybara
       # nothing about any particular test harness; the WPT runner is its first
       # caller (driving a page to completion one frame at a time). It advances the
       # same virtual clock as the Capybara poll path: `tick_real_time` keeps its own
-      # per-poll BUDGET (a ~100 ms `horizon_fast_forward` step, tuned for app
+      # per-poll BUDGET (a ~100 ms `horizon_fast_forward_step`, tuned for app
       # debounce observation) but, when the page has work runnable now, spends that
       # budget in `FRAME_STEP_MS` chunks — the same frame cadence this primitive
       # uses — so a page renders frame-by-frame regardless of which path drives it.
@@ -6102,7 +6102,7 @@ module Capybara
       # The still-activating worker whose registration — the one matched: a longer, already-active scope covering `url`
       # dispatches at once — covers `url`, which it handles fetches for, so a request to it waits for its activation; nil
       # for none, for one whose activated marker is processed already, and for a dead one, which can't answer (the
-      # engine's: sw_registry.rs `match_worker`, "activating").
+      # engine's: sw_registry.rs `match_worker_for_ruby`, "activating").
       private def sw_activating_controller_for(url, site) = Native.sw_match_worker(@sw_partition, site.to_s, url.to_s, 'activating')&.first
 
       # …a step of the host's event loop for it: its workers' answers delivered; a worker at work — not parked on its
@@ -7194,7 +7194,7 @@ module Capybara
       private def sw_controller_for_navigation(url, site) = sw_navigation_match(url, site)&.first
 
       # …and the scope of the registration it is of, [handle, scope] — whose navigation preload state applies: the
-      # engine's (sw_registry.rs `match_worker`, "navigation"). A worker whose fetch-handler snapshot is still unknown
+      # engine's (sw_registry.rs `match_worker_for_ruby`, "navigation"). A worker whose fetch-handler snapshot is still unknown
       # (published from its thread after its initial eval, which a navigation into a freshly-activated registration can
       # beat) routes — the dispatch falls through if it turns out to have none; one known to have none (messaging/push
       # only) doesn't, unless it registered Static Routing rules (static-router-no-fetch-handler), nor does a dead one,
