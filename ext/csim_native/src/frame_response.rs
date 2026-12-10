@@ -36,9 +36,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // __dom.frameResponse(container, host, initial) -> what a build of the frame `container`'s document makes of its response
 // — `host` the bindings' (subresource-host.js); `initial`, the build of its initial about:blank document, made as its
 // window is read before the navigation under way has its response, which this leaves to that navigation's build —
-// `[FRAME_DEFERRED]`, `[FRAME_KEPT]`, or `[FRAME_BUILD, url, locationHref,
-// body, contentType, javascriptSource, aboutBase, clientId, referrer, documentOrigin, locationOrigin, sandbox, response,
-// source]`: the document's URL, the one its location reports (about:srcdoc, about:blank), its body (its bytes, a
+// `[FRAME_DEFERRED]`, `[FRAME_KEPT]`, or `[FRAME_BUILD, {url, body, contentType, jsUrlSource, aboutBase, clientId,
+// referrer, docOrigin, locationOrigin, sandbox, response, source}]` — the realm load the host takes (`FRAME_LOAD`): the
+// document's URL as its location reports it (about:srcdoc, about:blank), its body (its bytes, a
 // srcdoc's text), its type, the script a javascript: URL runs in it, the base URL an about: document inherits from its
 // creator, the client id its navigation reserved, the Referer its request sent (null for none), its origins
 // (`frame_origins`), its sandboxing flags, the fields of its response the document is made of — as the host's are read
@@ -264,9 +264,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             None => v8::null(scope).into(),
         },
     ];
-    let items = [
-        v8::Integer::new_from_unsigned(scope, FRAME_BUILD).into(),
-        text(scope, &r.url),
+    let values = [
         text(scope, &href),
         r.body,
         text(scope, &r.content_type),
@@ -287,8 +285,28 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             None => v8::null(scope).into(),
         },
     ];
-    Ok(v8::Array::new_with_elements(scope, &items).into())
+    let keys: Vec<v8::Local<'_, v8::Name>> = FRAME_LOAD.iter().filter_map(|k| v8::String::new(scope, k).map(Into::into)).collect();
+    let null = v8::null(scope).into();
+    let load = v8::Object::with_prototype_and_properties(scope, null, &keys, &values).into();
+    let code = v8::Integer::new_from_unsigned(scope, FRAME_BUILD).into();
+    Ok(v8::Array::new_with_elements(scope, &[code, load]).into())
 }
+// The fields of the document a `FRAME_BUILD` answers, as the host's realm load takes them (v8_runtime.rb
+// `FRAME_LOAD_KEYS`), in the order `frame_response` makes their values.
+const FRAME_LOAD: [&str; 12] = [
+    "url",
+    "body",
+    "contentType",
+    "jsUrlSource",
+    "aboutBase",
+    "clientId",
+    "referrer",
+    "docOrigin",
+    "locationOrigin",
+    "sandbox",
+    "response",
+    "source",
+];
 
 // The network's response to the frame's navigation — ONE host call owning the whole chain, a service worker's per hop
 // across every window's registrations (a redirect out of one's scope entering another's) with the network after
