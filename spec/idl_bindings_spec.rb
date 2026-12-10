@@ -131,7 +131,7 @@ RSpec.describe 'IDL bindings' do
           p.firstChild.nodeName,
           thrown(() => new CharacterData('x')), thrown(() => new DocumentType('x')),
           [new ProcessingInstruction('x', 'y').target, new ProcessingInstruction('x').ownerDocument === document],
-          thrown(() => new CDATASection('x')),
+          thrown(() => new CDATASection('x')), thrown(() => new ShadowRoot()),
           Object.prototype.toString.call(cdata), Object.prototype.toString.call(cdata.splitText(1)),
           xml.createProcessingInstruction('x', 'y').sheet
         ];
@@ -140,7 +140,7 @@ RSpec.describe 'IDL bindings' do
     expect(got).to eq([
       [3, 'z'], 'Illegal invocation', '#text',
       "Failed to construct 'CharacterData': Illegal constructor", "Failed to construct 'DocumentType': Illegal constructor",
-      ['x', true], "Failed to construct 'CDATASection': Illegal constructor",
+      ['x', true], "Failed to construct 'CDATASection': Illegal constructor", "Failed to construct 'ShadowRoot': Illegal constructor",
       '[object CDATASection]', '[object CDATASection]', nil
     ])
   end
