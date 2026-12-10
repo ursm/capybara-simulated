@@ -542,6 +542,7 @@ static ANY_WORKER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "swController", controller_op, context_id);
     crate::dom::register(scope, ns, "swClientFacts", client_facts_op, context_id);
+    crate::dom::register(scope, ns, "swCreationURL", creation_url_op, context_id);
 }
 // __dom.swClientFacts() -> what the calling realm's environment is as a service-worker client, the engine's: `[creation
 // URL, frame type, origin, top-level site of its storage key]` — its document's URL as it stands (HTML: the creation URL,
@@ -561,6 +562,17 @@ fn client_facts_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let items: Vec<v8::Local<v8::Value>> =
         [url.as_str(), frame_type, origin.as_str(), site.as_str()].iter().filter_map(|s| v8::String::new(scope, s).map(Into::into)).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// __dom.swCreationURL() -> the creation URL of the calling realm's client, as the registry keeps it from its first report
+// (history.pushState leaves it) — what its `ready` matches a registration by (Service Workers §3.4.4) — undefined where
+// it is no client.
+fn creation_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope, &args);
+    let Some((partition, id)) = crate::dom::realm(scope, cid).realm_state(cid).and_then(|s| s.identity.sw_client()) else { return };
+    let url = lock().existing(partition).and_then(|p| p.clients.iter().find(|c| c.id == id && c.ready).map(|c| c.url.clone()));
+    if let Some(s) = url.and_then(|u| v8::String::new(scope, &u)) {
+        rv.set(s.into());
+    }
 }
 // __dom.swController(routing) -> the handle of the worker that controls the calling realm's client — its
 // `navigator.serviceWorker.controller`, the controller a worker it makes inherits — 0 for none; `routing`, of one that
