@@ -30,6 +30,9 @@ RSpec.describe 'an exception of the app under a request of the page' do
       when '/load' then raise LoadError, 'lazy'
       when '/hard' then raise stub_const_error, 'hard'
       when '/exit' then raise SystemExit
+      when '/nil' then nil
+      when '/slept' then sleep(0)
+      when '/no-headers' then [200, nil, ['x']]
       else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><p id="p">x</p>']]
       end
     }
@@ -140,6 +143,22 @@ RSpec.describe 'an exception of the app under a request of the page' do
     JS
     expect(got).to eq('img' => 'error', 'script' => 'error', 'link' => 'error', 'iframe' => 'load', 'frame' => 'Puma caught this error: of the app (ArgumentError)')
     expect { session.visit('/') }.to raise_error(ArgumentError)
+  end
+
+  # (…an answer that is no Rack response — an app's `nil`, a stray value such as `sleep`'s, headers of none — Puma cannot
+  # write: its 500 of the error, which no middleware sees, so nothing is raised. Puma 8 measured, `/nil` and `/no-headers`)
+  it 'answers Puma\'s 500 for what is no Rack response, and raises nothing' do
+    session.visit('/')
+    expect {
+      %w[/nil /slept /no-headers].each do |path|
+        status, ok, type, line = fetch_raising(path)
+        expect([status, ok, type]).to eq([500, false, nil])
+        expect(line).to start_with('Puma caught this error: ').and end_with('(NoMethodError)')
+      end
+    }.not_to output(/rack_fetch failed/).to_stderr
+    session.visit('/nil')
+    expect(session.status_code).to eq(500)
+    expect { session.visit('/') }.not_to raise_error
   end
 
   # (…`rescue *@server_errors`, of `[Exception]` by default: any class of the app's. Measured: each a 500, then raised at `visit`)

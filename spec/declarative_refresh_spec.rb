@@ -27,7 +27,9 @@ RSpec.describe 'a declarative refresh' do
       when '/landed' then html.("<title>landed #{env['QUERY_STRING']}</title>")
       when '/framed' then html.('<title>framed</title><script>window.L = []; onload = () => L.push("load")</script><iframe src="/r1"></iframe>')
       when '/r1' then html.('<meta http-equiv=refresh content="0;url=/r2"><script>onload = () => top.L.push("r1-load")</script><img src="/slow.png">')
-      when '/slow.png' then sleep(0.1) || [404, {}, ['']]
+      when '/slow.png'
+        sleep 0.1
+        [404, {}, ['']]
       when '/r2' then html.('<script>top.L.push("refreshed")</script>')
       else html.('')
       end

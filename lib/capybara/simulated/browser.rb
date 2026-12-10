@@ -12649,11 +12649,11 @@ module Capybara
       # refused comes to it as well, for a 404, and what it raises of that is no error of the test's: it goes up to what asked, a
       # network error)
       def app_call(env, deferring: false, own_host: true)
-        return in_app_call { @app.call(env) } unless deferring
+        return rack_response(in_app_call { @app.call(env) }) unless deferring
 
         in_app_call {
           Thread.handle_interrupt(EventSourceCancelled => :never) {
-            response = @app.call(env)
+            response = rack_response(@app.call(env))
             response[2].close if Thread.pending_interrupt?(EventSourceCancelled) && response[2].respond_to?(:close)
             # (…and kept where the reader finds it, which a cancel before the response reaches it — while it is framed —
             # would otherwise leave open)
@@ -12667,6 +12667,19 @@ module Capybara
         # (…as the stack a browser run has: Capybara::Server::Middleware records it, and Puma answers every client a 500 of
         # its message and backtrace, no Content-Type — Puma 8 under Capybara, measured)
         @driver&.app_raised(e)
+        puma_error_response(e)
+      end
+      # …what the app answered, where Puma can write it: one whose headers or body it cannot iterate — no Rack response at
+      # all, an app's `nil`, a branch's stray value — is the 500 of the error writing it raises, which Puma answers every
+      # client (its lowlevel error, Puma 8 measured), and which no middleware records: the app raised nothing.
+      private def rack_response(response)
+        _, headers, body = response
+        return response if headers.respond_to?(:each) && (body.respond_to?(:each) || body.respond_to?(:call))
+
+        unwritable = headers.respond_to?(:each) ? body : headers
+        puma_error_response(NoMethodError.new("undefined method 'each' for #{unwritable.inspect}", :each, receiver: unwritable))
+      end
+      private def puma_error_response(e)
         body = "Puma caught this error: #{e.message} (#{e.class})\n#{e.backtrace&.join("\n") || '<no backtrace available>'}"
         [500, {'content-length' => body.bytesize.to_s}, [body]]
       end
