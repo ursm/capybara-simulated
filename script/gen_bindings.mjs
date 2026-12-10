@@ -705,7 +705,7 @@ const INTERFACES = [
   ['web-animations', 'KeyframeEffect', { install: true, slots: ['target'] }],
   ['web-animations', 'Animation', {
     slots: ['id', 'effect', 'timeline'],
-    install: true,
+    shell: true,
     omitMembers: { trigger: 'Animation Triggers are not implemented (an unratified draft only Chrome ships)' }
   }],
   ['css-animations-2', 'CSSAnimation', { classOnly: true, slots: ['animationName'] }],
