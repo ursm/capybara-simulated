@@ -559,11 +559,8 @@ module Capybara
       # import, a document's script) waits for its service worker's answer. Only a hang reaches this, the worker then ended:
       # `sw_direct_reply`'s request a network error — the worker's once asked, it may have fetched it already, or done what a
       # POST does — a navigation's the network's, as Chrome and Firefox have one given up on.
+      # (…and how far, in the worker's own time, it lets it run on is the engine's: worker_records.rs ANSWER_VIRTUAL_MS)
       WORKER_ANSWER_GUARD      = 10.0
-      # …and how far, in the worker's own time, a window waiting on it in place lets it run on — a worker that keeps setting
-      # timers with no answer (one polling for what the waiting window cannot give it) runs to here, the wait then a
-      # network error.
-      WORKER_ANSWER_VIRTUAL_MS = WorkerHost::ANSWER_VIRTUAL_MS
       # Max wall time an event-loop step holds the virtual clock for a reply its JavaScript cannot see — a fetch's from a
       # service worker, a message's ack, a socket's echoed close (`@clock_holds`) — spent once across the steps.
       CLOCK_HOLD_BUDGET        = 1.0
@@ -3761,6 +3758,14 @@ module Capybara
         @frame_leaving_entries = nil   # (…the entries the last test's frames were leaving: `leave_frame_entry`)
         @app_served_origins = nil      # (…the origins the app served the last test's documents at: `app_served`)
         @reaches_app_memo = nil
+        @resolve_against_cache = nil   # (…the URLs the last test's documents resolved: `resolve_against`)
+        @module_source_maps = nil      # (…and the source maps its modules named: `note_module_source_map`)
+        # (…the URLs its page passed through that a matcher had not seen yet, and the one its last action began at:
+        # `note_url_changes`; and a load-time navigation it left due: `take_load_navigations`)
+        @recent_urls.clear
+        @recent_urls_last_push_at = nil
+        @action_url_baseline      = nil
+        @load_navigations_due     = false
         Native.cors_preflight_cache_clear(@cors_preflight_cache)   # the window's CORS-preflight cache: a test's grants none of the next's
         # Hand the live trace off to `@pending_trace` so an after-hook
         # running after `reset_session!` (Capybara's per-test teardown
@@ -4239,10 +4244,8 @@ module Capybara
       # (no reconnection); any other announces it, its messages of the origin of the URL it came from, and its body read
       # as it comes by HTML's "interpret an event stream" (the engine's, the page's too) — a parser kept from chunk to
       # chunk, so a record or a line a chunk ends in the middle of goes on in the next — and once it ends, the source
-      # reconnects (`__reconnect`, with the last event ID string and reconnection time the stream left).
-      # (…a network error HTML reestablishes the connection after, "unless the user agent knows that to be futile":
-      # a connection that could not be made, or was cut off, reconnects; a response the CORS check refused fails it —
-      # the same server gives the same answer — as WPT's cross-origin tests expect)
+      # reconnects (`__reconnect`, with the last event ID string and reconnection time the stream left). (…a network error
+      # reconnecting or failing it as the engine says: event_source_state.rs `response_for_ruby`)
       private def run_event_source_reader(id, request, queue)
         parser = body = nil
         # (…the session's cancellation let in to the work alone: the thread was made with it deferred, so the ensure that
@@ -4251,17 +4254,13 @@ module Capybara
         Thread.handle_interrupt(EventSourceCancelled => :immediate) do
           Thread.current[:csim_event_stream_unreached] = false
           status, headers, body, url = rack_fetch_request(request, nil, transport: method(:event_stream_transport), stream: true)
-          unless body
-            if Thread.current[:csim_event_stream_unreached]
-              queue << {id: id, type: '__reconnect', lastEventId: request.dig('headers', 'Last-Event-ID').to_s, retry: nil}
-            else
-              queue << {id: id, type: '__error', message: 'network error'}
-            end
+          content_type = body && header_field(headers, 'content-type')
+          case Native.event_stream_response(body && status.to_i, content_type ? header_text(content_type) : '', Thread.current[:csim_event_stream_unreached] == true)
+          when 'reconnect'
+            queue << {id: id, type: '__reconnect', lastEventId: request.dig('headers', 'Last-Event-ID').to_s, retry: nil}
             return
-          end
-          content_type = header_field(headers, 'content-type')
-          unless Native.event_stream_response_ok(status, content_type ? header_text(content_type) : '')
-            queue << {id: id, type: '__error', message: "HTTP #{status}"}
+          when 'fail'
+            queue << {id: id, type: '__error', message: body ? "HTTP #{status}" : 'network error'}
             return
           end
           queue << {id: id, type: '__open', url: url}
@@ -5105,7 +5104,7 @@ module Capybara
             @worker_host.owe(WorkerHost::BOOTING, 1)
             owed = true
             @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, origin, window_clock, epoch, shift, travel)
-            @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, !service && isolated == true, service || secure == true)
+            @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, @browsing_context_group.to_s, !service && isolated == true, service || secure == true)
             # …and the registry's worker, its script URL and TYPE what every realm's ServiceWorker of it reflects (an
             # update()/re-register from any realm parse-checks and respawns as its newest worker's type).
             # (…its bytes the first of its script resource map, which an update is byte-checked against: sw_registry.rs)
@@ -5132,7 +5131,6 @@ module Capybara
                   name:            name,
                   shared:          shared,
                   service:         service,
-                  creator_key:     creator_key,
                   sw_scope:        sw_scope,
                   sw_registration: sw_registration.to_i,
                   controller:      ctrl,
@@ -5584,9 +5582,9 @@ module Capybara
       # a direct reply's caller is a script still running, a sync XHR's `send()`, which no task may run inside: what the
       # worker posted waits for that window's next step — or, none, this one, delivering at once: a navigation's)
       # The worker's time the wait took is its own — from when it took the request (`took`) to its answer — and what the
-      # wait gives up on is judged by it: `timeout_ms` of it (a sync XHR's `timeout`, TIMEOUT_REPLY), WORKER_ANSWER_VIRTUAL_MS
-      # of it; and, a window waiting inside its script (`follower`), a worker that can do nothing more on its own
-      # (`worker_stalled?`): what it waits for that window's, which cannot run — the deadlock, ended at once.
+      # wait gives up on is judged by it: `timeout_ms` of it (a sync XHR's `timeout`, TIMEOUT_REPLY), ANSWER_VIRTUAL_MS of
+      # it (worker_records.rs); and, a window waiting inside its script (`follower`), a worker that can do nothing more on
+      # its own (`worker_stalled?`): what it waits for that window's, which cannot run — the deadlock, ended at once.
       # (…`stops_window` a wait that holds up its window's event loop, nothing of the window's able to run meanwhile — a
       # script's `follower`, a navigation's — so what the worker's time and a stall are said to do above go for it)
       # (…`worker` the awaited one's handle)
@@ -5594,10 +5592,10 @@ module Capybara
         waiting = Thread.current[:csim_worker_record] unless Thread.current == @main_thread
         waiting[:host].worker_blocked(waiting[:handle], fetch_id) if waiting
         @worker_host.wait_begin(worker, fetch_id, stops_window, !waiting) if worker
-        limit    = WORKER_ANSWER_VIRTUAL_MS
-        stalled  = 0
-        began    = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        deadline = began + budget
+        stalled   = 0
+        timed_out = nil
+        began     = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        deadline  = began + budget
         # (…the window's event loop stopped, the jobs the worker may be waiting on run here, a poll a short one while one is
         # under way, and what the worker scheduled reaches them: `step_sw_jobs_in_place`)
         in_place = stops_window && !waiting && Thread.current == @main_thread
@@ -5618,10 +5616,10 @@ module Capybara
           spent = worker && @worker_host.wait_spent(worker, fetch_id, !reply.nil?)
           # (…seen so twice running, a poll apart: its state read between its steps)
           stalled = spent && stops_window && !waiting && !job_under_way && worker_stalled?(worker) ? stalled + 1 : 0
-          case Native.sw_answer_wait(!reply.nil?, worker ? @worker_host.worker_gone?(worker) : false, spent, timeout_ms.to_f, limit.to_f, stalled)
+          case Native.sw_answer_wait(!reply.nil?, worker ? @worker_host.worker_gone?(worker) : false, spent, timeout_ms.to_f, stalled)
           when 'answer' then return reply
           when 'timeout'
-            limit = timeout_ms
+            timed_out = timeout_ms.to_f
             return TIMEOUT_REPLY
           when 'give up' then break
           end
@@ -5639,7 +5637,7 @@ module Capybara
           tell_held_realms unless follower
         end
         waiting[:host].worker_unblocked(waiting[:handle]) if waiting
-        moved, follow = worker ? @worker_host.wait_end(worker, fetch_id, limit, !waiting) : [0, nil]
+        moved, follow = worker ? @worker_host.wait_end(worker, fetch_id, timed_out, !waiting) : [0, nil]
         if waiting
           # (…a worker's script waiting inside a sync XHR: its clock on by the time the answer took, as a window's is —
           # its virtual clock by exactly that, its `Date` too, the real time the wait took none of its script time:
@@ -7394,9 +7392,10 @@ module Capybara
       # to this wait (sw_deliver_fetch_response), not the general outbox. Returns the parsed response
       # hash (SW served the document), or nil to load from the network (no controller, no
       # respondWith, or one whose answer never comes: what it waits for can't — the window waits here — the worker's time
-      # past WORKER_ANSWER_VIRTUAL_MS, or a hang past WORKER_ANSWER_GUARD. SW says Handle Fetch waits as long as that takes;
-      # Chrome and Firefox give up and load from the network, measured 2026-11-07: Chrome after 310 s of a `respondWith` that
-      # never settles and 62 s of a handler that spins, Firefox after 60 s of either, the network's page committed).
+      # past ANSWER_VIRTUAL_MS (worker_records.rs), or a hang past WORKER_ANSWER_GUARD. SW says Handle Fetch waits as long
+      # as that takes; Chrome and Firefox give up and load from the network, measured 2026-11-07: Chrome after 310 s of a
+      # `respondWith` that never settles and 62 s of a handler that spins, Firefox after 60 s of either, the network's page
+      # committed).
       # (…`origin_url` the initiating document's URL where it is not the referrer source's — an about:blank one's creator's
       # — whose origin is the request's initiator and whose site the preload's Sec-Fetch-Site compares)
       def service_worker_navigation_fetch(
@@ -8319,7 +8318,6 @@ module Capybara
       def close!
         fire_document_teardown
         @session_history.close!
-        @discard_due = true
       end
       # …and, its window closed while windows `window.open` made in its isolate are open still — whose host it is kept
       # as (Driver `@hosts`) — its page's document destroyed (HTML "destroy a document"): its realm and its frames'
@@ -8330,7 +8328,7 @@ module Capybara
         @timers_active = false
       end
       # Whether its close ran, the window to be discarded.
-      def discard_due? = @discard_due == true
+      def discard_due? = @session_history.closed?
       # Whether its close was asked (HTML "is closing") — or it closed.
       def closing? = @session_history.closing?
 
@@ -9230,14 +9228,15 @@ module Capybara
       # A user-initiated `URL.revokeObjectURL`. Storage-partitioned + cross-isolate:
       # a cross-partition revoke does nothing (a same-origin but cross-top-level-site
       # context can't revoke the blob — cross-partition.https: the site its maker in a
-      # window of this session recorded, blob_registry.rs `partition`), and a
+      # window of this session recorded, blob_registry.rs `revoke_partitioned`), and a
       # same-partition one invalidates the blob in the MAKER's isolate too so every
       # window stops resolving it (the blob may have been created in another window).
       # (Context-teardown revokes go through revoke_owned_blobs, not here.)
       # (…`site` the storage partition of the context revoking it: blob_rules.rs `partition_site`)
       def blob_unregister(url, site)
-        maker, made_in = Native.blob_registry_partition(@blob_window, url.to_s)
-        return nil if made_in && made_in != site.to_s
+        revokes, maker = Native.blob_registry_revoke_partitioned(@blob_window, url.to_s, site.to_s)
+        return nil unless revokes
+
         @driver.drop_blob_in_window(maker, url.to_s, self) if maker && maker != @blob_window && @driver.respond_to?(:drop_blob_in_window)
         drop_local_blob(url)
         nil
@@ -9348,7 +9347,7 @@ module Capybara
       # Worker thread entry. Builds an isolate via `V8Runtime.build_worker`,
       # evaluates the worker script, then loops draining microtasks + timers +
       # inbox until `:terminate` lands or an exception propagates.
-      private def run_worker(handle, url, body, inbox, outbox, record: nil, name: '', shared: false, service: false, creator_key: nil, sw_scope: nil, sw_registration: 0, controller: 0, sw_script: nil, creator_client: nil, module_worker: false, sw_uvc: nil, sw_imports_map: nil)
+      private def run_worker(handle, url, body, inbox, outbox, record: nil, name: '', shared: false, service: false, sw_scope: nil, sw_registration: 0, controller: 0, sw_script: nil, creator_client: nil, module_worker: false, sw_uvc: nil, sw_imports_map: nil)
         # Release the spawn-time `BOOTING` count exactly once, however
         # this method exits (normal start, `self.close()`, or an exception), so
         # worker_pending? doesn't stay stuck true forever.
@@ -9611,22 +9610,13 @@ module Capybara
         # resolve chunks against the worker's own origin rather than
         # the snapshot-time `http://placeholder/`.
         rt.call('updateLocation', url.to_s)
-        # A worker's origin KEY (its agent-cluster identity, its BroadcastChannels' storage key's origin). A blob: worker
-        # INHERITS the creating context's origin (the blob URL carries no real origin of its own);
-        # a data: worker gets a FRESH opaque origin, unique per worker, so it never cross-talks with
-        # its creator or a sibling data: worker. An http(s) worker leaves this unset — the JS derives
-        # its key from `location.origin` (the script's own origin, same as the creator when
-        # same-origin). See `realmHooks.originKey`.
-        worker_origin_key =
-          if url.to_s.start_with?('blob:')
-            creator_key
-          elsif url.to_s.start_with?('data:')
-            Native.opaque_origin_key("worker#{handle}")
-          end
-        rt.call('setOriginKey', worker_origin_key) if worker_origin_key
-        # …and its agent cluster (HTML "obtain a dedicated/shared worker agent"): a dedicated worker's its owner's, a shared
-        # or service worker's one of its own — what a WebAssembly.Module it is sent is read back in (clone.rs).
-        cluster = shared || service ? "#{@browsing_context_group}|worker:#{handle}" : @worker_host.worker_cluster_key(handle)
+        # A worker's origin KEY (its agent-cluster identity, its BroadcastChannels' storage key's origin) where its URL's is
+        # not it — a blob: or data: script's (worker_records.rs `worker_origin_key`); an http(s) worker's the JS derives from
+        # `location.origin` (`realmHooks.originKey`) — and its agent cluster (`worker_cluster_key`), what a
+        # WebAssembly.Module it is sent is read back in (clone.rs).
+        origin_key = @worker_host.worker_origin_key(handle, url.to_s)
+        rt.call('setOriginKey', origin_key) if origin_key
+        cluster = @worker_host.worker_cluster_key(handle)
         rt.call('setAgentClusterKey', cluster) if cluster
         # A service worker runs in a ServiceWorkerGlobalScope: adjust the worker scope
         # (no blob-URL minting; SW lifecycle stubs) BEFORE its script runs. The

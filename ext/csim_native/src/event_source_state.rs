@@ -326,9 +326,17 @@ fn delivered(ready_state: u32, kind: &str) -> (u32, u32) {
 fn response_ok(status: u32, content_type: &str) -> bool {
     status == 200 && crate::mime::extract(content_type).is_some_and(|m| m.essence == "text/event-stream")
 }
-// Capybara::Simulated::Native.event_stream_response_ok(status, content_type)
-pub(crate) fn response_ok_for_ruby(status: u32, content_type: String) -> bool {
-    response_ok(status, &content_type)
+// Capybara::Simulated::Native.event_stream_response(status, content_type, unreached) -> what a live connection's
+// response does to its source: "open" — it announces it — or "fail" (`response_ok`); and, no response at all (`status`
+// nil), a network error, which HTML reestablishes the connection after "unless the user agent knows that to be futile":
+// "reconnect" where the connection could not be made or was cut off (`unreached`), "fail" where it could — a response the
+// CORS check refused, which the same server gives again (WPT's cross-origin tests).
+pub(crate) fn response_for_ruby(status: Option<u32>, content_type: String, unreached: bool) -> &'static str {
+    match status {
+        Some(status) if response_ok(status, &content_type) => "open",
+        None if unreached => "reconnect",
+        _ => "fail",
+    }
 }
 // …and what a controlling service worker's response does to a source: nothing for one closed already; one that does not
 // announce it fails it — an `error`; any other announces it — open, an `open` — its body's events read after.

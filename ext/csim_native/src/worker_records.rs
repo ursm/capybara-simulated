@@ -312,13 +312,20 @@ impl WorkerHost {
         drop(records);
         self.stirred.notify_all();
     }
-    // #worker_identity(handle, partition, keeps_site, site_for_cookies, creator_key, cluster_key, isolated, secure) — what
-    // its requests and its realm carry, as it was made (`Identity`): `keeps_site` false for a worker that keeps no site for
-    // cookies of its own (a service worker), `site_for_cookies` nil for an opaque one's.
+    // #worker_identity(handle, partition, keeps_site, site_for_cookies, creator_key, cluster_key, group, isolated, secure) —
+    // what its requests and its realm carry, as it was made (`Identity`): `keeps_site` false for a worker that keeps no site
+    // for cookies of its own (a service worker), `site_for_cookies` nil for an opaque one's; its agent cluster (HTML
+    // "obtain a dedicated/shared worker agent") a dedicated worker's its creator's, `cluster_key`, a shared or service
+    // worker's one of its own in the browsing context group `group` (its record made first: `#worker_new`).
     #[allow(clippy::too_many_arguments)]
-    fn worker_identity(&self, handle: i64, partition: String, keeps_site: bool, site_for_cookies: Option<String>, creator_key: Option<String>, cluster_key: Option<String>, isolated: bool, secure: bool) {
+    fn worker_identity(&self, handle: i64, partition: String, keeps_site: bool, site_for_cookies: Option<String>, creator_key: Option<String>, cluster_key: Option<String>, group: String, isolated: bool, secure: bool) {
+        let mut records = self.records();
+        let cluster_key = match records.map.get(&handle).map(|r| r.kind) {
+            Some(Kind::Shared | Kind::Service) => Some(format!("{group}|worker:{handle}")),
+            _ => cluster_key,
+        };
         let identity = Identity { partition, site_for_cookies: keeps_site.then_some(site_for_cookies), creator_key, cluster_key, isolated, secure };
-        self.records().identities.insert(handle, identity);
+        records.identities.insert(handle, identity);
     }
     fn identity<R>(&self, handle: i64, none: R, f: impl FnOnce(&Identity) -> R) -> R {
         self.records().identities.get(&handle).map_or(none, f)
@@ -338,6 +345,19 @@ impl WorkerHost {
     }
     fn worker_cluster_key(&self, handle: i64) -> Option<String> {
         self.identity(handle, None, |i| i.cluster_key.clone())
+    }
+    // #worker_origin_key(handle, url) -> the origin key its realm takes, its script at `url`, where that URL's origin is not
+    // it (HTML "run a worker": its origin the script response's): a blob: script's its creator's — a blob URL carries no
+    // origin a worker could take of its own — a data: one's a fresh opaque origin, its own, which neither its creator nor
+    // another data: worker shares; nil for any other, whose realm keys its URL's origin.
+    fn worker_origin_key(&self, handle: i64, url: String) -> Option<String> {
+        if url.starts_with("blob:") {
+            self.worker_creator_key(handle)
+        } else if url.starts_with("data:") {
+            Some(crate::realm_location::opaque_origin_key(format!("worker{handle}")))
+        } else {
+            None
+        }
     }
     // #worker_isolated?(handle) / #worker_secure?(handle) -> whether it is cross-origin isolated / a secure context.
     fn worker_isolated(&self, handle: i64) -> bool {
@@ -675,9 +695,12 @@ impl WorkerHost {
             Some(at - took)
         })
     }
-    // #wait_end(worker, fetch_id, limit, by_window) -> `[moved, follow]`: the wait over, the worker's time it took (no more
-    // than `limit`) — and, a window's wait the worker's last, the time on the window's clock its window follows it to.
-    fn wait_end(&self, worker: i64, fetch_id: i64, limit: f64, by_window: bool) -> (f64, Option<f64>) {
+    // #wait_end(worker, fetch_id, timed_out, by_window) -> `[moved, follow]`: the wait over, the worker's time it took — no
+    // more than `timed_out`, the wait's own timeout where that ran out (one past ANSWER_VIRTUAL_MS too: a timeout is told
+    // before a give-up, `answer_wait_for_ruby`), else than ANSWER_VIRTUAL_MS, past which it gave up — and, a window's wait
+    // the worker's last, the time on the window's clock its window follows it to.
+    fn wait_end(&self, worker: i64, fetch_id: i64, timed_out: Option<f64>, by_window: bool) -> (f64, Option<f64>) {
+        let limit = timed_out.unwrap_or(ANSWER_VIRTUAL_MS);
         self.stir(worker, (0.0, None), |r| {
             let took = r.took.remove(&fetch_id);
             let answered = r.answered.remove(&fetch_id);
@@ -833,13 +856,13 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.const_set("ROUND_TRIP_BUDGET", ROUND_TRIP_BUDGET)?;
     class.const_set("BOOT_GUARD", BOOT_GUARD)?;
     class.const_set("POLL_INTERVAL", POLL_INTERVAL)?;
-    class.const_set("ANSWER_VIRTUAL_MS", ANSWER_VIRTUAL_MS)?;
     class.define_method("worker_new", method!(WorkerHost::worker_new, 10))?;
     class.define_method("worker_drop", method!(WorkerHost::worker_drop, 1))?;
     class.define_method("worker_unmade", method!(WorkerHost::worker_unmade, 1))?;
     class.define_method("workers_clear", method!(WorkerHost::workers_clear, 0))?;
     class.define_method("worker_kind", method!(WorkerHost::worker_kind, 1))?;
-    class.define_method("worker_identity", method!(WorkerHost::worker_identity, 8))?;
+    class.define_method("worker_identity", method!(WorkerHost::worker_identity, 9))?;
+    class.define_method("worker_origin_key", method!(WorkerHost::worker_origin_key, 2))?;
     class.define_method("worker_partition", method!(WorkerHost::worker_partition, 1))?;
     class.define_method("worker_site_for_cookies", method!(WorkerHost::worker_site_for_cookies, 1))?;
     class.define_method("worker_creator_key", method!(WorkerHost::worker_creator_key, 1))?;
@@ -984,7 +1007,7 @@ mod tests {
         host.answered_in_place(1, 7);
         host.worker_clock_step(1, 200.0, 200.0);
         assert_eq!(host.wait_spent(1, 7, true), Some(40.0));
-        assert_eq!(host.wait_end(1, 7, 30.0, true), (30.0, Some(200.0)));
+        assert_eq!(host.wait_end(1, 7, Some(30.0), true), (30.0, Some(200.0)));
         assert_eq!(host.worker_idle_to(1, 250.0), 250.0);
     }
 
@@ -1084,11 +1107,11 @@ mod tests {
     #[test]
     fn a_worker_s_identity_outlives_its_record_until_the_reset() {
         let host = host_with("dedicated");
-        host.worker_identity(1, "https://a.test".into(), true, None, Some("https://a.test".into()), None, false, true);
+        host.worker_identity(1, "https://a.test".into(), true, None, Some("https://a.test".into()), None, String::new(), false, true);
         host.worker_drop(1);
         assert_eq!(host.worker_partition(1).as_deref(), Some("https://a.test"));
         assert_eq!(host.worker_site_for_cookies(1), Some((None,)));
-        host.worker_identity(2, String::new(), false, Some("x".into()), None, None, false, true);
+        host.worker_identity(2, String::new(), false, Some("x".into()), None, None, String::new(), false, true);
         assert_eq!(host.worker_site_for_cookies(2), None);
         host.workers_clear();
         assert_eq!(host.worker_partition(1), None);

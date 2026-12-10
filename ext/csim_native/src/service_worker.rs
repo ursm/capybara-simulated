@@ -362,13 +362,14 @@ mod tests {
 
     #[test]
     fn a_wait_in_place_gives_up_on_a_worker_gone_spent_or_stalled_and_ends_only_a_hang() {
-        let verdict = |answered, gone, spent, timeout, stalled| answer_wait_for_ruby(answered, gone, spent, timeout, 300.0, stalled);
+        let verdict = answer_wait_for_ruby;
+        let limit = crate::worker_records::ANSWER_VIRTUAL_MS;
         assert_eq!(verdict(true, true, None, 0.0, 0), "answer");
         assert_eq!(verdict(false, true, None, 0.0, 0), "give up");
         assert_eq!(verdict(true, false, Some(100.0), 50.0, 0), "timeout");
         assert_eq!(verdict(false, false, None, 0.0, 9), "wait");
-        assert_eq!(verdict(false, false, Some(299.0), 0.0, 1), "wait");
-        assert_eq!(verdict(false, false, Some(300.0), 0.0, 0), "give up");
+        assert_eq!(verdict(false, false, Some(limit - 1.0), 0.0, 1), "wait");
+        assert_eq!(verdict(false, false, Some(limit), 0.0, 0), "give up");
         assert_eq!(verdict(false, false, Some(1.0), 0.0, 2), "give up");
         assert!(hung_for_ruby(true, false, false));
         assert!(!hung_for_ruby(false, false, false) && !hung_for_ruby(true, true, false) && !hung_for_ruby(true, false, true));
@@ -501,9 +502,10 @@ mod tests {
 
 // What a wait in place for a worker's answer comes to at a poll: "answer", the answer it has; "timeout", where the wait's own
 // timeout (`timeout_ms`, 0 for none) has passed in the worker's time (`spent`, from when it took the request, none before
-// that) — an answer later than it no answer; "wait"; or "give up": its thread gone, `limit` of its time gone, or
-// (`stalled_polls` twice running) a worker that can do nothing more of its own accord.
-pub(crate) fn answer_wait_for_ruby(answered: bool, thread_gone: bool, spent: Option<f64>, timeout_ms: f64, limit: f64, stalled_polls: u32) -> &'static str {
+// that) — an answer later than it no answer; "wait"; or "give up": its thread gone, ANSWER_VIRTUAL_MS of its time gone
+// (worker_records.rs: a worker that keeps setting timers with no answer, polling for what the waiting window cannot give
+// it), or (`stalled_polls` twice running) a worker that can do nothing more of its own accord.
+pub(crate) fn answer_wait_for_ruby(answered: bool, thread_gone: bool, spent: Option<f64>, timeout_ms: f64, stalled_polls: u32) -> &'static str {
     if !answered && thread_gone {
         return "give up";
     }
@@ -513,7 +515,7 @@ pub(crate) fn answer_wait_for_ruby(answered: bool, thread_gone: bool, spent: Opt
     if answered {
         return "answer";
     }
-    if spent.is_some_and(|s| s >= limit) || (spent.is_some() && stalled_polls >= 2) {
+    if spent.is_some_and(|s| s >= crate::worker_records::ANSWER_VIRTUAL_MS) || (spent.is_some() && stalled_polls >= 2) {
         return "give up";
     }
     "wait"

@@ -111,6 +111,16 @@ pub(crate) fn partition(asker: u64, url: magnus::RString) -> Option<(u64, String
         entries.get(&url).and_then(|e| e.site.clone()).map(|site| (window, site))
     })
 }
+// …a revoke of the URL from a context of window `asker` whose storage partition is `site` (File API §8.3.2
+// `revokeObjectURL`: "if url's blob URL entry's environment's partition is not the current settings object's, return"):
+// whether it goes through — none of another partition's — and the window whose context made the URL, its entry to drop
+// there too (nil for none: revoked already, never made, a copy alone, another session's).
+pub(crate) fn revoke_partitioned(asker: u64, url: magnus::RString, site: magnus::RString) -> (bool, Option<u64>) {
+    match partition(asker, url) {
+        Some((maker, made_in)) => (made_in == url_text(site), Some(maker)),
+        None => (true, None),
+    }
+}
 fn url_text(s: magnus::RString) -> String {
     // SAFETY: copied at once, before anything could run Ruby code that moves or frees it.
     String::from_utf8_lossy(unsafe { s.as_slice() }).into_owned()

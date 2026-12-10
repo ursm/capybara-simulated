@@ -314,6 +314,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("blob_registry_forget_copies", magnus::function!(blob_registry::forget_copies, 1))?;
     native.define_module_function("blob_registry_get", magnus::function!(blob_registry::get_for_ruby, 2))?;
     native.define_module_function("blob_registry_partition", magnus::function!(blob_registry::partition, 2))?;
+    native.define_module_function("blob_registry_revoke_partitioned", magnus::function!(blob_registry::revoke_partitioned, 3))?;
     // The display a window starts out filling (viewport.rs `SCREEN`), the page's `screen` too.
     native.define_module_function("screen_size", magnus::function!(viewport::screen_size_for_ruby, 0))?;
     // The user agent string every request sends and the page's navigator reads (navigator.rs `USER_AGENT`).
@@ -324,8 +325,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("event_stream_feed", magnus::function!(event_stream::feed_for_ruby, 2))?;
     native.define_module_function("event_stream_reconnection", magnus::function!(event_stream::reconnection_for_ruby, 1))?;
     native.define_module_function("event_stream_close", magnus::function!(event_stream::close_for_ruby, 1))?;
-    // …and whether a response is one that announces an event source's connection (event_source_state.rs).
-    native.define_module_function("event_stream_response_ok", magnus::function!(event_source_state::response_ok_for_ruby, 2))?;
+    // …and what a response, or none, does to an event source's connection (event_source_state.rs).
+    native.define_module_function("event_stream_response", magnus::function!(event_source_state::response_for_ruby, 3))?;
     // A WebSocket connection's frames, written and read (ws_frame.rs).
     // A response as the host hands it to the realm that asked for it (response_wire.rs).
     response_wire::define(native)?;
@@ -411,7 +412,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_claim", magnus::function!(sw_registry::claim_for_ruby, 3))?;
     native.define_module_function("sw_soft_update", magnus::function!(sw_registry::soft_update_for_ruby, 2))?;
     native.define_module_function("sw_soft_update_if_stale", magnus::function!(sw_registry::soft_update_if_stale_for_ruby, 3))?;
-    native.define_module_function("sw_answer_wait", magnus::function!(service_worker::answer_wait_for_ruby, 6))?;
+    native.define_module_function("sw_answer_wait", magnus::function!(service_worker::answer_wait_for_ruby, 5))?;
     native.define_module_function("sw_hung", magnus::function!(service_worker::hung_for_ruby, 3))?;
     native.define_module_function("sw_fetch_event", magnus::function!(sw_registry::fetch_event_for_ruby, 5))?;
     native.define_module_function("sw_may_claim", magnus::function!(sw_registry::may_claim_for_ruby, 2))?;

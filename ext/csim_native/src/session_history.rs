@@ -2029,6 +2029,10 @@ impl SessionHistory {
         let t = self.lock();
         t.closed || t.asked.closing
     }
+    // #closed? -> whether it closed (`#close!`): its window to be discarded.
+    fn is_closed(&self) -> bool {
+        self.lock().closed
+    }
     // #take_close -> whether its close is due, taken.
     fn take_close(&self) -> bool {
         asking(&mut self.lock(), |t| std::mem::take(&mut t.asked.close_due))
@@ -2147,6 +2151,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("session_storage", method!(SessionHistory::session_storage, 0))?;
     class.define_method("own!", method!(SessionHistory::own, 0))?;
     class.define_method("closing?", method!(SessionHistory::is_closing, 0))?;
+    class.define_method("closed?", method!(SessionHistory::is_closed, 0))?;
     class.define_method("take_close", method!(SessionHistory::take_close, 0))?;
     class.define_method("plan_navigation", method!(SessionHistory::plan_navigation_for_ruby, 8))?;
     class.define_method("plan_post", method!(SessionHistory::plan_post_for_ruby, 7))?;

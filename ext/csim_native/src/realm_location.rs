@@ -481,21 +481,20 @@ fn origin_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 const OPAQUE_KEY: &str = "opaque:";
 
 // For the host, which hands a worker the origin key its creator's realm gave it: Native.opaque_origin_key?(key) —
-// whether `key` is an opaque origin's — and Native.opaque_origin_key(token) -> the key of a new opaque origin, unique by
-// `token` (a data: worker's, by its handle).
+// whether `key` is an opaque origin's. (…a new one's key, unique by `token` — a data: worker's, by its handle:
+// worker_records.rs `worker_origin_key`)
 pub(crate) fn is_opaque_origin_key(key: &str) -> bool {
     key.starts_with(OPAQUE_KEY)
 }
 fn is_opaque_origin_key_for_ruby(key: String) -> bool {
     is_opaque_origin_key(&key)
 }
-fn opaque_origin_key(token: String) -> String {
+pub(crate) fn opaque_origin_key(token: String) -> String {
     format!("{OPAQUE_KEY}{token}")
 }
 pub(crate) fn define(native: magnus::RModule) -> Result<(), magnus::Error> {
     use magnus::function;
     native.define_module_function("opaque_origin_key?", function!(is_opaque_origin_key_for_ruby, 1))?;
-    native.define_module_function("opaque_origin_key", function!(opaque_origin_key, 1))?;
     Ok(())
 }
 
