@@ -640,7 +640,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 
 // __dom.runClassicScript(label, source, referring) — HTML "run a classic script": `source` compiled as a Script of the
 // calling realm, named `label` (its URL, an inline one's `inline://…`: what its errors' stacks name), its record carrying
-// the referring script `referring` (module_map.rs `referringScript`; 0: none) for the `import()`s it makes, and run —
+// the referring script `referring` (`scriptEnter`; 0: none) for the `import()`s it makes, and run —
 // ECMA-262 ScriptEvaluation, so its top-level declarations are the realm's global ones, a `let` / `const` /
 // `class` in the global lexical environment every later script shares, a redeclaration of one a SyntaxError
 // GlobalDeclarationInstantiation throws before any of it runs. What it throws — its SyntaxError, its own throw — is

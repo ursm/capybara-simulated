@@ -279,7 +279,7 @@ impl NavigationPlan {
         self.own.traversal.is_some()
     }
     // …and whether what is planned is a `javascript:` URL's document, which replaces this one before its load
-    // (document_lifecycle.rs `load_steps`).
+    // (document_lifecycle.rs `load_due_now`).
     pub(crate) fn javascript_document_planned(&self) -> bool {
         self.own.location.as_ref().is_some_and(|l| l.document.is_some())
     }
@@ -709,8 +709,7 @@ fn take_window_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         if let Some(FrameSubmission { realm: source, request, referrer }) = own.submission.filter(|_| own.location.is_none() && own.reload.is_none()) {
             // (…a form's: `[window, "submit", formRealm, request, …route_items]`, its own document's or another's)
             let route = if source == w { Route::SelfTarget } else { Route::Window(w) };
-            let route = request_route(scope, source, &request, route, &referrer);
-            let item = [[realm, v8::String::new(scope, "submit").unwrap().into(), v8::Integer::new(scope, source).into(), v8::Local::new(scope, request)].as_slice(), &route[..6]].concat();
+            let item = [[realm, v8::String::new(scope, "submit").unwrap().into()].as_slice(), &routed_items(scope, source, &request, route, &referrer, false)].concat();
             items.push(v8::Array::new_with_elements(scope, &item).into());
             continue;
         }
@@ -1056,10 +1055,13 @@ fn take_routed_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionC
 // `[realm, request, …route_items]` of a submission of realm `source`'s document — but its container, where `container` is
 // false: one whose route chooses no frame.
 fn routed_item<'s>(scope: &mut v8::PinScope<'s, '_>, source: i32, request: &v8::Global<v8::Value>, route: Route, referrer: (String, String), container: bool) -> v8::Local<'s, v8::Value> {
-    let route = request_route(scope, source, request, route, &referrer);
-    let route = if container { &route[..] } else { &route[..6] };
-    let item = [[v8::Integer::new(scope, source).into(), v8::Local::new(scope, request)].as_slice(), route].concat();
+    let item = routed_items(scope, source, request, route, &referrer, container);
     v8::Array::new_with_elements(scope, &item).into()
+}
+fn routed_items<'s>(scope: &mut v8::PinScope<'s, '_>, source: i32, request: &v8::Global<v8::Value>, route: Route, referrer: &(String, String), container: bool) -> Vec<v8::Local<'s, v8::Value>> {
+    let route = request_route(scope, source, request, route, referrer);
+    let route = if container { &route[..] } else { &route[..6] };
+    [[v8::Integer::new(scope, source).into(), v8::Local::new(scope, request)].as_slice(), route].concat()
 }
 // __dom.takeFrameSubmission() -> `[realm, request, …route_items]` of that submission, which it plans no more — the page's
 // navigable its route, its container none — or null.

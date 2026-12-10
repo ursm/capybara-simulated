@@ -87,18 +87,18 @@ pub(crate) struct Timers {
     // …and the platform tasks of a source of their own (`Source`), by key: none, most of them.
     sources: HashMap<i64, Source>,
     // The place in the event loop's sequence kept for this document's load as a frame's load, which delays it, began to
-    // fire (`keep_load_place_for`) — with the event loop's clock then, its for as long as that stands: where that load lets
-    // this one go, its task is queued there (`LOAD`) — after the tasks queued before the frame's load, before what its
-    // handlers and its container's queue. HTML queues a load as a task and leaves the event loop the choice among its
-    // task sources; Chrome and Firefox fire a parent's load in the task of the frame's, so a zero timer a handler of the
-    // frame's load or of its container's set, and a message one posted, come after it (rvw `N01`, `N03`, `N05`:
+    // fire (`keep_load_place_for`) — with the event loop's clock then, its for as long as that stands: where that load
+    // lets this one go, its task is queued there (`LOAD`) — after the tasks queued before the frame's load, before what
+    // its handlers and its container's queue. HTML queues a load as a task and leaves the event loop the choice among
+    // its task sources; Chrome and Firefox fire a parent's load in the task of the frame's, so a zero timer a handler
+    // of the frame's load or of its container's set, and a message one posted, come after it (rvw `N01`, `N03`, `N05`:
     // `top-load, top-t0, f-t0`; `top-load, pm`) — and after the whole chain of them, a frame's in a frame's: this
     // document's own load, firing at that instant in whichever task, keeps the same place for its parent's in turn
-    // (`keep_load_place_for`; `Q02`, `T05`: `n2-load, n1-load, top-load, t0…`). Kept for the one document the frame's delays,
-    // so no other's load let go meanwhile takes it; the earliest its frames' loads of the instant kept (`Q01`, two frames
-    // built in one task: `f-load, g-load, top-load`, then their timers — Chrome's order, where Firefox runs the first
-    // frame's timers before the second's load; `T05`, a chain's beside a leaf's); and no longer once the clock moves
-    // on — a load an image let go later is queued as any task is.
+    // (`keep_load_place_for`; `Q02`, `T05`: `n2-load, n1-load, top-load, t0…`). Kept for the one document the frame's
+    // delays, so no other's load let go meanwhile takes it; the earliest its frames' loads of the instant kept (`Q01`,
+    // two frames built in one task: `f-load, g-load, top-load`, then their timers — Chrome's order, where Firefox runs
+    // the first frame's timers before the second's load; `T05`, a chain's beside a leaf's); and no longer once the
+    // clock moves on — a load an image let go later is queued as any task is.
     load_place: Option<(f64, u64)>,
 }
 

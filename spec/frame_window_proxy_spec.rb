@@ -101,7 +101,8 @@ RSpec.describe "a frame's WindowProxy across its navigations" do
     JS
   end
 
-  # …nor what its own last task sets as it removes its frame: that task runs to its end, setting them — none run (Chrome).
+  # …nor what its own last task sets as it removes its frame: that task runs to its end, setting them — none run
+  # (Chrome).
   it 'runs nothing a frame sets in the task that removes it' do
     session.visit '/'
     expect(poll_until { session.evaluate_script('frames[0].document.title') == 'A' }).to be(true)

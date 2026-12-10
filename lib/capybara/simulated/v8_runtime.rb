@@ -1791,7 +1791,7 @@ module Capybara
         # don't pay the rendezvous round-trip.
         c.attach('@runScriptCached', ->(label, body, referring) {
           src = body.to_s
-          # (…its record carrying the referring script its `import()`s name: module_map.rs `referringScript`)
+          # (…its record carrying the referring script its `import()`s name: script.rs `scriptEnter`)
           host_defined = referring.to_i.zero? ? nil : referring
           # No-cd warm path, mirroring `compile_fetched_module`: once this
           # isolate has compiled a (label, bytesize), re-visits compile

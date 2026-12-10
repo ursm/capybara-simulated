@@ -14,7 +14,7 @@
 // number the map keeps, with its requests (each specifier and its `type` import attribute, as the record has them), and
 // links and evaluates the graph as the script runs (v8_runtime.rb `eval_module_graph`) by the links the map hands it
 // (`moduleGraphResult`). An `import()` is the host's to settle as its graph comes in (`moduleImportBegin`), the
-// script that made it named by the referring script its record carries (`referringScript`).
+// script that made it named by the referring script its record carries (`classic_referring`).
 
 use std::collections::{HashMap, HashSet};
 

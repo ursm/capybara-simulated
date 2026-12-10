@@ -10628,7 +10628,8 @@ module Capybara
           next traverse_navigables_of(realm_id, *plan) if kind == 'traverse_navigables'
           # (…a `javascript:` URL's document, its URL and its markup: `planJavascriptDocument`)
           next commit_window_javascript_document(realm_id, *plan.values_at(0, 8)) if kind == 'javascript'
-          # (…a form's, of its own document or another's: its realm, its request and its Referer)
+          # (…a form's, of its own document or another's: its realm, its request, and its route and Referer:
+          # `submission_route`)
           if kind == 'submit'
             source, spec, *route = plan
             next from_document(source) { submit_routed_form(source, spec, submission_route(*route)) }
@@ -11362,7 +11363,7 @@ module Capybara
         action  = spec['action'].to_s
         route   = form_route(realm_id, spec)
         request = form_request(spec, action) unless route[:script]
-        made       = new_window(realm_id, action, route[:name], !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
+        made    = new_window(realm_id, action, route[:name], !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
         source, policy = route[:referrer]
         window = {
           made:            made,

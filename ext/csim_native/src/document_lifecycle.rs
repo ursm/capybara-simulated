@@ -34,10 +34,11 @@ pub(crate) struct Lifecycle {
     // container's `load` was being fired, the load its written document comes to fires none at that container.
     opened: bool,
     mute_iframe_load: bool,
-    // Its window's `load` is being fired (`docLoadSteps` to `docShowPage`) — and it was opened as that was: the load its
-    // written document comes to fires none at its window either. HTML's "the end" fires it with no such condition, and
-    // asserts the page is not showing, which one opened in its own load handler is about to be: a case its steps do not
-    // cover, where Chrome and Firefox both fire no second `load` (csim-bench rvpp `q22_onload_write`).
+    // Its window's `load` is being fired (`docLoadNext`'s `DOC_LOAD_FIRE` to `DOC_LOAD_SHOW`) — and it was opened as
+    // that was: the load its written document comes to fires none at its window either. HTML's "the end" fires it with
+    // no such condition, and asserts the page is not showing, which one opened in its own load handler is about to be:
+    // a case its steps do not cover, where Chrome and Firefox both fire no second `load` (csim-bench rvpp
+    // `q22_onload_write`).
     load_firing: bool,
     mute_load: bool,
     // Its container's document's load waits on what was written into it (`hold_written_load`) — let go of where that is
