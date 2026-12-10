@@ -45,6 +45,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "validCustomElementName", valid_custom_element_name, context_id);
     crate::dom::register(scope, ns, "customElementsIn", custom_elements_in, context_id);
     crate::dom::register(scope, ns, "attachShadowPlan", attach_shadow_plan, context_id);
+    crate::dom::register(scope, ns, "declarativeShadowFlags", declarative_shadow_flags, context_id);
 }
 
 // What an element's local name makes of it as a shadow host (DOM "attach a shadow root" step 2, "valid shadow host
@@ -101,6 +102,32 @@ fn attach_shadow_plan(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     }
     let internals = if n.state & (STATE_CUSTOM | STATE_PRECUSTOMIZED) != 0 { SHADOW_INTERNALS } else { 0 };
     rv.set_uint32(u32::from(flags | internals) << 2 | ATTACH_NEW);
+}
+// The shadow root a `<template shadowrootmode>` asks of its parser (HTML "insert a template start tag" steps): declarative
+// and available to element internals, its mode `shadowrootmode`'s (`closed` in any case, else open), its delegatesFocus,
+// clonable and serializable set by the `shadowrootdelegatesfocus` / `shadowrootclonable` / `shadowrootserializable`
+// attributes, its slot assignment manual for a `shadowrootslotassignment` of `manual` — and its registry null
+// (`DECLARATIVE_NULL_REGISTRY`) for a `shadowrootcustomelementregistry`.
+const DECLARATIVE_NULL_REGISTRY: u32 = 1 << 8;
+// __dom.declarativeShadowFlags(templateNid) -> the SHADOW_* flags (dom.rs), and `DECLARATIVE_NULL_REGISTRY`.
+fn declarative_shadow_flags(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    use crate::dom::{SHADOW_CLONABLE, SHADOW_CLOSED, SHADOW_DECLARATIVE, SHADOW_DELEGATES_FOCUS, SHADOW_INTERNALS, SHADOW_MANUAL_SLOTS, SHADOW_SERIALIZABLE};
+    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
+    let Some(n) = crate::dom::dom(scope).arena.get(id) else { return rv.set_uint32(0) };
+    let has = |name: &str| n.plain_attr(name).is_some();
+    let is = |name: &str, value: &str| n.plain_attr(name).is_some_and(|v| v.eq_ignore_ascii_case(value));
+    let flags = [
+        (true, SHADOW_DECLARATIVE | SHADOW_INTERNALS),
+        (is("shadowrootmode", "closed"), SHADOW_CLOSED),
+        (has("shadowrootdelegatesfocus"), SHADOW_DELEGATES_FOCUS),
+        (has("shadowrootclonable"), SHADOW_CLONABLE),
+        (has("shadowrootserializable"), SHADOW_SERIALIZABLE),
+        (is("shadowrootslotassignment", "manual"), SHADOW_MANUAL_SLOTS),
+    ]
+    .into_iter()
+    .fold(0, |acc, (on, bit)| if on { acc | bit } else { acc });
+    let null_registry = if has("shadowrootcustomelementregistry") { DECLARATIVE_NULL_REGISTRY } else { 0 };
+    rv.set_uint32(u32::from(flags) | null_registry);
 }
 
 // __dom.customElementsIn(rootNid) -> the custom elements of its subtree (`custom_elements_in`), as `nodes_value` answers.
