@@ -222,54 +222,213 @@ fn request_of(ruby: &Ruby, params: RHash) -> Result<SwRequest, Error> {
 }
 
 // Native::SwChain — a chain the host runs (a script, a style sheet or an image the parser or a module graph waits on,
-// answered in place): `SwChain.new(params)` of `Native.sw_request`'s params and its `client` (`[URL, origin, ancestors,
-// referrer source]`: fetch_request.rs `swRequestClient`);
-// `#wire` the request of its hop; `#answer(status, type, url, redirected, location, referrer_policy)` what the worker's
-// response to it does — `[0, hops, hop URL]`, `[1, hop URL]`, `[2, the next hop's wire]`, `[3, why]` (`swChainAnswer`);
-// `#fallthrough` the request the network is sent of the hop the worker let through, JSON, nil at its first
-// (`swChainFallthrough`).
+// answered in place): `SwChain.new(params)` of `Native.sw_request`'s params, its `client` (`[URL, origin, ancestors,
+// referrer source]`: fetch_request.rs `swRequestClient`) and whether its consumer takes `binary` bytes or text;
+// `#wire` the request of its first hop; `#take(reply)` what the worker's reply to a hop (its JSON) comes to — the request
+// of the next hop (a String), the answer its consumer takes (a Hash: `consumer_answer`), or nil where the worker let the
+// request through; `#fallthrough` the request the network is sent of the hop the worker let through, JSON, nil at its
+// first (`swChainFallthrough`) — and `#network(response)` the answer of the network's response to it (`rack_fetch`'s
+// Hash, nil or a body cut short a network error).
 #[magnus::wrap(class = "Capybara::Simulated::Native::SwChain", free_immediately)]
-pub(crate) struct RbSwChain(std::cell::RefCell<SwChain>);
+pub(crate) struct RbSwChain {
+    chain: std::cell::RefCell<SwChain>,
+    binary: bool,
+}
 impl RbSwChain {
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
         // (…its client `[URL, origin, ancestors' origins]`, the page's: fetch_request.rs `swRequestClient`)
         let client = Option::<(String, String, Vec<Option<String>>, Option<String>)>::try_convert(params.aref::<_, Value>(ruby.to_symbol("client"))?)?
             .map(|(url, origin, ancestors, _)| (url, origin, ancestors));
+        let binary = params.aref::<_, Value>(ruby.to_symbol("binary"))?.to_bool();
         let mut request = request_of(ruby, params)?;
         let origin = client.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         request.client = client;
-        Ok(RbSwChain(std::cell::RefCell::new(SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None })))
+        Ok(RbSwChain { chain: std::cell::RefCell::new(SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None }), binary })
     }
     fn wire(&self) -> String {
-        self.0.borrow().request.wire()
+        self.chain.borrow().request.wire()
     }
-    fn answer(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<Value, Error> {
-        let args = magnus::scan_args::scan_args::<(u32, String, String, bool, Option<String>, Option<String>), (), (), (), (), ()>(args)?.required;
-        let (status, response_type, url, redirected, location, policy) = args;
+    // (…a reply that is none or no JSON as one that lets the request through: the worker gave no answer)
+    fn take(ruby: &Ruby, rb_self: &Self, reply: Option<magnus::RString>) -> Result<Value, Error> {
+        // SAFETY: the bytes are parsed before any Ruby code runs.
+        let Some(reply) = reply.and_then(|r| serde_json::from_slice::<Json>(unsafe { r.as_slice() }).ok()) else { return Ok(ruby.qnil().as_value()) };
+        let given = |key: &str| reply.get(key).is_some_and(|v| !v.is_null() && *v != Json::Bool(false));
+        if given("fallthrough") {
+            return Ok(ruby.qnil().as_value());
+        }
+        if given("networkError") {
+            return Ok(blocked(ruby)?.as_value());
+        }
+        let mut answer = WorkerAnswer::of_reply(ruby, &reply)?;
+        let location = header_text(answer.headers, "location")?;
+        let policy = header_text(answer.headers, "referrer-policy")?;
         let response = crate::fetch_rules::WorkerResponse {
-            status,
-            response_type: if response_type.is_empty() { "default" } else { &response_type },
-            url: &url,
-            redirected,
+            status: answer.status.unwrap_or(200),
+            response_type: if answer.response_type.is_empty() { "default" } else { &answer.response_type },
+            url: &answer.url,
+            redirected: answer.redirected,
             location: location.as_deref(),
             referrer_policy: policy.as_deref(),
         };
-        Ok(match rb_self.0.borrow_mut().answer(&response) {
-            ChainStep::Answer(hops, url) => (0, hops, url).into_value_with(ruby),
-            ChainStep::OpaqueRedirect(url) => (1, url).into_value_with(ruby),
-            ChainStep::Follow(wire) => (2, wire).into_value_with(ruby),
-            ChainStep::Fail(why) => (3, why).into_value_with(ruby),
-        })
+        let step = rb_self.chain.borrow_mut().answer(&response);
+        match step {
+            ChainStep::Follow(wire) => Ok(ruby.str_new(&wire).as_value()),
+            // (…a response to a request it followed redirects to a redirected one, of the hop's URL where it names none)
+            ChainStep::Answer(hops, hop_url) => {
+                if hops > 0 {
+                    answer.redirected = true;
+                    if answer.url.is_empty() {
+                        answer.url = hop_url;
+                    }
+                }
+                Ok(rb_self.consumer_answer(ruby, answer)?.as_value())
+            }
+            ChainStep::OpaqueRedirect(_) | ChainStep::Fail(_) => Ok(blocked(ruby)?.as_value()),
+        }
+    }
+    fn network(ruby: &Ruby, rb_self: &Self, response: Option<RHash>) -> Result<RHash, Error> {
+        let Some(response) = response else { return blocked(ruby) };
+        let field = |key: &str| -> Result<Option<Value>, Error> { Ok(response.aref::<_, Option<Value>>(key)?.filter(|v| !v.is_nil())) };
+        if field("body_error")?.is_some_and(|v| v.to_bool()) {
+            return blocked(ruby);
+        }
+        let bytes = |key: &str| -> Result<Option<Vec<u8>>, Error> { Ok(field(key)?.map(magnus::RString::try_convert).transpose()?.map(crate::fetch_rules::ruby_bytes)) };
+        let url = field("url")?.map(String::try_convert).transpose()?.filter(|u| !u.is_empty());
+        let render = match bytes("opaque_render")? {
+            Some(render) => Some((render, field("render_status")?.map(|s| s.funcall::<_, _, i64>("to_i", ())).transpose()?.map(|s| s as u32))),
+            None => None,
+        };
+        let answer = WorkerAnswer {
+            status: Some(field("status")?.map_or(Ok(0), |s| s.funcall::<_, _, i64>("to_i", ()))? as u32),
+            response_type: field("type")?.map(String::try_convert).transpose()?.unwrap_or_else(|| "basic".to_owned()),
+            url: url.unwrap_or_else(|| rb_self.chain.borrow().request.url.clone()),
+            redirected: true,
+            headers: field("headers")?.map(RHash::try_convert).transpose()?.unwrap_or_else(|| ruby.hash_new()),
+            body: match bytes("body_bytes")? {
+                Some(body) => body,
+                None => bytes("body")?.unwrap_or_default(),
+            },
+            render,
+        };
+        rb_self.consumer_answer(ruby, answer)
+    }
+    // The answer a subresource's consumer takes of a worker's `answer` to it, its request's mode, destination and
+    // integrity metadata the chain's: `{blocked: true}` for a response Fetch does not let answer the request in its mode
+    // (HTTP fetch step 5.5); `{blocked: true}` with the facts of a response that is one but its consumer cannot use —
+    // one of a status a classic script or a style sheet takes as a failure, an opaque one's by the status it hides (which
+    // a Resource Timing entry reports: fetch_rules.rs `sw_subresource_usable`); else the response's facts — its type, its
+    // status (an opaque one's 0), its Content-Type (which a module script's MIME check reads, and a sheet's is
+    // deliberately not judged by: a `new Response(text)` serving a sheet is load-bearing for green static-router
+    // subtests) and its headers — with its bytes `bytes` for a binary consumer (a classic script, a font, an image, a
+    // video: the UTF-8 text funnel would mangle what is no UTF-8), else its text `body`, UTF-8 decoded, and under
+    // integrity metadata `body_bytes`, the bytes a digest is of, and its `Referrer-Policy`, a style sheet's policy; its
+    // URL ('' for a constructed one's), a style sheet's location. An opaque one's bytes those of the private render
+    // channel, which a no-cors consumer executes, applies or paints.
+    fn consumer_answer(&self, ruby: &Ruby, answer: WorkerAnswer) -> Result<RHash, Error> {
+        let chain = self.chain.borrow();
+        let (mode, destination, integrity) = (&chain.request.mode, &chain.request.destination, &chain.request.integrity);
+        let response_type = if answer.response_type.is_empty() { "default" } else { &answer.response_type };
+        if !crate::fetch_rules::service_worker_response_allowed(mode, "follow", response_type, answer.redirected) {
+            return blocked(ruby);
+        }
+        let opaque = answer.response_type == "opaque";
+        let status = if opaque { 0 } else { answer.status.unwrap_or(200) };
+        let unsafe_status = if opaque { answer.render.as_ref().and_then(|r| r.1).unwrap_or(200) } else { status };
+        let out = ruby.hash_new();
+        out.aset("type", answer.response_type.as_str())?;
+        out.aset("status", status)?;
+        out.aset("contentType", header_text(answer.headers, "content-type")?.unwrap_or_default())?;
+        out.aset("headers", answer.headers)?;
+        if !crate::fetch_rules::sw_subresource_usable(destination, mode, response_type, answer.redirected, unsafe_status) {
+            out.aset("blocked", true)?;
+            return Ok(out);
+        }
+        let bytes = match answer.render {
+            Some((render, _)) if answer.body.is_empty() => render,
+            _ => answer.body,
+        };
+        out.aset("url", answer.url)?;
+        if self.binary {
+            out.aset("bytes", ruby.str_from_slice(&bytes))?;
+            return Ok(out);
+        }
+        out.aset("body", String::from_utf8_lossy(&bytes).as_ref())?;
+        if !integrity.is_empty() {
+            out.aset("body_bytes", ruby.str_from_slice(&bytes))?;
+        }
+        out.aset("referrerPolicy", header_text(answer.headers, "referrer-policy")?)?;
+        Ok(out)
     }
     fn fallthrough(&self) -> Option<String> {
-        self.0.borrow().network_request()
+        self.chain.borrow().network_request()
+    }
+}
+// `{blocked: true}`: none that is a response its consumer may use.
+fn blocked(ruby: &Ruby) -> Result<RHash, Error> {
+    let out = ruby.hash_new();
+    out.aset("blocked", true)?;
+    Ok(out)
+}
+// A header's value in `headers` (the host's Hash: a name in any case, a value a String or Rack 3's Array of them, joined
+// by commas), none for none.
+fn header_text(headers: RHash, name: &str) -> Result<Option<String>, Error> {
+    let mut found = None;
+    headers.foreach(|key: Value, value: Value| {
+        let key: String = key.funcall("to_s", ())?;
+        if !key.eq_ignore_ascii_case(name) {
+            return Ok(ForEach::Continue);
+        }
+        found = Some(match magnus::RArray::from_value(value) {
+            Some(list) => list.into_iter().map(|v| v.funcall::<_, _, String>("to_s", ())).collect::<Result<Vec<_>, _>>()?.join(","),
+            None => value.funcall("to_s", ())?,
+        });
+        Ok(ForEach::Stop)
+    })?;
+    Ok(found)
+}
+// A worker's answer to a hop as the host reads it: its reply's JSON (response-wire.js `serializeResponseWire`) — or the
+// network's response at a hop it let through, in that shape: its status (none given: 200), type, URL, whether it was
+// redirected, its headers, its bytes, and an opaque one's real bytes and status on the private render channel.
+struct WorkerAnswer {
+    status: Option<u32>,
+    response_type: String,
+    url: String,
+    redirected: bool,
+    headers: RHash,
+    body: Vec<u8>,
+    render: Option<(Vec<u8>, Option<u32>)>,
+}
+impl WorkerAnswer {
+    fn of_reply(ruby: &Ruby, reply: &Json) -> Result<Self, Error> {
+        let text = |key: &str| reply.get(key).and_then(Json::as_str).unwrap_or_default().to_owned();
+        let number = |key: &str| reply.get(key).and_then(Json::as_u64).map(|n| n as u32);
+        let bytes = |key: &str| reply.get(key).and_then(Json::as_str).and_then(|b| data_url::forgiving_base64::decode_to_vec(b.as_bytes()).ok());
+        let headers = ruby.hash_new();
+        if let Some(Json::Object(given)) = reply.get("headers") {
+            for (name, value) in given {
+                match value {
+                    Json::String(value) => headers.aset(name.as_str(), value.as_str())?,
+                    other => headers.aset(name.as_str(), other.to_string())?,
+                }
+            }
+        }
+        Ok(WorkerAnswer {
+            status: number("status"),
+            response_type: text("type"),
+            url: text("url"),
+            redirected: reply.get("redirected") == Some(&Json::Bool(true)),
+            headers,
+            body: bytes("body_b64").unwrap_or_default(),
+            render: bytes("render_b64").map(|render| (render, number("render_status"))),
+        })
     }
 }
 pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> {
     let class = native.define_class("SwChain", ruby.class_object())?;
     class.define_singleton_method("new", magnus::function!(RbSwChain::new, 1))?;
     class.define_method("wire", magnus::method!(RbSwChain::wire, 0))?;
-    class.define_method("answer", magnus::method!(RbSwChain::answer, -1))?;
+    class.define_method("take", magnus::method!(RbSwChain::take, 1))?;
+    class.define_method("network", magnus::method!(RbSwChain::network, 1))?;
     class.define_method("fallthrough", magnus::method!(RbSwChain::fallthrough, 0))?;
     Ok(())
 }

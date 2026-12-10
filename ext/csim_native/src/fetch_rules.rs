@@ -592,9 +592,6 @@ pub(crate) fn ruby_bytes(s: magnus::RString) -> Vec<u8> {
 pub(crate) fn service_worker_response_allowed_for_ruby(mode: String, redirect: String, response_type: String, redirected: bool) -> bool {
     service_worker_response_allowed(&mode, &redirect, &response_type, redirected)
 }
-pub(crate) fn sw_subresource_usable_for_ruby(destination: String, mode: String, response_type: String, redirected: bool, status: u32) -> bool {
-    sw_subresource_usable(&destination, &mode, &response_type, redirected, status)
-}
 pub(crate) fn cors_safelisted_request_header_for_ruby(name: magnus::RString, value: magnus::RString) -> bool {
     cors_safelisted_request_header(&ruby_bytes(name), &ruby_bytes(value))
 }

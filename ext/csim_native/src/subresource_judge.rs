@@ -19,9 +19,9 @@ pub(crate) const J_FONT: u32 = 10;
 pub(crate) const J_OBJECT: u32 = 11;
 // What answered (`source`, low bits): the network's response (or the host's facts of it); the asset cache's body, whose
 // status the host judged and whose facts it may not have kept (a body cached before they were); a service worker's
-// answer the host judged already (`blocked` its refusal — `sw_subresource_usable`); a service worker's answer to a fetch
-// event; a `data:` or `blob:` URL's processor. And what the bindings saw of its body (high bits): none at all, or an
-// empty one.
+// answer judged already as the host took it (`blocked` its refusal: sw_request.rs `SwChain`); a service worker's answer
+// to a fetch event; a `data:` or `blob:` URL's processor. And what the bindings saw of its body (high bits): none at all,
+// or an empty one.
 pub(crate) const SRC_NETWORK: u32 = 0;
 pub(crate) const SRC_ASSET: u32 = 1;
 pub(crate) const SRC_SW_SYNC: u32 = 2;

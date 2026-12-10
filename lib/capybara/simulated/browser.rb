@@ -5307,23 +5307,17 @@ module Capybara
         end
       end
 
-      # A controlled worker's `importScripts(url)`, routed through its SW's fetch event —
-      # same synchronous direct-reply shape as the main-script fetch (the CALLING worker's
-      # thread parks; never the main thread). Returns nil to fall through to the network,
-      # {'blocked' => true} when the respondWith is a network error / a type the request's
-      # same-origin mode forbids (importScripts then throws NetworkError), or a
-      # resp-shaped hash ({'status', 'headers', 'body'}) the JS MIME-check + eval path
-      # consumes exactly like a network response.
       # A controlled document's external classic `<script src>` fetched through its
       # controller (destination 'script'), SYNCHRONOUSLY on the calling (main)
       # thread — the parser blocks on a classic script per HTML, and the navigation
       # path already proved a host-callback block is safe while the worker thread
       # answers (the direct-reply queue needs no main-thread drain; this is what the
       # OLD reverted attempt predated). Returns nil to load from the network
-      # (fallthrough / dead worker), {'blocked' => true} for a networkError
-      # respondWith, {'body' =>} for a served script. An OPAQUE respondWith still
-      # EXECUTES (browsers run opaque classic scripts) — its bytes ride the private
-      # render channel like the image path.
+      # (fallthrough at its first hop / dead worker), else the answer its consumer
+      # takes (sw_request.rs `SwChain#take`): {'blocked' => true} for a networkError
+      # respondWith, the response's facts with its bytes (`binary`) or its text for a
+      # served one. An OPAQUE respondWith still EXECUTES (browsers run opaque classic
+      # scripts) — its bytes ride the private render channel like the image path.
       # (…`follower` the window whose parser waits on it: `sw_direct_reply`)
       # (…`client` the page's realm as the network judges its requests, `[URL, origin, ancestors' origins]`:
       # fetch_request.rs `swRequestClient`)
@@ -5372,103 +5366,35 @@ module Capybara
           client_id:       client_id.to_s,
           referrer_policy: referrer_policy.to_s,
           referrer_source: referrer.to_s,
-          client:          client
+          client:          client,
+          binary:          binary
         )
-        wire = chain.wire
-        r = nil
-        loop do
-          r = sw_direct_fetch(handle.to_i, wire, -handle.to_i, follower:)
-          if r.nil? || r['fallthrough']
-            at = chain.fallthrough or return nil
-            r = sw_hop_from_network(JSON.parse(at), follower) or return {'blocked' => true}
-            break
-          end
-          return {'blocked' => true} if r['networkError']
+        # (…each hop's reply the engine's to judge and shape for its consumer: `SwChain#take`)
+        step = chain.wire
+        step = chain.take(sw_direct_reply(handle.to_i, step, -handle.to_i, follower:)) while step.is_a?(String)
+        return step if step
 
-          headers = r['headers'] || {}
-          kind, *step = chain.answer(
-            (r['status'] || 200).to_i,
-            r['type'].to_s,
-            r['url'].to_s,
-            r['redirected'] == true,
-            (loc = header_field(headers, 'location')) && Array(loc).first,
-            (policy = header_field(headers, 'referrer-policy')) && Array(policy).join(',')
-          )
-          case kind
-          when 0
-            hops, hop_url = step
-            r = r.merge('redirected' => true, 'url' => r['url'].to_s.empty? ? hop_url : r['url']) if hops.positive?
-            break
-          when 2 then wire = step.first
-          else return {'blocked' => true}
-          end
-        end
-        # HTML "fetch a classic script" / "obtain a stylesheet": a non-ok response
-        # fails the load (error event, nothing executes) — EXCEPT an opaque one
-        # satisfying a NO-CORS request, which reports status 0 and still
-        # executes/applies (its real bytes ride the private render channel). An
-        # opaque response to a cors-mode request (a module script, a crossorigin
-        # classic script) is a NETWORK ERROR per Handle Fetch — the bytes must
-        # never compile: the engine's (fetch_rules.rs `sw_subresource_usable`).
-        # MIME enforcement is the consumer's, which the answer's content type
-        # rides along for: a module script's applies (`module_content`), but a
-        # stylesheet's is deliberately not applied to a worker's answer yet — the
-        # network path enforces it (subresource_judge.rs `judge`),
-        # but a `new Response(text)` respondWith (text/plain) serving a
-        # stylesheet is load-bearing for green static-router subtests.
-        type   = r['type'].to_s
-        status = type == 'opaque' ? 0 : (r['status'] || 200).to_i
-        return {'blocked' => true} unless sw_response_allowed?(r, mode)
-        # (…a non-ok answer is still a response, whose status a Resource Timing entry reports; judged by the status an
-        # opaque one hides, the one a classic script's fetch reads)
-        unsafe = type == 'opaque' ? (r['render_status'] || 200).to_i : status
-        # (…its type, its content type and its headers kept, which its Resource Timing entry reads: an opaque one's
-        # timings hidden, a refused sheet's type its answer's)
-        headers  = r['headers'] || {}
-        response = {'type' => type, 'status' => status, 'contentType' => header_field(headers, 'content-type').to_s, 'headers' => headers}
-        return {'blocked' => true, **response} unless Native.sw_subresource_usable(destination.to_s, mode.to_s, type, r['redirected'] == true, unsafe)
-
-        body_b64 = r['body_b64'].to_s
-        body_b64 = r['render_b64'].to_s if body_b64.empty? && r['render_b64']
-        bytes    = Base64.decode64(body_b64)
-        # A binary consumer (a classic script / video / font / image bytes) takes the bytes as they are — the
-        # utf8 text funnel would mangle non-UTF-8 byte sequences — with the status, the content type and the
-        # headers its checks and its Resource Timing entry read; and the response's URL ('' for a constructed one's),
-        # a style sheet's location, and its `Referrer-Policy` header, a style sheet's policy.
-        return {'bytes' => bytes, **response, 'url' => r['url'].to_s} if binary
-        {
-          'body'           => RuntimeShared.utf8_text(bytes),
-          # (…and, under integrity metadata, the bytes its digest is of: the text's UTF-8 is not them where they are no
-          # UTF-8)
-          'body_bytes'     => (bytes unless integrity.to_s.empty?),
-          **response,
-          'url'            => r['url'].to_s,
-          'referrerPolicy' => (policy = header_field(headers, 'referrer-policy')) && Array(policy).join(',')
-        }
+        at = chain.fallthrough or return nil
+        chain.network(sw_hop_from_network(JSON.parse(at), follower))
       end
 
-      # …the network's answer to the request at a hop the worker let through (`Native::SwChain#fallthrough`: the request as
-      # the host takes one — its referrer, redirect-taint and Sec-Fetch-Site latch the chain's), in the shape a worker's
-      # answer has — a redirected response, an opaque one's bytes on its private render channel — nil for a network error:
-      # its server's sleeps counted, the time the window `follower` waits on it (`server_time_waited`).
+      # …the network's response to the request at a hop the worker let through (`Native::SwChain#fallthrough`: the request
+      # as the host takes one — its referrer, redirect-taint and Sec-Fetch-Site latch the chain's), as the host's fetch gives
+      # it (nil, or a body cut short, a network error: `SwChain#network` judges): its server's sleeps counted, the time the
+      # window `follower` waits on it (`server_time_waited`).
       private def sw_hop_from_network(request, follower)
         res, slept = server_timed_sleeps { rack_fetch_request(request, '') }
         follower.server_time_waited(slept)
-        return nil unless resource_loaded?(res)
-
-        bytes  = res['body_bytes'] || res['body'].to_s.b
-        answer = {
-          'status'     => res['status'].to_i,
-          'type'       => res['type'] || 'basic',
-          'headers'    => res['headers'] || {},
-          'url'        => res['url'].to_s.empty? ? request['url'].to_s : res['url'].to_s,
-          'redirected' => true,
-          'body_b64'   => Base64.strict_encode64(bytes)
-        }
-        answer.merge!('render_b64' => Base64.strict_encode64(res['opaque_render']), 'render_status' => res['render_status']) if res['opaque_render']
-        answer
+        res
       end
 
+      # A controlled worker's `importScripts(url)`, routed through its SW's fetch event —
+      # same synchronous direct-reply shape as the main-script fetch (the CALLING worker's
+      # thread parks; never the main thread). Returns nil to fall through to the network,
+      # {'blocked' => true} when the respondWith is a network error / a type the request's
+      # same-origin mode forbids (importScripts then throws NetworkError), or a
+      # resp-shaped hash ({'status', 'headers', 'body'}) the JS MIME-check + eval path
+      # consumes exactly like a network response.
       def sw_import_script_fetch(sw_handle, url, client_handle)
         # (…a no-cors request, as HTML "fetch a classic worker-imported script" leaves it: an opaque answer runs, its errors
         # muted — its type handed on for that, its real bytes riding the private render channel — a SUBRESOURCE of the
