@@ -26,6 +26,8 @@ RSpec.describe 'a service worker image' do
         // (…a style sheet only where its request — the synchronous channel's — carries a sheet's Accept)
         const accept = e.request.headers.get('accept');
         e.respondWith(accept === 'text/css,*/*;q=0.1' ? new Response('#t { color: rgb(1, 2, 3) }', {headers: {'content-type': 'text/css'}}) : new Response(accept, {status: 400}));
+      } else if (path.endsWith('/redirect.png')) {
+        e.respondWith(Response.redirect('/scope/slow.png', 302));
       } else if (path.endsWith('/accept.png')) {
         // (…the image only where its request carries an image's Accept: Fetch "fetch" step 12)
         const accept = e.request.headers.get('accept');
@@ -38,6 +40,9 @@ RSpec.describe 'a service worker image' do
       case env['PATH_INFO']
       when '/sw.js'    then [200, {'content-type' => 'text/javascript'}, [worker]]
       when '/real.png' then [200, {'content-type' => 'image/png'}, [png]]
+      when '/scope/slow.png'
+        sleep 0.5
+        [200, {'content-type' => 'image/png'}, [png]]
       when '/scope/s.svg' then [200, {'content-type' => 'image/svg+xml'}, ['<svg xmlns="http://www.w3.org/2000/svg"><rect id="r" width="5" height="5"/></svg>']]
       when '/scope/use.html'
         page = <<~HTML
@@ -129,5 +134,33 @@ RSpec.describe 'a service worker image' do
       });
     JS
     expect(poll_until { session.evaluate_script('window.got') }).to eq('rgb(1, 2, 3)')
+  end
+
+  # …and an image the worker lets through to the network at a hop of a redirect it answered lands as late as its server
+  # took — its sleeps, which the driver counts rather than runs on the event loop — as a fetch()'s does: after a timer
+  # due before then.
+  it 'lands an image the worker lets through as late as its server took' do
+    session = simulated_session(app)
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.got = null;
+      navigator.serviceWorker.register('/sw.js', {scope: '/scope/'}).then(async (reg) => {
+        const w = reg.installing || reg.waiting || reg.active;
+        await new Promise((res) => {
+          if (w.state === 'activated') return res();
+          w.addEventListener('statechange', () => { if (w.state === 'activated') res(); });
+        });
+        const frame = document.body.appendChild(document.createElement('iframe'));
+        frame.src = '/scope/page.html';
+        frame.onload = () => {
+          const win = frame.contentWindow, img = frame.contentDocument.createElement('img'), log = [];
+          img.onload = () => { log.push('load ' + img.naturalWidth); window.got = log; };
+          img.onerror = () => { log.push('error'); window.got = log; };
+          img.src = '/scope/redirect.png';
+          win.setTimeout(() => log.push('timer'), 250);
+        };
+      });
+    JS
+    expect(poll_until { session.evaluate_script('window.got') }).to eq(['timer', 'load 100'])
   end
 end
