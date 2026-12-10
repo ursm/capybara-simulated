@@ -13,7 +13,10 @@
 // "restore" (HTML §4.13.7.4) — at once, or as it is upgraded where it was not yet (Chrome); `autocomplete` does not apply
 // to one, but its form owner's "off" keeps it (Chrome 155).
 
-use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena, STATE_FORM_ASSOCIATED, STATE_SELECTED, STATE_SELECTED_DIRTY};
+use crate::dom::{
+    nid_arg, realm, realm_id, NodeId, RealmArena, STATE_CHECKED, STATE_CHECKED_DIRTY, STATE_DIRTY_BY_USER, STATE_FORM_ASSOCIATED, STATE_SELECTED,
+    STATE_SELECTED_DIRTY,
+};
 use crate::input_types::{value_mode, MODE_DEFAULT_ON, MODE_VALUE};
 
 pub(crate) enum PersistedState {
@@ -127,7 +130,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "persistedStateControls", persisted_state_controls, context_id);
     crate::dom::register(scope, ns, "persistedFormState", persisted_form_state, context_id);
     crate::dom::register(scope, ns, "persistedCustomElements", persisted_custom_elements, context_id);
-    crate::dom::register(scope, ns, "restoreSelected", restore_selected, context_id);
+    crate::dom::register(scope, ns, "restoreFormControl", restore_form_control, context_id);
 }
 
 // __dom.persistedStateControls(docNid) -> the document's controls whose state it keeps (`persisted_state_controls`).
@@ -174,14 +177,66 @@ fn persisted_form_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.restoreSelected(selectNid, values) -> the options whose selectedness changed (`restore_selected`).
-fn restore_selected(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(select) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
-    let values: Vec<Vec<u16>> = match v8::Local::<v8::Array>::try_from(args.get(1)) {
-        Ok(list) => (0..list.length()).filter_map(|i| list.get_index(scope, i).map(|v| crate::dom::utf16_arg(scope, v))).collect(),
-        Err(_) => Vec::new(),
+// __dom.restoreFormControl(control, saved) -> what `persistedFormState` answered for a control, the one of the document
+// fetched again for its entry in its place, put back into it where it remembers the same kind of thing now and is
+// connected still (an earlier one's restore may have taken it out: a select's `<selectedcontent>` rebuilt) — as a
+// script's write puts it, dirty, with no `input` or `change`: a select's options as a user's pick (`restore_selected`),
+// a checkbox's or radio button's checkedness (a radio's checked unchecking the rest of its group), a text control's
+// value sanitized, its text entry cursor at its end where it changed. Its answer the bindings' to follow up: a select's
+// options whose selectedness changed, `true` where a text control's cursor moved, else undefined.
+fn restore_form_control(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(control) = nid_arg(scope, &args, 0) else { return };
+    let v = args.get(1);
+    let saved = if v.is_null_or_undefined() {
+        return;
+    } else if let Ok(list) = v8::Local::<v8::Array>::try_from(v) {
+        PersistedState::Selected((0..list.length()).filter_map(|j| list.get_index(scope, j).map(|v| crate::dom::utf16_arg(scope, v))).collect())
+    } else if v.is_boolean() {
+        PersistedState::Checked(v.is_true())
+    } else {
+        PersistedState::Value(crate::dom::utf16_arg(scope, v))
     };
-    let changed = realm(scope, cid).restore_selected(select, &values);
-    rv.set(crate::dom::nodes_value(scope, cid, &changed));
+    let cid = realm_id(scope, &args);
+    let d = crate::dom::dom(scope);
+    let arena = d.arena.enter(cid);
+    let engine = d.styles.get(&cid);
+    if !arena.is_connected(control) {
+        return;
+    }
+    match (saved, arena.persisted_state(control)) {
+        (PersistedState::Selected(values), PersistedState::Selected(_)) => {
+            let changed = arena.restore_selected(control, &values);
+            rv.set(crate::dom::nodes_value(scope, cid, &changed));
+        }
+        (PersistedState::Checked(on), PersistedState::Checked(_)) => {
+            let was_checked = arena.is_checked(control);
+            let had = arena.get(control).map_or(0, |n| n.state);
+            arena.set_state(control, had & !STATE_CHECKED | STATE_CHECKED_DIRTY | if on { STATE_CHECKED } else { 0 });
+            if !was_checked && on {
+                arena.radio_steps(control);
+            }
+        }
+        (PersistedState::Value(value), PersistedState::Value(_)) => {
+            let Some(n) = arena.get(control) else { return };
+            let colour = |v: &str| crate::input_value::colour_value(engine, arena, v);
+            let old = arena.relevant_value_with(n, &colour);
+            let next = if n.is_html_named("textarea") {
+                crate::validity::normalize_newlines(value.iter().copied())
+            } else {
+                crate::input_value::sanitize_units(n.input_type(), &value, &crate::input_value::Attrs::of(n), &colour)
+            };
+            let (len, changed) = (next.len() as u32, next != old);
+            let written = arena.write_live_value(control, Some(next.into_boxed_slice()));
+            let had = arena.get(control).map_or(0, |n| n.state);
+            arena.set_state(control, had & !STATE_DIRTY_BY_USER);
+            let moved = changed && arena.set_text_selection(control, len, len, crate::text_selection::Direction::None);
+            if written {
+                crate::node_handle::forget_live_value_of(scope, control);
+            }
+            if moved {
+                rv.set_bool(true);
+            }
+        }
+        _ => {}
+    }
 }
