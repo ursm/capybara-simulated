@@ -304,6 +304,9 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // A `data:` URL's MIME type and body, by Fetch's data: URL processor, the page's too (data_url.rs).
     native.define_module_function("data_url", magnus::function!(data_url::process_for_ruby, 1))?;
     native.const_set("MAX_FRAME_DEPTH", navigables::MAX_FRAME_DEPTH)?;
+    // (…and what the page's plan holds, as `ownPlanned` answers it: navigation_plan.rs `OWN_*`)
+    native.const_set("OWN_TRAVERSAL", navigation_plan::OWN_TRAVERSAL)?;
+    native.const_set("OWN_FRAMES_PLANNED", navigation_plan::OWN_FRAMES_PLANNED)?;
     native.define_module_function("blob_url_key", magnus::function!(blob_urls::entry_key_for_ruby, 1))?;
     // (…and a window's blob URL registry, which its contexts enter and resolve their URLs in: blob_registry.rs)
     native.define_module_function("blob_window_new", magnus::function!(blob_registry::window_new, 1))?;

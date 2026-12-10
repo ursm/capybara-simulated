@@ -1101,22 +1101,33 @@ pub(crate) fn drop_routed(arena: &mut crate::dom::RealmArena, realm: i32) -> boo
     let dropped = routed.len() != count;
     arena.frame_navigations.drop_submissions_of(realm) || dropped
 }
-// __dom.ownPlanned() -> which of a location navigation (1), a reload (2) and a frame's submission (4) is planned, 0 for
-// none — whether the host plans a navigation of a frame (8: frame_navigation.rs `HostNavigation`) or routes a frame's
-// submission (16: `RoutedSubmissions`) — whether the location navigation is a `javascript:` URL's document (32), and
-// whether a traversal of its session history is planned (64: `takeTraversal`).
+// What `ownPlanned` answers, a bit each: a location navigation, a reload, a frame's submission planned; the host's
+// navigation of a frame planned (frame_navigation.rs `HostNavigation`), a frame's submission it routes
+// (`RoutedSubmissions`); the location navigation a `javascript:` URL's document; a traversal of its session history
+// planned (`takeTraversal`).
+pub(crate) const OWN_LOCATION: u32 = 1 << 0;
+pub(crate) const OWN_RELOAD: u32 = 1 << 1;
+pub(crate) const OWN_SUBMISSION: u32 = 1 << 2;
+pub(crate) const OWN_FRAME_NAVIGATION: u32 = 1 << 3;
+pub(crate) const OWN_ROUTED_SUBMISSION: u32 = 1 << 4;
+pub(crate) const OWN_JAVASCRIPT_DOCUMENT: u32 = 1 << 5;
+pub(crate) const OWN_TRAVERSAL: u32 = 1 << 6;
+// …the host's for a frame's navigable, the two of them.
+pub(crate) const OWN_FRAMES_PLANNED: u32 = OWN_FRAME_NAVIGATION | OWN_ROUTED_SUBMISSION;
+// __dom.ownPlanned() -> which of the `OWN_*` is planned, 0 for none.
 fn own_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let arena = &crate::dom::dom(scope).arena;
     let routed = arena.routed_submissions.first_planned().is_some_and(|at| arena.frame_navigations.due(at));
-    let frames = (u32::from(arena.frame_navigations.hosted()) << 3) | (u32::from(routed) << 4);
+    let bit = |set: bool, bit: u32| if set { bit } else { 0 };
+    let frames = bit(arena.frame_navigations.hosted(), OWN_FRAME_NAVIGATION) | bit(routed, OWN_ROUTED_SUBMISSION);
     let plan = plan(scope, &args);
     let own = &plan.own;
     let document = own.location.as_ref().is_some_and(|l| l.document.is_some());
-    let bits = u32::from(own.location.is_some())
-        | (u32::from(own.reload.is_some()) << 1)
-        | (u32::from(own.submission.is_some()) << 2)
-        | (u32::from(document) << 5)
-        | (u32::from(plan.traversal_waiting()) << 6);
+    let bits = bit(own.location.is_some(), OWN_LOCATION)
+        | bit(own.reload.is_some(), OWN_RELOAD)
+        | bit(own.submission.is_some(), OWN_SUBMISSION)
+        | bit(document, OWN_JAVASCRIPT_DOCUMENT)
+        | bit(plan.traversal_waiting(), OWN_TRAVERSAL);
     rv.set_uint32(bits | frames);
 }
 // What the host takes of what the documents of this isolate planned, kind by kind — each a take of the host's, by name

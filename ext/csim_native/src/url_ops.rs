@@ -30,8 +30,22 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "elementTarget", element_target_op, context_id);
 }
 
-// A URL's parts, in `parts`' order.
-pub(crate) fn texts(url: &Url) -> [String; 11] {
+// A URL's parts, each by its number in `parts`' order: what the bindings (url.js, location.js) and a realm's location
+// (realm_location.rs) read them by.
+pub(crate) const PART_HREF: usize = 0;
+pub(crate) const PART_PROTOCOL: usize = 1;
+pub(crate) const PART_USERNAME: usize = 2;
+pub(crate) const PART_PASSWORD: usize = 3;
+pub(crate) const PART_HOST: usize = 4;
+pub(crate) const PART_HOSTNAME: usize = 5;
+pub(crate) const PART_PORT: usize = 6;
+pub(crate) const PART_PATHNAME: usize = 7;
+pub(crate) const PART_SEARCH: usize = 8;
+pub(crate) const PART_HASH: usize = 9;
+pub(crate) const PART_ORIGIN: usize = 10;
+
+// A URL's parts, in `parts`' order (`PART_*`).
+pub(crate) fn texts(url: &Url) -> [String; PART_ORIGIN + 1] {
     [
         url.href(),
         url.protocol(),

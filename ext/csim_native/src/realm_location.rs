@@ -9,9 +9,10 @@
 // one. The realm's for as long as it lives: a page load sets each anew.
 
 use crate::dom::{nid_arg, realm, realm_id, register, NodeId, RealmArena};
+use crate::url_ops::{PART_HASH as HASH, PART_HREF as HREF, PART_ORIGIN as ORIGIN, PART_PATHNAME as PATHNAME, PART_SEARCH as SEARCH};
 
 pub(crate) struct RealmLocation {
-    parts: [String; 11],
+    parts: [String; ORIGIN + 1],
     origin_override: Option<String>,
     // (…none until something scrolled to one: the URL's own fragment is it until then)
     target_hash: Option<String>,
@@ -42,12 +43,6 @@ pub(crate) struct RealmLocation {
     // `find_navigable`).
     pub(crate) group: (String, String),
 }
-
-const HREF: usize = 0;
-const PATHNAME: usize = 7;
-const SEARCH: usize = 8;
-const HASH: usize = 9;
-const ORIGIN: usize = 10;
 
 // The number the last origin record was given (`origin_record`), one count across the process.
 static ORIGINS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

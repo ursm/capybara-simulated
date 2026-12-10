@@ -3392,7 +3392,7 @@ module Capybara
         !@runtime.window_realms.empty? && @runtime.call('windowsPlanned') == true
       end
       private def pending_navigation_besides_traversals?
-        own_planned.anybits?(~OWN_TRAVERSAL)
+        own_planned.anybits?(~Native::OWN_TRAVERSAL)
       end
 
       # Every background async channel's deliveries (EventSource / Worker / hijacked fetch / keepalive / postMessage / WebSocket /
@@ -10451,10 +10451,8 @@ module Capybara
         Native.content_decoded(body, Array(coding).join(','))   # (Rack 3 may hand the value as an array)
       end
 
-      # What the page's own plan holds (navigation_plan.rs `ownPlanned`): a traversal of its session history — and whether
-      # the host plans a navigation of a frame.
-      OWN_TRAVERSAL = 64
-      FRAMES_PLANNED = 8 | 16
+      # What the page's own plan holds (navigation_plan.rs `ownPlanned`, `Native::OWN_*`): a traversal of its session
+      # history — and whether the host plans a navigation of a frame.
       private def own_planned = @runtime.call('ownPlanned').to_i
       # The navigation of the page its `location` planned, taken: its URL, whether it replaces the current entry, the
       # document that began it where that is another's than the page's with the Referer it sends, its source's
@@ -10857,7 +10855,7 @@ module Capybara
         ensure
           @taking_frame_navigations = false
         end
-        @runtime.call('queueNavigationTurn') if own_planned.anybits?(FRAMES_PLANNED)
+        @runtime.call('queueNavigationTurn') if own_planned.anybits?(Native::OWN_FRAMES_PLANNED)
         true
       end
       # A reload's history step unloads the document by a task HTML "apply the history step" queues (step 12) on its event
