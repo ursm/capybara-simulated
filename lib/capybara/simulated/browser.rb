@@ -6813,7 +6813,7 @@ module Capybara
       # alive by then, its queue taking it — or to drop, the client discarded)
       def sw_client_settled(id)
         @workers.each {|h, w| w[:inbox] << {kind: 'sw_client_settled', id: id.to_s} if w[:thread]&.alive? && service_worker?(h) }
-        @reserved_client_messages&.delete(id.to_s)&.each {|e| @worker_host << e }
+        @worker_host.outbox_release(id.to_s)
         nil
       end
       # A service worker's message to client `e[:client]`, to the realm the registry says it is — none for a gone one's.
@@ -7703,8 +7703,9 @@ module Capybara
         # is NOT a reply; a 'bcack' acknowledges a broadcast the worker just delivered → release one broadcast-pending;
         # what no group names ('message' / '__error' / '__scripterror') a postMessage reply. A port or client message
         # carries whether a claim was posted before it.
-        # (…the outbox the engine's, taken as a drain in that order: worker_delivery.rs `outbox_take`)
-        plan = @worker_host.outbox_take
+        # (…the outbox the engine's, taken as a drain in that order: worker_delivery.rs `outbox_take` — a message to a
+        # navigation's reserved client held there until it settles: `sw_client_settled`)
+        plan = @worker_host.outbox_take(@sw_partition)
         return 0 if plan.empty?
 
         group = plan.to_h
@@ -7778,18 +7779,12 @@ module Capybara
         # (matching a real browser — a message to a gone client is discarded, not misrouted to top).
         # (…an id naming nothing we know dropped: a real browser discards a message to a gone client, and delivering it
         # to a main realm would MISROUTE it)
-        # (…one to a reserved client — a navigation's, its document not committed, which a deadlocked worker's `get` resolved
-        # to early: workers.js `swBreakSelfWait` — held until it is a client: `sw_client_settled`)
         group['client_message'].each do |e, after_claim|
           # (…one posted after a claim held — an earlier drain's, or this one's before it in the outbox — is causally after
           # it: `clients.claim()` sets each client's active worker before its promise resolves, so a message sent after
           # `await self.clients.claim()` finds its client controlled; the claim taken effect first)
           apply_controller_changes if controller_changes_held? && (held_before || after_claim)
           @runtime.run_due_by(e[:at]) if e[:at]
-          if Native.sw_client_reserved(@sw_partition, e[:client].to_s)
-            (@reserved_client_messages ||= Hash.new {|h, k| h[k] = [] })[e[:client].to_s] << e
-            next
-          end
           sw_client_message_route(e)
         end
         # A worker's thread ended: its port ends closed, after what it posted on them (port_channels.rs `forget_worker`).
@@ -9059,8 +9054,6 @@ module Capybara
         @clock_holds.clear
         # (…the session's registrations its host's to clear, a reset of the session's: `sw_host`)
         Native.sw_clear(@sw_partition) if sw_host?
-        # (…and what was held for a reserved client of it: `sw_client_settled`)
-        @reserved_client_messages = nil
         # Keepalive threads are never KILLED — delivering the beacon is their
         # contract — but they no longer outlive the session boundary either:
         # dispose/reset! drain them (join, so the beacon still lands) via

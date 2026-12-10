@@ -631,7 +631,7 @@ pub(crate) fn forget_client_for_ruby(partition: u64, id: String) -> bool {
     p.clients.len() != before
 }
 // Whether `id` is a navigation's reserved client, not execution ready yet.
-pub(crate) fn client_reserved_for_ruby(partition: u64, id: String) -> bool {
+pub(crate) fn client_reserved(partition: u64, id: &str) -> bool {
     lock().existing(partition).is_some_and(|p| p.clients.iter().any(|c| c.id == id && !c.ready))
 }
 // The realm the client `id` is, by its session number (`realm_key`), nil for none.

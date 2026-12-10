@@ -131,8 +131,12 @@ impl Datum {
     }
     // A posted hash's `:kind`, as a string.
     fn kind(&self) -> String {
+        self.text("kind")
+    }
+    // …its field `name`, as a string ('' for none).
+    fn text(&self, name: &str) -> String {
         let Datum::Map(pairs) = self else { return String::new() };
-        pairs.iter().find(|(k, _)| *k == Datum::Sym("kind".into())).map_or_else(String::new, |(_, v)| match v {
+        pairs.iter().find(|(k, _)| *k == Datum::Sym(name.into())).map_or_else(String::new, |(_, v)| match v {
             Datum::Str(bytes, _) => String::from_utf8_lossy(bytes).into_owned(),
             Datum::Sym(s) => s.clone(),
             _ => String::new(),
@@ -143,7 +147,15 @@ impl Datum {
 #[derive(Default)]
 pub(crate) struct Outbox {
     posted: VecDeque<(String, Datum)>,
+    // A service worker's messages to a navigation's reserved client — its document not committed yet, which a deadlocked
+    // worker's `Clients.get` resolved to early (workers.js `swBreakSelfWait`) — held, by the client's id, until it is a
+    // client or none (`outbox_release`): HTML's client message queue, enabled once the client is execution ready.
+    held_for_clients: Vec<(String, (String, Datum))>,
 }
+
+// The kind of a service worker's message to a client, and its field naming the client.
+const CLIENT_MESSAGE: &str = "sw_client_msg";
+const CLIENT: &str = "client";
 
 // How many posts there are, and whether any controller change is held — read with no lock by the window's checks every
 // step (`outbox_empty?`, `changes_held?`), written under their locks.
@@ -172,11 +184,26 @@ impl WorkerHost {
     fn outbox_empty(&self) -> bool {
         self.counts.posts.load(std::sync::atomic::Ordering::Acquire) == 0
     }
-    // #outbox_clear — every post let go of: the session's reset.
+    // #outbox_clear — every post let go of, those held for a client too: the session's reset.
     fn outbox_clear(&self) {
         let mut outbox = self.outbox();
         outbox.posted.clear();
+        outbox.held_for_clients.clear();
         self.counts.posts.store(0, std::sync::atomic::Ordering::Release);
+    }
+    // #outbox_release(client) — what was held for client `client` posted again, as it settled (to a client its next
+    // delivery routes to, or to none, whose messages it drops).
+    fn outbox_release(&self, client: String) {
+        let mut outbox = self.outbox();
+        let (released, held): (Vec<_>, Vec<_>) = std::mem::take(&mut outbox.held_for_clients).into_iter().partition(|(id, _)| *id == client);
+        outbox.held_for_clients = held;
+        if released.is_empty() {
+            return;
+        }
+        outbox.posted.extend(released.into_iter().map(|(_, post)| post));
+        self.counts.posts.store(outbox.posted.len(), std::sync::atomic::Ordering::Release);
+        drop(outbox);
+        self.outbox_posted.notify_all();
     }
     // #outbox_wait(seconds) -> whether something is posted, waiting for it at most `seconds` with the GVL released (an
     // interrupt of the thread ending the wait at once).
@@ -201,14 +228,29 @@ impl WorkerHost {
         });
         posted.unwrap_or_else(|| !self.outbox_empty())
     }
-    // #outbox_take -> a drain of what is posted, in the order a delivery takes it (`delivery_plan`): `[group, [[post,
-    // after_claim], …]]` for each group it has — nothing posted, none.
-    fn outbox_take(ruby: &magnus::Ruby, rb_self: &Self) -> RArray {
-        let drained: Vec<(String, Datum)> = {
+    // #outbox_take(partition) -> a drain of what is posted, in the order a delivery takes it (`delivery_plan`): `[group,
+    // [[post, after_claim], …]]` for each group it has — nothing posted, none. A message to a reserved client of service
+    // worker partition `partition` (sw_registry.rs) is held for it instead (`held_for_clients`).
+    fn outbox_take(ruby: &magnus::Ruby, rb_self: &Self, partition: u64) -> RArray {
+        let posted: Vec<(String, Datum)> = {
             let mut outbox = rb_self.outbox();
             rb_self.counts.posts.store(0, std::sync::atomic::Ordering::Release);
             outbox.posted.drain(..).collect()
         };
+        // (…the registry asked with the outbox let go of: no lock of the two held across the other)
+        let mut drained = Vec::with_capacity(posted.len());
+        let mut held = Vec::new();
+        for (kind, post) in posted {
+            let client = if kind == CLIENT_MESSAGE { post.text(CLIENT) } else { String::new() };
+            if !client.is_empty() && crate::sw_registry::client_reserved(partition, &client) {
+                held.push((client, (kind, post)));
+            } else {
+                drained.push((kind, post));
+            }
+        }
+        if !held.is_empty() {
+            rb_self.outbox().held_for_clients.extend(held);
+        }
         let plan = delivery_plan(drained.iter().map(|(kind, _)| kind.clone()).collect());
         let groups = ruby.ary_new_capa(plan.len());
         for (group, picks) in plan {
@@ -293,7 +335,8 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("outbox_empty?", method!(WorkerHost::outbox_empty, 0))?;
     class.define_method("outbox_clear", method!(WorkerHost::outbox_clear, 0))?;
     class.define_method("outbox_wait", method!(WorkerHost::outbox_wait, 1))?;
-    class.define_method("outbox_take", method!(WorkerHost::outbox_take, 0))?;
+    class.define_method("outbox_take", method!(WorkerHost::outbox_take, 1))?;
+    class.define_method("outbox_release", method!(WorkerHost::outbox_release, 1))?;
     Ok(())
 }
 
