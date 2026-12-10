@@ -368,6 +368,18 @@ impl WorkerHost {
             None => crate::referrer::http_origin(&url),
         }
     }
+    // #worker_request_client(handle) -> the worker as the client of a request it makes is judged by the network, `[URL,
+    // origin, ancestors' origins, referrer source]` (fetch_request.rs `swRequestClient`, a document's): its URL, which it
+    // refers by, and its origin serialized — an opaque one's `null` — no ancestors a worker has; nil for none.
+    fn worker_request_client(&self, handle: i64) -> Option<(String, String, Vec<Option<String>>, String)> {
+        let url = self.worker_url(handle)?;
+        let origin = match self.worker_origin_key(handle, url.clone()) {
+            Some(key) if crate::realm_location::is_opaque_origin_key(&key) => "null".to_owned(),
+            Some(key) => key,
+            None => crate::referrer::http_origin(&url).unwrap_or_else(|| "null".to_owned()),
+        };
+        Some((url.clone(), origin, Vec::new(), url))
+    }
     // #worker_isolated?(handle) / #worker_secure?(handle) -> whether it is cross-origin isolated / a secure context.
     fn worker_isolated(&self, handle: i64) -> bool {
         self.identity(handle, false, |i| i.isolated)
@@ -874,6 +886,7 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_identity", method!(WorkerHost::worker_identity, 9))?;
     class.define_method("worker_origin_key", method!(WorkerHost::worker_origin_key, 2))?;
     class.define_method("worker_client_origin", method!(WorkerHost::worker_client_origin, 2))?;
+    class.define_method("worker_request_client", method!(WorkerHost::worker_request_client, 1))?;
     class.define_method("worker_partition", method!(WorkerHost::worker_partition, 1))?;
     class.define_method("worker_site_for_cookies", method!(WorkerHost::worker_site_for_cookies, 1))?;
     class.define_method("worker_cluster_key", method!(WorkerHost::worker_cluster_key, 1))?;

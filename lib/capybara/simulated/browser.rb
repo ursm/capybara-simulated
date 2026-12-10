@@ -5390,10 +5390,12 @@ module Capybara
       # …a worker's request through its controller `sw_handle`, hop by hop (`Native::SwChain`, `params` its request's):
       # the answer its consumer takes, or nil where the worker let its first hop through — a later one's the network's,
       # the request as it stands at it fetched by the block.
+      # (…the worker `client_handle` the request's client, which it refers by: worker_records.rs `worker_request_client`)
       private def sw_worker_chain(sw_handle, client_handle, **params)
-        chain = Native::SwChain.new(params.merge(client_id: sw_worker_client_id(client_handle)))
-        step  = chain.wire
-        step  = chain.take(sw_worker_client_fetch(sw_handle, step, client_handle)) while step.is_a?(String)
+        client = @worker_host.worker_request_client(client_handle.to_i) or return nil
+        chain  = Native::SwChain.new(params.merge(client_id: sw_worker_client_id(client_handle), client: client, referrer_source: client[3]))
+        step   = chain.wire
+        step   = chain.take(sw_worker_client_fetch(sw_handle, step, client_handle)) while step.is_a?(String)
         return step if step
 
         at = chain.fallthrough or return nil
@@ -9913,7 +9915,7 @@ module Capybara
       private def worker_module_fetch_leg(handle, controller, worker_url, dest)
         lambda do |abs, type = 0|
           # (…a JSON, CSS or text module's of its type's destination: HTML "fetch destination from module type")
-          dest = MODULE_DESTINATIONS[type] if type.positive?
+          destination = type.positive? ? MODULE_DESTINATIONS[type] : dest
           if abs.start_with?('blob:')
             bytes, blob_type = worker_blob(abs, worker_url)
             raise ModuleScriptUnavailable, abs unless bytes
@@ -9929,14 +9931,14 @@ module Capybara
           # (…its controller's answer first, hop by hop — the engine's to judge: one of no ok status none to use — the
           # network's where it lets the first through)
           if controller.positive? && http_url?(abs)
-            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: dest) {|request| rack_fetch_request(request, '') }
+            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: destination) {|request| rack_fetch_request(request, '') }
           end
           if answer
             raise ModuleScriptUnavailable, abs if answer['blocked']
 
             next [answer['body'].to_s, answer['url'].to_s.empty? ? abs : answer['url'].to_s, answer['contentType'].to_s]
           end
-          r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', client_url: worker_url, dest: dest)
+          r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', client_url: worker_url, client_origin: @worker_host.worker_request_client(handle)&.[](1), dest: destination)
           raise ModuleScriptUnavailable, abs unless resource_loaded?(r) && (200..299).cover?(r['status'].to_i)
 
           ct = r['headers'].find {|k, _| k.to_s.casecmp('content-type').zero? }&.last
