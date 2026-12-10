@@ -190,7 +190,7 @@ pub(crate) fn clone_into(
 }
 
 // The shadow root the bindings attach to `copy` for its source `src`'s, as DOM "clone a node" does a clonable one's — the
-// hook of realm `cid`, whose nodes they are (dom-nodes.js `REALM.cloneShadowRoot`): Some(None) where it is not clonable
+// hook of realm `cid`, whose nodes they are (dom-nodes.js `NATIVE_REALM.cloneShadowRoot`): Some(None) where it is not clonable
 // (or the realm has no hook); None where the hook threw — what it threw kept for the bindings to rethrow once they have
 // finished what the op changed (`takeCloneException`), the clone stopping there — or making an object did, its
 // exception pending.
