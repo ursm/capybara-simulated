@@ -2310,6 +2310,9 @@ function installInterface(def, { shell, body, statics, unforgeables, incumbentSe
     lines.push(`  return ${defineUnforgeables};`);
   }
   lines.push(`}`);
+  // (…its own brand test where a member asks it: none of an interface whose members read their slots — `thisOf`)
+  const self = `  const IS_SELF = interfaceCheck('${name}');`;
+  if (!lines.some((l) => l !== self && l.includes('IS_SELF'))) lines.splice(lines.indexOf(self), 1);
   return lines.join('\n');
 }
 
