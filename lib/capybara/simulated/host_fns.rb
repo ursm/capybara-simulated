@@ -25,7 +25,7 @@ module Capybara
         },
         'subresourceFetch'             => ->(b, url, realm, plan) { b.subresource_fetch(url, realm.to_i, plan) },
         'assetDocumentStarted'         => ->(b) { b.asset_document_started },
-        # fetch(…, {keepalive}) — eager detached-thread dispatch + one-shot result poll.
+        # fetch(…, {keepalive}) — dispatched on a detached host thread, its answer delivered as it comes (Browser#keepalive_answered).
         'keepaliveStart'               => ->(b, request, body) { b.keepalive_start(request, body) },
         # A controlled document's subresource → its controller's fetch event, synchronously, its request the plan's (its
         # destination too). See sw_script_subresource_fetch.

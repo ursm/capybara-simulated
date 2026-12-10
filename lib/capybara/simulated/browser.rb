@@ -5402,6 +5402,9 @@ module Capybara
         chain.network(yield(JSON.parse(at)))
       end
 
+      NETWORK_ERROR_REPLY = '{"networkError":true}'
+      TIMEOUT_REPLY       = '{"timeout":true}'
+
       # One synchronous fetch through a service worker, awaited on the CALLING thread — a worker's, or the window's
       # (`WorkerHost#await_reply` — sw_deliver_fetch_response hands the reply over before any outbox routing, so delivery
       # needs no main-thread drain): its reply as the wire carries it, JSON — a network error's where none came
@@ -5418,8 +5421,6 @@ module Capybara
       # release are both here (the direct reply never rides the outbox, so the
       # deliver_worker_messages decrement can't double-count it), self-balancing under
       # `ensure`.
-      NETWORK_ERROR_REPLY = '{"networkError":true}'
-      TIMEOUT_REPLY       = '{"timeout":true}'
       def sw_direct_reply(sw_handle, req_json, realm, follower: self, timeout_ms: 0)
         w = @workers[sw_handle.to_i] or return nil
         fid   = @worker_host.await_direct
@@ -7074,17 +7075,16 @@ module Capybara
           nil
         end
       end
-      # …a hop's request to the service worker that controls it (`sw_fetch`): its response `[status, headers, body]` — its
-      # header list where the wire carries one, a redirect's, whose Location fields the combined headers would make one
-      # (response-wire.js `header_list`) — nil where it falls through to the network, false a network error. Its Rack
-      # body before it let go.
+      # …a hop's request to the service worker that controls it (`sw_fetch`): its response `[status, headers]`, its body
+      # the document's — nil where it falls through to the network, false a network error (`Native.sw_navigation_answer`).
+      # Its Rack body before it let go.
       private def navigation_worker_hop(hop, target, request)
         close_rack_body(hop.rack_body) if hop.rack_body
         hop.rack_body = hop.document = nil
-        sw = sw_host.sw_soft_updating(target, request[:site]) { sw_host.service_worker_navigation_fetch(target, **request) } or return nil
-        return false if sw['networkError']
+        answer = sw_host.sw_soft_updating(target, request[:site]) { sw_host.service_worker_navigation_fetch(target, **request) }
+        return answer unless answer
 
-        hop.status, hop.headers, hop.document = (sw['status'] || 200).to_i, sw['header_list'] || sw['headers'] || {}, Base64.decode64(sw['body_b64'].to_s)
+        hop.status, hop.headers, hop.document = answer
         [hop.status, hop.headers]
       end
       # …and to the network (`network`): its response `[status, headers]`, its body held unread — nil a network error (a
@@ -7213,8 +7213,9 @@ module Capybara
       # event and BLOCK for the respondWith result. Mirrors settle's bounded wait: the main
       # thread releases the GVL awaiting its reply (`WorkerHost#await_reply`), so the worker thread
       # runs the handler and hands it over. Navigation ids are NEGATIVE so the response is handed
-      # to this wait (sw_deliver_fetch_response), not the general outbox. Returns the parsed response
-      # hash (SW served the document), or nil to load from the network (no controller, no
+      # to this wait (sw_deliver_fetch_response), not the general outbox. Returns the response the
+      # navigation takes, `[status, headers, bytes]` (SW served the document), false a network error
+      # (`Native.sw_navigation_answer`), or nil to load from the network (no controller, no
       # respondWith, or one whose answer never comes: what it waits for can't — the window waits here — the worker's time
       # past ANSWER_VIRTUAL_MS (worker_records.rs), or a hang past WORKER_ANSWER_GUARD. SW says Handle Fetch waits as long
       # as that takes; Chrome and Firefox give up and load from the network, measured 2026-11-07: Chrome after 310 s of a

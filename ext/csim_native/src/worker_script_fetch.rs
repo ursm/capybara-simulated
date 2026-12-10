@@ -97,12 +97,13 @@ impl WorkerScriptFetch {
     // hop through, or gave no reply (the network's to answer then); ['fail', nil] for a network error — `Response.error()`,
     // or a response HTTP fetch does not let answer a request of mode `same-origin` (step 5.5: an opaque one, an opaque
     // redirect), which fails the worker's start, never falling back to the network (worker-interception "cors/no-cors …
-    // fails worker start"); else [step, body] as `response` has it of the reply's status, Location fields and URL — the
+    // fails worker start") — and, defensively, a wait's timeout (`Browser::TIMEOUT_REPLY`: this fetch's wait is given no
+    // `timeout_ms`, so none comes today); else [step, body] as `response` has it of the reply's status, Location fields and URL — the
     // script's bytes `body` where the step is 'script' (an ok status whoever made the response: a worker's 404 page fails
     // the load, a clean `error` event, not a worker that evaluates HTML).
     fn worker_reply(ruby: &Ruby, rb_self: &Self, reply: Option<RString>) -> Result<Option<(&'static str, Option<RString>)>, Error> {
         let Some(reply) = crate::sw_request::WireReply::of(reply).filter(|r| !r.given("fallthrough")) else { return Ok(None) };
-        if reply.given("networkError") || !crate::fetch_rules::service_worker_response_allowed("same-origin", "follow", reply.response_type(), reply.redirected()) {
+        if reply.given("networkError") || reply.given("timeout") || !crate::fetch_rules::service_worker_response_allowed("same-origin", "follow", reply.response_type(), reply.redirected()) {
             return Ok(Some((Step::Fail.name(), None)));
         }
         let step = rb_self.step(reply.number("status").unwrap_or(200), &reply.locations(), Some(reply.text("url").to_owned()), false);

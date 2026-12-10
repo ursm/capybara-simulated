@@ -221,9 +221,11 @@ fn request_of(ruby: &Ruby, params: RHash) -> Result<SwRequest, Error> {
     Ok(r)
 }
 
-// Native::SwChain — a chain the host runs (a script, a style sheet or an image the parser or a module graph waits on,
-// answered in place): `SwChain.new(params)` of `Native.sw_request`'s params, its `client` (`[URL, origin, ancestors,
-// referrer source]`: fetch_request.rs `swRequestClient`) and whether its consumer takes `binary` bytes or text;
+// Native::SwChain — a chain the host runs (a script, a style sheet or an image the parser or a module graph waits on, a
+// worker's `importScripts()` or module, answered in place): `SwChain.new(params)` of `Native.sw_request`'s params, its
+// `client` (`[URL, origin, ancestors, referrer source]`: fetch_request.rs `swRequestClient`, worker_records.rs
+// `worker_request_client`) and whether its consumer takes `binary` bytes or text — or, of `kind` `import`, the response
+// the import judges itself (`Consumer::Import`: its status, headers and text, no URL or MIME type);
 // `#wire` the request of its first hop; `#take(reply)` what the worker's reply to a hop (its JSON) comes to — the request
 // of the next hop (a String), the answer its consumer takes (a Hash: `consumer_answer`), or nil where the worker let the
 // request through; `#fallthrough` the request the network is sent of the hop the worker let through, JSON, nil at its
@@ -244,7 +246,7 @@ enum Consumer {
 }
 impl RbSwChain {
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
-        // (…its client `[URL, origin, ancestors' origins]`, the page's: fetch_request.rs `swRequestClient`)
+        // (…its client `[URL, origin, ancestors' origins]`: the page's, fetch_request.rs `swRequestClient`, or a worker's)
         let client = Option::<(String, String, Vec<Option<String>>, Option<String>)>::try_convert(params.aref::<_, Value>(ruby.to_symbol("client"))?)?
             .map(|(url, origin, ancestors, _)| (url, origin, ancestors));
         let consumer = if Option::<String>::try_convert(params.aref::<_, Value>(ruby.to_symbol("kind"))?)?.as_deref() == Some("import") {
@@ -523,41 +525,37 @@ impl WorkerAnswer {
 // Capybara::Simulated::Native.sw_navigation_answer(reply, from_network) -> what a navigation takes of its service
 // worker's reply `reply` (its JSON) — or of the network leg a race-network-and-fetch-handler route won with
 // (`from_network`): nil where the worker let the request through, or gave no reply that is JSON (the navigation's own
-// network fetch then); `{networkError: true}` for a network error — `Response.error()`, or a response HTTP fetch does not
-// let answer a request of mode `navigate` and redirect mode `manual` (step 5.5: an opaque one, a redirected one; the
-// network leg is the network's own answer, which followed its own redirects); else the reply as a Hash, an
-// opaque-redirect's real redirect — which its filtered surface hides, carried on the private wire fields (response_wire.rs
-// `opaque_redirect_wire`) — written in: its status and Location, which the navigation follows as any redirect, through
-// interception again; or, a redirect status with no Location, its body, which commits as the document at the request's
-// URL (Chrome's: navigation-redirect "No location redirect").
+// network fetch then); false for a network error — `Response.error()`, or a response HTTP fetch does not let answer a
+// request of mode `navigate` and redirect mode `manual` (step 5.5: an opaque one, a redirected one; the network leg is the
+// network's own answer, which followed its own redirects); else the response `[status, headers, bytes]` — its header list
+// where the wire carries one (a redirect's, whose Location fields the combined headers would make one: response-wire.js
+// `header_list`), its status 200 where it gives none. An opaque redirect's is its real redirect, which its filtered
+// surface hides, carried on the private wire fields (response_wire.rs `opaque_redirect_wire`): its status and Location,
+// which the navigation follows as any redirect, through interception again; or, a redirect status with no Location, its
+// body, which commits as the document at the request's URL (Chrome's: navigation-redirect "No location redirect").
 pub(crate) fn navigation_answer_for_ruby(ruby: &Ruby, reply: Option<magnus::RString>, from_network: bool) -> Result<Value, Error> {
     let Some(reply) = WireReply::of(reply) else { return Ok(ruby.qnil().as_value()) };
     if !from_network && reply.given("fallthrough") {
         return Ok(ruby.qnil().as_value());
     }
     if reply.given("networkError") || !from_network && !crate::fetch_rules::service_worker_response_allowed("navigate", "manual", reply.response_type(), reply.redirected()) {
-        let out = ruby.hash_new();
-        out.aset("networkError", true)?;
-        return Ok(out.as_value());
+        return Ok(ruby.qfalse().as_value());
     }
-    let WireReply(mut wire) = reply;
-    if let Some(o) = wire.as_object_mut().filter(|o| o.get("type").and_then(Json::as_str) == Some("opaqueredirect")) {
-        o.remove("header_list");
-        let status = o.get("redirect_status").and_then(Json::as_u64).unwrap_or(0);
-        o.insert("status".into(), Json::from(status));
-        match o.get("redirect_loc").and_then(Json::as_str).filter(|l| !l.is_empty()).map(str::to_owned) {
-            Some(location) => {
-                o.insert("headers".into(), serde_json::json!({"location": location}));
-            }
-            None => {
-                let content_type = o.get("redirect_ct").and_then(Json::as_str).unwrap_or_default().to_owned();
-                o.insert("headers".into(), serde_json::json!({"content-type": content_type}));
-                let body = o.get("render_b64").and_then(Json::as_str).unwrap_or_default().to_owned();
-                o.insert("body_b64".into(), Json::from(body));
-            }
+    let (status, headers, body) = if reply.response_type() == "opaqueredirect" {
+        let status = reply.number("redirect_status").unwrap_or(0);
+        match Some(reply.text("redirect_loc")).filter(|l| !l.is_empty()) {
+            Some(location) => (status, serde_json::json!({"location": location}), None),
+            None => (status, serde_json::json!({"content-type": reply.text("redirect_ct")}), reply.bytes("render_b64")),
         }
-    }
-    ruby_of(ruby, &wire)
+    } else {
+        let headers = ["header_list", "headers"].into_iter().find_map(|k| reply.0.get(k).filter(|h| !h.is_null())).cloned();
+        (reply.number("status").unwrap_or(200), headers.unwrap_or_else(|| Json::Object(Map::new())), reply.bytes("body_b64"))
+    };
+    let out = ruby.ary_new_capa(3);
+    out.push(status)?;
+    out.push(ruby_of(ruby, &headers)?)?;
+    out.push(ruby.str_from_slice(&body.unwrap_or_default()))?;
+    Ok(out.as_value())
 }
 
 // Capybara::Simulated::Native.race_leg_wire(response) -> the network leg of a race-network-and-fetch-handler route
