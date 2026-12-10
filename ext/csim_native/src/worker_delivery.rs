@@ -22,7 +22,8 @@ use magnus::{prelude::*, r_hash::ForEach, RArray, RHash, RString, Symbol, Value}
 use crate::worker_host::WorkerHost;
 
 // The groups a delivery takes, in its order, and the kinds of each. A kind no group names is a message to a worker's owner
-// (`message`, `__error`, `__scripterror`), the last group; `sw_job_event` is the job queue's, taken before (none here).
+// (`message`, `__error`, `__scripterror`, `__timing`), the last group; `sw_job_event` is the job queue's, taken before
+// (none here).
 const GROUPS: &[(&str, &[&str])] = &[
     ("broadcast", &["broadcast"]),
     ("port_end", &["port_here", "port_gone", "port_closed", "port_redeliver"]),

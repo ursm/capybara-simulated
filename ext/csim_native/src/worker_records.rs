@@ -116,6 +116,7 @@ pub(crate) struct Record {
     blocked: u32,
     resuming: bool,
     awaiting: Option<i64>,
+    thread_started: bool,
     running_since: Option<Instant>,
     // ── Handle Fetch's waits in place ──
     took: HashMap<i64, f64>,
@@ -265,6 +266,7 @@ impl WorkerHost {
             blocked: 0,
             resuming: false,
             awaiting: None,
+            thread_started: false,
             running_since: None,
             took: HashMap::new(),
             answered: HashMap::new(),
@@ -431,6 +433,26 @@ impl WorkerHost {
             r.life.end();
             r.next_timer = Some(-1.0);
             r.next_timer_at = None;
+        });
+    }
+    // #worker_thread_started(handle) — its thread runs, building its isolate; #await_thread_started(handle, seconds) — its
+    // maker's thread waits for that at most `seconds`, the GVL released: the worker's boot begun beside the maker's script,
+    // not left to whenever the scheduler next hands its thread the GVL — at the maker's next call of the host's, as late
+    // as its step's end, where the lockstep then waits out the whole boot.
+    fn worker_thread_started(&self, handle: i64) {
+        self.stir(handle, (), |r| r.thread_started = true);
+    }
+    fn await_thread_started(&self, handle: i64, seconds: f64) {
+        let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
+        crate::image_decode::without_gvl(|| {
+            let mut records = self.records();
+            while records.map.get(&handle).is_some_and(|r| !r.thread_started) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return;
+                }
+                records = self.stirred.wait_timeout(records, left).unwrap_or_else(PoisonError::into_inner).0;
+            }
         });
     }
     // #worker_script_began(handle) — booted: its script runs from now, what a window's wait on it is counted against.
@@ -926,6 +948,8 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_blocked", method!(WorkerHost::worker_blocked, 2))?;
     class.define_method("worker_unblocked", method!(WorkerHost::worker_unblocked, 1))?;
     class.define_method("resume_awaiting", method!(WorkerHost::resume_awaiting, 1))?;
+    class.define_method("worker_thread_started", method!(WorkerHost::worker_thread_started, 1))?;
+    class.define_method("await_thread_started", method!(WorkerHost::await_thread_started, 2))?;
     class.define_method("wait_begin", method!(WorkerHost::wait_begin, 4))?;
     class.define_method("wait_spent", method!(WorkerHost::wait_spent, 3))?;
     class.define_method("wait_end", method!(WorkerHost::wait_end, 4))?;
@@ -1013,6 +1037,8 @@ mod tests {
         assert!(!host.awaits_worker());
         host.worker_at_inbox(1);
         assert!(!host.is_resuming());
+        host.worker_thread_started(1);
+        assert!(host.with(1, false, |r| r.thread_started));
     }
 
     #[test]

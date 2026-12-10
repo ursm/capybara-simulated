@@ -974,6 +974,34 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     expect(got).to include(['classic', 'other'], ['module', 'script'])
   end
 
+  # (…fetched on the worker's thread, its creator going on meanwhile: filed as the response comes — one a controlling
+  # service worker lets through to the network too, and in the frame whose Worker it is)
+  it "times a worker's script its service worker lets through, in the realm that made the worker" do
+    worker = "addEventListener('install', () => skipWaiting()); addEventListener('activate', (e) => e.waitUntil(clients.claim())); addEventListener('fetch', () => {});"
+    a = ->(env) {
+      case env['PATH_INFO']
+      when '/sw.js', '/scope/w.js' then [200, {'content-type' => 'text/javascript'}, [env['PATH_INFO'] == '/sw.js' ? worker : 'postMessage(1);']]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+      end
+    }
+    s = simulated_session(a)
+    s.visit 'http://www.example.com/scope/'
+    s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      navigator.serviceWorker.register('/sw.js', {scope: '/scope/'}).then(async (reg) => {
+        while (!navigator.serviceWorker.controller || reg.active.state !== 'activated') await new Promise((r) => setTimeout(r, 10));
+        const f = document.createElement('iframe');
+        f.src = '/scope/frame';
+        f.onload = () => { f.contentWindow.eval("new Worker('/scope/w.js?framed').onmessage = () => parent.framed = true"); new Worker('/scope/w.js?top').onmessage = () => done(); };
+        document.body.append(f);
+      });
+    JS
+    names = ->(w) { s.evaluate_script("#{w}.performance.getEntriesByType('resource').filter((e) => /w\\.js/.test(e.name)).map((e) => [e.name.split('?').pop(), e.initiatorType])") }
+    poll_until { s.evaluate_script('window.framed') }
+    expect(names.('window')).to eq([%w[top other]])
+    expect(names.('frames[0]')).to eq([%w[framed other]])
+  end
+
   it 'times a <picture> <source>-selected image as \'img\', and fetches only the source' do
     png = File.binread(Dir.glob('spec/wpt/resource-timing/resources/blue.png').first)
     doc = <<~HTML

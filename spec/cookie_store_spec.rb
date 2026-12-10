@@ -63,6 +63,20 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
     expect(seen.last).to eq(['www.example.com', '/other', 'shared=1; here=2; secret=4; js=8'])
   end
 
+  # A worker's script is requested as its credentials mode says: a classic worker's `same-origin` whatever its options say,
+  # a module worker's its options' `credentials` (HTML "fetch a module worker script graph"), `omit` sending none.
+  it "sends a module worker's script the cookies its credentials mode lets go" do
+    s = simulated_session(app)
+    s.visit 'http://www.example.com/set'
+    s.execute_script(<<~JS)
+      new Worker('/w.js?classic', {credentials: 'omit'});
+      new Worker('/w.js?module', {type: 'module'});
+      new Worker('/w.js?omit', {type: 'module', credentials: 'omit'});
+    JS
+    sent = poll_until { (got = seen.select {|_, path| path == '/w.js' }).size == 3 && got }
+    expect(sent.map(&:last)).to contain_exactly('shared=1; here=2; secret=4', 'shared=1; here=2; secret=4', '')
+  end
+
   # A document of an opaque origin has no cookies: a SecurityError (HTML, Chrome).
   it 'refuses a sandboxed document its cookies' do
     s = simulated_session(app)

@@ -3888,15 +3888,6 @@ module Capybara
         }
       end
 
-      # The `{url, meta}` for the worker main-script fetch the last `worker_spawn` made (or nil) —
-      # the Worker / SharedWorker constructor reads it right after the spawn to file a 'other'
-      # (classic) / 'script' (module) Resource Timing entry in the creating realm. Cleared on read.
-      def take_worker_rt
-        rt = Thread.current[:csim_worker_rt]
-        Thread.current[:csim_worker_rt] = nil
-        rt
-      end
-
       # File the Resource Timing entries of the modules fetched since the last flush, before a script reads `performance`.
       # A module script's graph files its own as it runs (`runModuleScript`, before the element's `load`), a modulepreload's
       # as it lands, an `import()`'s as its graph lands (bridge.entry.js `moduleImport`); this read-boundary flush files
@@ -4923,9 +4914,6 @@ module Capybara
         parent_worker = realm_id.to_i.negative? ? -realm_id.to_i : nil
         # The handle counter is bumped from worker threads too (nested spawns) — lock it.
         handle = @worker_init_lock.synchronize { @worker_seq += 1 }
-        # Clear any Resource Timing fact a preceding spawn left, so an early `worker_fail` below (which
-        # still returns a handle the JS registers) can't hand its constructor a stale entry.
-        Thread.current[:csim_worker_rt] = nil
         target = parent_worker ? url.to_s : resolve_against_current(url.to_s)
         # A worker script from a blob: URL in a DIFFERENT storage partition than this
         # context can't be created (cross-partition-worker-creation): the worker would
@@ -4959,53 +4947,30 @@ module Capybara
         end
         # (…its controller a worker client's: sw_registry.rs `worker_client_controller_for_ruby`)
         ctrl = service ? 0 : Native.sw_worker_client_controller(@sw_partition, site.to_s, target, shared, controller_handle.to_i).to_i
-        # A worker whose MAIN SCRIPT a fetch-handling SW controls fetches it THROUGH that SW
-        # (worker-client-id: the SW synthesizes the script), deferred to run_worker
-        # (`body: nil` + `sw_script:`) — the spawn runs inside a JS host callback where a
-        # synchronous wait deadlocks (the documented worker-interception lesson). While the
-        # deferred fetch runs, `BOOTING` keeps the drain loops pumping
-        # (worker_drive_pending?); the runner's post-idle-bail grace window covers the
-        # POST-init autonomous worker work the counters can't see.
-        sw_script = !service && http_url?(target) ? sw_controller_for_navigation(target, site) : nil
-        # Resolve the worker script body on the main thread before
-        # handing off to the worker. `blob:` URLs need the main VM's
-        # blob registry; calling into the main runtime from a
-        # non-owning thread SEGVs (V8 isolates are thread-
-        # bound).
-        # A service worker runs the bytes its job fetched and byte-checked (`sw_body`:
-        # sw_update_fetch) — exactly those, not a re-fetch that could hit the HTTP cache or a newer server
-        # response. The import PROBE results ride along as its script resource map (`sw_imports`: importScripts consume
-        # them instead of re-fetching — a 404 the byte-check saw stays a 404).
-        # (…its server's sleeps counted, run on no event loop — none of them the creator's script time: the fetch is in
-        # parallel — its script run that much later on its clock, which the window's follows: `run_worker`)
-        slept = 0.0
-        body = if service && sw_body
-          sw_body
-        elsif !sw_script
-          fetched, slept = server_timed_sleeps {
-            fetch_worker_script(target, parent_worker ? @worker_host.worker_url(parent_worker) : frame_realm_url(realm_id),
-                                client_origin: Native.opaque_origin_key?(creator_key.to_s) ? 'null' : creator_key, dest: shared ? 'sharedworker' : 'worker')
+        # A module worker's scripts are requested in the credentials mode its options give — its main script and its
+        # imports alike — a classic worker's in `same-origin` (HTML "fetch a module worker script graph", "fetch a classic
+        # worker script").
+        credentials = script_type.to_s == 'module' && !credentials.to_s.empty? ? credentials.to_s : 'same-origin'
+        # An HTTP(S) script is fetched on the worker's own thread, as HTML "run a worker" fetches it — in parallel, its creator
+        # going on meanwhile — through the service worker whose scope it is in (`worker_script_fetch`): the request its
+        # creator's, a same-origin GET of the worker's destination.
+        # (…as its creator's document requests it: its URL the referrer, its origin the request's)
+        script_fetch = if !service && http_url?(target)
+          {
+            sw:            sw_controller_for_navigation(target, site),
+            client_url:    parent_worker ? @worker_host.worker_url(parent_worker) : frame_realm_url(realm_id),
+            client_origin: Native.opaque_origin_key?(creator_key.to_s) ? 'null' : creator_key
           }
-          @runtime.call('agentExcuse', slept) if slept.positive? && !parent_worker
-          fetched
         end
-        # Resource Timing for a DEDICATED worker's own main-script fetch — a browser files it in the
-        # creating context's timeline (a classic worker as 'other', a module worker as 'script'; the
-        # JS Worker constructor knows the type and reads this back after the spawn returns, filing it
-        # in its own realm). A SHARED worker's script is NOT a subresource of any one document, so it
-        # generates no entry (resource-timing/shared-worker-rt-entry); nor does a service worker's
-        # registration. Only for a script actually fetched over the network here: a blob:/data: script
-        # has no fetch to time, and an SW-intercepted worker script (`sw_script`, deferred) is timed
-        # by the SW path. `csim_asset_meta` is the fetch fact `fetch_worker_script`'s `rack_fetch_body`
-        # just stashed (cleared at the top of the spawn so a failed one can't leak).
-        if !service && !shared && !sw_script && body && http_url?(target)
-          Thread.current[:csim_worker_rt] = {'url' => target, 'meta' => Thread.current[:csim_asset_meta]}
-        end
-        # A dedicated or shared worker's global scope is at the URL its script came from at last — its same-origin redirects
-        # followed (HTML "run a worker": the worker global scope's url is the response's), which its location, its imports'
-        # base and its requests' referrer read. (A service worker's script may not redirect.)
-        if !service && !sw_script && body && http_url?(target) && http_url?(Thread.current[:csim_asset_url])
-          target = Thread.current[:csim_asset_url].to_s
+        # Any other's bytes are at hand: a service worker's the ones its job fetched and byte-checked (`sw_body`:
+        # sw_update_fetch) — exactly those, not a re-fetch that could hit the HTTP cache or a newer server response; its
+        # import PROBE results ride along as its script resource map (`sw_imports`: importScripts consume them instead of
+        # re-fetching — a 404 the byte-check saw stays a 404) — a blob: or data: URL's resolved on this thread, the
+        # window's, whose isolate's blob registry it may be in (V8 isolates are thread-bound).
+        body = if service
+          sw_body
+        elsif !script_fetch
+          local_worker_script(target, parent_worker ? @worker_host.worker_url(parent_worker) : frame_realm_url(realm_id))
         end
         # A blob: worker script that didn't resolve (revoked / unavailable) fails the
         # same way — fire onerror rather than spawn a worker that runs nothing.
@@ -5033,7 +4998,7 @@ module Capybara
         # stop and the worker's own dispose, and holding it across a native call must not block anything else in the
         # browser. And its window's engine host, which its agent record is in, where its thread waits in another window's
         # (`await_worker_reply`), and which its thread's requests ask what they carry (`worker_identity`).
-        record = {handle: handle, host: @worker_host, thread: nil, inbox: inbox, rt: nil, rt_lock: Mutex.new, script_slept: slept}
+        record = {handle: handle, host: @worker_host, thread: nil, inbox: inbox, rt: nil, rt_lock: Mutex.new}
         # What its requests and its realm carry, as it was made — the engine's (worker_records.rs `Identity`): its storage
         # partition its owner document's (a nested worker's its parent's: blob_rules.rs `partition_site`); a dedicated or
         # shared worker's site for cookies its owner document's — HTML's worker settings — which its fetches, on its own
@@ -5070,6 +5035,7 @@ module Capybara
             sw_note_worker_client(handle, target, shared, ctrl) unless service
             record[:thread] = Thread.new do
               Thread.current.report_on_exception = false
+              @worker_host.worker_thread_started(handle)
               # (…its own thread the interruptible one it would have been made outside the mask above: the session boundary's
               # kill its last resort, `stop_worker_wait`)
               Thread.handle_interrupt(Object => :immediate) do
@@ -5087,10 +5053,11 @@ module Capybara
                   sw_scope:        sw_scope,
                   sw_registration: sw_registration.to_i,
                   controller:      ctrl,
-                  sw_script:       sw_script,
+                  script_fetch:    script_fetch,
                   # `new Worker(url, {type: 'module'})` — the observable module/classic split
                   # (importScripts is classic-only) rides into the isolate as a flag.
                   module_worker:   script_type.to_s == 'module',
+                  credentials:     credentials,
                   # The creating context's client id — the worker MAIN-SCRIPT fetch's clientId
                   # (the PARENT WORKER's own client id for a nested spawn).
                   creator_client:  creator_client,
@@ -5114,6 +5081,10 @@ module Capybara
             @worker_host.release(WorkerHost::BOOTING, 1) if owed
           end
         end
+        # (…its thread running before its maker's script goes on, building its isolate meanwhile — not only from that
+        # script's next call of the host's, as late as the step's end, the lockstep then waiting out its whole boot: with
+        # busy workers made in a row under load, the page's `Date` ended 40–50 ms off its virtual clock)
+        @worker_host.await_thread_started(handle, WORKER_POLL_INTERVAL) if made
         handle
       end
 
@@ -5201,8 +5172,8 @@ module Capybara
       # (`WorkerHost#await_reply`, answered by sw_deliver_fetch_response), so delivery needs no main-thread drain;
       # sw_direct_reply still counts the park as a fetch owed so the main thread HOLDS THE VIRTUAL CLOCK over the round trip
       # (see its comment). The reply's JSON, or nil where no worker answered (treated as fall-through); validation and the
-      # redirect chain live in worker_main_script_fetch.
-      private def sw_script_fetch_event(sw_handle, url, client_handle, shared:, creator_client:)
+      # redirect chain live in worker_script_fetch.
+      private def sw_script_fetch_event(sw_handle, url, client_handle, shared:, creator_client:, credentials:)
         sw_host.sw_soft_update_later(sw_handle)
         # The main-script request's CLIENT is the CREATING document (the page that called `new Worker` —
         # worker-interception "correct client Ids"); the worker's own id is what the request will CREATE (the wire's
@@ -5210,6 +5181,7 @@ module Capybara
         req = Native.sw_request(
           kind:                shared ? 'sharedworker' : 'worker',
           url:                 url.to_s,
+          credentials:         credentials,
           client_id:           creator_client || sw_worker_client_id(client_handle),
           resulting_client_id: sw_worker_client_id(client_handle)
         )
@@ -5221,59 +5193,55 @@ module Capybara
         sw_host.sw_direct_reply(sw_handle, req_json, sw_realm_key(-client_handle.to_i))
       end
 
-      # A controlled worker's MAIN SCRIPT fetch, hop by hop as the engine has it (worker_script_fetch.rs
-      # `WorkerScriptFetch`: a same-origin GET, its redirects followed, a redirect to another origin or scheme, or the
-      # 21st redirect, a network error): each hop re-matched against the registrations and dispatched to that scope's
-      # SW — an SW-provided redirect re-enters interception (HTTP-redirect fetch re-runs main fetch;
-      # worker-interception-redirect Case #3) —
-      # EXCEPT once a hop fell back to the network: from then on no SW sees the chain (Handle Fetch sets the request's
-      # service-workers mode to 'none'; Cases #1/#2).
+      # A worker's MAIN SCRIPT fetch of `url` (HTTP(S)), on its own thread — `client_handle` its handle — hop by hop as the
+      # engine has it (worker_script_fetch.rs `WorkerScriptFetch`): through `sw`, the service worker whose scope it is in,
+      # each hop it answers with a redirect re-matched against the registrations and dispatched to that scope's worker
+      # (HTTP-redirect fetch re-runs main fetch; worker-interception-redirect Case #3), until one lets a hop through — or
+      # none is there to — when the network follows the rest of the chain, no service worker seeing it (Handle Fetch sets
+      # the request's service-workers mode to 'none'; Cases #1/#2). Its request its creator's: a same-origin GET
+      # of the worker's destination, `credentials` its mode, referred by `client_url` (its creator's URL), of
+      # `client_origin` (its creator's, which an about:blank creator's URL does not say; 'null' for an opaque one — a
+      # sandboxed frame's — which no script is same-origin with: a network error).
       #
-      # Returns {body:, url:, controller:}:
-      #   `url`        — the FINAL RESPONSE URL, which becomes the worker's self.location
-      #                  and the base its importScripts()/fetch() resolve against (a SW
-      #                  respondWith(fetch(elsewhere)) moves it — Case #3's subdir).
-      #   `controller` — the SW that got the LAST fetch event; it controls the worker
-      #                  even when the final URL left every scope (the spec's "final
-      #                  service worker that got a fetch event"), or nil (all-network).
-      # Returns nil when the final response is no script (an HTTP error, a redirect it cannot follow: the worker fails to
-      # load), or :error when the load is BLOCKED (network-error respondWith, a response type same-origin mode forbids, a
-      # cross-origin / non-http Location, a redirect loop) — it must fail the worker start, never fall back to the network.
+      # Returns {body:, url:, controller:, timing:} — `url` the FINAL RESPONSE URL, which becomes the worker's
+      # self.location and the base its importScripts()/fetch() resolve against (a SW respondWith(fetch(elsewhere)) moves
+      # it — Case #3's subdir); `controller` the SW that got the LAST fetch event, which controls the worker even where the
+      # final URL left every scope, nil for none; `timing` the facts of the network's response where its creator files a
+      # Resource Timing entry of it (`WorkerScriptFetch#timed?`) — nil where the final response is no script (an HTTP
+      # error, a redirect it cannot follow: the worker fails to load), or :error where the load is BLOCKED (a network
+      # error, a network-error respondWith, a response type same-origin mode forbids, a cross-origin / non-http Location, a
+      # redirect loop) — it must fail the worker start, never fall back to the network.
       # (…`site` the top-level site of its storage key: its record's)
-      def worker_main_script_fetch(sw_handle, url, client_handle, site:, shared: false, creator_client: nil)
-        fetch   = Native::WorkerScriptFetch.new(url.to_s)
-        sw      = sw_handle.to_i
-        last_sw = nil
+      def worker_script_fetch(url, client_handle, site:, sw:, client_url:, client_origin:, credentials:, shared: false, creator_client: nil)
+        fetch = Native::WorkerScriptFetch.new(url.to_s, shared)
         loop do
-          current, workers_may_answer = fetch.begin_hop
-          sw = sw_controller_for_navigation(current, site) if fetch.redirected? && workers_may_answer
-          if workers_may_answer && sw
-            last_sw = sw
-            # (…the worker's answer judged by the engine: `WorkerScriptFetch#worker_reply`, nil where it let the hop through,
-            # or gave none — the network's for THIS hop then)
-            step, body = fetch.worker_reply(sw_script_fetch_event(sw, current, client_handle, shared:, creator_client:))
-            next if step == 'follow'
+          current = fetch.begin_hop
+          sw = sw_controller_for_navigation(current, site) if fetch.redirected?
+          break unless sw
 
-            return worker_script_answer(step) { {body: body, url: fetch.target, controller: last_sw} } if step
-          end
-          res = rack_fetch('GET', current, '', {}, 'manual')
-          return :error unless resource_loaded?(res)
-
-          # (…'manual' wraps every 3xx as an opaqueredirect, its status and Location fields kept beside it)
-          step = fetch.response((res['redirect_status'] || res['status']).to_i, res['redirect_locations'], '', true)
+          # (…the worker's answer judged by the engine: nil where it let the hop through, or gave none — the network's
+          # then)
+          step, body = fetch.worker_reply(sw, sw_script_fetch_event(sw, current, client_handle, shared:, creator_client:, credentials:))
           next if step == 'follow'
+          break unless step
 
-          return worker_script_answer(step) {
-            {
-              body:       res['body'].to_s,
-              url:        fetch.target,
-              controller: last_sw
-            }
-          }
+          return worker_script_answer(step) { {body: body, url: fetch.target, controller: fetch.controller} }
         end
+        res = rack_fetch('GET', fetch.target, '', {}, 'follow', 'same-origin', credentials: credentials, client_url: client_url, client_origin: client_origin,
+                                                                               dest: shared ? 'sharedworker' : 'worker', redirected: fetch.redirected?)
+        return :error unless resource_loaded?(res)
+
+        worker_script_answer(fetch.network(res['status'].to_i, res['url'].to_s)) {
+          {
+            body:       res['body'].to_s,
+            url:        fetch.target,
+            controller: fetch.controller,
+            timing:     (Native.resource_timing_meta(res) if fetch.timed?)
+          }
+        }
       end
 
-      # …what a hop's answer that ended the fetch (`WorkerScriptFetch#response`) gives the worker: its script (the block's),
+      # …what an answer that ended the fetch (`WorkerScriptFetch#worker_reply` / `#network`) gives the worker: its script (the block's),
       # none for a response that is no script, or :error for a network error.
       private def worker_script_answer(step)
         case step
@@ -7506,8 +7474,8 @@ module Capybara
         # The drain by kind, in the order a delivery takes them, each kind's in the order posted (worker_delivery.rs
         # `delivery_plan`): a worker-originated BroadcastChannel post ('broadcast') is fanned out on the main thread and
         # is NOT a reply; a 'bcack' acknowledges a broadcast the worker just delivered → release one broadcast-pending;
-        # what no group names ('message' / '__error' / '__scripterror') a postMessage reply. A port or client message
-        # carries whether a claim was posted before it.
+        # what no group names ('message' / '__error' / '__scripterror' / '__timing') its owner's, a postMessage reply but
+        # a script fetch's timing. A port or client message carries whether a claim was posted before it.
         # (…the outbox the engine's, taken as a drain in that order: worker_delivery.rs `outbox_take` — a message to a
         # navigation's reserved client held there until it settles: `sw_client_settled`)
         plan = @worker_host.outbox_take(@sw_partition)
@@ -7629,11 +7597,13 @@ module Capybara
         # including hold_for_sw_fetch's outbox drain when a fetch co-pends (which would otherwise
         # strand an expired deadline and re-starve the next transferable reply under load).
         @clock_holds.reset(ClockHolds::MESSAGE) if acks.size.positive? || swacks.size.positive?
-        # `__error` postbacks don't correspond to a prior post, so bottom out at zero.
-        @worker_host.release(WorkerHost::POSTED, msgs.size)
+        # `__error` postbacks don't correspond to a prior post, so bottom out at zero; a script fetch's `__timing` is none
+        # at all.
+        replies = msgs.reject {|e| e[:kind] == '__timing' }
+        @worker_host.release(WorkerHost::POSTED, replies.size)
         # Mirror the release onto the answering worker's own tally, so what `reap_worker` hands
         # back when it dies is exactly what it still owes.
-        @worker_host.worker_posts_answered(msgs.map {|e| e[:handle].to_i }) unless msgs.empty?
+        @worker_host.worker_posts_answered(replies.map {|e| e[:handle].to_i }) unless replies.empty?
         # A NESTED worker's messages (its Worker object lives in the PARENT worker's
         # isolate, not any realm) route through the parent's inbox; the rest go to the
         # main realm, which fans out to frame realms.
@@ -9086,7 +9056,7 @@ module Capybara
       # Worker thread entry. Builds an isolate via `V8Runtime.build_worker`,
       # evaluates the worker script, then loops draining microtasks + timers +
       # inbox until `:terminate` lands or an exception propagates.
-      private def run_worker(handle, url, body, inbox, outbox, record: nil, name: '', shared: false, service: false, sw_scope: nil, sw_registration: 0, controller: 0, sw_script: nil, creator_client: nil, module_worker: false, sw_uvc: nil, sw_imports_map: nil)
+      private def run_worker(handle, url, body, inbox, outbox, record: nil, name: '', shared: false, service: false, sw_scope: nil, sw_registration: 0, controller: 0, script_fetch: nil, creator_client: nil, module_worker: false, credentials: 'same-origin', sw_uvc: nil, sw_imports_map: nil)
         # Release the spawn-time `BOOTING` count exactly once, however
         # this method exits (normal start, `self.close()`, or an exception), so
         # worker_pending? doesn't stay stuck true forever.
@@ -9146,9 +9116,8 @@ module Capybara
           rt.drain_microtasks
           rt.drain_timers(step)
         end
-        # A nil body with `sw_script` set is the DEFERRED case — the script is fetched
-        # through the controlling SW below, after the isolate exists.
-        raise "worker script not found: #{url}" unless body || sw_script
+        # A nil body with `script_fetch` set is an HTTP(S) script's, fetched below, after the isolate exists.
+        raise "worker script not found: #{url}" unless body || script_fetch
         # The worker SCRIPT is text; the Rack-fetched body arrives
         # BINARY-tagged (see `RuntimeShared.utf8_text`).
         body = RuntimeShared.utf8_text(body) if body
@@ -9371,14 +9340,19 @@ module Capybara
           rt.call('swGlobalInit', *args)
           rt.call('installServiceWorkerScope')
         end
-        # A DEFERRED main script (worker_spawn found a controlling, fetch-handling SW for the
-        # script URL): fetch it through the SW redirect chain NOW, on this worker's own thread
-        # (worker_main_script_fetch) — per-hop interception, network fall-back included.
-        if body.nil? && sw_script
-          fetched = worker_main_script_fetch(sw_script, url, handle, site: @worker_host.worker_partition(handle).to_s, shared: shared, creator_client: creator_client)
+        # An HTTP(S) main script, fetched NOW, on this worker's own thread (worker_script_fetch) — through its service
+        # worker hop by hop, network fall-back included — its server's sleeps counted, run on no event loop.
+        slept = 0.0
+        if body.nil? && script_fetch
+          fetched, slept = server_timed_sleeps {
+            worker_script_fetch(url, handle, site: @worker_host.worker_partition(handle).to_s, shared: shared, creator_client: creator_client, credentials: credentials, **script_fetch)
+          }
           raise "worker script blocked: #{url}" if fetched == :error
           raise "worker script not found: #{url}" unless fetched
 
+          # (…its fetch's Resource Timing entry its creator's to file, in the realm its Worker is of, named by the URL it
+          # requested: workers.js `deliverWorkerEvent`)
+          outbox << {handle: handle, kind: '__timing', url: url, meta: fetched[:timing]} if fetched[:timing]
           # The script runs at the time its response came, the window's now — the time the wait took no time of the
           # script's own: a timer it sets starts from there, not owed the wait.
           worker_clock_step.call(window_clock.now)
@@ -9390,7 +9364,7 @@ module Capybara
           # scope1 request network-redirected to scope2 stays controlled by sw1; an
           # sw1-redirect re-intercepted by sw2 hands control to sw2).
           final_url  = fetched[:url].to_s
-          final_ctrl = fetched[:controller].to_i
+          final_ctrl = fetched[:controller]&.to_i || controller.to_i
           if final_url != url || final_ctrl != controller.to_i
             if final_url != url
               url = final_url
@@ -9414,7 +9388,7 @@ module Capybara
         rt.call('setClockEpoch', time_origin[0], WORKER_START_MS, time_origin[1], time_origin[2]) if time_origin
         # (…as late as its script's server took: what it does first, its messages' times, observe it — HTML fetches a
         # worker's script in parallel, its creator going on meanwhile: Chrome and Firefox `t100 c:ran` for a 200 ms script)
-        record[:clock_moved_by].call(record[:script_slept]) if record && record[:script_slept].to_f.positive?
+        record[:clock_moved_by].call(slept) if record && slept.positive?
         if service
           # A SERVICE worker's registration is GATED on its script actually evaluating
           # ("Run Service Worker": an importScripts that 404s, a top-level throw, a
@@ -9481,9 +9455,9 @@ module Capybara
         else
           # (…a module worker's graph of the worker's destination — HTML's fetch of its module worker script graph —
           # an `import()` of a script's, whatever script it is in)
-          rt.accept_dynamic_imports(worker_module_fetch(handle, controller.to_i, url.to_s, 'script'))
+          rt.accept_dynamic_imports(worker_module_fetch(handle, controller.to_i, url.to_s, 'script', credentials))
           if module_worker
-            run_worker_module(rt, body, url.to_s, handle, outbox, worker_module_fetch(handle, controller.to_i, url.to_s, shared ? 'sharedworker' : 'worker'))
+            run_worker_module(rt, body, url.to_s, handle, outbox, worker_module_fetch(handle, controller.to_i, url.to_s, shared ? 'sharedworker' : 'worker', credentials))
           else
             run_worker_script(rt, body, url.to_s)
           end
@@ -9878,15 +9852,16 @@ module Capybara
       # here, on the worker's thread: blob_registry.rs), a `data:` one's its own — each a 2xx response of a JavaScript MIME
       # type, or none at all. Its source and its URL — the response's, a redirect's end, which its own imports resolve
       # against and its `import.meta.url` reports.
-      private def worker_module_fetch(handle, controller, worker_url, dest)
-        fetch = worker_module_fetch_leg(handle, controller, worker_url, dest)
+      # (…`credentials` the worker's credentials mode, its module scripts' — a classic worker's `same-origin`)
+      private def worker_module_fetch(handle, controller, worker_url, dest, credentials)
+        fetch = worker_module_fetch_leg(handle, controller, worker_url, dest, credentials)
         # (…and how long its server took, its sleeps counted, run on no event loop: what the module lands after)
         lambda do |abs, type = 0|
           answer, slept = server_timed_sleeps { fetch.call(abs, type) }
           [*answer, slept]
         end
       end
-      private def worker_module_fetch_leg(handle, controller, worker_url, dest)
+      private def worker_module_fetch_leg(handle, controller, worker_url, dest, credentials)
         lambda do |abs, type = 0|
           # (…a JSON, CSS or text module's of its type's destination: HTML "fetch destination from module type")
           destination = type.positive? ? MODULE_DESTINATIONS[type] : dest
@@ -9905,14 +9880,14 @@ module Capybara
           # (…its controller's answer first, hop by hop — the engine's to judge: one of no ok status none to use — the
           # network's where it lets the first through)
           if controller.positive? && http_url?(abs)
-            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: destination) {|request| rack_fetch_request(request, '') }
+            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: destination, credentials: credentials) {|request| rack_fetch_request(request, '') }
           end
           if answer
             raise ModuleScriptUnavailable, abs if answer['blocked']
 
             next [answer['body'].to_s, answer['url'].to_s.empty? ? abs : answer['url'].to_s, answer['contentType'].to_s]
           end
-          r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', client_url: worker_url, client_origin: @worker_host.worker_request_client(handle)&.[](1), dest: destination)
+          r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', credentials: credentials, client_url: worker_url, client_origin: @worker_host.worker_request_client(handle)&.[](1), dest: destination)
           raise ModuleScriptUnavailable, abs unless resource_loaded?(r) && (200..299).cover?(r['status'].to_i)
 
           ct = r['headers'].find {|k, _| k.to_s.casecmp('content-type').zero? }&.last
@@ -9922,13 +9897,9 @@ module Capybara
       # (…a module script the graph cannot have: unfetched or failed)
       class ModuleScriptUnavailable < StandardError; end
 
-      # A worker's script, of `url`: an http(s) one fetched in mode 'same-origin' against its creator's URL `client_url` —
-      # a cross-origin URL or redirect a network error, as for a classic and a module worker alike (HTML "fetch a classic
-      # worker script", "fetch a single module script") — which fires the worker's `error`.
-      # (…its client of an opaque origin — a sandboxed frame's — one no http(s) script is same-origin with: a network error,
-      # the worker's `error`) — its destination `dest`, 'worker' or 'sharedworker'.
-      # (…`client_origin` its creator's, which an about:blank creator's URL does not say: not the page's, a frame's pop-up's)
-      private def fetch_worker_script(url, client_url, client_origin: nil, dest: 'worker')
+      # A worker's script of a URL no network fetches — a `blob:` one's blob's bytes, a `data:` one's own — of `url`, its
+      # creator's `client_url` (a nested worker's its parent worker's); nil for none, or a URL of another scheme.
+      private def local_worker_script(url, client_url)
         u = url.to_s
         # (…a NESTED worker's on its parent's thread, from the window's registry alone: the window's isolate is another
         # thread's — where the worker that made the URL entered its bytes, `fillBlobMarkers` those of the page's
@@ -9951,8 +9922,7 @@ module Capybara
         # `data:[<mediatype>][;base64],<data>` worker scripts (a worker created
         # from a data: URL — its origin is opaque, so its blob: URLs serialize
         # with a 'null' origin). Decode inline; Rack can't serve a data: URL.
-        return decode_data_url_body(u) if u.start_with?('data:')
-        rack_fetch_body(u, cors_mode: 'same-origin', client_url: client_url, client_origin: client_origin, dest: dest)
+        decode_data_url_body(u) if u.start_with?('data:')
       end
 
       # The decoded body of a `data:` URL, by Fetch's data: URL processor (the engine's, the page's too) — empty for one
