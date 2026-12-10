@@ -474,7 +474,7 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let out = v8::Object::new(scope);
     let set = |scope: &mut v8::PinScope<'_, '_>, k: &str, value: v8::Local<'_, v8::Value>| {
         if let Some(k) = key(scope, k) {
-            out.set(scope, k.into(), value);
+            out.create_data_property(scope, k.into(), value);
         }
     };
     let (name, start) = (text(scope, &facts.name), v8::Number::new(scope, facts.start).into());
