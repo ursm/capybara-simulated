@@ -1381,6 +1381,20 @@ pub(crate) fn match_worker_for_ruby(partition: u64, site: String, url: String, m
     let (intercepts, script_url) = p.workers.get(&handle).map_or((true, String::new()), |w| (w.intercepts(), w.script_url.clone()));
     Some((handle, intercepts, script_url, scope.to_owned()))
 }
+// The service worker controlling a dedicated or shared worker made at `url` (a worker client), for an environment of
+// top-level site `site`; nil for none. One whose script URL is a real one is matched against the registrations' scopes as
+// any client is ("client"), whatever its creator is doing (clients-matchall-client-types: a dedicated worker an
+// out-of-scope page makes is controlled). A blob: one's URL is opaque — a UUID no scope could cover — so it takes its
+// creator's live controller, `creator` (handed over at `new Worker(…)`: control usually arrives after load by
+// `clients.claim()`, so one snapshotted as the realm was built is stale — clients-matchall-blob-url-worker), a shared one
+// none, of no single creator. A data: one is of an opaque origin of its own, which no service worker controls
+// (local-url-inherit-controller; Chrome 156 and Firefox 159 alike, measured 2026-11-02).
+pub(crate) fn worker_client_controller_for_ruby(partition: u64, site: String, url: String, shared: bool, creator: u32) -> Option<u32> {
+    if url.starts_with("http:") || url.starts_with("https:") {
+        return match_worker_for_ruby(partition, site, url, "client".to_owned()).map(|(h, ..)| h);
+    }
+    (url.starts_with("blob:") && !shared && creator != 0 && worker_live_for_ruby(partition, creator)).then_some(creator)
+}
 // ── What the host does ──
 // What a job's or a lifecycle's step makes the host do, in order — the registry's state committed first, each a Ruby
 // array `[kind, *arguments]`.

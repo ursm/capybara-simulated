@@ -5000,7 +5000,8 @@ module Capybara
           return worker_fail(handle, 'The shared worker is of a secure context where its caller is none, or the other way') if found == -2
           return found unless found == handle
         end
-        ctrl = service ? 0 : worker_controller_handle(target, shared, controller_handle, site).to_i
+        # (…its controller a worker client's: sw_registry.rs `worker_client_controller_for_ruby`)
+        ctrl = service ? 0 : Native.sw_worker_client_controller(@sw_partition, site.to_s, target, shared, controller_handle.to_i).to_i
         # A worker whose MAIN SCRIPT a fetch-handling SW controls fetches it THROUGH that SW
         # (worker-client-id: the SW synthesizes the script), deferred to run_worker
         # (`body: nil` + `sw_script:`) — the spawn runs inside a JS host callback where a
@@ -6575,44 +6576,8 @@ module Capybara
         Native.javascript_content(content_type.to_s)
       end
 
-      # The worker controlling a freshly-built frame realm at `url`, for wiring its
-      # `navigator.serviceWorker.controller` — the engine's (sw_registry.rs `match_worker`, "client"): the
-      # registration whose serialized scope is the longest prefix of `url` (spec "Match Service Worker
-      # Registration"; the scope embeds the origin, so a cross-origin scope can't prefix-match), its worker
-      # serving it, or one ACTIVATING it already (Handle Fetch sets a reserved client's active service worker
-      # to the registration's active worker before it asks whether that worker handles fetches at all, let
-      # alone waits for it: WPT unregister-then-register "does not resurrect the registration"). Unlike the
-      # navigation variant this keeps a controller whose fetch-handler snapshot is still UNKNOWN (racing the
-      # SW's initial eval) — so the frame is controlled and routes; a controlled subresource fetch simply
-      # falls through to the network if no handler materializes. [handle, intercepts, script_url, scope] or nil.
-      # (…for a client of top-level site `site`: sw_registry.rs)
-      def sw_client_controller_for(url, site) = Native.sw_match_worker(@sw_partition, site.to_s, url.to_s, 'client')
-      # …whether its thread is there to answer.
+      # Whether service worker `handle`'s thread is there to answer.
       def sw_live?(handle) = Native.sw_worker_live(@sw_partition, handle.to_i)
-
-      # The handle of the service worker controlling a newly spawned worker, or nil.
-      #
-      # A worker with a REAL script URL is matched against registration scopes like any other
-      # client, whatever its creator is doing: clients-matchall-client-types creates its dedicated
-      # worker from the (out-of-scope, uncontrolled) top-level page and still expects a plain
-      # `matchAll({type: 'worker'})` to return it.
-      #
-      # A blob: script URL is OPAQUE — a UUID no scope could ever cover — so such a worker takes
-      # its creator's controller instead (clients-matchall-blob-url-worker: controlled when an
-      # in-scope frame creates it, uncontrolled when an out-of-scope page does). That has to be
-      # the creating realm's LIVE controller, handed over at `new Worker(…)` time: control usually
-      # arrives after load via `clients.claim()`, so a controller snapshotted when the realm was
-      # BUILT is stale by then, and would report such a worker uncontrolled. A data: worker is of
-      # an opaque origin of its own, which no service worker controls (local-url-inherit-controller;
-      # Chrome 156 and Firefox 159 alike, measured 2026-11-02).
-      private def worker_controller_handle(url, shared, creator_controller, site)
-        return sw_client_controller_for(url, site)&.first if http_url?(url)
-        # A SHARED worker has no single creating context to inherit from.
-        return nil if shared || !url.to_s.start_with?('blob:')
-
-        h = creator_controller.to_i
-        h.zero? || !sw_live?(h) ? nil : h
-      end
 
       # Terminate every dedicated / shared worker a discarded browsing context created. A worker
       # is owned by its creating context: when that context goes away the worker is terminated,
@@ -6622,34 +6587,22 @@ module Capybara
         rid = realm_id.to_i
         return nil if rid.zero?
 
-        discard_workers(@workers.to_a.reject {|h, _w| service_worker?(h) || owners_left?(h) {|r| r == rid } }.to_h)
+        discard_workers(@worker_host.workers_doomed([rid], false))
       end
 
       # …and every one the window's document — and its frames, and their workers — created, as a navigation replaces
       # it (HTML: a worker's owner set emptied). Only a service worker outlives its clients.
       # (…not those of the windows it opened, which outlive it: v8_runtime.rb `window_realm_trees`)
       private def terminate_document_workers
-        windows = @runtime.window_realm_trees
-        discard_workers(@workers.to_a.reject {|h, _w| service_worker?(h) || owners_left?(h) {|r| !windows.include?(r) } }.to_h)
-      end
-      # …whether worker `w` has an owner left once those `gone` names are gone: a dedicated worker's its creator, a shared
-      # worker's any realm connected to it, its set of them let go of those.
-      private def owners_left?(handle, &gone)
-        @worker_host.worker_kind(handle) == 'shared' ? @worker_host.shared_owners_left(handle, &gone) : !gone.call(@worker_host.worker_realm(handle))
+        discard_workers(@worker_host.workers_doomed(@runtime.window_realm_trees.to_a, true))
       end
       # …whether worker `handle` is a service worker.
       private def service_worker?(handle) = @worker_host.worker_kind(handle) == 'service'
 
-      # (…`doomed` and — transitively — their NESTED workers, recorded with realm 0 + parent_worker: their Worker
-      # objects live in the dying parents' isolates, so no one can reach them once those go. A snapshot, as a live
-      # worker thread can insert into @workers (a nested spawn) mid-walk.)
+      # (…`doomed` the engine's: those whose owners are gone and, transitively, their NESTED workers — worker_host.rs
+      # `workers_doomed`)
       private def discard_workers(doomed)
-        loop do
-          more = @workers.to_a.select {|h, _w| (parent = @worker_host.worker_parent(h)) && doomed.key?(parent) && !doomed.key?(h) }
-          break if more.empty?
-
-          more.each {|h, w| doomed[h] = w }
-        end
+        doomed = doomed.filter_map {|h| (w = @workers[h]) && [h, w] }
         doomed.each do |handle, w|
           # Everything `worker_terminate` does EXCEPT waiting for the thread. That wait is two
           # blocking joins with a `Thread#kill` between them, and this runs on the frame-disposal

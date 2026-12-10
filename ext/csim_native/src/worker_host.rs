@@ -228,18 +228,36 @@ impl WorkerHost {
     fn shared_forget(&self, handle: i64) {
         self.lock().shared.retain(|(h, _)| *h != handle);
     }
-    // #shared_owners_left(handle) { |realm| gone? } -> whether it has an owner left once those the block names are gone, its
-    // set let go of those. (The block run with nothing locked, as above.)
-    fn shared_owners_left(ruby: &magnus::Ruby, rb_self: &Self, handle: i64) -> Result<bool, magnus::Error> {
-        let owners = rb_self.lock().shared.iter().find(|(h, _)| *h == handle).map_or_else(Vec::new, |(_, w)| w.owners.clone());
-        let mut gone = Vec::new();
-        for owner in owners {
-            let is_gone: bool = ruby.yield_value(owner)?;
-            if is_gone {
-                gone.push(owner);
+    // #workers_doomed(realms, kept) -> the workers to terminate as realms go — those `realms` names (`kept` false), or every
+    // realm but those (`kept` true): HTML's worker whose owner set is emptied — a dedicated worker's its creator, a shared
+    // worker's every realm connected to it, its set let go of those gone — and, transitively, the workers they made, whose
+    // Worker objects live in their dying makers' isolates. Only a service worker outlives its clients.
+    fn workers_doomed(&self, realms: Vec<i64>, kept: bool) -> Vec<i64> {
+        let gone = |realm: &i64| realms.contains(realm) != kept;
+        let workers = self.owner_facts();
+        let mut doomed: Vec<i64> = Vec::new();
+        for &(handle, kind, realm, parent) in &workers {
+            let owned = match kind {
+                "service" => true,
+                "shared" => {
+                    let mut state = self.lock();
+                    let owners = state.shared.iter().find(|(h, _)| *h == handle).map_or_else(Vec::new, |(_, w)| w.owners.clone());
+                    state.drop_owners(handle, &owners.into_iter().filter(gone).collect::<Vec<_>>())
+                }
+                // (…a nested worker's realm none of a window's: its maker's going takes it, below)
+                _ => parent.is_some() || !gone(&realm),
+            };
+            if !owned {
+                doomed.push(handle);
             }
         }
-        Ok(rb_self.lock().drop_owners(handle, &gone))
+        loop {
+            let more: Vec<i64> = workers.iter().filter(|(h, _, _, parent)| parent.is_some_and(|p| doomed.contains(&p)) && !doomed.contains(h)).map(|w| w.0).collect();
+            if more.is_empty() {
+                return doomed;
+            }
+            doomed.extend(more);
+        }
     }
 
     // ── Streamed responses ──
@@ -420,7 +438,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("reset", method!(WorkerHost::reset, 0))?;
     class.define_method("shared_worker", method!(WorkerHost::shared_worker, 9))?;
     class.define_method("shared_forget", method!(WorkerHost::shared_forget, 1))?;
-    class.define_method("shared_owners_left", method!(WorkerHost::shared_owners_left, 1))?;
+    class.define_method("workers_doomed", method!(WorkerHost::workers_doomed, 2))?;
     class.define_method("stream_opened", method!(WorkerHost::stream_opened, 3))?;
     class.define_method("stream_closed", method!(WorkerHost::stream_closed, 3))?;
     class.define_method("stream_worker", method!(WorkerHost::stream_worker, 2))?;

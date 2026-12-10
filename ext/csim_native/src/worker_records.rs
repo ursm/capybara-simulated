@@ -382,9 +382,10 @@ impl WorkerHost {
     fn worker_parent(&self, handle: i64) -> Option<i64> {
         self.with(handle, None, |r| r.parent)
     }
-    // #worker_realm(handle) -> the realm that made it (0 for a nested one's).
-    fn worker_realm(&self, handle: i64) -> i64 {
-        self.with(handle, 0, |r| r.realm)
+    // Each worker's handle, whether it is a service worker or a shared one, its realm and the worker that made it: what
+    // its owners are (worker_host.rs `workers_doomed`).
+    pub(crate) fn owner_facts(&self) -> Vec<(i64, &'static str, i64, Option<i64>)> {
+        self.records().map.iter().map(|(&h, r)| (h, r.kind.name(), r.realm, r.parent)).collect()
     }
     // #worker_children(handle) -> the workers it made.
     fn worker_children(&self, handle: i64) -> Vec<i64> {
@@ -870,7 +871,6 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_isolated?", method!(WorkerHost::worker_isolated, 1))?;
     class.define_method("worker_secure?", method!(WorkerHost::worker_secure, 1))?;
     class.define_method("worker_parent", method!(WorkerHost::worker_parent, 1))?;
-    class.define_method("worker_realm", method!(WorkerHost::worker_realm, 1))?;
     class.define_method("worker_children", method!(WorkerHost::worker_children, 1))?;
     class.define_method("worker_url", method!(WorkerHost::worker_url, 1))?;
     class.define_method("worker_url_set", method!(WorkerHost::worker_url_set, 2))?;
