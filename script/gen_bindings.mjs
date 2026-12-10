@@ -59,6 +59,9 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // the interface from anything else in the one step (Node's tree accessors: the engine's, from the node's handle).
 // `descriptors`: an interface whose every attribute is the CSS descriptor (or property) its name spells dashed
 // (`marginTop` and `margin-top` alike), answered by `impl.get_descriptor(self, name)` / `impl.set_descriptor(self, name, v)`.
+// `engine`, with `shell`: the slot of the object's that holds its engine — an object whose methods ARE the interface's
+// steps, `get_x()` / `set_x(v)` an attribute's and an operation's (an overload's) its name, called with the converted
+// arguments alone and no implementation between: the binding's `this` check reads the engine.
 // `namespace`: a namespace (Web IDL §3.13), not an interface — its object made and exposed on the global by the binding
 // (`define<Name>Namespace(impl)`), each operation handed to `impl` with its arguments converted, no object; `prototype`:
 // what the namespace object's [[Prototype]] is where its spec says other than %Object.prototype% (`'empty object'`).
@@ -522,8 +525,8 @@ const INTERFACES = [
   ['html', 'TextMetrics'],
   ['html', 'CanvasPattern'],
   ['html', 'Path2D', { shell: true }],
-  ['html', 'CanvasRenderingContext2D', { shell: true, platform: 1 }],
-  ['html', 'OffscreenCanvasRenderingContext2D', { shell: true, platform: 1 }],
+  ['html', 'CanvasRenderingContext2D', { shell: true, platform: 1, engine: 'engine' }],
+  ['html', 'OffscreenCanvasRenderingContext2D', { shell: true, platform: 1, engine: 'engine' }],
   ['html', 'OffscreenCanvas', { shell: true }],
   ['SVG', 'SVGAnimatedString'],
   ['SVG', 'SVGUnitTypes', { shell: true }],
@@ -1833,6 +1836,8 @@ function generateInterface(def, options = {}) {
   const selfCheck = (prefix) => {
     const message = prefix ? `, ${JSON.stringify(prefix)}` : '';
     if (options.event) return `thisOf(this, '${name}'${message})`;
+    // (…an interface whose steps are its engine's, the object in its slots: that object, its members called as methods)
+    if (options.engine) return `thisOf(this ?? globalThis, '${name}'${message}).${options.engine}`;
     return options.install ? `thisIs(this ?? globalThis, IS_SELF${message})` : `thisOf(this ?? globalThis, KEY${message})`;
   };
   const self = selfCheck();
@@ -1926,8 +1931,10 @@ function generateInterface(def, options = {}) {
       // `margin-top` alike: one pair of steps, handed the descriptor)
       const descriptor = options.descriptors && JSON.stringify(m.name.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()));
       const getStep = (target) => descriptor ? `impl.get_descriptor(${target}, ${descriptor})`
+        : options.engine ? `${target}.get_${m.name}()`
         : key === m.name ? `impl.get_${m.name}(${target})` : `impl[${JSON.stringify(`get_${m.name}`)}](${target})`;
       const setStep = (target, value) => descriptor ? `impl.set_descriptor(${target}, ${descriptor}, ${value})`
+        : options.engine ? `${target}.set_${m.name}(${value})`
         : key === m.name ? `impl.set_${m.name}(${target}, ${value})` : `impl[${JSON.stringify(`set_${m.name}`)}](${target}, ${value})`;
       // (…[LegacyLenientThis] only an event handler's here, whose accessors the installing class's are)
       if ((m.extAttrs || []).some((e) => e.name === 'LegacyLenientThis')) throw new Error(`${label}: a [LegacyLenientThis] attribute is not generated yet`);
@@ -2508,10 +2515,17 @@ function withCEReactions(m, steps) {
   return ceReactionsOf(m) ? `{ const ce = ceEnter(); try { ${steps} } finally { ceLeave(ce); } }` : steps;
 }
 
+// The call of a member's steps `step`, `args` the object (`self`) and its converted arguments: the implementation's
+// `impl.<step>(self, …)`, or — an interface whose steps are its engine's (`engine`) — that engine's method, `self` the
+// engine (`selfCheck`).
+function stepCall(iface, step, args) {
+  return interfaceOptions(iface).engine && args[0] === 'self' ? `self.${step}(${args.slice(1).join(', ')})` : `impl.${step}(${args.join(', ')})`;
+}
+
 // An operation: its required arguments its parameters (so its `length` is their count, Web IDL §3.7.7), the optional
 // ones read from `arguments`, a variadic one the rest — each converted, and handed to the implementation (or to `steps`,
 // the binding's own).
-function operation(iface, m, checks, selfCheck, implName = m.name, steps = (converted) => withCEReactions(m, `return impl.${implName}(${['self', ...converted].join(', ')});`)) {
+function operation(iface, m, checks, selfCheck, implName = m.name, steps = (converted) => withCEReactions(m, `return ${stepCall(iface, implName, ['self', ...converted])};`)) {
   const args = m.arguments;
   const requiredCount = args.filter((a) => !a.optional && !a.variadic).length;
   if (args.some((a, i) => (a.optional || a.variadic) && i < requiredCount)) throw new Error(`${iface}.${m.name}: a required argument after an optional one`);
@@ -2568,7 +2582,7 @@ function overloadedOperation(iface, group, checks, selfCheck) {
   const implName = (m) => `${name}_${m.arguments.length ? m.arguments.map((a) => a.name).join('_') : 'none'}`;
   const lines = selfCheck ? [`const self = ${selfCheck(promise && `Failed to execute '${name}' on '${iface}': `)};`] : [];
   if (overloads.required) lines.push(`required(arguments, ${overloads.required}, '${name}', '${iface}');`);
-  const call = (m) => withCEReactions(m, `return impl.${implName(m)}(${[...(selfCheck ? ['self'] : []), ...convertArguments(iface, m, checks, () => null)].join(', ')});`);
+  const call = (m) => withCEReactions(m, `return ${stepCall(iface, implName(m), [...(selfCheck ? ['self'] : []), ...convertArguments(iface, m, checks, () => null)])};`);
   lines.push(...overloadSwitch(iface, name, overloads, 'arguments', checks, call, `Failed to execute '${name}' on '${iface}': `));
   const body = promise ? ['try {', ...lines.map((l) => `  ${l}`), '} catch (e) {', '  return rejectedPromise(e);', '}'] : lines;
   return [`${name}(${params}) {`, ...body.map((l) => `      ${l}`), `    }`].join('\n');
