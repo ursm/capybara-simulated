@@ -1186,18 +1186,23 @@ fn owe_container_load_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
 }
 
 // The task that fires the calling realm's document's load — "the end"'s, or one a settled delay queued — and then the
-// container's load it owes its parent (bridge.entry.js `fireLoadTask`): __dom.loadTaskOwes(written) -> whether it owes it —
-// where the parent left that to it (`owe_container_load_of`), or a written document's (`written` 1, its container's own;
-// 0 where it was muted; -1 a parsed one's) — and __dom.loadTaskPays(owes, fired, written) -> whether it pays it now, the load
-// fired (`fired`) or not: delayed again, the container's left to the load that fires once nothing delays it; a written
-// document's whatever its window's load did, which an earlier load of its fired already.
+// container's load it owes its parent (bridge.entry.js `fireLoadTask`): __dom.loadTaskOwes(due) -> whether it owes it —
+// a parsed document's (`due` document_lifecycle.rs `DUE_PARSED`, a settled delay's too) where the parent left that to it
+// (`owe_container_load_of`), a written one's (`DUE_WRITTEN`) its container's own, but where it was muted — and
+// __dom.loadTaskPays(owes, fired, due) -> whether it pays it now, the load fired (`fired`) or not: delayed again, the
+// container's left to the load that fires once nothing delays it; a written document's whatever its window's load did,
+// which an earlier load of its fired already.
 fn load_task_owes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let written = args.get(0).int32_value(scope).unwrap_or(-1);
+    let due = args.get(0).uint32_value(scope).unwrap_or(crate::document_lifecycle::DUE_PARSED);
     let cid = realm_id(scope, &args);
-    rv.set_bool(if written < 0 { *load_delay_of(scope, cid) == CONTAINER_LOAD_OWED } else { written == 1 });
+    rv.set_bool(match due {
+        crate::document_lifecycle::DUE_PARSED => *load_delay_of(scope, cid) == CONTAINER_LOAD_OWED,
+        due => due == crate::document_lifecycle::DUE_WRITTEN,
+    });
 }
 fn load_task_pays(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (owes, fired, written) = (args.get(0).is_true(), args.get(1).is_true(), args.get(2).is_true());
+    let (owes, fired) = (args.get(0).is_true(), args.get(1).is_true());
+    let written = args.get(2).uint32_value(scope).is_some_and(|due| due != crate::document_lifecycle::DUE_PARSED);
     let cid = realm_id(scope, &args);
     if !fired {
         let delayed = if owes { owe_container_load_of(scope, cid) } else { *load_delay_of(scope, cid) != 0 };

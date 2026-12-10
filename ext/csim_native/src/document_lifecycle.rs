@@ -419,8 +419,8 @@ fn content_loaded_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // Whether "the end"'s load task is due (`docLoadDue`): not, for a parsed document, or for a written one — whose
 // container's load follows its own, but where it was muted.
 const NOT_DUE: u32 = 0;
-const DUE_PARSED: u32 = 1;
-const DUE_WRITTEN: u32 = 2;
+pub(crate) const DUE_PARSED: u32 = 1;
+pub(crate) const DUE_WRITTEN: u32 = 2;
 const DUE_WRITTEN_MUTED: u32 = 3;
 
 // __dom.docLoadDue(docNid, generation) -> whether "the end"'s load task for document `generation` is due, and for what
