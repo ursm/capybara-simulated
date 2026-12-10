@@ -87,10 +87,15 @@ fn attr_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         None => rv.set_null(),
     }
 }
+// How an attribute is named to `attrGet` / `attrKey`: by its qualified name `a`, or by its namespace `a` and local name `b`
+// (native-query-shadow.js `getAttribute`, `getAttributeNS`).
+const BY_QNAME: u32 = 0;
+#[allow(dead_code)]
+const BY_NS: u32 = 1;
 // …__dom.attrGet(element, how, a, b) -> its value, or null — read where the arena holds it, no key copied.
 fn attr_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_null() };
-    let value = if args.get(1).uint32_value(scope) == Some(0) {
+    let value = if args.get(1).uint32_value(scope) == Some(BY_QNAME) {
         let name = args.get(2).to_rust_string_lossy(scope);
         attribute_by_qname(scope, id, name)
     } else {
@@ -118,7 +123,7 @@ fn exact_value(n: &NodeData, key: &str) -> Option<Text> {
 }
 fn find(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(NodeId, String)> {
     let id = crate::node_handle::nid_of(scope, args.get(0))?;
-    let key = if args.get(1).uint32_value(scope) == Some(0) {
+    let key = if args.get(1).uint32_value(scope) == Some(BY_QNAME) {
         let name = lowered(scope, id, args.get(2).to_rust_string_lossy(scope));
         node_of(scope, id)?.key_by_qname(&name).map(str::to_owned)
     } else {

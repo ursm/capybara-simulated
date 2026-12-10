@@ -13,11 +13,19 @@ const ELEMENT_FLAGS: u16 = 0b11_1111_1111;
 pub(crate) const SELECT_HAS_SELECTED_CONTENT: u16 = 1 << 0;
 // A select connected before (element-flags.js `EVER_CONNECTED`): a batch that connects its options again is not its first.
 pub(crate) const EVER_CONNECTED: u16 = 1 << 1;
+// A select's selectedcontent update running, which an update it causes waits out (element-flags.js `SELECT_IN_UPDATE`):
+// the bindings' alone.
+#[allow(dead_code)]
+pub(crate) const SELECT_IN_UPDATE: u16 = 1 << 2;
 // A `<form>` constructing its entry list, and firing its submission events (element-flags.js
 // `FORM_CONSTRUCTING_ENTRY_LIST`, `FORM_FIRING_SUBMISSION_EVENTS`): a submission re-entered from a handler bails
 // (form_entries.rs `formSubmitNext`).
 pub(crate) const FORM_CONSTRUCTING_ENTRY_LIST: u16 = 1 << 3;
 pub(crate) const FORM_FIRING_SUBMISSION_EVENTS: u16 = 1 << 4;
+// A `<form>` locked for reset (HTML §4.10.22, element-flags.js `FORM_LOCKED_FOR_RESET`): a reset nested in its `reset`
+// event does nothing — the bindings' alone.
+#[allow(dead_code)]
+pub(crate) const FORM_LOCKED_FOR_RESET: u16 = 1 << 5;
 // A `<style>`'s `load` queued for the sheet it has (link_loads.rs `styleLoadBegin`): a new sheet owes another.
 pub(crate) const STYLE_LOAD_FIRED: u16 = 1 << 6;
 // A classic script's Resource Timing entry filed (element-flags.js `SCRIPT_TIMING_FILED`): an element's once.

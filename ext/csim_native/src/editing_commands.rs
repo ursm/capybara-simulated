@@ -570,6 +570,8 @@ fn end_command(scope: &mut v8::PinScope<'_, '_>, cmd: &Command) {
 
 // Who asks a command: a script's `execCommand`, or the user's keys.
 const BY_SCRIPT: u32 = 0;
+#[allow(dead_code)]
+const BY_USER: u32 = 1;
 // __dom.commandGesture(docNid, command, value, who, partition, activeNid | -1, selection | null, hasView) -> the first
 // step of `command` carried out in the document — by a script (`BY_SCRIPT`) or by the user's keys — its focused
 // element, its selection's state and whether it has a browsing context given; or what it answers: false for no such

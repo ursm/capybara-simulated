@@ -33,14 +33,20 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::dom::{dom, nid_arg, realm, realm_id, register, utf16_arg, NodeId};
 
-// A definition's callbacks, by what they are called for — the bindings' order (custom-elements.js `CALLBACKS`), of which
-// these the engine names.
+// A definition's callbacks, by what they are called for — the bindings' order (custom-elements.js `CALLBACKS`); the
+// adopted, form reset and form state restore ones the bindings' alone to enqueue.
 const CONNECTED: usize = 0;
 const DISCONNECTED: usize = 1;
 const CONNECTED_MOVE: usize = 2;
+#[allow(dead_code)]
+const ADOPTED: usize = 3;
 const ATTRIBUTE_CHANGED: usize = 4;
 const FORM_ASSOCIATED: usize = 5;
+#[allow(dead_code)]
+const FORM_RESET: usize = 6;
 const FORM_DISABLED: usize = 7;
+#[allow(dead_code)]
+const FORM_STATE_RESTORE: usize = 8;
 const CALLBACKS: usize = 9;
 
 // A custom element definition, as the engine needs it: the bindings' object for it (its name, local name and constructor,

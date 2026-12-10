@@ -75,11 +75,15 @@ pub(crate) fn shadow_host_kind(node: &crate::dom::NodeData) -> u32 {
 // the element a shadow host already (step 4), refused unless its root is declarative and of the mode asked — "already
 // hosts" — and else that root reused, its children replaced with none and its declarative flag cleared by the bindings
 // (its other members kept as they were: whatwg/dom#1246); else a new root (steps 5-…), its flags the ones asked with
-// "available to element internals" where the element is custom or precustomized — packed `flags << 2 | ATTACH_NEW`.
+// "available to element internals" where the element is custom or precustomized — packed `flags << ATTACH_SHIFT |
+// ATTACH_NEW`, what it comes to the bits under `ATTACH_HOW`.
 const ATTACH_UNSUPPORTED: u32 = 0;
 const ATTACH_HOSTS: u32 = 1;
 const ATTACH_REUSE: u32 = 2;
 const ATTACH_NEW: u32 = 3;
+#[allow(dead_code)]
+const ATTACH_HOW: u32 = 3;
+const ATTACH_SHIFT: u32 = 2;
 // __dom.attachShadowPlan(host, flags) -> what attaching a shadow root of the SHADOW_* `flags` (dom.rs) to the element
 // `host` (its object) comes to.
 fn attach_shadow_plan(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -101,7 +105,7 @@ fn attach_shadow_plan(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         return rv.set_uint32(if reused { ATTACH_REUSE } else { ATTACH_HOSTS });
     }
     let internals = if n.state & (STATE_CUSTOM | STATE_PRECUSTOMIZED) != 0 { SHADOW_INTERNALS } else { 0 };
-    rv.set_uint32(u32::from(flags | internals) << 2 | ATTACH_NEW);
+    rv.set_uint32(u32::from(flags | internals) << ATTACH_SHIFT | ATTACH_NEW);
 }
 // The shadow root a `<template shadowrootmode>` asks of its parser (HTML "insert a template start tag" steps): declarative
 // and available to element internals, its mode `shadowrootmode`'s (`closed` in any case, else open), its delegatesFocus,

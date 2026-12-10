@@ -59,9 +59,12 @@ const INSERTIONS: u32 = 3;
 // (…and the number of the document its load lifecycle is of: `Lifecycle::generation`)
 const GENERATION: u32 = 5;
 // …and the flags that say a document has no browsing context, and that a scoped registry initialized it (`FLAGS`'s
-// first two).
+// first two) — and the XMLDocument interface's brand, which is no content type's XML-ness (dom.rs `STATE_XML_DOCUMENT`):
+// the bindings' alone.
 const NO_BROWSING_CONTEXT: u32 = 1;
 const CE_INITIALIZED: u32 = 2;
+#[allow(dead_code)]
+const XML_DOCUMENT_BRAND: u32 = 4;
 
 // …its texts, as the bindings number them (`DOC_TEXT_*`): none until set — a document's URL then its realm's, its
 // encoding UTF-8, its content type text/html, its referrer (HTML §3.1.2: the URL of the document that navigated to it,
@@ -81,6 +84,8 @@ struct DocumentTexts {
 const TEXTS: usize = 5;
 pub(crate) const TEXT_URL: usize = 0;
 const TEXT_ENCODING: usize = 1;
+#[allow(dead_code)]
+const TEXT_CONTENT_TYPE: usize = 2;
 pub(crate) const TEXT_ABOUT_BASE: usize = 3;
 pub(crate) const TEXT_REFERRER: usize = 4;
 
