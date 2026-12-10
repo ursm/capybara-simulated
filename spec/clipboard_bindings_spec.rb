@@ -138,6 +138,34 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
     ])
   end
 
+  # A page's own properties on Object.prototype are no representation of the clipboard's: one named like a type neither
+  # refuses a write of that type as given twice nor answers a read of a clipboard without it.
+  it 'keys what it holds apart from what a page put on Object.prototype' do
+    session.execute_script(<<~JS)
+      window.got = [];
+      const settle = (p) => p.then((v) => v, (e) => e.name);
+      (async () => {
+        await navigator.clipboard.writeText('t');
+        Object.prototype['text/plain'] = 'polluted';
+        Object.prototype['text/html'] = 'polluted';
+        got.push(await settle(navigator.clipboard.readText()));
+        got.push(await settle(navigator.clipboard.write([new ClipboardItem({'text/html': 'h'})])));
+        got.push((await navigator.clipboard.read())[0].types);
+        got.push(await settle(navigator.clipboard.readText()));
+        delete Object.prototype['text/plain'];
+        delete Object.prototype['text/html'];
+        got.push('done');
+      })();
+    JS
+    expect(poll_until { session.evaluate_script("window.got.at(-1) === 'done' && window.got") }).to eq([
+      't',
+      nil,
+      ['text/html'],
+      'NotFoundError',
+      'done'
+    ])
+  end
+
   # The system clipboard is the session's: a frame reads what its top window wrote, and the next visit what this one
   # wrote.
   it 'shares one clipboard across frames and visits' do

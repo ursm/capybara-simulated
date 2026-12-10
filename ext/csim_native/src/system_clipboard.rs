@@ -54,6 +54,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clipboardRead", read_op, context_id);
     register(scope, ns, "clipboardWrite", write_op, context_id);
     register(scope, ns, "clipboardKey", key_op, context_id);
+    register(scope, ns, "clipboardWriteKeys", write_keys_op, context_id);
     register(scope, ns, "clipboardFiles", files_op, context_id);
     register(scope, ns, "clipboardWriteSelected", write_selected_op, context_id);
     register(scope, ns, "clipboardAllowed", allowed_op, context_id);
@@ -116,6 +117,24 @@ fn key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         Some(k) => rv.set(k.into()),
         None => rv.set_null(),
     }
+}
+
+// __dom.clipboardWriteKeys(types) -> the keys `write()`'s representations of `types` (a web custom format's "web "
+// and its own) are held under, in order — or the index of the first it refuses: a type no page may write, or a key an
+// earlier one has already (a clipboard holding a Blob per type cannot keep both; Chrome refuses a Blob whose type is not
+// its key's).
+fn write_keys_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(0)) else { return };
+    let mut keys: Vec<String> = Vec::with_capacity(list.length() as usize);
+    for i in 0..list.length() {
+        let ty = list.get_index(scope, i).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
+        match key(&ty).filter(|k| !keys.contains(k)) {
+            Some(k) => keys.push(k),
+            None => return rv.set_uint32(i),
+        }
+    }
+    let items: Vec<v8::Local<v8::Value>> = keys.iter().filter_map(|k| v8::String::new(scope, k)).map(Into::into).collect();
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // __dom.clipboardFiles(partition) -> `[type, name, …]`: the session's clipboard's representations a paste event hands
