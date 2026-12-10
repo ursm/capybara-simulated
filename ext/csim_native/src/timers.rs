@@ -398,11 +398,11 @@ impl RealmArena {
         self.next_queued_by(mark, true).then_some(mark.0)
     }
     // What is left now of realm `cid`'s idle period (`Timers::idle_remaining`), against the event loop's next task.
-    // (…"has pending renders": an animation frame callback of any document of the event loop's)
+    // (…"has pending renders": a rendering update any document of the event loop's is owed, `renders_owed`)
     fn idle_remaining(&mut self, cid: i32) -> f64 {
         let next = self.agent_first().map(|((Due(due), ..), _)| due);
         let now = self.event_loop.clock;
-        let renders = self.event_loop_realms().into_iter().any(|r| self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty()));
+        let renders = self.renders_owed();
         self.timers_of(cid).map_or(0.0, |t| t.idle_remaining(now, next, renders))
     }
     fn next_queued_by(&mut self, (mark, clock): (u64, f64), in_turn: bool) -> bool {
@@ -441,18 +441,33 @@ impl RealmArena {
         self.event_loop.first.set(Some(first));
         first
     }
-    // Whether the agent's event loop has work due by now — what a step at no advance of the clock runs (keys.rs `TURN`,
-    // `DRAIN`): a task, or a rendering opportunity with an animation frame callback requested.
-    pub(crate) fn work_due(&self) -> bool {
-        if self.agent_first().is_some_and(|((Due(due), ..), _)| due <= self.event_loop.clock) {
-            return true;
+    // The time on its clock the event loop runs to at a boundary of a user's gesture (keys.rs `TURN`): the boundary
+    // before a key event that is a task of its own, and the one after `set`'s focus. To the next rendering opportunity
+    // where a rendering update is owed — a user's keys come no faster than the frames, and an editor that puts the caret
+    // where its last edit left it in an animation frame callback (Trix) has it there by the next key, as in Chrome and
+    // Firefox typed a frame apart — or else to what is due now: a task, or the rendering opportunity that has come. None
+    // where nothing is due by then. (Keys sent faster than the frames, through CDP or WebDriver BiDi, land in either
+    // browser with no rendering update between some, and Trix then writes a line break after each character typed after
+    // Enter: what a gesture whose keys came at one instant did every time.)
+    pub(crate) fn turn_until(&self) -> Option<f64> {
+        let clock = self.event_loop.clock;
+        let next = self.event_loop.next_frame();
+        let owed = self.renders_owed();
+        if owed && next > clock {
+            return Some(next);
         }
-        if self.event_loop.next_frame() > self.event_loop.clock {
-            return false;
-        }
-        let mut requested = false;
-        self.each_event_loop_realm(|r| requested |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty()));
-        requested
+        let due = self.agent_first().is_some_and(|((Due(due), ..), _)| due <= clock);
+        (due || owed).then_some(clock)
+    }
+    // Whether a rendering update is owed by any document of the event loop's: an animation frame callback requested, or a
+    // scroll event pending ("run the scroll steps").
+    fn renders_owed(&self) -> bool {
+        let mut owed = false;
+        self.each_event_loop_realm(|r| {
+            owed |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty())
+                || self.realm_document(r).is_some_and(|doc| self.has_scroll_events(doc));
+        });
+        owed
     }
     // …none of a crossing queue's turns (`Source::Turn`).
     fn agent_first_task(&self) -> Option<((Due, u8, u64, i64), i32)> {
@@ -1443,12 +1458,7 @@ fn agent_frames_owed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set_bool(frames_owed(scope, animations));
 }
 fn frames_owed(scope: &mut v8::PinScope<'_, '_>, animations: bool) -> bool {
-    let arena = &dom(scope).arena;
-    let mut requested = false;
-    arena.each_event_loop_realm(|r| {
-        requested |= arena.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty())
-            || arena.realm_document(r).is_some_and(|doc| arena.has_scroll_events(doc));
-    });
+    let requested = dom(scope).arena.renders_owed();
     if requested || !animations {
         return requested;
     }

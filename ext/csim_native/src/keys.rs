@@ -597,9 +597,10 @@ fn is_units(units: &[u16], ascii: &str) -> bool {
 // page stands once the one before it ran (a listener may move focus, make a field read-only, take a link's `href`).
 //
 // A gesture runs in one task until a key event that is a task of its own — each keydown and keyup but a gesture's
-// first, as the platform queues each of a keyboard's events — where tasks are due before it (`TURN`, `turns`): the host
-// runs the event loop that far, as the tasks a keydown queued — a 0 ms timer, a `select` event — run before the keyup
-// in Chrome and Firefox, and then asks for the gesture's next step (`keyNext`). Steps that wait on no outcome come in a
+// first, as the platform queues each of a keyboard's events — where tasks are due before it or a rendering update is
+// owed (`TURN`, `turns`): the bindings run the event loop to the time told (timers.rs `turn_until`), as the tasks a
+// keydown queued — a 0 ms timer, a `select` event — run before the keyup in Chrome and Firefox, and on to the next
+// rendering opportunity where one is owed, and then ask for the gesture's next step (`keyNext`). Steps that wait on no outcome come in a
 // batch, one host call each batch.
 #[derive(Default)]
 pub(crate) struct Keyboard {
@@ -787,8 +788,8 @@ enum Step {
     // (…an editing command a key asks, as a user's gesture asks it: its `beforeinput`, its edit, its `input` — Control + B's
     // `bold`)
     Command(&'static str),
-    // (…the event loop run as far as what is due now, by the host, before the next of its key events: `TURN`)
-    Turn,
+    // (…the event loop run before the next of its key events, to the time on its clock told: `TURN`)
+    Turn(f64),
     // (…the engine's own: the user edited the control or not — `change_on_blur.rs` — and it is dirtied by the user)
     Edited(NodeId, bool),
     Dirty(NodeId),
@@ -974,13 +975,15 @@ impl KeyGesture {
     }
 
     // The boundary before a key event that is a task of its own — a keydown or a keyup but the gesture's first — where
-    // the host runs the event loop that far (`turns`) and a task is due by now: a `TURN` told, once. Whether it was.
+    // the event loop is run (`turns`) and something is due by the time it is run to (timers.rs `turn_until`): a `TURN`
+    // told, once. Whether it was.
     fn turn_before(&mut self, arena: &RealmArena) -> bool {
-        if !self.turns || self.turned || self.events == 0 || !arena.work_due() {
+        if !self.turns || self.turned || self.events == 0 {
             return false;
         }
+        let Some(until) = arena.turn_until() else { return false };
         self.turned = true;
-        self.tell(Step::Turn);
+        self.tell(Step::Turn(until));
         true
     }
 
@@ -1564,11 +1567,11 @@ impl KeyGesture {
 
     fn set(&mut self, arena: &mut RealmArena, set: &mut SetJob) {
         match set.at {
-            // (…the work its focus handlers queued that is due now run: none to run, no step)
+            // (…the work its focus handlers queued run to the time told (timers.rs `turn_until`): none to run, no step)
             SetAt::Turn => {
                 set.at = SetAt::Focused;
-                if self.turns && arena.work_due() {
-                    self.tell(Step::Turn);
+                if let Some(until) = self.turns.then(|| arena.turn_until()).flatten() {
+                    self.tell(Step::Turn(until));
                 }
             },
             // Its focus handlers may have swapped the control: `<trix-editor>` focuses its inner editing host, a
@@ -1756,7 +1759,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Local<'s,
         Step::ClearHost(el) => vec![int(scope, CLEAR_HOST), node(scope, el)],
         Step::Command(command) => vec![int(scope, COMMAND), name(scope, command)],
         Step::SetEvents { target, keys, typed } => vec![int(scope, SET_EVENTS), node(scope, target), v8::Boolean::new(scope, keys).into(), v8::Boolean::new(scope, typed).into()],
-        Step::Turn => vec![int(scope, TURN)],
+        Step::Turn(until) => vec![int(scope, TURN), v8::Number::new(scope, until).into()],
         Step::Edited(..) | Step::Dirty(_) => unreachable!("taken by the engine"),
     };
     v8::Array::new_with_elements(scope, &items).into()

@@ -129,6 +129,29 @@ RSpec.describe 'Key gestures' do
     expect(log(s).grep(/timer|select|keyup/)).to eq(['timer x', 'keyup a', 'timer Control', 'timer a', 'select', 'keyup a C', 'keyup a'])
   end
 
+  # A user's keys come no faster than the frames: a rendering update owed — an animation frame callback a key's listener
+  # asked for — runs before the next key event (timers.rs `turn_wait`), so an editor that puts the caret back where its
+  # edit left it in one (Trix's render after Enter) has it there by the next key, and the keys after it are typed there,
+  # not where the edit left the caret for the moment. Chrome and Firefox, keys 30 ms apart (2026-12-10; this page, and
+  # Trix 2.1.18 `ab<br>cd`); keys sent faster land in either with no update between some of them, and Trix then writes
+  # `c<br>d` — what a gesture whose keys came at one instant did every time.
+  it 'runs the rendering update a key owes before the next key' do
+    s = session_of('<div id=h contenteditable></div>')
+    s.execute_script(<<~JS)
+      h.addEventListener('input', (e) => requestAnimationFrame(() => L.push('frame ' + e.data)));
+      h.addEventListener('beforeinput', (e) => {
+        if (e.inputType !== 'insertParagraph') return;
+        e.preventDefault();
+        h.append(document.createElement('br'), document.createElement('br'));
+        getSelection().collapse(h, 0);
+        requestAnimationFrame(() => getSelection().collapse(h, 2));
+      });
+    JS
+    s.find('#h').send_keys('ab', :enter, 'cd')
+    expect(s.evaluate_script('h.innerHTML')).to eq('ab<br>cd')
+    expect(log(s).grep(/keydown|frame/)).to eq(['keydown h', 'frame a', 'keydown h', 'frame b', 'keydown h', 'keydown h', 'frame c', 'keydown h', 'frame d'])
+  end
+
   # A key WebDriver's table names — a function key, Insert, a numpad key — has its `key`, `code` and `location`: a
   # function key types nothing, a numpad digit its digit (Firefox, which implements the table).
   it 'presses the keys WebDriver names as their key and code' do

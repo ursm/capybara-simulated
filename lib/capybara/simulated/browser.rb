@@ -1865,8 +1865,10 @@ module Capybara
 
       # A gesture of the keyboard's (keys.rs `KeyGesture`) played, the event loop run at each of its task boundaries as far
       # as what is due by now — the tasks a keydown queued (a 0 ms timer, a `select` event) running before its keyup, and
-      # a key's before the next key's, as Chrome and Firefox run them — then the rest of it asked for (`keyResume`). A
-      # gesture left by a raise is dropped, so the next one is not played under it.
+      # a key's before the next key's, as Chrome and Firefox run them — and on to the next rendering opportunity where a
+      # rendering update is owed (timers.rs `turn_until`). A boundary a navigation turn cut short (`'turn'`) has the turn
+      # taken here, then the rest of the gesture asked for (`keyResume`), from that boundary on. A gesture left by a raise
+      # is dropped, so the next one is not played under it.
       def play_keys(step, *args)
         realm = @current_realm_id
         answer = dom_call(step, *args, true)
