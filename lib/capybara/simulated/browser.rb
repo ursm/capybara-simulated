@@ -3566,14 +3566,14 @@ module Capybara
         invalidate_find_cache
         from_document(@current_realm_id.to_i) { submit_form_in_realm(@current_realm_id.to_i, spec) }
       end
-      # A navigation the document of realm `realm` makes, run with it its source (`@download_source`): what a download
+      # A navigation the document of realm `realm` makes, run with it its source (`@source_realm`): what a download
       # its response is may be saved by (`save_downloaded_response`), and what the opener policy a document of a local
       # scheme it makes inherits is of (`navigation_policy`).
       def from_document(realm)
-        saved, @download_source = @download_source, realm
+        saved, @source_realm = @source_realm, realm
         yield
       ensure
-        @download_source = saved
+        @source_realm = saved
       end
       # A form's submission as its request — [method, url, body, content_type], the body and its type nil for a GET — or
       # nil where it submits nothing (its action no URL), the engine's (text_codec.rs `form_request`): `spec` the form's
@@ -7230,7 +7230,7 @@ module Capybara
       # the navigation, which its entry keeps for a replay (navigation_commit.rs `Commit::local_policy`).
       private def navigation_policy(host)
         if host.kind == :page
-          inherited_opener_policy(@download_source, navigated: @session_history, source: host.source)
+          inherited_opener_policy(@source_realm, navigated: @session_history, source: host.source)
         else
           inherited_opener_policy(host.initiator, navigated: host.history, navigated_realm: host.realm, source: host.source)
         end
@@ -12543,7 +12543,7 @@ module Capybara
         value && header_text(value)
       end
 
-      # …refused where the navigation's source — the realm whose document made it (`@download_source`, none for the
+      # …refused where the navigation's source — the realm whose document made it (`@source_realm`, none for the
       # driver's own) — or its target — a frame's (`realm`, the frame realm), none for the top-level one — is sandboxed
       # against downloads: no `allow-downloads` (HTML "allowed to download", navigables.rs `download_allowed`).
       # (…`sandbox` the `[attribute]` the navigation began with where it carries one — else the frame's container's snapshot
@@ -12551,7 +12551,7 @@ module Capybara
       # (…saved under the name its Content-Disposition gives, else the one a `<a download>` suggests (`hint`), else its URL's
       # last path segment: downloads.rs `filename`)
       def save_downloaded_response(url, headers, body, realm: nil, sandbox: nil, hint: nil)
-        source  = @download_source || realm
+        source  = @source_realm || realm
         allowed = @runtime.call('downloadAllowed', source.nil? ? -1 : source.to_i, realm.nil? ? -1 : realm.to_i, sandbox)
         # (…a frame's session history as it stood before: a download is no navigation of it)
         frame_navigation_made_no_document(realm) if realm
