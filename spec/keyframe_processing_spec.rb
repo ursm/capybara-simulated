@@ -302,4 +302,16 @@ RSpec.describe 'processing a keyframes argument' do
       "el.animate({opacity: {toString() { return '0.3'; }}}, 1000).effect.getKeyframes().map((k) => k.opacity)"
     )).to eq(['[[0,"0"],[1,"1"]]', '["0","0.5","1"]', '[0,1]', '["ease-in","linear"]', '["0.3"]'])
   end
+
+  # "Process a keyframes argument": an @@iterator that is neither undefined, null nor callable is GetMethod's TypeError,
+  # not the property-indexed form, and so is one a property's union reads; an item of the list that is neither undefined,
+  # null nor an object a TypeError, a null one an empty keyframe. Chrome and Firefox alike.
+  it 'refuses an @@iterator that is not callable, and a keyframe that is no object' do
+    expect(results(
+      'el.animate([5], 1).effect.getKeyframes().length',
+      'el.animate([null], 1).effect.getKeyframes().length',
+      'el.animate({[Symbol.iterator]: 1, opacity: [0, 1]}, 1).effect.getKeyframes().length',
+      'el.animate({opacity: {[Symbol.iterator]: 1}}, 1).effect.getKeyframes().length'
+    )).to eq(['THROW TypeError', '1', 'THROW TypeError', 'THROW TypeError'])
+  end
 end
