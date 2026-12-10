@@ -339,6 +339,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     session_history::define(native, ruby)?;
     worker_host::define(native, ruby)?;
     clock_holds::define(native, ruby)?;
+    coop::define(native, ruby)?;
     unload_walks::define(native)?;
     realm_location::define(native)?;
     window_mail::define(native, ruby)?;

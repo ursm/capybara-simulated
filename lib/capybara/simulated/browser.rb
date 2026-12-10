@@ -223,7 +223,7 @@ module Capybara
         # Whether a request of a host the app does not serve goes to the network — off by default, a network error — or of
         # which hosts (`host` or `host:port`, downcased): the driver's `external_network:`, `network_refused?`.
         @external_network             = external_network.is_a?(Array) ? self.class.external_network_hosts(external_network) : external_network == true
-        @browsing_context_group       = "g#{object_id}"
+        @browsing_context_group       = Native::BrowsingContextGroup.new
         # (…the thread the window's isolate is driven on: a worker's thread waiting on another worker touches nothing of
         # the window's — `await_worker_reply`)
         @main_thread                  = Thread.current
@@ -2248,9 +2248,10 @@ module Capybara
         # (…a header list given as pairs a map of them, a repeated name's fields all kept: response_headers.rs `header_map`)
         @last_response_headers = header_map(headers)
       end
-      # The browsing context group this window is of — a new one, named by the window (`initialize`): a window a Browser
-      # hosts is of a group of its own, its pop-ups with their opener realms of its isolate — which keys its agent clusters
+      # The browsing context group this window is of — a new one (`initialize`): a window a Browser hosts is of a group of
+      # its own, its pop-ups with their opener realms of its isolate — whose name keys its agent clusters
       # (realm_location.rs `agent_cluster_key`): a WebAssembly.Module crosses to another group's realm as a `messageerror`.
+      # (coop.rs `Group`)
       attr_reader :browsing_context_group
       # …and the number its session history goes by (session_history.rs `HISTORIES`), which its realms read.
       def session_history_id = @session_history.id
@@ -3760,7 +3761,7 @@ module Capybara
         # (…and not the HTTP cache, which a browser's reset keeps: Driver#http_cache)
         # (…the next test's window a new browsing context's, of a group of its own: no origin's agent cluster keyed by a
         # document of this one's, nor a domain any of them wrote counted — realm_location.rs `forgetOrigins`)
-        new_browsing_context_group
+        @browsing_context_group.renew
         @runtime.reset_page
         @runtime.call('forgetOrigins')
         # Per-visit ctx rebuild drops the JS-side trace-active flag,
@@ -5056,7 +5057,7 @@ module Capybara
             @worker_host.owe(WorkerHost::BOOTING, 1)
             owed = true
             @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, origin, window_clock, epoch, shift, travel)
-            @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, @browsing_context_group.to_s, !service && isolated == true, service || secure == true)
+            @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, @browsing_context_group.name, !service && isolated == true, service || secure == true)
             # …and the registry's worker, its script URL and TYPE what every realm's ServiceWorker of it reflects (an
             # update()/re-register from any realm parse-checks and respawns as its newest worker's type).
             # (…its bytes the first of its script resource map, which an update is byte-checked against: sw_registry.rs)
@@ -12196,17 +12197,12 @@ module Capybara
       # `forget_page_openings`), of the group the page leaves, which they keep (v8_runtime.rb `window_group`).
       # (…its document state's target name none: Chrome and Firefox, of the same origin too; HTML's own rule is of another
       # origin's, WPT coep-navigate-popup and coop-navigated-popup of both)
+      # (…named anew: a group of no documents yet, the historical agent cluster key map it keeps an empty one —
+      # realm_location.rs `origin_keyed_cluster` — as a session reset's is: `reset!`)
       private def leave_browsing_context_group(isolated)
         @session_history.clear_name
         @runtime.call('forgetPageOpenings')
-        @runtime.page_left_group!
-        new_browsing_context_group
-        @runtime.cross_origin_isolated = isolated
-      end
-      # …named anew: a group of no documents yet, the historical agent cluster key map it keeps an empty one
-      # (realm_location.rs `origin_keyed_cluster`) — a group left, or a session reset (`reset!`).
-      private def new_browsing_context_group
-        @browsing_context_group = "g#{object_id}.#{@group_seq = @group_seq.to_i + 1}"
+        @browsing_context_group.leave(isolated)
       end
       # Rebuild the JS Context and load `html` into it. Called from
       # every code path that handles a full-page Rack response (`navigate`

@@ -122,6 +122,69 @@ pub(crate) fn isolates_opener(top_level: Value, same_origin: bool) -> bool {
     matches!(top_level, Value::SameOrigin | Value::SameOriginPlusCoep) && !same_origin
 }
 
+// The browsing context group a Browser's page is in (HTML §7.3.1 "browsing context group"): a name, which keys the
+// agent clusters of its documents' realms (realm_location.rs `agent_cluster_key`) and of the workers they make
+// (worker_records.rs `worker_identity`), unique to it in the process; and its cross-origin isolation mode, which its
+// realms are made with (`crossOriginIsolated`). And whether the page left the one it was in as its last document
+// committed (`leave`): the windows it opened before keep their WindowProxies of the old group's, which the realm it
+// makes next lets go of (v8_runtime.rb `rebuild_ctx`).
+#[magnus::wrap(class = "Capybara::Simulated::Native::BrowsingContextGroup", free_immediately)]
+pub(crate) struct Group(std::sync::Mutex<GroupState>);
+
+struct GroupState {
+    name: String,
+    isolated: bool,
+    left: bool,
+}
+
+// A group's name: one no group of the process had before it.
+fn fresh_group_name() -> String {
+    static GROUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!("g{}", GROUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
+}
+
+impl Group {
+    fn new() -> Self {
+        Group(std::sync::Mutex::new(GroupState { name: fresh_group_name(), isolated: false, left: false }))
+    }
+    fn state(&self) -> std::sync::MutexGuard<'_, GroupState> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    // #name, #isolated?
+    fn name(&self) -> String {
+        self.state().name.clone()
+    }
+    fn isolated(&self) -> bool {
+        self.state().isolated
+    }
+    // #leave(isolated) — the page's group left for a new one (HTML "obtain a browsing context to use for a navigation
+    // response"), of the isolation mode `isolated`: what a document committed needs (`commit_verdict`).
+    fn leave(&self, isolated: bool) {
+        *self.state() = GroupState { name: fresh_group_name(), isolated, left: true };
+    }
+    // #renew — a new group, not isolated, for the session's next page (Browser#reset!): no origin's agent cluster keyed
+    // by a document of the last one's.
+    fn renew(&self) {
+        *self.state() = GroupState { name: fresh_group_name(), isolated: false, left: false };
+    }
+    // #take_left -> whether the page left its group since this was last asked.
+    fn take_left(&self) -> bool {
+        std::mem::take(&mut self.state().left)
+    }
+}
+
+pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(), magnus::Error> {
+    use magnus::{function, method, Module, Object};
+    let class = native.define_class("BrowsingContextGroup", ruby.class_object())?;
+    class.define_singleton_method("new", function!(Group::new, 0))?;
+    class.define_method("name", method!(Group::name, 0))?;
+    class.define_method("isolated?", method!(Group::isolated, 0))?;
+    class.define_method("leave", method!(Group::leave, 1))?;
+    class.define_method("renew", method!(Group::renew, 0))?;
+    class.define_method("take_left", method!(Group::take_left, 0))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +299,22 @@ mod tests {
         assert!(!isolates_opener(SameOrigin, true));
         assert!(!isolates_opener(SameOriginAllowPopups, false));
         assert!(!isolates_opener(UnsafeNone, false));
+    }
+
+    #[test]
+    fn a_group_left_is_named_anew_and_told_once() {
+        let g = Group::new();
+        let first = g.name();
+        assert!(!g.isolated() && !g.take_left());
+        g.leave(true);
+        assert_ne!(g.name(), first);
+        assert!(g.isolated());
+        assert!(g.take_left());
+        assert!(!g.take_left());
+        let left = g.name();
+        g.leave(false);
+        g.renew();
+        assert_ne!(g.name(), left);
+        assert!(!g.isolated() && !g.take_left());
     }
 }

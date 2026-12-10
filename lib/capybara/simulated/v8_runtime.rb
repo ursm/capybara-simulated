@@ -564,9 +564,6 @@ module Capybara
       def clock_date = @clock_date || 0.0
       def clock_held = @clock_held || 0.0
 
-      # Whether the page's realms are cross-origin isolated (its top-level document's COOP + COEP — `init_realm`), which
-      # the browser sets as a document commits, ahead of the realm it builds for it.
-      attr_accessor :cross_origin_isolated
       # …or as the step has moved it since, where the tab has a worker to follow it (timers.rs `move_clock`): a worker
       # reads the time a message posted in the middle of a step was sent at, and not the time before it. Its `Date` on
       # with it, which a worker catches up to at that time: a window's moved on 3 s by a sync XHR's wait read 3 s back.
@@ -605,9 +602,6 @@ module Capybara
       # can carry them across, the way a real popup keeps `window.opener` / `window.name`
       # through its own navigation.
       def window_realm_meta = (@window_realm_meta ||= {})
-      # The page's browsing context group left for another by the navigation whose document the next rebuild makes
-      # (`rebuild_ctx`).
-      def page_left_group! = (@page_left_group = true)
       # How many times a window `window.open` made in this isolate was made, navigated, closed or let go of — what a
       # driver's handle on one keys its cache on (RealmWindow).
       def window_gen = @window_gen || 0
@@ -887,6 +881,9 @@ module Capybara
         # browsing contexts). Explicit — under warm-compile the isolate
         # survives, so nothing else would ever release them.
         kept = keep_windows && @ctx ? window_realm_trees : []
+        # (…the page's browsing context group left for another by the navigation whose document this makes, the windows
+        # kept of the old one's: Browser#leave_browsing_context_group)
+        left = @browser.browsing_context_group.take_left
         dispose_frame_realms(kept: kept)
         # …and the blob URLs the last page made revoked in the host registry too, as the engine's store forgets them as the
         # realm begins anew (File API's unloading document cleanup steps).
@@ -929,9 +926,8 @@ module Capybara
             # of theirs holds: theirs of the one discarded — `closed`, no `parent`, `top` nor `opener` — HTML "obtain a
             # browsing context to use for a navigation response", Browser#leave_browsing_context_group)
             unless kept.empty?
-              @page_left_group ? evict_window_proxies(0, successor: true) : retarget_window_proxies(0, 0)
+              left ? evict_window_proxies(0, successor: true) : retarget_window_proxies(0, 0)
             end
-            @page_left_group = false
             return @ctx
           rescue StandardError => e
             warn "[capybara-simulated] warm context reset failed, falling back to cold rebuild: #{e.class}: #{e.message}"
@@ -967,7 +963,6 @@ module Capybara
       # path is the same operation.
       # (…the session's next page in a realm no document has made cross-origin isolated)
       def reset_page
-        @cross_origin_isolated = false
         rebuild_ctx(keep_windows: false, document: false)
       end
 
@@ -1125,8 +1120,8 @@ module Capybara
 
       # A window realm's own state (`initRealm()`: its document, the Worker constructors) and the user agent a test
       # set, which its navigator answers — the top-level window's and every frame's and pop-up's alike.
-      # …and whether it is cross-origin isolated: its top-level document's, which a frame's shares (`cross_origin_isolated`,
-      # the browser's to set as a document commits).
+      # …and whether it is cross-origin isolated: its top-level document's, which a frame's shares (its browsing context
+      # group's, the browser's to leave for another as a document commits: Browser#leave_browsing_context_group).
       # (…and in its window's browsing context group — realm_location.rs `agent_cluster_key` — and of its session history,
       # which `history.length` reads: session_history.rs `HISTORIES`)
       # (…`group` the browsing context group and its cross-origin isolation of a window `window.open` made in this isolate
@@ -1287,7 +1282,7 @@ module Capybara
       # The page's browsing context group and whether it is cross-origin isolated: what a window `window.open` made in
       # this isolate is opened in (`window_group`), its page's group left by a navigation since (navigation_fetch.rs
       # `CoopEnforcement`) keeping it.
-      def page_group = [@browser.browsing_context_group, @cross_origin_isolated == true]
+      def page_group = [@browser.browsing_context_group.name, @browser.browsing_context_group.isolated?]
       # …and that of the top-level document realm `realm`'s is in: a window's its own, the page's otherwise — that of a
       # realm the tree does not know among them, which no window's group is kept for.
       def window_group(realm)
