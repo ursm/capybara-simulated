@@ -66,6 +66,11 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // way (a worker's global, the window's Location behind its Proxy, a Range the engine wraps), the test that tells them
 // apart that code's to register. `define<Name>` answers the class, or, where its install answers what it defines on an
 // object (`installAnswers`: a [Global] interface's members, [LegacyUnforgeable] ones), `{ iface, members }`.
+// `node`: `install`, and a node interface whose class the binding makes too, chained to the class of the interface it
+// inherits (`define<Name>(Parent, impl)`) — its object a node, made by `impl.construct(newTarget, …)` (with its IDL
+// constructor's arguments converted, or, for one with none, the platform's alone: `new X(PLATFORM, …)`, its `platform`
+// arguments by position) and told by
+// `impl.brand(o)`, a node's own state (its type, a document's flag) rather than a record of slots: `nodeClass`.
 // `incumbent`: [LegacyUnforgeable] members whose steps the incumbent is handed — the global of the realm of the script
 // that called them (HTML's incumbent settings object), its implementation's last argument: an attribute's setter, an
 // operation (of required arguments alone). Each one's function the engine's native operation (webidl.js
@@ -100,8 +105,8 @@ const INTERFACES = [
   ['dom', 'Node', { classOnly: true, selfChecked: ['nodeType', 'parentNode', 'parentElement', 'firstChild', 'lastChild', 'previousSibling', 'nextSibling', 'textContent'] }],
   ['dom', 'CharacterData', { classOnly: true }],
   ['dom', 'Text', { install: true, omit: { GeometryUtils: 'getBoxQuads / convert*FromNode (cssom-view) are not implemented' } }],
-  ['dom', 'Comment', { install: true }],
-  ['dom', 'CDATASection', { install: true }],
+  ['dom', 'Comment', { node: true }],
+  ['dom', 'CDATASection', { node: true, platform: 1 }],
   ['dom', 'ProcessingInstruction', { install: true }],
   ['dom', 'DocumentType', { install: true }],
   ['dom', 'Attr', { install: true }],
@@ -639,7 +644,7 @@ const INTERFACES = [
   ['fetch', 'Headers', { install: true }],
   ['xhr', 'FormData', { shell: true }],
   ['html', 'Storage', { shell: true }],
-  ['dom', 'XMLDocument', { install: true }],
+  ['dom', 'XMLDocument', { node: true }],
   ['webcrypto', 'CryptoKey', { shell: true, platform: 1 }],
   ['webcrypto', 'SubtleCrypto', { shell: true }],
   ['webcrypto', 'Crypto', { shell: true, platform: 0, slots: ['subtle'] }],
@@ -1596,15 +1601,16 @@ function listSecureContext(def, memberList, addedSecure) {
 
 // The options the table gives an interface ({} for one it does not list).
 // (…a shell an `install` too, for all that reads one)
-for (const [, , options] of INTERFACES) if (options?.shell || options?.classOnly) options.install = true;
+for (const [, , options] of INTERFACES) if (options?.shell || options?.classOnly || options?.node) options.install = true;
 
-// What a `new X(PLATFORM, …)` of the sources passes a shell, past what its `platform` says `init` takes, would be dropped.
+// What a `new X(PLATFORM, …)` of the sources passes a shell or a node interface, past what its `platform` says it takes, would
+// be dropped.
 function checkPlatformConstructions(dir) {
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.js'))) {
     const source = readFileSync(join(dir, file), 'utf8');
     for (const match of source.matchAll(/\bnew (\w+)\(PLATFORM\b/g)) {
       const options = interfaceOptions(match[1]);
-      if (!options.shell) continue;
+      if (!options.shell && !options.node) continue;
       let depth = 0, given = 0;
       for (let i = match.index + match[0].length; depth >= 0; i++) {
         const c = source[i];
@@ -2135,6 +2141,7 @@ function generateInterface(def, options = {}) {
     const returns = installAnswers(def, unforgeables);
     const made = options.shell ? `${installed}\n${shellClass(def, constructors, legacy !== null)}`
       : options.classOnly ? `${installed}\n${onlyClass(def, constructors, returns)}`
+      : options.node ? `${installed}\n${nodeClass(def, constructors)}`
       : isElementInterface(def) ? `${installed}\n${elementClass(def, constructors)}`
       : installed;
     return legacy ? `${legacy}\n${made}` : made;
@@ -2370,6 +2377,39 @@ function onlyClass(def, constructors, returns) {
     ...(returns ? [`  return { iface: ${name}, members: ${install} };`] : [`  ${install};`, `  return ${name};`]),
     `}`
   ].join('\n');
+}
+
+// A `node` interface's class: a script's construction converts its arguments and hands them to `impl.construct`, which
+// makes the node of `new.target` — or, with no IDL constructor, only the platform's (`new X(PLATFORM, …)`) does.
+function nodeClass(def, constructors) {
+  const name = def.name;
+  if (constructors.length > 1) throw new Error(`${name}: an overloaded node constructor is not generated yet`);
+  if (!def.inheritance) throw new Error(`${name}: a node interface inherits Node`);
+  const [ctor] = constructors;
+  const checks = new Set();
+  const converted = ctor ? convertArguments(name, ctor, checks, () => null) : [];
+  const required = ctor ? ctor.arguments.filter((a) => !a.optional && !a.variadic).length : 0;
+  const lines = [`export function define${name}(Parent, impl) {`];
+  lines.push(`  registerInterface('${name}', impl.brand);`);
+  for (const c of checks) lines.push(`  const IS_${c} = interfaceCheck('${c}');`);
+  lines.push(`  const ${name} = ({ ${name}: class extends Object {`);
+  lines.push(`    constructor() {`);
+  if (ctor) {
+    const message = `Failed to construct '${name}': ${required} argument${required === 1 ? '' : 's'} required, but only `;
+    if (required) lines.push(`      if (arguments.length < ${required}) throw new TypeError(${JSON.stringify(message)} + arguments.length + ' present.');`);
+    lines.push(`      return impl.construct(${['new.target', ...converted].join(', ')});`);
+  } else {
+    const platformArguments = Array.from({ length: interfaceOptions(name).platform ?? 0 }, (_, i) => `arguments[${i + 1}]`);
+    lines.push(`      constructedBy(PLATFORM, arguments[0], '${name}');`);
+    lines.push(`      return impl.construct(${['new.target', ...platformArguments].join(', ')});`);
+  }
+  lines.push(`    }`);
+  lines.push(`  } }).${name};`);
+  lines.push(`  inheritInterface(${name}, Parent);`);
+  lines.push(`  install${name}(${name}, impl);`);
+  lines.push(`  return ${name};`);
+  lines.push(`}`);
+  return lines.join('\n');
 }
 
 function shellClass(def, constructors, legacy = false) {
