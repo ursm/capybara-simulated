@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use crate::dom::{realm, realm_id, register, NodeId};
 use crate::font_files::Terminated;
-use crate::subresource_judge::{facts_of, judge, Consumer, Facts, J_SHEET, SRC_ASSET, SRC_NETWORK, SRC_SCHEME, SRC_SW_SYNC, S_NO_BODY, V_CROSS_ORIGIN, V_FETCHED, V_OK};
+use crate::subresource_judge::{facts_of, judge, Consumer, Facts, J_CSS_MODULE, J_SHEET, SRC_ASSET, SRC_NETWORK, SRC_SCHEME, SRC_SW_SYNC, S_NO_BODY, V_CROSS_ORIGIN, V_FETCHED, V_OK};
 use crate::subresource_obtain::{call, now, H_ASSET, H_CHARSET, H_CONTROLLER, H_DOCUMENT, H_FILE, H_SW_ANSWER};
 use crate::subresource_plan::{plan_in, PLAN_REQUEST};
 
@@ -101,6 +101,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "sheetEncodingOf", sheet_encoding_of_op, context_id);
     register(scope, ns, "sheetsForget", sheets_forget_op, context_id);
     register(scope, ns, "styleResolveImports", resolve_imports_op, context_id);
+    register(scope, ns, "cssModuleText", css_module_text_op, context_id);
 }
 
 // How many ms after now the response of the `<link>` `el`'s style sheet at `url` comes in, its request `plan`: HTML "fetch
@@ -551,7 +552,7 @@ pub(crate) fn owner_preload(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
 fn worker_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, env: &Env, url: &str, owner: Option<Owner>, referrer: Option<&str>) -> Result<Option<Sheet>, Terminated> {
     let plan = sheet_plan(scope, cid, owner, referrer);
     let integrity = owner.map(|o| request_of(realm(scope, cid), o.id).integrity.clone()).unwrap_or_default();
-    let Some(answer) = worker_answer(scope, cid, host, url, plan, &integrity, referrer, owner)? else { return Ok(None) };
+    let Some(answer) = worker_answer(scope, cid, host, url, plan, &integrity, referrer, owner, false)? else { return Ok(None) };
     let local = v8::Local::new(scope, &answer);
     let obj = v8::Local::<v8::Object>::try_from(local).ok();
     let body = string_member(scope, obj, "body");
@@ -566,18 +567,18 @@ fn worker_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
     sheet.answer = Some(answer);
     Ok(Some(sheet))
 }
-// …the answer itself, asked once per request: for the sheet its owner obtains, or (an `@import`'s) per controller,
-// integrity and referrer in the realm — none asked of an uncontrolled document (a claim since may make it controlled:
-// none kept then).
+// …the answer itself, asked once per request: for the sheet its owner obtains, or (an `@import`'s, a CSS module script's)
+// per controller, integrity and referrer in the realm — none asked of an uncontrolled document (a claim since may make it
+// controlled: none kept then). Its body its text `body`, or its bytes `bytes` where `binary`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn worker_answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str, plan: u32, integrity: &str, referrer: Option<&str>, owner: Option<Owner>) -> Result<Option<v8::Global<v8::Value>>, Terminated> {
+pub(crate) fn worker_answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str, plan: u32, integrity: &str, referrer: Option<&str>, owner: Option<Owner>, binary: bool) -> Result<Option<v8::Global<v8::Value>>, Terminated> {
     let ctrl = call(scope, host, H_CONTROLLER, &[])?.and_then(|c| v8::Local::new(scope, c).uint32_value(scope)).unwrap_or(0);
     if ctrl == 0 {
         return Ok(None);
     }
     let key = match owner {
         Some(_) => format!("{} {url}", plan & PLAN_REQUEST),
-        None => format!("{ctrl} {} {integrity} {} {url}", plan & PLAN_REQUEST, referrer.unwrap_or("")),
+        None => format!("{ctrl} {} {binary} {integrity} {} {url}", plan & PLAN_REQUEST, referrer.unwrap_or("")),
     };
     let known = match owner {
         Some(o) => request_of(realm(scope, cid), o.id).answers.get(&key).cloned(),
@@ -590,7 +591,7 @@ pub(crate) fn worker_answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
         Some(r) => text_value(scope, r),
         None => v8::null(scope).into(),
     };
-    let args = [text_value(scope, url), v8::Integer::new_from_unsigned(scope, plan).into(), r, v8::undefined(scope).into(), v8::Boolean::new(scope, false).into(), text_value(scope, integrity)];
+    let args = [text_value(scope, url), v8::Integer::new_from_unsigned(scope, plan).into(), r, v8::undefined(scope).into(), v8::Boolean::new(scope, binary).into(), text_value(scope, integrity)];
     let answer = call(scope, host, H_SW_ANSWER, &args)?;
     match owner {
         Some(o) => {
@@ -689,6 +690,57 @@ pub(crate) fn asset(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<
 // The integrity metadata of the owner `id`'s request of the sheet it obtains now (a `<link>`'s load takes it too).
 pub(crate) fn owner_integrity(arena: &mut crate::dom::RealmArena, id: NodeId) -> String {
     request_of(arena, id).integrity.clone()
+}
+
+// A CSS module script's text at `url` (HTML "fetch a single module script", destination `style`, mode `cors`): the sheet
+// a declarative shadow root's `shadowrootadoptedstylesheets` adopts — its response's body where it is a CSS module
+// script's (`judge`, J_CSS_MODULE: its MIME type `text/css` exactly, quirks mode or not), UTF-8-decoded whatever its
+// charset or `@charset` says. A `data:` URL's, a `blob:` URL's, a controlling service worker's answer (asked once per URL
+// in the realm, as the module map would: `worker_answer`), else the network's through the asset cache — None for none.
+fn css_module_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str) -> Result<Option<String>, Terminated> {
+    use crate::fetch_rules::{fetch_route, ROUTE_BLOB, ROUTE_DATA};
+    let judged = |facts: &Facts, source: u32| judge(&Consumer { mode: "cors", ..Consumer::of(J_CSS_MODULE) }, source, facts) & V_OK != 0;
+    let bytes = match fetch_route(url, 0, "") {
+        ROUTE_DATA => {
+            let Some((mime, body)) = crate::data_url::process(url) else { return Ok(None) };
+            judged(&crate::subresource_obtain::scheme_facts(mime), SRC_SCHEME).then_some(body)
+        }
+        ROUTE_BLOB => {
+            let Some((bytes, content_type)) = crate::subresource_obtain::scheme_response(scope, host, url)? else { return Ok(None) };
+            judged(&crate::subresource_obtain::scheme_facts(content_type), SRC_SCHEME).then_some(bytes)
+        }
+        _ => {
+            let plan = plan_in(realm(scope, cid), J_CSS_MODULE, None, None, None);
+            if let Some(answer) = worker_answer(scope, cid, host, url, plan, "", None, None, true)? {
+                let local = v8::Local::new(scope, &answer);
+                let obj = v8::Local::<v8::Object>::try_from(local).ok();
+                let raw = obj.and_then(|o| member(scope, o, "bytes"));
+                let no_body = if raw.is_none() { S_NO_BODY } else { 0 };
+                let facts = facts_of(scope, obj, J_CSS_MODULE, SRC_SW_SYNC);
+                judged(&facts, SRC_SW_SYNC | no_body).then(|| bytes_of(scope, raw).unwrap_or_default())
+            } else {
+                let Some(response) = asset(scope, cid, host, url, plan, None, None)? else { return Ok(None) };
+                let local = v8::Local::new(scope, &response);
+                let Ok(array) = v8::Local::<v8::Array>::try_from(local) else { return Ok(None) };
+                let [body, meta, raw] = [0, 1, 2].map(|k| array.get_index(scope, k).filter(|v| !v.is_null_or_undefined()));
+                let facts = facts_of(scope, meta.and_then(|m| v8::Local::<v8::Object>::try_from(m).ok()), J_CSS_MODULE, SRC_ASSET);
+                let no_body = if body.is_none() { S_NO_BODY } else { 0 };
+                // (…its bytes, where the host kept them — none where they are the UTF-8 of its text)
+                judged(&facts, SRC_ASSET | no_body).then(|| bytes_of(scope, raw.or(body)).unwrap_or_default())
+            }
+        }
+    };
+    Ok(bytes.map(|b| encoding_rs::UTF_8.decode(&b).0.into_owned()))
+}
+// __dom.cssModuleText(url) -> `css_module_text`, null for none.
+fn css_module_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let url = args.get(0).to_rust_string_lossy(scope);
+    let cid = realm_id(scope, &args);
+    let Some(host) = crate::dom::host_step(scope, "subresourceHost") else { return rv.set_null() };
+    match css_module_text(scope, cid, host, &url) {
+        Ok(Some(text)) => rv.set(text_value(scope, &text)),
+        _ => rv.set_null(),
+    }
 }
 
 

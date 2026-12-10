@@ -897,7 +897,7 @@ fn link_sheet(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function
         let body = if r.integrity.is_empty() { Vec::new() } else { resp.body().to_vec() };
         return Ok(link_verdict_of(scope, r, &resp.facts(), SRC_NETWORK, &body, "no-cors", ("", "")));
     }
-    if let Some(answer) = crate::sheet_fetch::worker_answer(scope, cid, host, &r.url, r.plan, &r.integrity, None, Some(owner))? {
+    if let Some(answer) = crate::sheet_fetch::worker_answer(scope, cid, host, &r.url, r.plan, &r.integrity, None, Some(owner), false)? {
         let local = v8::Local::new(scope, &answer);
         let obj = v8::Local::<v8::Object>::try_from(local).ok();
         let no_body = if obj.and_then(|a| member(scope, a, "body")).is_none() { S_NO_BODY } else { 0 };
