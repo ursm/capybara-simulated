@@ -436,4 +436,43 @@ RSpec.describe 'execCommand in the selection’s editing host' do
       'plainx'
     ])
   end
+
+  # Turning designMode on resets the document's active range to its start and runs the focusing steps for its document
+  # element (HTML's designMode setter steps 2.1-2.3); on again, or off, neither. The focused editing host takes the caret
+  # at its first position, as Firefox's does ('#text:0', the input no longer focused); Chrome does neither step
+  # (`[INPUT, #text:2]` throughout). Firefox reports the body active, where HTML's activeElement answers the focused
+  # document element itself. A frame's, set from its parent where the focus is, takes no focus from it — a deliberate
+  # divergence from the setter's steps (dom-nodes.js `set_designMode`), as both Chrome and Firefox decline to move any
+  # there (Firefox: the parent's INPUT still active, the frame's BODY; Chrome likewise); a frame never selected in has
+  # no range to reset (Firefox's has one from the first, which design mode puts in the frame's first text, `#text:0`).
+  it 'resets the selection and focuses the document element as design mode turns on' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body><p id=p>hello <b>world</b></p><input id=i><iframe srcdoc="<p>x"></iframe>']]
+    })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const out = [];
+        const sel = getSelection();
+        const state = () => [sel.anchorNode.nodeName, sel.anchorOffset, sel.isCollapsed, document.activeElement.nodeName].join(' ');
+        document.getElementById('i').focus();
+        sel.setBaseAndExtent(document.getElementById('p').firstChild, 2, document.getElementById('p').firstChild, 4);
+        out.push(state());
+        document.designMode = 'on';
+        out.push(state());
+        document.getElementById('i').focus();
+        sel.setBaseAndExtent(document.getElementById('p').firstChild, 2, document.getElementById('p').firstChild, 4);
+        document.designMode = 'ON';
+        out.push(state());
+        document.designMode = 'off';
+        out.push(state());
+        document.getElementById('i').focus();
+        const frame = frames[0].document;
+        frame.designMode = 'on';
+        out.push([document.activeElement.nodeName, frame.activeElement.nodeName, frames[0].getSelection().rangeCount]);
+        return out;
+      })()
+    JS
+    expect(got).to eq(['#text 2 false INPUT', '#text 0 true HTML', '#text 2 false INPUT', '#text 2 false INPUT', ['INPUT', 'BODY', 0]])
+  end
 end

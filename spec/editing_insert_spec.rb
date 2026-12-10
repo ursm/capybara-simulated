@@ -138,12 +138,13 @@ RSpec.describe 'inserting in an editing host' do
   end
 
   # A document in design mode is edited as a whole: its document element is an editing host (HTML §6.8.1), so its
-  # elements are editable and `:read-write`, and keys sent to its body type at the selection — Chrome, measured.
+  # elements are editable and `:read-write`, and keys sent to it — focused as design mode turned on — type at the
+  # selection (Chrome, measured with its body, which Chrome leaves active).
   it 'edits a document in design mode' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body><p>ab</p><script>document.designMode = "on"</script>']] })
     s.visit '/'
     s.execute_script("getSelection().collapse(document.querySelector('p').firstChild, 1)")
-    s.find(:css, 'body').send_keys('z')
+    s.find(:css, 'html').send_keys('z')
     on = s.evaluate_script("[document.querySelector('p').textContent, document.body.isContentEditable, document.querySelector('p').matches(':read-write')]")
     s.execute_script("document.designMode = 'off'")
     off = s.evaluate_script("[document.designMode, document.body.isContentEditable, document.querySelector('p').matches(':read-write')]")
