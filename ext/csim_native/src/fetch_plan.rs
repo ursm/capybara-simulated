@@ -121,7 +121,8 @@ impl FetchPlan {
     // `cache`, `initiator` (a worker re-issuing a navigation: the request's origin whatever its mode), `site_seed`,
     // `origin_null`, `redirect_taint` (the redirect-taint its URL list has so far, a network leg's after a service worker
     // answered a hop with a redirect: referrer.rs `RedirectTaint::name`, nil none), `redirected` (whether that list has
-    // more than one URL), `cors_preflight` (its use-CORS-preflight flag), `client_url`, `client_origin`,
+    // more than one URL), `redirects` (how many redirects it followed already, which count towards the 20 a chain
+    // follows: nil none), `cors_preflight` (its use-CORS-preflight flag), `client_url`, `client_origin`,
     // `ancestors`, `cookie_cross_site`, `navigation_cross_site`, `nav_dest`,
     // `dest`, `top_url` (the page's document's URL), `worker` ([its site for cookies], nil
     // for none), `ua_headers` (the names of headers the user agent set itself that no CORS-preflight asks about, nil for
@@ -227,7 +228,7 @@ impl FetchPlan {
                     ref_policy: text("referrer_policy")?,
                     ref_source,
                     passed: Vec::new(),
-                    dispatches: 0,
+                    dispatches: Option::<u32>::try_convert(get("redirects")?)?.unwrap_or(0),
                 },
                 crossed: false,
                 tainted: false,

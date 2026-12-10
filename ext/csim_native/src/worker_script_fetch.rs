@@ -1,7 +1,8 @@
 // A worker's main script fetch (HTML "fetch a classic worker script" / "fetch a module worker script graph": a
 // same-origin GET, its redirects followed — Fetch "HTTP-redirect fetch"), every one of an HTTP(S) URL's, run on the
 // worker's own thread as "run a worker" fetches it, in parallel with its creator: the request as it stands
-// (fetch_chain.rs), the origin it must stay at (its mode `same-origin`: a hop to another is a network error), and the
+// (fetch_chain.rs), the origin it must stay at — its creator's, as its mode `same-origin` has it: a URL of another, or a
+// redirect to one, a network error before any service worker sees it (Fetch "main fetch") — and the
 // service workers it goes through — each hop through the one whose scope it is in, a redirect it answers with the
 // next hop's to match again (worker-interception-redirect Case #3), until one lets a hop through: from then on none sees
 // the chain (Service Workers "Handle Fetch": the request's service-workers mode `none`; Cases #1/#2), the network
@@ -27,7 +28,8 @@ struct Hops {
 
 #[magnus::wrap(class = "Capybara::Simulated::Native::WorkerScriptFetch", free_immediately)]
 pub(crate) struct WorkerScriptFetch {
-    origin: Option<String>,
+    // Its client's origin, serialized: `null` for an opaque one, which no URL is same-origin with.
+    origin: String,
     // A shared worker's, which is no subresource of any one document: no Resource Timing entry
     // (resource-timing/shared-worker-rt-entry).
     shared: bool,
@@ -59,11 +61,11 @@ impl Step {
 }
 
 impl WorkerScriptFetch {
-    // WorkerScriptFetch.new(url, shared) -> the fetch of the script at `url` (resolved), of `url`'s origin, a shared
-    // worker's where `shared`.
-    fn new(url: String, shared: bool) -> Self {
+    // WorkerScriptFetch.new(url, origin, shared) -> the fetch of the script at `url` (resolved) its creator of `origin`
+    // makes, a shared worker's where `shared`.
+    fn new(url: String, origin: String, shared: bool) -> Self {
         WorkerScriptFetch {
-            origin: http_origin(&url),
+            origin,
             shared,
             st: RefCell::new(Hops {
                 chain: RequestChain {
@@ -84,12 +86,16 @@ impl WorkerScriptFetch {
         }
     }
 
-    // #begin_hop -> the URL of the hop to make.
-    fn begin_hop(&self) -> String {
+    // #begin_hop -> the URL of the hop to make; nil where the first is of another origin than its creator's — a network
+    // error, no service worker's to answer (Fetch "main fetch": mode `same-origin`, step 12).
+    fn begin_hop(&self) -> Option<String> {
         let mut st = self.st.borrow_mut();
         // (…never past the 21st: a 21st redirect fails as it is reached)
         let _ = st.chain.dispatch();
-        st.chain.target.clone()
+        (st.chain.redirected() || self.same_origin(&st.chain.target)).then(|| st.chain.target.clone())
+    }
+    fn same_origin(&self, url: &str) -> bool {
+        http_origin(url).is_some_and(|o| o == self.origin)
     }
 
     // #worker_reply(sw, reply) -> what service worker `sw`'s reply to the hop (its JSON) makes of the fetch: nil where it
@@ -134,12 +140,11 @@ impl WorkerScriptFetch {
         if !locations.is_empty() && st.chain.dispatches > MAX_REDIRECTS {
             return Step::Fail;
         }
-        let origin = self.origin.clone().unwrap_or_default();
-        let judged = Judged { cors: false, origin: &origin, tainting_cors: false };
+        let judged = Judged { cors: false, origin: &self.origin, tainting_cors: false };
         match st.chain.follow(status, locations, &judged) {
             // (…its mode `same-origin`: a hop to another origin a network error, as `follow` makes one to no HTTP(S) URL,
             // or of more than one Location)
-            Followed::Follow(..) if http_origin(&st.chain.target) == self.origin => Step::Follow,
+            Followed::Follow(..) if self.same_origin(&st.chain.target) => Step::Follow,
             Followed::Follow(..) | Followed::Fail => Step::Fail,
             // (…a redirect status with no Location: a response, of no ok status)
             Followed::Answer => Step::NotOk,
@@ -153,6 +158,10 @@ impl WorkerScriptFetch {
     }
     fn redirected(&self) -> bool {
         self.st.borrow().chain.redirected()
+    }
+    // #redirects: how many redirects led it there, which the network's leg counts on from.
+    fn redirects(&self) -> usize {
+        self.st.borrow().chain.passed.len()
     }
     // #controller: the service worker that got the chain's last fetch event — which controls the worker even where the
     // script's URL left every scope — nil for none.
@@ -169,12 +178,13 @@ impl WorkerScriptFetch {
 
 pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     let class = native.define_class("WorkerScriptFetch", ruby.class_object())?;
-    class.define_singleton_method("new", function!(WorkerScriptFetch::new, 2))?;
+    class.define_singleton_method("new", function!(WorkerScriptFetch::new, 3))?;
     class.define_method("begin_hop", method!(WorkerScriptFetch::begin_hop, 0))?;
     class.define_method("worker_reply", method!(WorkerScriptFetch::worker_reply, 2))?;
     class.define_method("network", method!(WorkerScriptFetch::network, 2))?;
     class.define_method("target", method!(WorkerScriptFetch::target, 0))?;
     class.define_method("redirected?", method!(WorkerScriptFetch::redirected, 0))?;
+    class.define_method("redirects", method!(WorkerScriptFetch::redirects, 0))?;
     class.define_method("controller", method!(WorkerScriptFetch::controller, 0))?;
     class.define_method("timed?", method!(WorkerScriptFetch::timed, 0))?;
     Ok(())
@@ -191,12 +201,12 @@ mod tests {
 
     #[test]
     fn a_script_follows_same_origin_redirects_then_the_network_answers() {
-        let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), false);
-        assert_eq!(f.begin_hop(), "http://a.test/w.js");
+        let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
+        assert_eq!(f.begin_hop().as_deref(), Some("http://a.test/w.js"));
         // (…a service worker's redirect, relative to the URL its response is of)
         f.st.borrow_mut().answered_by = Some(3);
         assert_eq!(hop(&f, 302, &["next.js"], "http://a.test/sub/r.js"), Step::Follow);
-        assert_eq!(f.begin_hop(), "http://a.test/sub/next.js");
+        assert_eq!(f.begin_hop().as_deref(), Some("http://a.test/sub/next.js"));
         assert!(f.redirected());
         assert!(!f.timed());
         // (…the network's answer, its own redirects followed, the script's URL the one it came to)
@@ -205,11 +215,11 @@ mod tests {
         assert_eq!(f.controller(), Some(3));
         assert!(f.timed());
         // (…a shared worker's no entry of its creator's, an HTTP error's none)
-        let shared = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), true);
+        let shared = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), true);
         shared.begin_hop();
         assert_eq!(shared.network(200, "http://a.test/w.js".to_owned()), "script");
         assert!(!shared.timed());
-        let missing = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), false);
+        let missing = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
         missing.begin_hop();
         assert_eq!(missing.network(404, "http://a.test/w.js".to_owned()), "not_ok");
         assert!(!missing.timed());
@@ -219,7 +229,7 @@ mod tests {
     #[test]
     fn another_origin_another_scheme_two_locations_a_status_and_the_21st_redirect_fail() {
         let fresh = || {
-            let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), false);
+            let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
             f.begin_hop();
             f
         };
@@ -232,12 +242,15 @@ mod tests {
         assert_eq!(hop(&fresh(), 302, &[], ""), Step::NotOk);
         assert_eq!(hop(&fresh(), 302, &[""], ""), Step::Follow);
         // (…20 redirects followed, the 21st a network error)
-        let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), false);
+        let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
         for _ in 0..20 {
             f.begin_hop();
             assert_eq!(hop(&f, 302, &["/w.js"], ""), Step::Follow);
         }
         f.begin_hop();
         assert_eq!(hop(&f, 302, &["/w.js"], ""), Step::Fail);
+        // (…a script of another origin than its creator's, or an opaque creator's, failed before any hop)
+        assert_eq!(WorkerScriptFetch::new("http://b.test/w.js".to_owned(), "http://a.test".to_owned(), false).begin_hop(), None);
+        assert_eq!(WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "null".to_owned(), false).begin_hop(), None);
     }
 }

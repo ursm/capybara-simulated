@@ -4956,8 +4956,10 @@ module Capybara
         # (…as its creator's document requests it: its URL the referrer, its origin the request's)
         script_fetch = if !service && http_url?(target)
           {
-            client_url:    parent_worker ? @worker_host.worker_url(parent_worker) : frame_realm_url(realm_id),
-            client_origin: Native.opaque_origin_key?(creator_key.to_s) ? 'null' : creator_key
+            client_url:      parent_worker ? @worker_host.worker_url(parent_worker) : frame_realm_url(realm_id),
+            client_origin:   Native.opaque_origin_key?(creator_key.to_s) ? 'null' : creator_key,
+            # (…and its referrer policy, a document's: a parent worker's, which keeps none of its own, the default)
+            referrer_policy: parent_worker ? nil : client_for(realm_id)[:policy]
           }
         end
         # Any other's bytes are at hand: a service worker's the ones its job fetched and byte-checked (`sw_body`:
@@ -5210,10 +5212,10 @@ module Capybara
       # error, a network-error respondWith, a response type same-origin mode forbids, a cross-origin / non-http Location, a
       # redirect loop) — it must fail the worker start, never fall back to the network.
       # (…`site` the top-level site of its storage key: its record's)
-      def worker_script_fetch(url, client_handle, site:, client_url:, client_origin:, credentials:, shared: false, creator_client: nil)
-        fetch = Native::WorkerScriptFetch.new(url.to_s, shared)
+      def worker_script_fetch(url, client_handle, site:, client_url:, client_origin:, credentials:, referrer_policy:, shared: false, creator_client: nil)
+        fetch = Native::WorkerScriptFetch.new(url.to_s, client_origin.to_s.empty? ? url_origin(client_url).to_s : client_origin.to_s, shared)
         loop do
-          current = fetch.begin_hop
+          current = fetch.begin_hop or return :error
           sw = worker_hop_controller(current, site, client_handle) or break
 
           # (…the worker's answer judged by the engine: nil where it let the hop through, or gave none — the network's
@@ -5225,7 +5227,8 @@ module Capybara
           return worker_script_answer(step) { {body: body, url: fetch.target, controller: fetch.controller} }
         end
         res = rack_fetch('GET', fetch.target, '', {}, 'follow', 'same-origin', credentials: credentials, client_url: client_url, client_origin: client_origin,
-                                                                               dest: shared ? 'sharedworker' : 'worker', redirected: fetch.redirected?)
+                                                                               referrer_policy: referrer_policy, dest: shared ? 'sharedworker' : 'worker',
+                                                                               redirected: fetch.redirected?, redirects: fetch.redirects)
         return :error unless resource_loaded?(res)
 
         worker_script_answer(fetch.network(res['status'].to_i, res['url'].to_s)) {
@@ -10119,8 +10122,8 @@ module Capybara
       # redirects before its fall-through). The method's case AS GIVEN: the engine normalized it already
       # (open-method-case-sensitive).
       # (…the same for a WebSocket's opening handshake, whose response is the socket it speaks the protocol on: ws_open)
-      private def fetch_plan(method, target, body, headers, redirect_mode, cors_mode, credentials: 'same-origin', referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected: false, cors_preflight: false, origin_null: false, client_url: nil, client_origin: nil, ancestors: nil, client_realm: nil,
-                             cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, dest: nil, ua_headers: nil)
+      private def fetch_plan(method, target, body, headers, redirect_mode, cors_mode, credentials: 'same-origin', referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected: false, redirects: nil, cors_preflight: false, origin_null: false, client_url: nil, client_origin: nil, ancestors: nil,
+                             client_realm: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, dest: nil, ua_headers: nil)
         worker = Thread.current[:csim_worker_record]
         Native::FetchPlan.new(
           {
@@ -10138,6 +10141,7 @@ module Capybara
             site_seed:             site_seed,
             redirect_taint:        redirect_taint,
             redirected:            redirected == true,
+            redirects:             redirects,
             cors_preflight:        cors_preflight == true,
             origin_null:           origin_null == true,
             client_url:            client_url,
@@ -10168,7 +10172,7 @@ module Capybara
       # `stream` whether the response is answered with its body unread, `[status, headers, body, url]`, for a reader that
       # takes it as it comes: an event stream's)
       def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected: false, cors_preflight: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, dest: nil,
-                     ancestors: nil, ua_headers: nil, transport: nil, stream: false)
+                     ancestors: nil, ua_headers: nil, transport: nil, stream: false, redirects: nil)
         # NB: a relative fetch/XHR URL is resolved against the document's API base URL
         # at OPEN time (XHR open() / fetch()), in JS, NOT here — resolving at send time
         # would wrongly pick up a `<base href>` inserted after open() (open-url-base
@@ -10180,7 +10184,7 @@ module Capybara
         return nil unless target.is_a?(String) && http_url?(target)
         plan = fetch_plan(
           method, target, body, headers, redirect_mode, cors_mode,
-          credentials:, referrer_policy:, referrer:, cache_mode:, initiator:, site_seed:, redirect_taint:, redirected:,
+          credentials:, referrer_policy:, referrer:, cache_mode:, initiator:, site_seed:, redirect_taint:, redirected:, redirects:,
           cors_preflight:, origin_null:, client_url:, client_origin:, ancestors:, client_realm:, cookie_cross_site:,
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil

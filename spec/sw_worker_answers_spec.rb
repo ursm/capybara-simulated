@@ -185,3 +185,48 @@ RSpec.describe 'a worker made while its service worker activates' do
     end
   end
 end
+
+# A worker's script is requested in mode `same-origin`, as its creator: a script of another origin than its creator's —
+# every one an opaque creator's — is a network error before any service worker sees it (Fetch "main fetch" step 12, ahead
+# of HTTP fetch's Handle Fetch), whichever origin's worker would answer it, and the worker's `error` fires.
+RSpec.describe "a worker of another origin's script, a service worker of that origin's scope its own", :app_answers_every_host do
+  include PollUntil
+
+  it 'fails, never answered by the service worker' do
+    worker = <<~JS
+      addEventListener('install', () => skipWaiting());
+      addEventListener('activate', (e) => e.waitUntil(clients.claim()));
+      addEventListener('fetch', (e) => { if (e.request.url.endsWith('/scope/w.js')) e.respondWith(new Response('postMessage("from-sw")', {headers: {'content-type': 'text/javascript'}})); });
+    JS
+    maker = <<~HTML
+      <!DOCTYPE html><script>
+        const w = new Worker('https://a.test/scope/w.js');
+        w.onmessage = (e) => parent.postMessage(e.data, '*');
+        w.onerror = () => parent.postMessage('error', '*');
+      </script>
+    HTML
+    html = {'content-type' => 'text/html'}
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js'      then [200, {'content-type' => 'text/javascript'}, [worker]]
+      when '/scope/w.js' then [200, {'content-type' => 'text/javascript'}, ['postMessage("network")']]
+      when '/maker'      then [200, html, [maker]]
+      else [200, html, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+      end
+    })
+    session.visit 'https://a.test/scope/page.html'
+    session.execute_script(<<~JS)
+      globalThis.__out = [];
+      onmessage = (e) => __out.push(e.data);
+      navigator.serviceWorker.oncontrollerchange = () => {
+        for (const frame of ['<iframe src="https://b.test/maker"></iframe>', `<iframe sandbox="allow-scripts" srcdoc="${#{maker.to_json}.replaceAll('"', '&quot;')}"></iframe>`]) {
+          document.body.insertAdjacentHTML('beforeend', frame);
+        }
+        const w = new Worker('/scope/w.js');
+        w.onmessage = (e) => __out.push('same-origin ' + e.data);
+      };
+      navigator.serviceWorker.register('/sw.js', {scope: '/scope/'});
+    JS
+    expect(poll_until { session.evaluate_script('__out.length == 3 && __out') }).to contain_exactly('error', 'error', 'same-origin from-sw')
+  end
+end

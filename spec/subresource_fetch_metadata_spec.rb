@@ -75,6 +75,21 @@ RSpec.describe 'a subresource request', :https do
     )
   end
 
+  # (…a worker's script referred by its creator's document as that document's referrer policy has it: HTML "fetch a
+  # classic worker script" makes its request of the document's policy container)
+  it "refers a worker's script by its creator's referrer policy" do
+    session.visit '/'
+    session.execute_script(<<~JS)
+      document.head.insertAdjacentHTML('beforeend', '<meta name=referrer content=no-referrer>');
+      new Worker('/w.js');
+      new SharedWorker('/sw.js');
+    JS
+    expect(poll_until { seen_site['/w.js'] && seen_site['/sw.js'] && seen_site.slice('/w.js', '/sw.js') }).to eq(
+      '/w.js'  => ['same-origin', nil],
+      '/sw.js' => ['same-origin', nil]
+    )
+  end
+
   it "fetches a plugin's resource as a navigation and a media element's as their destinations" do
     session.visit '/'
     session.execute_script(<<~JS)
