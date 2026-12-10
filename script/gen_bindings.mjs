@@ -57,6 +57,8 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // `impl.initialized(state)`, for what it resets that no argument names. `selfChecked`, with `install`: the attributes whose
 // getter's implementation is handed `this` unchecked and checks it itself — a hot one whose own answer tells an object of
 // the interface from anything else in the one step (Node's tree accessors: the engine's, from the node's handle).
+// `descriptors`: an interface whose every attribute is the CSS descriptor (or property) its name spells dashed
+// (`marginTop` and `margin-top` alike), answered by `impl.get_descriptor(self, name)` / `impl.set_descriptor(self, name, v)`.
 // `namespace`: a namespace (Web IDL §3.13), not an interface — its object made and exposed on the global by the binding
 // (`define<Name>Namespace(impl)`), each operation handed to `impl` with its arguments converted, no object; `prototype`:
 // what the namespace object's [[Prototype]] is where its spec says other than %Object.prototype% (`'empty object'`).
@@ -716,9 +718,9 @@ const INTERFACES = [
   ['selection-api', 'Selection', { shell: true, platform: 1 }],
   ['cssom', 'CSSStyleDeclaration', { install: true }],
   ['cssom', 'CSSStyleProperties', { install: true }],
-  ['cssom', 'CSSPageDescriptors', { install: true }],
-  ['css-fonts-5', 'CSSFontFaceDescriptors', { install: true }],
-  ['css-anchor-position', 'CSSPositionTryDescriptors', { install: true }],
+  ['cssom', 'CSSPageDescriptors', { install: true, descriptors: true }],
+  ['css-fonts-5', 'CSSFontFaceDescriptors', { install: true, descriptors: true }],
+  ['css-anchor-position', 'CSSPositionTryDescriptors', { install: true, descriptors: true }],
   ['cssom', 'MediaList'],
   ['cssom', 'StyleSheetList'],
   ['cssom', 'CSSRuleList'],
@@ -745,7 +747,7 @@ const INTERFACES = [
   ['css-fonts', 'CSSFontPaletteValuesRule', { shell: true, platform: 4 }],
   ['css-animations', 'CSSKeyframeRule', { shell: true, platform: 4 }],
   ['css-animations', 'CSSKeyframesRule', { shell: true, platform: 4 }],
-  ['css-counter-styles', 'CSSCounterStyleRule', { shell: true, platform: 4 }],
+  ['css-counter-styles', 'CSSCounterStyleRule', { shell: true, platform: 4, descriptors: true }],
   ['css-properties-values-api', 'CSSPropertyRule', { shell: true, platform: 4 }],
   ['css-nesting', 'CSSNestedDeclarations', { shell: true, platform: 4 }],
   ['css-anchor-position', 'CSSPositionTryRule', { shell: true, platform: 4 }],
@@ -1900,8 +1902,13 @@ function generateInterface(def, options = {}) {
       members.push(m.name);
       // (…a name no identifier — CSSPageDescriptors' `margin-top` — quoted, as its implementation's member)
       const key = /^[A-Za-z_$][\w$]*$/.test(m.name) ? m.name : JSON.stringify(m.name);
-      const getImpl = key === m.name ? `impl.get_${m.name}` : `impl[${JSON.stringify(`get_${m.name}`)}]`;
-      const setImpl = key === m.name ? `impl.set_${m.name}` : `impl[${JSON.stringify(`set_${m.name}`)}]`;
+      // (…a descriptors interface's, every attribute the descriptor its name spells dashed — `marginTop` and
+      // `margin-top` alike: one pair of steps, handed the descriptor)
+      const descriptor = options.descriptors && JSON.stringify(m.name.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()));
+      const getStep = (target) => descriptor ? `impl.get_descriptor(${target}, ${descriptor})`
+        : key === m.name ? `impl.get_${m.name}(${target})` : `impl[${JSON.stringify(`get_${m.name}`)}](${target})`;
+      const setStep = (target, value) => descriptor ? `impl.set_descriptor(${target}, ${descriptor}, ${value})`
+        : key === m.name ? `impl.set_${m.name}(${target}, ${value})` : `impl[${JSON.stringify(`set_${m.name}`)}](${target}, ${value})`;
       // (…[LegacyLenientThis] only an event handler's here, whose accessors the installing class's are)
       if ((m.extAttrs || []).some((e) => e.name === 'LegacyLenientThis')) throw new Error(`${label}: a [LegacyLenientThis] attribute is not generated yet`);
       const reflection = options.install ? reflectionOf(name, m, { iface: name, member: m.name }) : null;
@@ -1921,8 +1928,8 @@ function generateInterface(def, options = {}) {
       const getter = slot ? `return ${slotRead};`
         : observed ? `return observableArrayOf(${self}, '${m.name}', OBSERVED_${m.name});`
         : reflection?.get ? `const self = ${self}; return ${reflection.get};`
-        : options.selfChecked?.includes(m.name) ? `return ${getImpl}(this ?? globalThis);`
-        : `return ${getImpl}(${self});`;
+        : options.selfChecked?.includes(m.name) ? `return ${getStep('this ?? globalThis')};`
+        : `return ${getStep(self)};`;
       out.push(`    get ${key}() { ${promiseOf(m) ? rejecting(getter) : getter} }`);
       const forwards = (m.extAttrs || []).find((e) => e.name === 'PutForwards');
       if (forwards) {
@@ -1931,7 +1938,7 @@ function generateInterface(def, options = {}) {
         // (…the object no object — a document's `location` with no window — a TypeError)
         const target = forwards.rhs.value;
         const notObject = JSON.parse(failure({ iface: name, member: m.name }, 'The attribute value is not an object'));
-        out.push(`    set ${key}(v) { const object = ${slotRead ?? `${getImpl}(${self})`}; if (!isObject(object)) throw new TypeError(${JSON.stringify(notObject)}); object.${target} = v; }`);
+        out.push(`    set ${key}(v) { const object = ${slotRead ?? getStep(self)}; if (!isObject(object)) throw new TypeError(${JSON.stringify(notObject)}); object.${target} = v; }`);
       } else if ((m.extAttrs || []).some((e) => e.name === 'Replaceable')) {
         // [Replaceable] (Web IDL §3.7.6): a write to the read-only attribute replaces it with a data property of the
         // object — a page's `innerWidth = 1024` keeps its own value, and the attribute is gone for it
@@ -1944,7 +1951,7 @@ function generateInterface(def, options = {}) {
         // (…an enumeration's: a string it has not is ignored, not an error — Web IDL §3.7.6)
         const value = `enumValue(v, ${JSON.stringify(enums.get(m.idlType.idlType))}, ${failure({ iface: name, member: m.name })})`;
         const v = m.idlType.nullable ? `${nullish('v')} ? null : ${value}` : value;
-        out.push(`    set ${key}(v) { const self = ${self}; const value = ${v}; if (value !== undefined) { ${withCEReactions(m, `${setImpl}(self, value);`)} } }`);
+        out.push(`    set ${key}(v) { const self = ${self}; const value = ${v}; if (value !== undefined) { ${withCEReactions(m, `${setStep('self', 'value')};`)} } }`);
       } else if (!m.readonly && eventSlot) {
         out.push(`    set ${key}(v) { ${self}.${slot} = ${conversion(m.idlType, 'v', { iface: name, member: m.name }, checks)}; }`);
       } else if (!m.readonly && observed) {
@@ -1955,7 +1962,7 @@ function generateInterface(def, options = {}) {
         out.push(`    set ${key}(v) { const self = ${self}; v = ${v}; ${withCEReactions(m, `${reflection.set};`)} }`);
       } else if (!m.readonly) {
         const v = conversion(m.idlType, 'v', { iface: name, member: m.name }, checks);
-        out.push(`    set ${key}(v) { ${ceReactionsOf(m) ? `const self = ${self}; const value = ${v}; ${withCEReactions(m, `${setImpl}(self, value);`)}` : `${setImpl}(${self}, ${v});`} }`);
+        out.push(`    set ${key}(v) { ${ceReactionsOf(m) ? `const self = ${self}; const value = ${v}; ${withCEReactions(m, `${setStep('self', 'value')};`)}` : `${setStep(self, v)};`} }`);
       }
       continue;
     }
