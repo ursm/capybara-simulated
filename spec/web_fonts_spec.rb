@@ -212,6 +212,24 @@ RSpec.describe 'web fonts', engine_global: true do
     expect(s.evaluate_script("Array.from(document.fonts).filter(function (f) { return f.family === 'Gone'; })[0].status")).to eq('error')
   end
 
+  # A face another realm loads moves a frame's set all the same, and the set's events are its own realm's — its
+  # FontFaceSetLoadEvent, its `fontfaces` arrays — whichever realm's face went loading or failed.
+  it "fires a set's load events in the set's realm for a face of another realm's" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><iframe srcdoc="<p>x"></iframe>']] })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.__l = [];
+      const w = frames[0], set = w.document.fonts;
+      for (const t of ['loading', 'loadingdone', 'loadingerror']) {
+        set.addEventListener(t, (e) => __l.push([t, e instanceof w.FontFaceSetLoadEvent, e.fontfaces instanceof w.Array]));
+      }
+      const f = new FontFace('X', 'url(/nope.woff)');
+      set.add(f);
+      f.load().catch(() => {});
+    JS
+    expect(s.evaluate_script('__l')).to eq([['loading', true, true], ['loadingdone', true, true], ['loadingerror', true, true]])
+  end
+
   # (…`ready` fulfilled as the set switches to loaded, its `loadingdone` / `loadingerror` a task queued then: CSS Font
   # Loading "switch the FontFaceSet to loaded", steps 4-5 (ED 22 October 2026) — where Chrome fires both events first
   # and Firefox fulfils it between them: `loading | done:1 | error:1 | ready:loaded` and `loading | done:1 | ready:loaded

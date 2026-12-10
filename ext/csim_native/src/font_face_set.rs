@@ -182,9 +182,13 @@ impl SetHandle {
         self.queue_events(scope, DONE_EVENTS);
     }
     // …the task, on its realm's event loop: the bindings' `fireFontLoadEvents` (font-face.js), with the FontFaceSet and
-    // which events (CSS Font Loading "queue a task to fire a font load event").
+    // which events (CSS Font Loading "queue a task to fire a font load event") — the set's realm's step, whichever realm's
+    // face moved it, so its events are that realm's objects.
     fn queue_events(&self, scope: &mut v8::PinScope<'_, '_>, which: u32) {
-        let (Some(owner), Some(fire)) = (self.owner(scope), crate::dom::host_step(scope, "fireFontLoadEvents")) else { return };
+        let Some(owner) = self.owner(scope) else { return };
+        let Some(context) = owner.get_creation_context(scope) else { return };
+        let scope = &mut v8::ContextScope::new(scope, context);
+        let Some(fire) = crate::dom::host_step(scope, "fireFontLoadEvents") else { return };
         let which = v8::Integer::new_from_unsigned(scope, which).into();
         crate::timers::queue_task_at(scope, self.realm, fire, &[owner.into(), which]);
     }
@@ -194,6 +198,28 @@ impl SetHandle {
         if loading.delete(scope, face.into()) == Some(true) && loading.size() == 0 {
             self.switch_to_loaded(scope);
         }
+    }
+    // The FontFace `face` (its state `state`) is `loading`, for the set: appended to its [[LoadingFonts]], where it is not
+    // there already — the set switched to loading where it was the first.
+    fn face_loading(&self, scope: &mut v8::PinScope<'_, '_>, face: v8::Local<'_, v8::Object>, state: v8::Local<'_, v8::Object>) {
+        let loading = self.loading.map(scope);
+        if loading.has(scope, face.into()) == Some(true) {
+            return;
+        }
+        let first = loading.size() == 0;
+        loading.set(scope, face.into(), state.into());
+        if first {
+            self.switch_to_loading(scope);
+        }
+    }
+    // …or `loaded` (`ok`) or `error`: added to its [[LoadedFonts]] or [[FailedFonts]], out of its [[LoadingFonts]] — the
+    // set switched to loaded where it was the last one there.
+    fn face_settled(&self, scope: &mut v8::PinScope<'_, '_>, face: v8::Local<'_, v8::Object>, ok: bool) {
+        let list = if ok { &self.loaded } else { &self.failed };
+        let mut faces = list.get(scope);
+        faces.push(face);
+        list.set(scope, &faces);
+        self.not_loading(scope, face);
     }
     // Whether it holds the FontFace `face`: one of its CSS-connected faces, or one script added.
     fn holds(&self, scope: &mut v8::PinScope<'_, '_>, face: v8::Local<'_, v8::Object>) -> bool {
@@ -455,31 +481,22 @@ fn css_face_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     }
 }
 
-// __dom.fsFaceLoading(set, face, state): the FontFace `face` (its state `state`) is `loading`, for the set: appended to its
-// [[LoadingFonts]], where it is not there already — the set switched to loading where it was the first.
-fn face_loading_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(s), Ok(face), Ok(state)) = (set(scope, args.get(0)), v8::Local::<v8::Object>::try_from(args.get(1)), v8::Local::<v8::Object>::try_from(args.get(2))) else { return };
-    let loading = s.loading.map(scope);
-    if loading.has(scope, face.into()) == Some(true) {
-        return;
+// The FontFace `face` of state `state` went `loading` (None) or settled (`Some(ok)`), for every set that holds it, of
+// whichever realm (CSS Font Loading "load()" steps: "for each FontFaceSet font face is in") — those sets, whose
+// [[ReadyPromise]] the bindings settle as they stand now (font-face.js `syncReady`).
+pub(crate) fn face_moved<'s>(scope: &mut v8::PinScope<'s, '_>, state: v8::Local<'_, v8::Object>, face: v8::Local<'_, v8::Object>, settled: Option<bool>) -> Vec<v8::Local<'s, v8::Value>> {
+    let mut owners = Vec::new();
+    for set_state in crate::font_face_state::sets(scope, state.into()) {
+        let Some(s) = set(scope, set_state.into()) else { continue };
+        match settled {
+            None => s.face_loading(scope, face, state),
+            Some(ok) => s.face_settled(scope, face, ok),
+        }
+        if let Some(owner) = s.owner(scope) {
+            owners.push(owner.into());
+        }
     }
-    let first = loading.size() == 0;
-    loading.set(scope, face.into(), state.into());
-    if first {
-        s.switch_to_loading(scope);
-    }
-}
-
-// __dom.fsFaceSettled(set, face, ok): the FontFace `face` is `loaded` (`ok`) or `error`, for the set: added to its
-// [[LoadedFonts]] or [[FailedFonts]], out of its [[LoadingFonts]] — the set switched to loaded where it was the last
-// one there.
-fn face_settled_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(s), Ok(face)) = (set(scope, args.get(0)), v8::Local::<v8::Object>::try_from(args.get(1))) else { return };
-    let list = if args.get(2).is_true() { &s.loaded } else { &s.failed };
-    let mut faces = list.get(scope);
-    faces.push(face);
-    list.set(scope, &faces);
-    s.not_loading(scope, face);
+    owners
 }
 
 // __dom.fsEnvironmentSettled(set): its document completely loaded — the set pending on the environment no more, switched to
@@ -567,8 +584,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "fsConnect", connect_op, context_id);
     crate::dom::register(scope, ns, "fsUsedFontsDue", used_fonts_due_op, context_id);
     crate::dom::register(scope, ns, "fsCssFace", css_face_op, context_id);
-    crate::dom::register(scope, ns, "fsFaceLoading", face_loading_op, context_id);
-    crate::dom::register(scope, ns, "fsFaceSettled", face_settled_op, context_id);
     crate::dom::register(scope, ns, "fsEnvironmentSettled", environment_settled_op, context_id);
     crate::dom::register(scope, ns, "fsTakeDone", take_done_op, context_id);
     crate::dom::register(scope, ns, "fsReady", ready_op, context_id);

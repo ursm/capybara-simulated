@@ -241,6 +241,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "ffSetFile", set_file_op, context_id);
     crate::dom::register(scope, ns, "ffStart", start_op, context_id);
     crate::dom::register(scope, ns, "ffSettle", settle_op, context_id);
+    crate::dom::register(scope, ns, "ffSettleTask", settle_task_op, context_id);
     crate::dom::register(scope, ns, "ffFile", file_op, context_id);
 }
 
@@ -301,26 +302,55 @@ fn set_file_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     face.borrow_mut().file = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
 }
 
-// __dom.ffStart(state) -> whether the face was `unloaded`, and is `loading` now.
+// __dom.ffStart(state, face) -> false where the face was not `unloaded`; else, `loading` now, the sets that hold it (the
+// FontFace `face`, where given) told — those sets (font_face_set.rs `face_moved`).
 fn start_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(face) = face(scope, args.get(0)) else { return };
-    let mut f = face.borrow_mut();
-    let unloaded = f.status == UNLOADED;
-    if unloaded {
+    let Some(face) = face(scope, args.get(0)) else { return rv.set_bool(false) };
+    {
+        let mut f = face.borrow_mut();
+        if f.status != UNLOADED {
+            return rv.set_bool(false);
+        }
         f.status = LOADING;
     }
-    rv.set_bool(unloaded);
+    told(scope, &args, &mut rv, None);
 }
 
-// __dom.ffSettle(state, ok) -> whether the face settled now: `loaded` or `error` by `ok`, where it was neither.
+// __dom.ffSettle(state, ok, face) -> false where the face was settled already; else, `loaded` or `error` by `ok` now, the
+// sets that hold it (`face`, where given) told — those sets.
 fn settle_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(face) = face(scope, args.get(0)) else { return };
-    let mut f = face.borrow_mut();
-    let open = f.status == UNLOADED || f.status == LOADING;
-    if open {
-        f.status = if args.get(1).is_true() { LOADED } else { ERROR };
+    let Some(face) = face(scope, args.get(0)) else { return rv.set_bool(false) };
+    let ok = args.get(1).is_true();
+    {
+        let mut f = face.borrow_mut();
+        if f.status != UNLOADED && f.status != LOADING {
+            return rv.set_bool(false);
+        }
+        f.status = if ok { LOADED } else { ERROR };
     }
-    rv.set_bool(open);
+    told(scope, &args, &mut rv, Some(ok));
+}
+// (…the sets told: those of the face its state's op was given last, none where it was not)
+fn told(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, rv: &mut v8::ReturnValue<'_, v8::Value>, settled: Option<bool>) {
+    let at = if settled.is_some() { 2 } else { 1 };
+    let (Ok(state), Ok(owner)) = (v8::Local::<v8::Object>::try_from(args.get(0)), v8::Local::<v8::Object>::try_from(args.get(at))) else {
+        return rv.set(v8::Array::new(scope, 0).into());
+    };
+    let sets = crate::font_face_set::face_moved(scope, state, owner, settled);
+    rv.set(v8::Array::new_with_elements(scope, &sets).into());
+}
+
+// __dom.ffSettleTask(state, face, ok, syntax) — the face's load settled by `ok` as a task of the calling realm's (CSS Font
+// Loading "load()": "when the load operation completes … queue a task"): the bindings' `finishFontFace` (font-face.js)
+// with the FontFace `face`, `ok`, and whether an error is the SyntaxError of a buffer that is no font.
+fn settle_task_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if face(scope, args.get(0)).is_none() {
+        return;
+    }
+    let Some(finish) = crate::dom::host_step(scope, "finishFontFace") else { return };
+    let cid = crate::dom::realm_id(scope, &args);
+    let (owner, ok, syntax) = (args.get(1), v8::Boolean::new(scope, args.get(2).is_true()).into(), v8::Boolean::new(scope, args.get(3).is_true()).into());
+    crate::timers::queue_task_at(scope, cid, finish, &[owner, ok, syntax]);
 }
 
 // The face of state `state` is CSS-connected (CSS Font Loading §2.2, font_face_set.rs `fsConnect`): of the rule `rule`,
