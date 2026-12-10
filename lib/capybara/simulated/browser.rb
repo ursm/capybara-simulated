@@ -11976,12 +11976,14 @@ module Capybara
         # A URL that matches about:blank names an empty, network-less document (HTML "navigate": about:blank's navigation
         # params made with no fetch): its origin its initiator's (`type`), an opaque one for none (a visit's — HTML
         # "determine the origin", Chrome measured — or an opaque initiator's: a sandboxed document's), and its base URL that
-        # document's: the page's own where the page's document navigates it (its realm, 0), else the initiator's URL (its
-        # base URL not known here — a gap) — a replay's its entry's document state's (document_init.rs `about_origin`); its
-        # referrer the request's, under the initiator's policy — the initiator's, though the window be at its initial about:blank still
-        # (that one made with the window, its creator's: `open_initial_document`).
+        # document's base URL — the page's, or a frame's of it (`navigation_source`), read as it commits, as a window's is
+        # (document_init.rs `creator`) — its URL where that frame is gone since; a replay's its entry's document state's
+        # (document_init.rs `about_origin`); its referrer the request's, under the initiator's policy — the initiator's,
+        # though the window be at its initial about:blank still (that one made with the window, its creator's:
+        # `open_initial_document`).
         when 'about_blank'
-          base = initiator&.fetch(:realm, nil)&.zero? ? {base_realm: 0} : {about_base: initiator&.fetch(:url).to_s}
+          realm = initiator&.fetch(:realm, nil)
+          base = realm && (realm.zero? || @runtime.frame_realm_alive?(realm)) ? {base_realm: realm} : {about_base: initiator&.fetch(:url).to_s}
           self.page_url = url
           record_response(*ABOUT_BLANK_RESPONSE)
           boot_response_into_ctx('', coop: payload, initiator: source_policy_container(fetch), about_origin: type, replay: fetch.replays?, **base)

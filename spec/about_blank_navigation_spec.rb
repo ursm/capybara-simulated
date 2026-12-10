@@ -12,6 +12,7 @@ RSpec.describe 'a navigation to about:blank' do
     simulated_session(lambda {|env|
       req = Rack::Request.new(env)
       next [200, {'content-type' => 'text/html', 'content-security-policy' => 'sandbox allow-scripts'}, ['<!DOCTYPE html>boxed']] if req.path == '/boxed'
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><base href=/framed/><body><a href=about:blank target=_top>frame</a>']] if req.path == '/frame/doc'
 
       page = "<!DOCTYPE html><meta name=referrer content=#{req.params['policy']}><base href=/sub/><body>page"
       [200, {'content-type' => 'text/html'}, [page]]
@@ -59,5 +60,15 @@ RSpec.describe 'a navigation to about:blank' do
   it "is of its initiator's origin and base URL, referred under its policy" do
     expect(blank_from('no-referrer')).to eq(['about:blank', 'http://www.example.com', 'http://www.example.com/sub/', ''])
     expect(blank_from('origin')).to eq(['about:blank', 'http://www.example.com', 'http://www.example.com/sub/', 'http://www.example.com/'])
+  end
+
+  # (…a frame's document its initiator — a `_top` link's of it: its base URL that document's, not the page's nor the URL
+  # it is at — HTML "navigate", the initiator base URL snapshot)
+  it "is of a frame initiator's base URL" do
+    session.visit '/?policy=origin'
+    session.execute_script("document.body.innerHTML = '<iframe src=/frame/doc></iframe>'")
+    session.within_frame(0) { session.click_link('frame') }
+    session.evaluate_script('1')
+    expect(session.evaluate_script('[location.href, document.baseURI]')).to eq(['about:blank', 'http://www.example.com/framed/'])
   end
 end
