@@ -56,7 +56,6 @@ const MODE: u32 = 0;
 const READY: u32 = 1;
 const FLAGS: u32 = 2;
 const INSERTIONS: u32 = 3;
-const DESTRUCTIVE_IGNORED: u32 = 4;
 // (…and the number of the document its load lifecycle is of: `Lifecycle::generation`)
 const GENERATION: u32 = 5;
 // …and the flags that say a document has no browsing context, and that a scoped registry initialized it (`FLAGS`'s
@@ -223,11 +222,13 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "docLastModified", doc_last_modified, context_id);
     crate::dom::register(scope, ns, "currentScript", current_script, context_id);
     crate::dom::register(scope, ns, "setCurrentScript", set_current_script, context_id);
+    crate::dom::register(scope, ns, "ignoreDestructiveWrites", ignore_destructive_writes, context_id);
 }
 
 // __dom.docState(docNid, field) -> the document's field (0 its mode — 0 no-quirks, 1 limited-quirks, 2 quirks; 1 its
-// readiness — 0 loading, 1 interactive, 2 complete; 2 its flags, the bindings'; 3 its markup insertion counter; 4 its
-// ignore-destructive-writes counter; 5 the number of the document its load lifecycle is of).
+// readiness — 0 loading, 1 interactive, 2 complete; 2 its flags, the bindings'; 3 its markup insertion counter; 5 the
+// number of the document its load lifecycle is of). (4, its ignore-destructive-writes counter, is `ignoreDestructiveWrites`'
+// alone.)
 fn doc_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     // (…the state a document starts with for one the engine holds none of, as the fast call answers)
     let doc = nid_arg(scope, &args, 0);
@@ -241,7 +242,6 @@ fn field_of(state: DocumentState, field: u32) -> u32 {
         READY => state.lifecycle.ready,
         FLAGS => state.flags,
         INSERTIONS => state.insertions,
-        DESTRUCTIVE_IGNORED => state.destructive_ignored,
         GENERATION => state.lifecycle.generation(),
         _ => 0,
     }
@@ -278,9 +278,18 @@ fn set_doc_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
         READY => state.lifecycle.ready = value.min(2),
         FLAGS => state.flags = value,
         INSERTIONS => state.insertions = value,
-        DESTRUCTIVE_IGNORED => state.destructive_ignored = value,
         _ => {}
     }
+}
+
+// __dom.ignoreDestructiveWrites(docNid, raise) — the document's ignore-destructive-writes counter raised (`raise`) or
+// lowered, none below 0: HTML "execute the script element" steps 4 and 6, around a script from an external file or a
+// module script.
+fn ignore_destructive_writes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(doc) = nid_arg(scope, &args, 0) else { return };
+    let raise = args.get(1).is_true();
+    let state = crate::dom::dom(scope).arena.document_states.0.entry(doc).or_default();
+    state.destructive_ignored = if raise { state.destructive_ignored + 1 } else { state.destructive_ignored.saturating_sub(1) };
 }
 
 // __dom.currentScript(docNid) -> the document's currently executing script, or null.
