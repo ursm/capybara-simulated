@@ -409,7 +409,7 @@ const INTERFACES = [
   }],
   ['mathml-core', 'MathMLElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
   ['html', 'Window', {
-    install: true,
+    classOnly: true,
     incumbent: ['location'],
     omit: {
       ...NO_TOUCH,
@@ -2355,7 +2355,9 @@ function elementClass(def, constructors) {
   ].join('\n');
 }
 
-// A `classOnly` interface's class: one no object is constructed of, its objects the hand-written code's (see `classOnly`).
+// A `classOnly` interface's class: one no object is constructed of, its objects the hand-written code's (see `classOnly`) —
+// a [Global] interface's exposed as its global is made of it, which its install leaves to it: a worker's kind's alone of
+// the three a worker realm may be.
 function onlyClass(def, constructors, returns) {
   const name = def.name;
   if (constructors.length) throw new Error(`${name}: a classOnly interface with a constructor is not generated yet`);
@@ -2364,6 +2366,7 @@ function onlyClass(def, constructors, returns) {
     `export function define${name}(${def.inheritance ? 'Parent, ' : ''}impl) {`,
     `  const ${name} = ({ ${name}: class extends Object { constructor() { throw new TypeError("Failed to construct '${name}': Illegal constructor"); } } }).${name};`,
     def.inheritance ? `  inheritInterface(${name}, Parent);` : `  rootInterface(${name});`,
+    ...(isGlobal(def) ? [`  exposeInterface('${name}', ${name});`] : []),
     ...(returns ? [`  return { iface: ${name}, members: ${install} };`] : [`  ${install};`, `  return ${name};`]),
     `}`
   ].join('\n');
