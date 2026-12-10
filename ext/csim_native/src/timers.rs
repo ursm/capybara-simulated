@@ -965,6 +965,29 @@ pub(crate) fn queue_task_in(scope: &mut v8::PinScope<'_, '_>, task: v8::Local<'_
     let key = crate::dom::call_host_step(scope, "setTimeout", &[task.into(), delay])?;
     key.integer_value(scope)
 }
+// …and one of realm `realm`'s event loop, queued by the engine itself: `task` called with `args` as it runs — in that
+// realm's step, which `task`, a function of the calling realm's bindings, finds its global from — a plain task, in turn
+// with whatever else is due now (a `storage` event's: HTML "queue a global task on the DOM manipulation task source",
+// storage_areas.rs). Its key; none for a realm that takes no tasks.
+pub(crate) fn queue_task_at(scope: &mut v8::PinScope<'_, '_>, realm: i32, task: v8::Local<'_, v8::Function>, args: &[v8::Local<'_, v8::Value>]) -> Option<i64> {
+    let handler = v8::Global::new(scope, v8::Local::<v8::Value>::from(task));
+    let list: v8::Local<v8::Value> = v8::Array::new_with_elements(scope, args).into();
+    let list = v8::Global::new(scope, list);
+    let arena = &mut dom(scope).arena;
+    if !arena.takes_timers(realm) {
+        return None;
+    }
+    arena.task_keys.last -= 1;
+    let key = arena.task_keys.last;
+    arena.task_keys.realms.insert(key, realm);
+    let due = arena.event_loop.clock;
+    let seq = arena.task_place(realm, false);
+    arena.event_loop.changed();
+    let timer = Timer { due, turn: IN_TURN, seq, handler, args: Some(list), period: None, nesting: 0, not_early: None };
+    arena.enter(realm).timers.add(key, timer);
+    wake(scope);
+    Some(key)
+}
 pub(crate) fn cancel_task(scope: &mut v8::PinScope<'_, '_>, key: i64) -> Option<()> {
     let key = v8::Number::new(scope, key as f64).into();
     crate::dom::call_host_step(scope, "clearTimeout", &[key]).map(drop)

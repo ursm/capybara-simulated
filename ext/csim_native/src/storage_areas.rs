@@ -190,9 +190,9 @@ fn changed(
 
 // The `storage` events of `change` queued in this isolate: one at each of its documents that has the area — its storage
 // key the area's and, a sessionStorage area's, its top-level traversable's shed the area's — a task of its realm's event
-// loop (HTML "queue a global task on the DOM manipulation task source"), which the bindings fire it in (storage.js
-// `storageTask`): the documents there were as the change was made (`storage_event_targets`), but `source`'s — the one
-// whose Storage object changed, none for another window's.
+// loop (HTML "queue a global task on the DOM manipulation task source": timers.rs `queue_task_at`), which the bindings
+// fire it in (storage.js `fireStorageEvent`): the documents there were as the change was made (`storage_event_targets`),
+// but `source`'s — the one whose Storage object changed, none for another window's.
 pub(crate) fn fire(scope: &mut v8::PinScope<'_, '_>, change: &crate::window_mail::Change, source: Option<i32>) {
     let arena = &mut crate::dom::dom(scope).arena;
     let (shed, site, origin) = (change.area.0, &change.area.1, &change.area.2);
@@ -213,9 +213,10 @@ pub(crate) fn fire(scope: &mut v8::PinScope<'_, '_>, change: &crate::window_mail
     });
     let Some(url) = v8::String::new(scope, &change.url) else { return };
     let shed = v8::Number::new(scope, shed as f64).into();
+    let Some(event) = crate::dom::host_step(scope, "fireStorageEvent") else { return };
     for realm in targets {
-        let realm = v8::Integer::new(scope, realm).into();
-        crate::dom::call_host_step(scope, "storageTask", &[realm, shed, key, old, new, url.into()]);
+        let at = v8::Integer::new(scope, realm).into();
+        crate::timers::queue_task_at(scope, realm, event, &[at, shed, key, old, new, url.into()]);
     }
 }
 // __dom.storageKey(partition, realm, index) -> the index-th item's key, in the order the items were set first, or null.
