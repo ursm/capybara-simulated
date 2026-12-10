@@ -250,6 +250,17 @@ RSpec.describe 'web fonts loading in parallel' do
           });
         </script>
       HTML
+      # A page with no face: the set pending on its document's loading from the first, so its `ready` is fulfilled — and,
+      # as the switch to loaded that fulfils it queues its task, a `loadingdone` of no face fired — once the document has
+      # completely loaded.
+      '/empty.html' => head + <<~HTML,
+        <span id="s">abcd</span><script>
+          var fs = document.fonts;
+          L.push('status:' + fs.status);
+          fs.onloadingdone = function (e) { L.push('loadingdone:' + e.fontfaces.length + ':' + fs.status); };
+          fs.ready.then(function () { L.push('ready:' + fs.status); });
+        </script>
+      HTML
       # Text an animation frame callback inserts, of a face nothing has loaded: the update's layout after the callbacks
       # begins its load, so a task the callback queued reads the set `loading`, the callback itself and its microtasks
       # `loaded` (Chrome and Firefox, csim-bench gen46 `fontraf`).
@@ -421,16 +432,28 @@ RSpec.describe 'web fonts loading in parallel' do
     expect(log(s)).to include(at('loaded', 300, 80))
   end
 
-  # CSS Font Loading §3.1. "Switch the FontFaceSet to loading" sets `status` at once and queues the task that fires
-  # `loading`. "…to loaded" sets `status` and fulfils `ready` at once, then queues ONE task that fires `loadingdone` and
-  # then `loadingerror`, so `ready`'s reaction (a microtask) runs before either event. The spec's order. Chrome and
-  # Firefox each depart from it, in different ways, so they are no tiebreak here.
+  # The set's switch to loaded as the document completes queues a task that fires `loadingdone` with no face, behind
+  # `ready`'s reaction (CSS Font Loading §2.4, the spec order of §3.1 below). Firefox fires it (`loadingdone:0:loaded`
+  # before `ready`, csim-bench gen46 `empty`); Chrome fulfils `ready` and fires none.
+  it 'fires a loadingdone of no face as the document of a page with no face completes' do
+    s = visit('/empty.html')
+    s.document.synchronize { raise Capybara::ExpectationNotMet unless log(s).any? {|e| e.start_with?('loadingdone') } }
+    expect(log(s).grep(/\A(status|ready|loadingdone)/)).to eq(['status:loaded', 'ready:loaded', 'loadingdone:0:loaded'])
+  end
+
+  # The rendering update's layout after the animation frame callbacks begins loading a face the text they inserted uses:
+  # `status` still `loaded` in the callback and its microtasks, `loading` in a task it queued (Chrome and Firefox,
+  # csim-bench gen46 `fontraf`).
   it 'begins loading the faces of text an animation frame callback inserts at the layout after the callbacks' do
     s = visit('/raf.html')
     s.document.synchronize { raise Capybara::ExpectationNotMet unless log(s).any? {|e| e.start_with?('next raf') } }
     expect(log(s).drop_while {|e| !e.start_with?('raf') }).to eq(['raf:loaded', 'microtask:loaded', 'task:loading', 'loading', 'next raf:loading'])
   end
 
+  # CSS Font Loading §3.1. "Switch the FontFaceSet to loading" sets `status` at once and queues the task that fires
+  # `loading`. "…to loaded" sets `status` and fulfils `ready` at once, then queues ONE task that fires `loadingdone` and
+  # then `loadingerror`, so `ready`'s reaction (a microtask) runs before either event. The spec's order. Chrome and
+  # Firefox each depart from it, in different ways, so they are no tiebreak here.
   it 'goes through the FontFaceSet loading cycle in the spec order' do
     s = visit('/cycle.html')
     s.document.synchronize { raise Capybara::ExpectationNotMet unless log(s).any? {|e| e.start_with?('loadingerror') } }
