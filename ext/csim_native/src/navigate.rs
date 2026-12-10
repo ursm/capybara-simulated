@@ -80,6 +80,7 @@ enum Phase {
     Hop,
     Answered,
     Facts,
+    Read,
     Sniffed,
     Discarded,
     Ended,
@@ -620,10 +621,23 @@ impl Machine {
                             self.phase = Phase::Sniffed;
                             return Ok(Some(cmd(ruby, "read_body", &[])));
                         }
+                        // (…a document the network's response makes read before it is made, its content codings undone
+                        // as it is: one that fails to decode a network error — Fetch "HTTP-network fetch", Chrome's
+                        // ERR_CONTENT_DECODING_FAILED and Firefox's "Content Encoding Error" pages alike; a worker's body
+                        // one its Response already decoded — read whatever its commit makes of it after, a supersession
+                        // or a blocked response's error document, its raw bytes kept as its body (`take_rack_body`))
+                        Outcome::Document if !self.response.from_worker => {
+                            self.phase = Phase::Read;
+                            return Ok(Some(cmd(ruby, "read_body", &[])));
+                        }
                         outcome => end_hops!(outcome),
                     }
                 }
+                Phase::Read => end_hops!(if matches!(given, Answer::Bool(false)) { Outcome::Fail } else { Outcome::Document }),
                 Phase::Sniffed => {
+                    if matches!(given, Answer::Bool(false)) {
+                        end_hops!(Outcome::Fail);
+                    }
                     let supplied = self.response.fields.take().and_then(|f| f.content_type);
                     let head = given.value().filter(|v| !v.is_nil()).map(RString::try_convert).transpose()?.map(crate::fetch_rules::ruby_bytes).unwrap_or_default();
                     let outcome = match crate::mime::load(supplied.as_deref(), &head[..head.len().min(1445)]) {
@@ -639,9 +653,7 @@ impl Machine {
                 Phase::Discarded => {
                     self.phase = Phase::Ended;
                     if self.kind.top_level() {
-                        // (…its document's body read first, which an app may take its time over)
-                        let reads = self.outcome == Some(Outcome::Document);
-                        return Ok(Some(cmd(ruby, "awaited", &[reads.into_value_with(ruby)])));
+                        return Ok(Some(cmd(ruby, "awaited", &[])));
                     }
                 }
                 Phase::Ended => {
@@ -810,7 +822,8 @@ impl Navigation {
     // - ['awaited'] -> what is planned that no number records yet (navigation_plan.rs `navigationAwaited`);
     // - ['sw_fetch', url, request] -> a worker's response [status, headers] (its body the host's), nil none (the network
     //   next), false a network error; ['network', url, method, headers, body, content type, cookie context] -> [status, headers], nil a
-    //   network error; ['read_body'] -> the response's body; ['coop_facts'] -> [origin, initial about:blank, popup
+    //   network error; ['read_body'] -> the response's body, its content codings undone — false where they fail to
+    //   decode; ['coop_facts'] -> [origin, initial about:blank, popup
     //   sandboxing flags] of the document it leaves; ['discard_client', id]: a reserved client let go;
     // - ['superseded', client id], ['unmodeled'], ['commit', step, client id, document type, blob] (the step:
     //   navigation_fetch.rs `step_for_ruby`; a `blob:` URL's blob [type, bytes]): its end.

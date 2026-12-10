@@ -7040,20 +7040,22 @@ module Capybara
         when 'blob'
           blob = blob_snapshot(args[0])
           blob && [blob[:type], blob[:bytes].to_s]
-        when 'awaited'
-          # (…the document its last hop's response makes read first, which an app may take its time over)
-          hop.document ||= take_rack_body(hop) if args[0] && hop.rack_body
-          @runtime.realm_call(host.realm, 'navigationAwaited') == true
+        when 'awaited' then @runtime.realm_call(host.realm, 'navigationAwaited') == true
         when 'sw_fetch' then navigation_worker_hop(hop, *args)
         when 'network' then navigation_network_hop(hop, *args)
         when 'read_body'
-          hop.document ||= take_rack_body(hop)
+          # (…its content codings undone as the network's body is read — a worker's its Response's already — false a
+          # network error where they fail to decode)
+          (hop.document ||= take_rack_body(hop)) || false
         when 'coop_facts' then coop_facts(host.realm)
         when 'discard_client'
           discard_reserved_client(args[0]) if args[0]
           nil
         when 'superseded'
-          # (…its reserved client discarded, as one of no document is — a frame's navigation made none)
+          # (…its reserved client discarded, as one of no document is — a frame's navigation made none — its body let go
+          # unread: Rack's close contract)
+          close_rack_body(hop.rack_body) if hop.rack_body
+          hop.rack_body = nil
           discard_reserved_client(args[0]) if args[0]
           frame_navigation_made_no_document(host.realm) if host.kind == :frame
           nil
@@ -7096,11 +7098,14 @@ module Capybara
         hop.status, hop.headers, hop.rack_body, hop.status_text = response
         [hop.status, hop.headers]
       end
-      # …its Rack body read, and let go.
+      # …its Rack body read: its content codings undone, nil where they fail to decode — the bytes as they came kept as its
+      # body, which a download its sniffing found saves as one the response declared does (`save_downloaded_response`),
+      # cut short where they came so.
       private def take_rack_body(hop)
         body = hop.rack_body
-        hop.rack_body = nil
-        read_rack_body(body)
+        raw  = read_rack_body(body)
+        hop.rack_body = body.is_a?(CutShortBody) ? CutShortBody.new(raw) : [raw]
+        decode_content_encoding(raw, hop.headers)
       end
       # Handle Fetch: "If activeWorker's state is "activating", wait for activeWorker's state to become "activated"" — a
       # request into the scope of a worker still activating waits for it (an address-bar one too, Chrome's as measured),
@@ -7168,7 +7173,8 @@ module Capybara
           close_rack_body(hop.rack_body)
           hop.rack_body = nil
         end
-        document = hop.document || take_rack_body(hop) if hop && name == 'document'
+        # (…a document's body read as its response was: `read_body`)
+        document = hop.document if hop && name == 'document'
         blob &&= {type: blob[0], bytes: blob[1]}
         case host.kind
         when :page
