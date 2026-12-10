@@ -13,17 +13,17 @@ pub(crate) struct KeywordTable {
 
 // (…the tables the hand-written members read, by name — the bindings' all, the engine's those it reads too)
 #[allow(dead_code)]
-pub(crate) const BUTTON_TYPE: usize = 21;
+pub(crate) const BUTTON_TYPE: usize = 22;
 #[allow(dead_code)]
-pub(crate) const FORM_METHOD: usize = 22;
+pub(crate) const FORM_METHOD: usize = 23;
 #[allow(dead_code)]
-pub(crate) const FORM_ENCTYPE: usize = 23;
+pub(crate) const FORM_ENCTYPE: usize = 24;
 #[allow(dead_code)]
-pub(crate) const CONTENT_EDITABLE: usize = 24;
+pub(crate) const CONTENT_EDITABLE: usize = 25;
 #[allow(dead_code)]
-pub(crate) const DIR: usize = 16;
+pub(crate) const DIR: usize = 17;
 
-pub(crate) static TABLES: [KeywordTable; 25] = [
+pub(crate) static TABLES: [KeywordTable; 26] = [
     KeywordTable {
         keywords: &[
             ("", ""),
@@ -110,6 +110,14 @@ pub(crate) static TABLES: [KeywordTable; 25] = [
         ],
         missing: Some("toggle"),
         invalid: Some("toggle"),
+    },
+    KeywordTable {
+        keywords: &[
+            ("on", "on"),
+            ("off", "off"),
+        ],
+        missing: Some("on"),
+        invalid: Some("on"),
     },
     KeywordTable {
         keywords: &[

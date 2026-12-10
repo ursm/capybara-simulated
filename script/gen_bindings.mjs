@@ -1056,6 +1056,7 @@ const REFLECT_ENUMS = {
   'HTMLScriptElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'HTMLLinkElement.crossOrigin': CORS_SETTINGS,
   'HTMLScriptElement.crossOrigin': CORS_SETTINGS,
+  'HTMLFormElement.autocomplete': { keywords: ['on', 'off'], missing: 'on', invalid: 'on' },
   'HTMLLinkElement.fetchPriority': FETCH_PRIORITY,
   'HTMLScriptElement.fetchPriority': FETCH_PRIORITY,
   'HTMLImageElement.referrerPolicy': { keywords: REFERRER_POLICIES },
@@ -1096,6 +1097,17 @@ const REFLECT_ENUMS = {
 // (…and one whose number kind its IDL names alone — HTMLProgressElement's `max`, [ReflectPositive]; HTMLTextAreaElement's
 // `cols`, [ReflectPositiveWithFallback] — which the kind's definition makes one that reflects its own name)
 const REFLECT_IMPLIED_BY = ['ReflectNonNegative', 'ReflectPositive', 'ReflectPositiveWithFallback', 'ReflectRange'];
+// (…one the prose makes reflect, its IDL saying no [Reflect] — DOM's `id`, `className` and `slot` ("must reflect the …
+// content attribute"), an iframe's `srcdoc` (HTML: the attribute's value, or the empty string), HTML Media Capture's
+// `capture` and the Entries API's `webkitdirectory` — by the content attribute it reflects)
+const REFLECT_PROSE = {
+  'Element.id': 'id',
+  'Element.className': 'class',
+  'Element.slot': 'slot',
+  'HTMLIFrameElement.srcdoc': 'srcdoc',
+  'HTMLInputElement.capture': 'capture',
+  'HTMLInputElement.webkitdirectory': 'webkitdirectory'
+};
 // (…but the members a mixin's reflection gives one interface and not another the implementation's: ARIAMixin's, which
 // ElementInternals includes as state of its own, no content attribute)
 const REFLECTED_BY_IMPLEMENTATION = new Set(['ElementInternals.ARIAMixin']);
@@ -1125,11 +1137,15 @@ const REFLECT_ENUM_SETS = {
 function reflectionOf(iface, m, where) {
   if (REFLECTED_BY_IMPLEMENTATION.has(`${iface}.${m.parent?.name}`)) return null;
   const ext = new Map((m.extAttrs || []).map((e) => [e.name, e]));
+  const proseAttribute = REFLECT_PROSE[`${iface}.${m.name}`];
   const named = ext.get('Reflect') ?? ext.get('ReflectURL') ?? ext.get('ReflectSetter') ??
-    (REFLECT_IMPLIED_BY.some((name) => ext.has(name)) || REFLECT_ENUMS[`${iface}.${m.name}`] ? { name: 'Reflect' } : null);
+    (REFLECT_IMPLIED_BY.some((name) => ext.has(name)) || REFLECT_ENUMS[`${iface}.${m.name}`] || proseAttribute ? { name: 'Reflect' } : null);
   if (!named) return null;
-  const attr = JSON.stringify(named.rhs ? JSON.parse(named.rhs.value) : m.name.toLowerCase());
-  const type = m.idlType.idlType, nullable = m.idlType.nullable;
+  const attr = JSON.stringify(named.rhs ? JSON.parse(named.rhs.value) : proseAttribute ?? m.name.toLowerCase());
+  // (…a string a Trusted Types union admits — `(TrustedHTML or DOMString)` — a string's: no Trusted Type is made here)
+  const type = m.idlType.union && m.idlType.idlType.every((t) => t.idlType === 'DOMString' || /^Trusted/.test(t.idlType))
+    ? 'DOMString' : m.idlType.idlType;
+  const nullable = m.idlType.nullable;
   let get, set;
   if (type === 'DOMString' || type === 'USVString') {
     const keywords = REFLECT_ENUMS[`${iface}.${m.name}`];
