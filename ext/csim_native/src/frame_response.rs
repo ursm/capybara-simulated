@@ -292,7 +292,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     Ok(v8::Array::new_with_elements(scope, &[code, load]).into())
 }
 // The fields of the document a `FRAME_BUILD` answers, as the host's realm load takes them (v8_runtime.rb
-// `FRAME_LOAD_KEYS`), in the order `frame_response` makes their values.
+// `create_frame_realm`), in the order `frame_response` makes their values.
 const FRAME_LOAD: [&str; 12] = [
     "url",
     "body",

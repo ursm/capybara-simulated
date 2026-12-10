@@ -11543,19 +11543,19 @@ module Capybara
         )
         return unless committing
 
-        new_id = @runtime.reload_frame_realm(
-          realm_id,
-          parent.to_i,
-          url,
-          document_payload(bytes),
-          content_type,
-          client_id,
-          seed,
-          history_state:        history_state,
-          referrer:             referrer,
-          headers:              headers,
-          inline:               inline
-        ).to_i
+        # (…its record as the bridge's would be: v8_runtime.rb `create_frame_realm`)
+        load = seed.merge(
+          'url'          => url,
+          'body'         => document_payload(bytes),
+          'contentType'  => content_type,
+          'parent'       => parent.to_i,
+          'clientId'     => client_id,
+          'historyState' => history_state,
+          'referrer'     => referrer,
+          'headers'      => headers,
+          'inline'       => inline
+        )
+        new_id = @runtime.reload_frame_realm(realm_id, load).to_i
         return if new_id.zero?
         # (…the entry its navigation began made with it: `with_frame_entry`)
         began&.commit
