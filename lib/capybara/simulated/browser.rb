@@ -254,13 +254,6 @@ module Capybara
         # `current_url` read after the action returns the pre-action URL
         # instead of the navigated-to one (Avo filter `encoded_filters`).
         @action_url_baseline          = nil
-        # The URL of the page that navigated to the current document —
-        # HTTP `Referer` header on the response that loaded the page,
-        # exposed to JS as `document.referrer`. Tracked by `navigate`
-        # so post-auth flows (Discourse login: `cookie('destination_url',
-        # referrer)` when navigating from `/t/N` → `/login` via link
-        # click) can reconstruct the origin URL.
-        @current_referer              = ''
         # Cookies are origin-shared in real browsers — the Driver injects
         # the jars so aux windows (per-window VMs) see the same auth state
         # as the primary. Tests without a Driver (gem-internal callers)
@@ -2240,6 +2233,7 @@ module Capybara
           h[k.to_s.split('-').map(&:capitalize).join('-')] = v
         }
       end
+      # (…and the header map it answers with)
       def record_response(status, headers)
         @last_response_status  = status
         # (…a header list given as pairs a map of them, a repeated name's fields all kept: response_headers.rs `header_map`)
@@ -2283,8 +2277,8 @@ module Capybara
         params[:response] = Native.document_response(headers) if headers
         @runtime.call('documentInit', params.merge!(url: url.to_s, loopback: loopback_stand_in?))
       end
-      # …the page's next document's: of the response the page has (`@last_response_headers`), at its URL, its referrer the
-      # Referer its navigation sent (`@current_referer`) — `made` what its navigation makes of it besides; controlled where
+      # …the page's next document's: of its response's `headers`, at the page's URL, its referrer the Referer its navigation
+      # sent (`referrer`) — `made` what its navigation makes of it besides; controlled where
       # a fetch made it (`controlled` false: a `javascript:` URL's, an initial about:blank) by the worker its URL matches in
       # its own top-level site. (…a top-level about:blank or `blob:` document by none, a window's too: Service Workers
       # §2.5.1 would give it its creator's, but §2.5 says it is "not fully specified yet", and Chrome 157 and Firefox 159
@@ -2292,10 +2286,10 @@ module Capybara
       # its `controller` null)
       # (…its policy container the one its entry kept, a reload's or a traversal's — kept by it where it is a new one's:
       # document_init.rs)
-      private def page_document_init(controlled: true, **made)
+      private def page_document_init(headers, referrer, controlled: true, **made)
         url = page_url.to_s
         sw  = [@sw_partition, Native.site(url).to_s] if controlled && http_url?(url) && sw_registered?
-        document_init(url, headers: @last_response_headers, referrer: @current_referer.to_s, sw: sw, entry: active_entry(@session_history), **made)
+        document_init(url, headers: headers, referrer: referrer.to_s, sw: sw, entry: active_entry(@session_history), **made)
       end
       # The session history entry `history`'s top-level navigable is at, as the engine names it — none of a history with
       # no entry yet (a window at its initial about:blank).
@@ -2307,8 +2301,7 @@ module Capybara
       # (Driver#open_aux_window), which replaces it — one to about:blank none, the document at its URL instead.
       def open_initial_document(url = 'about:blank')
         self.page_url = url
-        record_response(*ABOUT_BLANK_RESPONSE)
-        boot_response_into_ctx('', initial: true, origin: 'null', controlled: false)
+        boot_response_into_ctx('', ABOUT_BLANK_RESPONSE, initial: true, origin: 'null', controlled: false)
       end
 
       def set_header(name, value)         ; @sticky_headers[name.to_s] = value.to_s ; end
@@ -3713,7 +3706,6 @@ module Capybara
           @viewport_width  = nil
           @viewport_height = nil
         end
-        @current_referer = ''
         record_response(*ABOUT_BLANK_RESPONSE)
         @document_handle = 0
         # A test may leave a frame switched-to without switching back
@@ -7140,7 +7132,7 @@ module Capybara
         when :frame then @runtime.frame_realm_alive?(host.realm) && prompt_to_unload_frame(host.realm) ? true : false
         end
       end
-      # …it goes on to its request: the page's URL changes it leaves behind, its referrer the request's.
+      # …it goes on to its request: the page's URL changes it leaves behind.
       private def navigation_begun(navigation, host)
         invalidate_find_cache
         return unless host.kind == :page
@@ -7157,8 +7149,6 @@ module Capybara
         @action_url_baseline = nil
         @navigating = true unless host.replayed
         note_url_changes
-        # (…the document's referrer the request's, the last hop's: a redirect determines it anew)
-        @current_referer = navigation.referrer.to_s
       end
       # …the opener policy a document of a local scheme it makes inherits (coop.rs `inherited`): of the document that made
       # the navigation, which its entry keeps for a replay (navigation_commit.rs `Commit::local_policy`).
@@ -7182,8 +7172,6 @@ module Capybara
         blob &&= {type: blob[0], bytes: blob[1]}
         case host.kind
         when :page
-          # (…the document's referrer the request's, the last hop's: a redirect determines it anew)
-          @current_referer = navigation.referrer.to_s
           commit_page_navigation(navigation, step, hop, document, blob, host.initiator)
         when :window then commit_window_navigation(navigation, host, step, hop, document, blob)
         when :frame then commit_frame_navigation(host.realm, navigation, step, hop, document, host.restored, replay: !host.replayed.nil?)
@@ -8015,13 +8003,11 @@ module Capybara
           @session_history = traversable
           @session_storage = traversable.session_storage
         end
-        @current_referer = made[:referrer].to_s
         blob = made[:blob]
-        return boot_blob_document(url, blob[:bytes], blob[:type], coop_switch: true, **made[:init]) if blob
+        return boot_blob_document(url, blob[:bytes], blob[:type], coop_switch: true, referrer: made[:referrer], **made[:init]) if blob
 
         self.page_url = url.to_s
-        record_response(*response)
-        boot_response_into_ctx(body.to_s, coop_switch: true, client_id: made[:client_id], **made[:init])
+        boot_response_into_ctx(body.to_s, response, referrer: made[:referrer], coop_switch: true, client_id: made[:client_id], **made[:init])
       end
 
       # Whether the window of realm `realm_id`'s document has transient activation now, unconsumed: the source snapshot of
@@ -9013,7 +8999,7 @@ module Capybara
         self.page_url = url.to_s
         # (…its encoding its type's where that says, the locale's default otherwise, as any top-level document's: Chrome and
         # Firefox alike, `cafÃ©` of a type with no charset, measured 2026-11-06)
-        record_response(200, {'content-type' => content_type.to_s.empty? ? 'text/html' : content_type.to_s})
+        response = [200, {'content-type' => content_type.to_s.empty? ? 'text/html' : content_type.to_s}]
         bytes = bytes.to_s.b
         # Make the blob URL fetchable from the document we're about to load — a blob:
         # document that fetches itself (or a media `src` first-party load) snapshots
@@ -9023,7 +9009,7 @@ module Capybara
         # partition entry — the blob keeps its original storage partition; this only makes it
         # first-party-fetchable in the window it was navigated into; a copy, which the next
         # page to begin here lets go of.
-        boot_response_into_ctx(bytes, coop_switch: coop_switch, **made) { Native.blob_registry_copy(@blob_window, url.to_s, bytes, content_type.to_s) }
+        boot_response_into_ctx(bytes, response, coop_switch: coop_switch, **made) { Native.blob_registry_copy(@blob_window, url.to_s, bytes, content_type.to_s) }
         # Adopt into the in-VM store too, so the document's blob resolves as the blob it is.
         @runtime.call('adoptBlobBytes', url.to_s, bytes, content_type.to_s) rescue nil
       end
@@ -10570,9 +10556,7 @@ module Capybara
         @session_history.commit_javascript_document(url.to_s)
         headers = javascript_document_headers(policy_container(0))
         self.page_url = url
-        record_response(200, headers)
-        @current_referer = ''
-        boot_response_into_ctx(markup, keep_traversals: true, coop: @session_history.opener_policy, controlled: false, javascript: 0)
+        boot_response_into_ctx(markup, [200, headers], keep_traversals: true, coop: @session_history.opener_policy, controlled: false, javascript: 0)
         @session_history.hold_traversals(false)
         @runtime.call('applyOwnTraversals', true)
         consume_planned_traversal
@@ -11954,6 +11938,8 @@ module Capybara
       # scheme's (a `blob:` URL's `blob`, about:blank of initiator `initiator`'s origin) — or none.
       private def commit_page_navigation(fetch, (step, type, payload), hop, document, blob, initiator)
         url = fetch.target
+        # (…the document's referrer the request's, the last hop's: a redirect determines it anew)
+        referrer = fetch.referrer
         forget_leaving_url_changes unless NO_DOCUMENT_STEPS.include?(step)
         case step
         when 'none'
@@ -11964,15 +11950,15 @@ module Capybara
           save_downloaded_response(url, headers, body)
           navigation_made_no_document
         when 'error'
-          commit_error_document(url, coop_switch: fetch.coop_switch?)
+          commit_error_document(url, coop_switch: fetch.coop_switch?, referrer: referrer)
         # HTML "create a document for inline content that doesn't have a DOM", a PDF's — its viewer's (mime.rs
         # `Load::Inline`): an empty `text/html` document at the response's URL, of a new opaque origin, and of no policy its
         # response sets — no Content-Security-Policy, Referrer-Policy, Refresh or opener policy (a new policy container) but
         # the one a blob's inherits; the response recorded as it came.
         when 'inline'
           self.page_url = url
-          hop ? record_response(hop.status, hop.headers) : record_response(200, {'content-type' => type})
-          boot_response_into_ctx('', coop_switch: fetch.coop_switch?, client_id: hop&.client_id, inline: true, origin: 'null', coop: payload)
+          response = hop ? [hop.status, hop.headers] : [200, {'content-type' => type}]
+          boot_response_into_ctx('', response, referrer: referrer, coop_switch: fetch.coop_switch?, client_id: hop&.client_id, inline: true, origin: 'null', coop: payload)
         # A URL that matches about:blank names an empty, network-less document (HTML "navigate": about:blank's navigation
         # params made with no fetch): its origin its initiator's (`type`), an opaque one for none (a visit's — HTML
         # "determine the origin", Chrome measured — or an opaque initiator's: a sandboxed document's), and its base URL that
@@ -11985,10 +11971,9 @@ module Capybara
           realm = initiator&.fetch(:realm, nil)
           base = realm && (realm.zero? || @runtime.frame_realm_alive?(realm)) ? {base_realm: realm} : {about_base: initiator&.fetch(:url).to_s}
           self.page_url = url
-          record_response(*ABOUT_BLANK_RESPONSE)
-          boot_response_into_ctx('', coop: payload, initiator: source_policy_container(fetch), about_origin: type, replay: fetch.replays?, **base)
+          boot_response_into_ctx('', ABOUT_BLANK_RESPONSE, referrer: referrer, coop: payload, initiator: source_policy_container(fetch), about_origin: type, replay: fetch.replays?, **base)
         when 'blob_document'
-          boot_blob_document(url, blob[:bytes], type, flushed: true, coop: payload, initiator: source_policy_container(fetch))
+          boot_blob_document(url, blob[:bytes], type, flushed: true, referrer: referrer, coop: payload, initiator: source_policy_container(fetch))
         # Full-reload navigation rebuilds the JS Context from the warm
         # snapshot. Per-visit fresh VM avoids partial-reset drift
         # (jQuery `.ready`, rails-ujs `_rails_loaded`, accumulated
@@ -11998,11 +11983,9 @@ module Capybara
         when 'document'
           self.page_url = url
           if hop
-            record_response(hop.status, hop.headers)
-            boot_response_into_ctx(document, coop_switch: fetch.coop_switch?, client_id: hop.client_id, content_type: hop.document_type)
+            boot_response_into_ctx(document, [hop.status, hop.headers], referrer: referrer, coop_switch: fetch.coop_switch?, client_id: hop.client_id, content_type: hop.document_type)
           else
-            record_response(200, {'content-type' => type})
-            boot_response_into_ctx(payload, origin: 'null', initiator: source_policy_container(fetch))
+            boot_response_into_ctx(payload, [200, {'content-type' => type}], referrer: referrer, origin: 'null', initiator: source_policy_container(fetch))
           end
         end
       end
@@ -12038,7 +12021,6 @@ module Capybara
         return if window_has_document?
 
         self.page_url = 'about:blank'
-        @current_referer = ''   # (…its referrer its creator's, none of the navigation that made no document)
         open_initial_document if @document_handle.zero?
         nil
       end
@@ -12114,21 +12096,22 @@ module Capybara
       # (e.g. Avo's `redirect_to main_app.hey_path` → static view). Kept
       # small (~10 retry intervals) so failing-assertion paths don't pay
       # for the wait.
-      # (…`made` what the navigation made of it, besides the response the page has (`@last_response_headers`) at its URL,
-      # its referrer the request's: what HTML "create and initialize a Document object" makes it of —
-      # `page_document_init`, document_init.rs)
+      # (…`response` its response, `[status, headers]` — the one the driver reports from now on (`status_code`) — at the
+      # page's URL, `referrer` the Referer its request sent, '' none, and `made` what the navigation made of it besides: what
+      # HTML "create and initialize a Document object" makes it of — `page_document_init`, document_init.rs)
       # (…`coop_switch` the enforcement result's of the navigation whose response it is, whether its browsing context group
       # is to be left: `commit_coop`)
       # (…`client_id` the reserved client id of the navigation whose response it is: `run_navigation`)
       # (…`keep_traversals`, the traversals the document it replaces queued going on after it: `commit_javascript_document`'s)
-      def boot_response_into_ctx(html, initial: false, coop_switch: false, client_id: nil, keep_traversals: false, **made)
+      def boot_response_into_ctx(html, response, referrer: nil, initial: false, coop_switch: false, client_id: nil, keep_traversals: false, **made)
+        headers = record_response(*response)
         # (…a replay's its entry's classic history API state as the step left it — `history.state` before its scripts run,
         # HTML "update document for history step application" — none where its origin changed: navigation_commit.rs;
         # taken first, so no boot that fails leaves it for the next document)
         history_state = @session_history.take_starting_state
         # (…what it is made of — its type, its policy container, its referrer, its origin, its Refresh, its controller, its
         # opener policy: document_init.rs)
-        init = page_document_init(**made)
+        init = page_document_init(headers, referrer, **made)
         # (The outgoing page's due-now init ran back at the navigation's entry
         # point — `flush_outgoing_page_init`, called before anything commits.)
         # This IS the commit, so whatever that page stashed dies with it.
@@ -12662,10 +12645,9 @@ module Capybara
       # (…its origin a new opaque one, whatever its URL's: HTML "determine the origin" for a navigation params' error —
       # Chrome and Firefox measured: a window of the failed URL's origin finds it by no name)
       # (…`coop_switch` what its navigation's responses needed, which its opener policy of none adds to: `commit_coop`)
-      def commit_error_document(url, coop_switch: false)
+      def commit_error_document(url, coop_switch: false, referrer: nil)
         self.page_url = url
-        record_response(0, {'content-type' => 'text/html'})
-        boot_response_into_ctx('', coop_switch: coop_switch, inline: true, origin: 'null')
+        boot_response_into_ctx('', [0, {'content-type' => 'text/html'}], referrer: referrer, coop_switch: coop_switch, inline: true, origin: 'null')
       end
       # Whether `url` is an HTTP(S) URL — one a fetch goes over the network for, and the only kind a redirect is followed to.
       def http_url?(url) = url.to_s.match?(%r{\Ahttps?://}i)
