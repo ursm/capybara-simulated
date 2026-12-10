@@ -100,4 +100,25 @@ RSpec.describe "a frame's WindowProxy across its navigations" do
       [[fw.setTimeout, fw.setInterval, fw.clearTimeout, fw.requestAnimationFrame, fw.queueMicrotask].every((f, i) => f === own[i]), ran]
     JS
   end
+
+  # …nor what its own last task sets as it removes its frame: that task runs to its end, setting them — none run (Chrome).
+  it 'runs nothing a frame sets in the task that removes it' do
+    session.visit '/'
+    expect(poll_until { session.evaluate_script('frames[0].document.title') == 'A' }).to be(true)
+    session.execute_script(<<~JS)
+      window.ran = [];
+      frames[0].eval(`setTimeout(() => {
+        const p = parent;
+        p.document.querySelector('iframe').remove();
+        setTimeout(() => p.ran.push('timeout'), 0);
+        setInterval(() => p.ran.push('interval'), 1);
+        requestAnimationFrame(() => p.ran.push('frame'));
+        requestIdleCallback(() => p.ran.push('idle'));
+        queueMicrotask(() => p.ran.push('microtask'));
+      }, 0)`);
+    JS
+    session.execute_script('setTimeout(() => window.waited = true, 200)')
+    expect(poll_until { session.evaluate_script('window.waited') == true }).to be(true)
+    expect(session.evaluate_script('ran')).to eq([])
+  end
 end

@@ -87,14 +87,14 @@ pub(crate) struct Timers {
     // …and the platform tasks of a source of their own (`Source`), by key: none, most of them.
     sources: HashMap<i64, Source>,
     // The place in the event loop's sequence kept for this document's load as a frame's load, which delays it, began to
-    // fire (`loadPlaceKept`) — with the event loop's clock then, its for as long as that stands: where that load lets
+    // fire (`keep_load_place_for`) — with the event loop's clock then, its for as long as that stands: where that load lets
     // this one go, its task is queued there (`LOAD`) — after the tasks queued before the frame's load, before what its
     // handlers and its container's queue. HTML queues a load as a task and leaves the event loop the choice among its
     // task sources; Chrome and Firefox fire a parent's load in the task of the frame's, so a zero timer a handler of the
     // frame's load or of its container's set, and a message one posted, come after it (rvw `N01`, `N03`, `N05`:
     // `top-load, top-t0, f-t0`; `top-load, pm`) — and after the whole chain of them, a frame's in a frame's: this
     // document's own load, firing at that instant in whichever task, keeps the same place for its parent's in turn
-    // (`loadPlaceKeep`; `Q02`, `T05`: `n2-load, n1-load, top-load, t0…`). Kept for the one document the frame's delays,
+    // (`keep_load_place_for`; `Q02`, `T05`: `n2-load, n1-load, top-load, t0…`). Kept for the one document the frame's delays,
     // so no other's load let go meanwhile takes it; the earliest its frames' loads of the instant kept (`Q01`, two frames
     // built in one task: `f-load, g-load, top-load`, then their timers — Chrome's order, where Firefox runs the first
     // frame's timers before the second's load; `T05`, a chain's beside a leaf's); and no longer once the clock moves
@@ -613,6 +613,12 @@ impl RealmArena {
         }
         !self.task_keys.discarded.contains(&cid) || self.event_loop.steps.last().is_some_and(|step| step.contains(&cid))
     }
+    // …and whether it takes one its page's script sets — a timer, an animation frame or an idle callback: none of a
+    // disposed one, even in its own step's last tasks (a frame's task removing its own container sets none that run,
+    // Chrome), whose engine's tasks alone run on to the step's end (`takes_timers`).
+    fn takes_page_timers(&mut self, cid: i32) -> bool {
+        !self.is_dropped(cid) && !self.task_keys.discarded.contains(&cid)
+    }
 }
 
 // (…and, as the agent's main realm begins anew, the event loop's steps run in a new context, with no rendering update
@@ -680,12 +686,12 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // __dom.frameAdd(callback) -> its id: an animation frame callback of the calling realm's — none kept for a realm that
-// takes no timers (`takes_timers`), which answers with an id all the same.
+// takes no page timers (`takes_page_timers`), which answers with an id all the same.
 fn frame_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let callback = v8::Global::new(scope, args.get(0));
     let cid = realm_id(scope, &args);
     let arena = &mut dom(scope).arena;
-    let takes = arena.takes_timers(cid);
+    let takes = arena.takes_page_timers(cid);
     let timers = &mut arena.enter(cid).timers;
     timers.last_frame += 1;
     let id = timers.last_frame;
@@ -770,7 +776,7 @@ fn idle_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let list: v8::Local<v8::Value> = v8::Array::new_with_elements(scope, &[handle_value]).into();
     let list = v8::Global::new(scope, list);
     let arena = &mut dom(scope).arena;
-    if arena.takes_timers(cid) {
+    if arena.takes_page_timers(cid) {
         let timeout = (timeout > 0.0).then(|| {
             arena.task_keys.last -= 1;
             let key = arena.task_keys.last;
@@ -1060,7 +1066,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     };
     let arena = &mut d.arena;
     let now = arena.event_loop.clock;
-    let takes = arena.takes_timers(cid);
+    let takes = if task { arena.takes_timers(cid) } else { arena.takes_page_timers(cid) };
     let nesting = if task { 0 } else { arena.event_loop.task_nesting.unwrap_or(0) };
     let timeout = if task { timeout } else { clamped(timeout, nesting) };
     let due = Some(now + timeout + lead).filter(|d| d.is_finite()).unwrap_or(f64::MAX);
