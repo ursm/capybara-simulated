@@ -6523,17 +6523,11 @@ module Capybara
       # A dedicated / shared WORKER that a service worker controls is a client too — with no
       # visibilityState or focus (those are WindowClient's), `frameType` 'none', and its script
       # URL. Keyed by worker handle, which outlives nothing else and is unique per worker.
-      # (…its origin its script URL's — a blob: worker's its creator's, the blob URL entry's environment's: the creator's
-      # origin key, which an opaque origin's is none a service worker sees)
+      # (…its origin its script URL's — a blob: worker's its creator's, the blob URL entry's environment's — none an opaque
+      # one, which no service worker sees: worker_records.rs `worker_client_origin`)
       # (…`controller_handle` the worker that controls it, 0 none: its creator's, or the one its main script's fetch ended at)
       def sw_note_worker_client(handle, url, shared, controller_handle)
-        origin =
-          if url.to_s.start_with?('blob:')
-            key = @worker_host.worker_creator_key(handle).to_s
-            key.start_with?('http:', 'https:') ? key : nil
-          else
-            url_origin(url)
-          end
+        origin = @worker_host.worker_client_origin(handle, url.to_s)
         note_client(sw_worker_client_id(handle), -handle.to_i, url, shared ? 'sharedworker' : 'worker', 'none', controller_handle.to_i, origin, @worker_host.worker_partition(handle).to_s)
       end
 

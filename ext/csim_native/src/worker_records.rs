@@ -339,7 +339,7 @@ impl WorkerHost {
     fn worker_site_for_cookies(&self, handle: i64) -> Option<(Option<String>,)> {
         self.identity(handle, None, |i| i.site_for_cookies.clone().map(|s| (s,)))
     }
-    // #worker_creator_key(handle) / #worker_cluster_key(handle) -> its creator's origin key / its agent cluster key.
+    // Its creator's origin key, and (#worker_cluster_key(handle)) its agent cluster key.
     fn worker_creator_key(&self, handle: i64) -> Option<String> {
         self.identity(handle, None, |i| i.creator_key.clone())
     }
@@ -357,6 +357,15 @@ impl WorkerHost {
             Some(crate::realm_location::opaque_origin_key(format!("worker{handle}")))
         } else {
             None
+        }
+    }
+    // #worker_client_origin(handle, url) -> the origin of the worker client it is, its script at `url`, which a service
+    // worker filters the clients it sees by: its URL's, an http(s) one's — a blob: script's its creator's
+    // (`worker_origin_key`), where that is an http(s) origin — none for any other, an opaque one no service worker sees.
+    fn worker_client_origin(&self, handle: i64, url: String) -> Option<String> {
+        match self.worker_origin_key(handle, url.clone()) {
+            Some(key) => crate::referrer::http_origin(&key).filter(|origin| *origin == key),
+            None => crate::referrer::http_origin(&url),
         }
     }
     // #worker_isolated?(handle) / #worker_secure?(handle) -> whether it is cross-origin isolated / a secure context.
@@ -864,9 +873,9 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_kind", method!(WorkerHost::worker_kind, 1))?;
     class.define_method("worker_identity", method!(WorkerHost::worker_identity, 9))?;
     class.define_method("worker_origin_key", method!(WorkerHost::worker_origin_key, 2))?;
+    class.define_method("worker_client_origin", method!(WorkerHost::worker_client_origin, 2))?;
     class.define_method("worker_partition", method!(WorkerHost::worker_partition, 1))?;
     class.define_method("worker_site_for_cookies", method!(WorkerHost::worker_site_for_cookies, 1))?;
-    class.define_method("worker_creator_key", method!(WorkerHost::worker_creator_key, 1))?;
     class.define_method("worker_cluster_key", method!(WorkerHost::worker_cluster_key, 1))?;
     class.define_method("worker_isolated?", method!(WorkerHost::worker_isolated, 1))?;
     class.define_method("worker_secure?", method!(WorkerHost::worker_secure, 1))?;
