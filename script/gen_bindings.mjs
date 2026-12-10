@@ -480,7 +480,7 @@ const INTERFACES = [
     }
   }],
   ['css-font-loading', 'FontFace', {
-    install: true,
+    shell: true,
     omitMembers: {
       features: 'FontFaceFeatures is empty in the draft ("the CSSWG is still discussing what goes in here")',
       variations: 'a face\'s variation axes are not read from its file',
@@ -525,7 +525,7 @@ const INTERFACES = [
   ['html', 'OffscreenCanvas', { shell: true }],
   ['SVG', 'SVGAnimatedString'],
   ['SVG', 'SVGUnitTypes', { shell: true }],
-  ['clipboard-apis', 'ClipboardItem', { install: true, slots: ['presentationStyle', 'types'] }],
+  ['clipboard-apis', 'ClipboardItem', { shell: true, platform: 1, slots: ['presentationStyle', 'types'] }],
   ['clipboard-apis', 'Clipboard', { shell: true }],
   ['screen-orientation', 'ScreenOrientation', { shell: true }],
   ['html', 'MessageChannel', { shell: true, slots: ['port1', 'port2'] }],
@@ -668,7 +668,7 @@ const INTERFACES = [
   ['css-transitions-2', 'CSSTransition', { install: true }],
   ['html', 'DOMParser', { shell: true }],
   ['html', 'XMLSerializer', { shell: true }],
-  ['intersection-observer', 'IntersectionObserver', { install: true, slots: ['root', 'rootMargin', 'scrollMargin', 'thresholds', 'delay', 'trackVisibility'] }],
+  ['intersection-observer', 'IntersectionObserver', { shell: true, slots: ['root', 'rootMargin', 'scrollMargin', 'thresholds', 'delay', 'trackVisibility'] }],
   ['intersection-observer', 'IntersectionObserverEntry', { shell: true, slots: ['time', 'rootBounds', 'boundingClientRect', 'intersectionRect', 'isIntersecting', 'isVisible', 'intersectionRatio', 'target'] }],
   ['hr-time', 'Performance', {
     shell: true, platform: 0,
