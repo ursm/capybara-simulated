@@ -484,10 +484,9 @@ module Capybara
         @image_fetch_lock    = Mutex.new
         @image_fetch_done    = ConditionVariable.new
         # Scripts' fetches (`script_fetch_start`): each one's slot, by number, until its realm takes it.
-        @script_fetch_seq   = 0
         @script_fetches     = {}
-        @asset_flights      = {}
-        # The memory cache of its documents (http_cache.rs `DocumentMemos`): `asset_document_started`.
+        # The memory cache of its documents, and the fetches of their requests under way (http_cache.rs `DocumentMemos`):
+        # `asset_document_started`.
         @asset_memos        = Native::DocumentMemos.new
         # The module fetches each thread's graphs noted for this window, until a realm files them (`note_module_fetch`) — the
         # window's own, which another session's never takes.
@@ -3689,7 +3688,7 @@ module Capybara
         # (…and the module fetches its graphs noted and no realm filed — a frame's `import()` whose page went before its
         # timing was taken: `note_module_fetch`)
         @module_rt.clear
-        @asset_flights.clear
+        @asset_memos.clear_flights
         @sticky_headers.clear
         # The driver-side resize buffer has to clear too — without
         # this the previous test's `driver.resize(425, …)` leaks into
@@ -4017,7 +4016,7 @@ module Capybara
         # CORS request's by its mode and credentials: one document's client is of its one origin, which the process-wide
         # cache keys by too — a frame's its own, a no-cors one's as well, as whether its response is opaque to its client
         # is the client's origin's — worked out only where that cache is asked)
-        memo_key = mode ? "#{dest} #{mode} #{credentials} #{key}" : "#{dest} #{key}"
+        memo_key = Native::DocumentMemos.key(dest, mode, credentials.to_s, key)
         # One fetch per URL per DOCUMENT (`document`, the asking realm's token), whatever the response's freshness says —
         # a browser's memory cache (http_cache.rs `DocumentMemos`). `no-store` alone is fetched every time, and a document
         # that loads again — a frame reloaded — has a memo of its own. A failed one is kept by
@@ -4036,7 +4035,7 @@ module Capybara
         # map's entry being fetched is one, whoever asks next — a modulepreload, a module graph — what is left of its
         # server's time, past the clock now, the joiner's wait's, on the clock as a server's sleep in its own fetch would
         # be; none of it where it has passed)
-        if joins && document && (slot = @asset_flights[document]&.[](memo_key))
+        if joins && document && (slot = @asset_memos.flight(document, memo_key)&.then {|id| @script_fetches[id] })
           left = slot[:began] + slot[:slept] - @runtime.realm_direct_call(0, 'virtualNow').to_f
           server_slept_ms(left) if waits && left.positive?
           return asset_answer(slot[:request], slot[:result]) if slot[:result]
@@ -8356,15 +8355,15 @@ module Capybara
       # …the slot of an asset's request (`asset_request`) for its `document`, filed as `id`, and — one of the same request
       # under way for the same document shared, one fetch — what is left of its server's time past the joiner's own beginning,
       # none of it where it has passed (nil for a slot made now).
+      # (…the fetch under way its document's memo's to know of, by the slot it was filed as: http_cache.rs `DocumentMemos`)
       private def asset_slot(request, document, began, id)
-        flights = (@asset_flights[document.to_i] ||= {})
-        if (slot = flights[request.memo_key])
+        if (slot = @asset_memos.flight(document.to_i, request.memo_key)&.then {|flying| @script_fetches[flying] })
           @script_fetches[id.to_i] = slot
           return [slot, [slot[:began] + slot[:slept] - began.to_f, 0.0].max]
         end
 
-        slot = {began: began.to_f, slept: 0.0, cookies: nil, request: request, document: document.to_i, realm: request.realm}
-        flights[request.memo_key] = slot
+        slot = {began: began.to_f, slept: 0.0, cookies: nil, request: request, document: document.to_i, realm: request.realm, id: id.to_i}
+        @asset_memos.fly(document.to_i, request.memo_key, id.to_i)
         script_fetch_make(slot)
         @script_fetches[id.to_i] = slot
         [slot, nil]
@@ -8575,10 +8574,7 @@ module Capybara
       end
       # …no fetch under way that another request of the document's takes from then on: what it answered is the memo's.
       private def script_fetch_landed(slot)
-        return unless (request = slot[:request]) && (flights = @asset_flights[slot[:document]])
-
-        flights.delete(request.memo_key) if flights[request.memo_key].equal?(slot)
-        @asset_flights.delete(slot[:document]) if flights.empty?
+        @asset_memos.landed(slot[:document], slot[:request].memo_key, slot[:id]) if slot[:request]
       end
 
       # What an `<img>` applies of a decoded entry (image_requests.rs `land_record`): its size, natural size and colour space, its

@@ -769,13 +769,50 @@ pub(crate) struct DocumentMemos(Mutex<Memos>);
 #[derive(Default)]
 struct Memos {
     last: u64,
-    documents: VecDeque<(u64, HashMap<Vec<u8>, Opaque<Value>>)>,
+    documents: VecDeque<Document>,
+}
+// A document's memo, and the fetches of its requests under way: each request's key, the slot of the fetch made for it
+// (the host's number: Browser#script_fetch_start), which another request of the same key takes its answer from — one
+// fetch, as the module map's entry being fetched is one, whoever asks next — until it lands (`landed`).
+struct Document {
+    token: u64,
+    memo: HashMap<Vec<u8>, Opaque<Value>>,
+    flights: HashMap<Vec<u8>, i64>,
 }
 
 impl DataTypeFunctions for DocumentMemos {
     fn mark(&self, marker: &gc::Marker) {
-        for (_, memo) in &self.lock().documents {
-            memo.values().for_each(|kept| marker.mark(*kept));
+        for document in &self.lock().documents {
+            document.memo.values().for_each(|kept| marker.mark(*kept));
+        }
+    }
+}
+
+impl Memos {
+    fn document(&mut self, token: u64) -> Option<&mut Document> {
+        self.documents.iter_mut().find(|d| d.token == token)
+    }
+    fn start(&mut self) -> u64 {
+        while self.documents.len() >= DOCUMENTS {
+            self.documents.pop_front();
+        }
+        self.last += 1;
+        self.documents.push_back(Document { token: self.last, memo: HashMap::new(), flights: HashMap::new() });
+        self.last
+    }
+    fn flight(&mut self, document: u64, key: &[u8]) -> Option<i64> {
+        self.document(document).and_then(|d| d.flights.get(key).copied())
+    }
+    fn fly(&mut self, document: u64, key: Vec<u8>, slot: i64) {
+        if let Some(d) = self.document(document) {
+            d.flights.insert(key, slot);
+        }
+    }
+    fn landed(&mut self, document: u64, key: &[u8], slot: i64) {
+        if let Some(d) = self.document(document) {
+            if d.flights.get(key) == Some(&slot) {
+                d.flights.remove(key);
+            }
         }
     }
 }
@@ -788,33 +825,53 @@ impl DocumentMemos {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
     // #start -> the token of a document that starts loading, a memo of its own begun — the oldest let go of past
-    // `DOCUMENTS`.
+    // `DOCUMENTS`, the fetches it had under way with it.
     fn start(&self) -> u64 {
-        let mut memos = self.lock();
-        while memos.documents.len() >= DOCUMENTS {
-            memos.documents.pop_front();
-        }
-        memos.last += 1;
-        let token = memos.last;
-        memos.documents.push_back((token, HashMap::new()));
-        token
+        self.lock().start()
     }
     // #[](document, key) -> what document `document`'s memo keeps for request `key`: nil for nothing, false where the memo
     // itself is let go of (an asker then neither kept by it nor joined to a fetch of its document's).
     fn get(ruby: &Ruby, rb_self: &Self, document: u64, key: RString) -> Value {
         let key = crate::fetch_rules::ruby_bytes(key);
-        let memos = rb_self.lock();
-        match memos.documents.iter().find(|(t, _)| *t == document) {
+        let mut memos = rb_self.lock();
+        match memos.document(document) {
             None => ruby.qfalse().as_value(),
-            Some((_, memo)) => memo.get(&key).map_or_else(|| ruby.qnil().as_value(), |kept| ruby.get_inner(*kept)),
+            Some(d) => d.memo.get(&key).map_or_else(|| ruby.qnil().as_value(), |kept| ruby.get_inner(*kept)),
         }
     }
     // #keep(document, key, answer) — `answer` kept for request `key` by document `document`'s memo, while it is kept.
     fn keep(&self, document: u64, key: RString, answer: Value) {
         let key = crate::fetch_rules::ruby_bytes(key);
-        if let Some((_, memo)) = self.lock().documents.iter_mut().find(|(t, _)| *t == document) {
-            memo.insert(key, answer.into());
+        if let Some(d) = self.lock().document(document) {
+            d.memo.insert(key, answer.into());
         }
+    }
+    // DocumentMemos.key(dest, mode, credentials, url) -> the key of a request of `url` a memo keeps its answer by: its
+    // destination — a preload of one `as` is no other's response, HTML's map of preloaded resources — and a CORS
+    // request's mode and credentials mode, which its response was checked by (none for a no-cors one, `mode` nil).
+    fn key(dest: Option<String>, mode: Option<String>, credentials: String, url: String) -> String {
+        let dest = dest.unwrap_or_default();
+        match mode {
+            Some(mode) => format!("{dest} {mode} {credentials} {url}"),
+            None => format!("{dest} {url}"),
+        }
+    }
+    // #flight(document, key) -> the slot of the fetch under way of document `document`'s request `key`, nil for none.
+    fn flight(&self, document: u64, key: RString) -> Option<i64> {
+        self.lock().flight(document, &crate::fetch_rules::ruby_bytes(key))
+    }
+    // #fly(document, key, slot) — the fetch of slot `slot` made for document `document`'s request `key`, under way.
+    fn fly(&self, document: u64, key: RString, slot: i64) {
+        self.lock().fly(document, crate::fetch_rules::ruby_bytes(key), slot);
+    }
+    // #landed(document, key, slot) — …landed, or let go of unanswered: none under way of the key from then on, what it
+    // answered the memo's (another slot's of the key since, which `slot` is not, left as it is).
+    fn landed(&self, document: u64, key: RString, slot: i64) {
+        self.lock().landed(document, &crate::fetch_rules::ruby_bytes(key), slot);
+    }
+    // #clear_flights — every fetch under way let go of (a session's reset: no slot left to land them).
+    fn clear_flights(&self) {
+        self.lock().documents.iter_mut().for_each(|d| d.flights.clear());
     }
 }
 
@@ -824,9 +881,14 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     native.define_module_function("http_no_store", function!(no_store_for_ruby, 1))?;
     let memos = native.define_class("DocumentMemos", ruby.class_object())?;
     memos.define_singleton_method("new", function!(DocumentMemos::new, 0))?;
+    memos.define_singleton_method("key", function!(DocumentMemos::key, 4))?;
     memos.define_method("start", method!(DocumentMemos::start, 0))?;
     memos.define_method("[]", method!(DocumentMemos::get, 2))?;
     memos.define_method("keep", method!(DocumentMemos::keep, 3))?;
+    memos.define_method("flight", method!(DocumentMemos::flight, 2))?;
+    memos.define_method("fly", method!(DocumentMemos::fly, 3))?;
+    memos.define_method("landed", method!(DocumentMemos::landed, 3))?;
+    memos.define_method("clear_flights", method!(DocumentMemos::clear_flights, 0))?;
     let class = native.define_class("HttpCache", ruby.class_object())?;
     class.define_singleton_method("new", function!(HttpCache::new, 0))?;
     class.define_method("lookup", method!(HttpCache::lookup, 1))?;
@@ -856,6 +918,35 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_keys_a_memo_by_its_destination_and_a_cors_one_by_its_modes_too() {
+        assert_eq!(DocumentMemos::key(Some("script".into()), None, "same-origin".into(), "http://a.test/a.js".into()), "script http://a.test/a.js");
+        assert_eq!(DocumentMemos::key(Some("script".into()), Some("cors".into()), "omit".into(), "http://a.test/a.js".into()), "script cors omit http://a.test/a.js");
+        assert_eq!(DocumentMemos::key(None, None, "same-origin".into(), "http://a.test/a".into()), " http://a.test/a");
+    }
+
+    #[test]
+    fn a_fetch_under_way_is_its_documents_until_it_lands_or_the_document_goes() {
+        let mut memos = Memos::default();
+        let page = memos.start();
+        let frame = memos.start();
+        memos.fly(page, b"script a".to_vec(), 7);
+        assert_eq!(memos.flight(page, b"script a"), Some(7));
+        assert_eq!(memos.flight(frame, b"script a"), None);
+        // (…another slot's landing of the key leaves it; its own lets it go)
+        memos.landed(page, b"script a", 8);
+        assert_eq!(memos.flight(page, b"script a"), Some(7));
+        memos.landed(page, b"script a", 7);
+        assert_eq!(memos.flight(page, b"script a"), None);
+        // (…and a document let go of past the last DOCUMENTS, with what it had under way)
+        memos.fly(page, b"script b".to_vec(), 9);
+        for _ in 0..DOCUMENTS - 1 {
+            memos.start();
+        }
+        assert_eq!(memos.flight(page, b"script b"), None);
+        assert_eq!(memos.flight(frame, b"script a"), None);
+    }
 
     // (…2026-10-29, a "now" for the dates read against it)
     const NOW: f64 = 1_793_232_000.0;
