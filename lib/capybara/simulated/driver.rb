@@ -833,9 +833,9 @@ module Capybara
         creator.respond_to?(:read_blob_for_window) ? creator.read_blob_for_window(url) : nil
       end
 
-      # A same-partition `URL.revokeObjectURL(url)` from `source` (Browser#blob_unregister, which the registry let
-      # through: blob_registry.rs `revoke_partitioned`) of a URL another window's context made: the blob dropped in
-      # THAT window's isolate too, so every window stops resolving it.
+      # A same-partition `URL.revokeObjectURL(url)` from `source` (Browser#blob_unregister, which let it through: the
+      # partition the registry names for it, blob_registry.rs `partition`, the revoker's) of a URL another window's
+      # context made: the blob dropped in THAT window's isolate too, so every window stops resolving it.
       def drop_blob_in_window(window, url, source)
         creator = browser_of_blob_window(window)
         creator.drop_local_blob(url.to_s) if creator && !creator.equal?(source)

@@ -1328,10 +1328,10 @@ module Capybara
         tag(handle) == 'input' && attr(handle, 'type').to_s.downcase == 'file'
       end
       def visible?(handle)    = dom_call('visible', handle) ? true : false
-      # `obscured?` — coarse occlusion / hit-test in JS (layout.js). Non-visible / out-of-viewport /
+      # `obscured?` — the click-point occlusion test (layout.js `isObscured`). Non-visible / out-of-viewport /
       # click-point-lands-on-another-element → obscured.
       def obscured?(handle)   = dom_call('obscured', handle) ? true : false
-      # `rect` — the element's coarse border-box from the layout engine, as the full 8-field box.
+      # `rect` — the element's border box from the box layout (layout.js `rectOf`), as the full 8-field box.
       # Two key styles on purpose: Capybara's spatial `Rectangle` reads STRING keys
       # (`position['top']`); Discourse's `wait_for_animation` reads the SYMBOL key (`rect[:x]`).
       def rect(handle)
@@ -1968,8 +1968,8 @@ module Capybara
         drain_after_user_action
       end
 
-      # Read the form-submit pending intent set by JS-side
-      # `form.submit()` / `form.requestSubmit()`. Called by user-action
+      # Take the form submission a `form.submit()` / `form.requestSubmit()`
+      # planned (navigation_plan.rs `takeSubmission`). Called by user-action
       # entry points (click is the primary, but a `<select onchange="$
       # ('#form').submit()">` pattern reaches here through
       # select_option). Without this hop the planned submission (navigation_plan.rs)
@@ -2121,8 +2121,8 @@ module Capybara
         @find_cache_dirty = true
       end
 
-      # Read the anchor-navigation pending intent set by JS-side
-      # `el.click()` (Element.prototype.click) on an `<a href>`. Avo's
+      # Take the navigation an `el.click()` (Element.prototype.click) on an
+      # `<a href>` planned (navigation_plan.rs `takeNavigation`). Avo's
       # boolean-filter / select-filter controllers respond to `input`
       # events by building the filtered URL and calling
       # `urlRedirectTarget.click()` on a hidden anchor; the click chain
@@ -3604,8 +3604,9 @@ module Capybara
         invalidate_find_cache
         from_document(@current_realm_id.to_i) { submit_form_in_realm(@current_realm_id.to_i, spec) }
       end
-      # A navigation the document of realm `realm` makes, run with it its source (`@download_source`): what a download its
-      # response is may be saved by (`save_downloaded_response`).
+      # A navigation the document of realm `realm` makes, run with it its source (`@download_source`): what a download
+      # its response is may be saved by (`save_downloaded_response`), and what the opener policy a document of a local
+      # scheme it makes inherits is of (`navigation_policy`).
       def from_document(realm)
         saved, @download_source = @download_source, realm
         yield
@@ -3769,7 +3770,7 @@ module Capybara
         @pending_trace    = @trace
         @trace            = nil
         @recording_action = false
-        # Kill any open SSE reader threads — the new VM has no JS-side
+        # Cancel any open SSE reader threads — the new VM has no JS-side
         # EventSource instances to dispatch into, and the old handles
         # would collide on the fresh handle counter the bridge starts
         # from after `reset_page`. Same shape for worker threads.
@@ -4002,11 +4003,6 @@ module Capybara
       @@image_cache_lock = Mutex.new
       IMAGE_CACHE_MAX    = 512
 
-      # Body of an external durably-cacheable asset (classic script or stylesheet),
-      # served from the cross-visit cache when still fresh, else fetched (which
-      # read-throughs the per-visit asset cache) and cached iff durably cacheable.
-      # Returns nil on a status that is not ok (not 200 to 299) / fetch failure, so the
-      # JS caller fails the load.
       # A document starts loading — the page's, a frame's, an auxiliary window's (the bridge's `loadDocument` asks,
       # and keeps the answer: handles.js `docToken`): a token of its own, naming its asset memo in `external_asset_response`.
       # The last ASSET_DOCUMENTS documents' memos are kept, so a page's survives the frames it builds while it loads.
@@ -4150,8 +4146,8 @@ module Capybara
       #   3. Settle's drain loop calls `deliver_event_source_events`, which polls the queue and hands the batch to
       #      `deliverEventSourceEvents` for dispatch.
       # rusty_racer VMs are single-threaded; only the main thread ever enters the VM. Background threads only touch the
-      # Queue and the engine's plan, which is theirs alone. `reset!` and per-visit context rebuilds kill all open threads —
-      # the new VM gets a fresh handle space.
+      # Queue and the engine's plan, which is theirs alone. `reset!` and a window's disposal cancel every open reader
+      # (`reset_event_sources`: `EventSourceCancelled` raised into its thread) — the new VM gets a fresh handle space.
       # (…`request` the source's, described by name as a realm's every request to the host is: `rack_fetch_request`;
       # `worker` the WorkerSink of the worker that opens it — none for the window's)
       def event_source_open(request, worker = nil)
@@ -5888,9 +5884,9 @@ module Capybara
 
       # The MODELED delay of a rack response: the wpt py shim accumulates the
       # handler's virtualized `time.sleep` calls into X-Csim-Server-Delay-Ms
-      # (script/wpt_py_handler.py). Absent header → 0, DELIBERATELY: an
-      # in-process rack response with no modeled delay IS effectively instant,
-      # so for a non-shim (app) server the race source resolves to the network
+      # (script/wpt_py_handler.py). Absent header → 0, DELIBERATELY: the leg
+      # is not run under `server_timed`, so an app server's own sleeps
+      # (`SleepHook`) are no delay of it, and for a non-shim (app) server the race source resolves to the network
       # side whenever the handler takes any real time. That bias is the model,
       # not an accident — revisit only if an app depends on a warm handler
       # beating its own server.
@@ -6810,8 +6806,9 @@ module Capybara
       # fetch_resps still to be delivered would address realms that no longer exist — and from any
       # node handle an in-flight find is holding. `drain_pending_navigation` is where every other
       # navigation intent lands, well clear of the V8 call we are inside.
-      # (…queued in the registry for the window whose client it is — sw_registry.rs `queue_client_nav` — which takes it
-      # as it steps, whichever window's poll steps it: `steps_pending?`, the host's settle `deliver_sw_client_navs`)
+      # (…queued in the registry for the window whose client it is — sw_registry.rs `queue_client_nav_for_ruby` — which
+      # takes it as it steps, whichever window's poll steps it: `steps_pending?`, the host's settle
+      # `deliver_sw_client_navs`)
       def consume_pending_sw_client_nav
         return unless sw_registered? && Native.sw_client_navs_queued(@sw_partition, @window_number)
 
@@ -8039,7 +8036,7 @@ module Capybara
       # The claim IS the controller assignment, the registry's: each client whose matched registration this is controlled by
       # the claiming worker, each one whose controller that changed told (sw_registry.rs `claim`) — a window's realm, a
       # worker client through its inbox.
-      # (…`claims` each its worker, ordered and scoped by the engine: sw_registry.rs `claim_order`)
+      # (…`claims` each its worker, ordered and scoped by the engine: sw_registry.rs `claim_order_for_ruby`)
       private def apply_sw_claims(claims)
         Native.sw_claim_order(@sw_partition, claims).each do |handle, scope|
           Native.sw_claim(@sw_partition, handle, scope).each {|key| sw_controller_told(key) }
@@ -9525,7 +9522,7 @@ module Capybara
             nil
           },
           # clients.claim() (→ the registry's controller of each client it claims) — one no active worker yet claims none:
-          # sw_registry.rs `may_claim`.
+          # sw_registry.rs `may_claim_for_ruby`.
           'swClaim'              => lambda {
             next false unless Native.sw_may_claim(@sw_partition, handle)
 
@@ -9567,9 +9564,9 @@ module Capybara
             nil
           },
           # Its install or activate event's lifetime promises all settled (workers.js `swFireLifecycleEvent`): the marker
-          # the host's step waits on, posted as it comes (sw_registry.rs `own_settled`) — the activate handler's side
-          # effects (a clients.claim(), cache warm-up) already in the outbox AHEAD of it, so a page reading
-          # `navigator.serviceWorker.controller` right after `wait_for_state(..., 'activated')` sees the claim.
+          # the host's step waits on, posted as it comes (sw_registry.rs `own_settled_for_ruby`) — the activate
+          # handler's side effects (a clients.claim(), cache warm-up) already in the outbox AHEAD of it, so a page
+          # reading `navigator.serviceWorker.controller` right after `wait_for_state(..., 'activated')` sees the claim.
           'swEventSettled'       => ->(ok) { sw_post_own_marker(handle, Native.sw_own_settled(@sw_partition, handle, ok == true), outbox, settled: true); nil },
           # A controlled fetch's respondWith result.
           'swFetchRespond'       => lambda {|fetch_id, resp, realm_id, spent = 0, took = 0|
@@ -10138,7 +10135,8 @@ module Capybara
         # never settle it itself, and the client timeline parked on its marker
         # would hang with a phantom installing/activating worker. Post the terminal
         # marker here: an unfinished install is a FAILED install (ok:false → redundant);
-        # an unfinished activate still activates (the spec ignores activate failure): sw_registry.rs `own_abandoned`.
+        # an unfinished activate still activates (the spec ignores activate failure):
+        # sw_registry.rs `own_abandoned_for_ruby`.
         sw_post_own_marker(handle, Native.sw_own_abandoned(@sw_partition, handle), outbox) if service
         # (…the wakeup after the phase marker, so a clear it lets run follows the step the marker resumes)
         outbox << {handle: handle, kind: 'sw_try_activate'} if service
