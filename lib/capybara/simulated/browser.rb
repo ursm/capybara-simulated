@@ -11869,7 +11869,7 @@ module Capybara
         # (…the entry its navigation began made with it: `with_frame_entry`)
         began&.commit
         begin
-          rebind_frame_realm(parent, handle, realm_id, new_id)
+          rebind_frame_realm(parent, handle, new_id)
           # (…an entered frame's scope following it to its new document: `follow_frame_scope`, at once)
           @frame_stack.each {|e| e[:realm_id] = new_id if e[:realm_id] == realm_id }
           @current_realm_id = new_id if @current_realm_id == realm_id
@@ -12134,11 +12134,11 @@ module Capybara
         seed
       end
 
-      def rebind_frame_realm(parent_realm_id, iframe_handle, old_id, new_id)
+      def rebind_frame_realm(parent_realm_id, iframe_handle, new_id)
         if parent_realm_id.nil? || parent_realm_id.zero?
-          @runtime.call('rebindFrameRealm', iframe_handle, old_id, new_id)
+          @runtime.call('rebindFrameRealm', iframe_handle, new_id)
         else
-          @runtime.realm_call(parent_realm_id, 'rebindFrameRealm', iframe_handle, old_id, new_id)
+          @runtime.realm_call(parent_realm_id, 'rebindFrameRealm', iframe_handle, new_id)
         end
       end
 
