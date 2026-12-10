@@ -549,6 +549,9 @@ pub(crate) struct ServiceWorkerGlobal {
     // The reserved clients of the navigations whose fetch events it has not answered yet, in the order taken: each id, and
     // whether a `clients.get` of it waits (`swBreakSelfWait`).
     reserving: Vec<(String, bool)>,
+    // The `clients.get` calls waiting on a client not execution ready yet, by its id: their promises' resolve functions,
+    // in the order called (`swClientWait`, `swClientWaiters`).
+    client_waiters: Vec<(String, v8::Global<v8::Function>)>,
 }
 
 impl ServiceWorkerGlobal {
@@ -579,7 +582,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "swInstalled", installed_op, context_id);
     crate::dom::register(scope, ns, "swReserving", reserving_op, context_id);
     crate::dom::register(scope, ns, "swReservingOver", reserving_over_op, context_id);
-    crate::dom::register(scope, ns, "swReservingWaited", reserving_waited_op, context_id);
+    crate::dom::register(scope, ns, "swClientWait", client_wait_op, context_id);
+    crate::dom::register(scope, ns, "swClientWaiters", client_waiters_op, context_id);
     crate::dom::register(scope, ns, "swSelfWaits", self_waits_op, context_id);
     crate::dom::register(scope, ns, "swSoftUpdateLater", soft_update_later_op, context_id);
     crate::dom::register(scope, ns, "swSoftUpdateDue", soft_update_due_op, context_id);
@@ -660,9 +664,32 @@ fn reserving_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 fn reserving_over_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     with_global(scope, &args, |g, id| g.reserved_over(&id));
 }
-// __dom.swReservingWaited(id) — a `clients.get` of the reserved client `id` waits on it.
-fn reserving_waited_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    with_global(scope, &args, |g, id| g.reserved_waited(&id));
+// __dom.swClientWait(id, resolve) — a `clients.get` of client `id`, not execution ready yet, waits on it (Service Workers
+// §4.4.1 "wait for either client's execution ready flag to be set or for client's discarded flag to be set"): `resolve`
+// its promise's, called as the client settles (`swClientWaiters`) — and, the reserved client of a navigation whose event
+// is unanswered, a wait a deadlock may break (`swSelfWaits`).
+fn client_wait_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(resolve) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
+    let resolve = v8::Global::new(scope, resolve);
+    with_global(scope, &args, |g, id| {
+        g.reserved_waited(&id);
+        g.client_waiters.push((id, resolve));
+    });
+}
+// __dom.swClientWaiters(id) -> the resolve functions of the `clients.get` calls waiting on client `id`, taken — undefined
+// for none.
+fn client_waiters_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let mut taken = Vec::new();
+    with_global(scope, &args, |g, id| {
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut g.client_waiters).into_iter().partition(|(w, _)| *w == id);
+        g.client_waiters = rest;
+        taken = mine;
+    });
+    if taken.is_empty() {
+        return;
+    }
+    let items: Vec<v8::Local<'_, v8::Value>> = taken.into_iter().map(|(_, resolve)| v8::Local::new(scope, resolve).into()).collect();
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // __dom.swSelfWaits() -> the reserved clients a `clients.get` waits on whose navigations' events are unanswered; undefined
 // for none, no array made (asked at every idle poll of the worker's).
