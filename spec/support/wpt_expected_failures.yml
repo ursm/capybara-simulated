@@ -56844,6 +56844,7 @@ resource-timing/body-size-cross-origin.https.html:
 - Retrieving a cors resource without Timing-Allow-Origin should expose body size
 - Retrieving a no-cors resource with Timing-Allow-Origin should not expose body size
 resource-timing/content-encoding.https.html:
+- contentEncoding in resource timing 12
 - contentEncoding in resource timing 22
 - contentEncoding in resource timing 23
 - contentEncoding in resource timing 24
@@ -56873,7 +56874,6 @@ resource-timing/cross-origin-redirects.html:
   exposed when any of the TAO checks fail. (PASS -> PASS -> FAIL)
 resource-timing/decoded-body-size-compressed.https.html:
 - "[harness] ERROR"
-- decodedBodySize for brotli-compressed text resource
 resource-timing/encoded-body-size-cached.https.html:
 - "[harness] ERROR"
 - "[harness] no subtests"

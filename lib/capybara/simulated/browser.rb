@@ -10358,7 +10358,8 @@ module Capybara
             # The render bytes must be the DECODED body (like the terminal hop below) — a
             # no-Location 3xx served with Content-Encoding otherwise commits gzip bytes
             # as the document when a navigation renders them.
-            return Native.opaque_redirect_wire(status.to_i, resp_headers, decode_content_encoding(read_rack_body(resp_body), resp_headers), target)
+            rendered = decode_content_encoding(read_rack_body(resp_body), resp_headers) or return nil
+            return Native.opaque_redirect_wire(status.to_i, resp_headers, rendered, target)
           when 'follow'
             store_redirect, to_get = args
             # Log this hop (3xx) before method/body are rewritten for the next, and store the redirect itself (a
@@ -10382,11 +10383,11 @@ module Capybara
           # discards whatever the server sent and exposes response.body as null
           # (response-method HEAD; response-null-body).
           body_str = '' if null_body
-          # The UA transparently decodes a Content-Encoding'd body (gzip/deflate); the
-          # header stays, the bytes are inflated (response-data-gzip / -deflate). The size on
-          # the wire is what Resource Timing's `encodedBodySize` reports.
+          # The UA transparently decodes a Content-Encoding'd body; the header stays, the bytes are inflated
+          # (response-data-gzip / -deflate), and one that fails to decode is a network error. The size on the wire is
+          # what Resource Timing's `encodedBodySize` reports.
           encoded_size = body_str.bytesize
-          body_str     = decode_content_encoding(body_str, resp_headers)
+          body_str     = decode_content_encoding(body_str, resp_headers) or return nil
           # A cross-origin response only EXPOSES the CORS-safelisted response headers plus those its
           # Access-Control-Expose-Headers names (`*` all); trace, Set-Cookie and the cache see the full set.
           exposed_headers = expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose)
@@ -10506,32 +10507,12 @@ module Capybara
       # …and one let go unread (Rack: a body that responds to `close` is closed once its caller is done with it).
       def close_rack_body(body) = (body.close if body.respond_to?(:close))
 
-      # Transparently decode a Content-Encoding'd response body (HTTP "content coding"):
-      # gzip / x-gzip via Zlib.gunzip; deflate via zlib-wrapped inflate, falling back to
-      # raw DEFLATE (the "deflate" coding is ambiguously used for both). Unknown codings
-      # (e.g. br) and malformed data are left untouched — best-effort, like a browser that
-      # would error, but we keep the bytes so the caller still sees a response.
+      # A response body with its content codings undone (content_coding.rs: gzip, deflate, br, stacked last first; one no
+      # browser takes left as it came) — nil where it fails to decode, which its fetch takes as a network error.
       def decode_content_encoding(body, headers)
-        return body if body.nil? || body.empty?
-        raw = headers.find {|k, _| k.to_s.downcase == 'content-encoding' }&.last
-        enc = (raw.is_a?(Array) ? raw.join(',') : raw.to_s).strip.downcase   # Rack 3 may hand the value as an array
-        # The decoded bytes re-enter the UTF-8 text pipeline the same as an
-        # un-encoded body (read_rack_body yields UTF-8), so re-tag them — Zlib
-        # output is ASCII-8BIT, which would otherwise marshal to V8 as a byte array.
-        decoded =
-          case enc
-          when 'gzip', 'x-gzip' then Zlib.gunzip(body.b)
-          when 'deflate'
-            begin
-              Zlib::Inflate.inflate(body.b)
-            rescue Zlib::Error
-              Zlib::Inflate.new(-Zlib::MAX_WBITS).inflate(body.b)   # raw (header-less) DEFLATE
-            end
-          else return body
-          end
-        decoded.force_encoding('UTF-8')
-      rescue Zlib::Error
-        body
+        coding = headers.find {|k, _| k.to_s.downcase == 'content-encoding' }&.last
+        return body if coding.nil? || body.nil? || body.empty?
+        Native.content_decoded(body, Array(coding).join(','))   # (Rack 3 may hand the value as an array)
       end
 
       # What the page's own plan holds (navigation_plan.rs `ownPlanned`): a traversal of its session history — and whether
@@ -12642,10 +12623,9 @@ module Capybara
         status, headers, resp_body, reason = response
         store_set_cookies(headers, url, cookie_context)
         cut_short = resp_body.is_a?(CutShortBody)
-        # The UA transparently decodes a Content-Encoding'd body (gzip/deflate) before the SW's
-        # `event.preloadResponse.text()` sees it — the header stays, the bytes are inflated (as the
-        # regular fetch path does).
-        body = decode_content_encoding(read_rack_body(resp_body), headers)
+        # The UA transparently decodes a Content-Encoding'd body before the SW's `event.preloadResponse.text()` sees it —
+        # the header stays, the bytes are inflated (as the regular fetch path does), one that fails a network error.
+        body = decode_content_encoding(read_rack_body(resp_body), headers) or return PRELOAD_NETWORK_ERROR
         # A network response's status message and headers as every other's cross (response_wire.rs) — a NUL in a
         # header a network error — less the forbidden response headers no script sees (set-cookie / set-cookie2 —
         # which Rack 2 joins with a newline).

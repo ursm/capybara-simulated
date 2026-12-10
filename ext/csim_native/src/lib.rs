@@ -38,6 +38,7 @@ mod element_references;
 mod clone;
 mod close_watchers;
 mod connection_steps;
+mod content_coding;
 mod collections;
 mod combobox;
 mod command_state;
@@ -399,6 +400,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("service_worker_response_allowed", magnus::function!(fetch_rules::service_worker_response_allowed_for_ruby, 4))?;
     native.define_module_function("default_accept", magnus::function!(fetch_rules::default_accept_for_ruby, 1))?;
     // The request a service worker's fetch event is made of, the host's (sw_request.rs).
+    native.define_module_function("content_decoded", magnus::function!(content_coding::decoded_for_ruby, 2))?;
     native.define_module_function("sw_request", magnus::function!(sw_request::sw_request_for_ruby, 1))?;
     native.define_module_function("subresource_plan_fields", magnus::function!(subresource_plan::fields_for_ruby, 1))?;
     native.define_module_function("service_worker_start_register", magnus::function!(service_worker::start_register_for_ruby, 4))?;
