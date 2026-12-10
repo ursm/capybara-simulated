@@ -10646,8 +10646,8 @@ module Capybara
           next commit_window_javascript_document(realm_id, *plan.values_at(0, 8)) if kind == 'javascript'
           # (…a form's, of its own document or another's: its realm, its request and its Referer)
           if kind == 'submit'
-            source, spec, *referrer = plan
-            next from_document(source) { submit_routed_form(source, spec, {to: source == realm_id ? :self : :window, window: realm_id, referrer: referrer}) }
+            source, spec, *route = plan
+            next from_document(source) { submit_routed_form(source, spec, submission_route(*route)) }
           end
 
           # (…a traversal that makes its document again, applied as the page's are)
@@ -10963,11 +10963,11 @@ module Capybara
         end
       end
       def consume_pending_page_submission
-        realm_id, spec, source, policy = @runtime.call('takeFrameSubmission')
+        realm_id, spec, *route = @runtime.call('takeFrameSubmission')
         return unless realm_id
 
         invalidate_find_cache
-        submit_routed_form(realm_id, spec, {to: :top, referrer: [source, policy]})
+        submit_routed_form(realm_id, spec, submission_route(*route))
       rescue StandardError => e
         log_console('warn', "nested-context form submission failed: #{e.message}")
       end
@@ -10978,13 +10978,14 @@ module Capybara
       # navigation finalized with it, as `consume_pending_frame_nav`'s, what it made or not, by its container taken before
       # it ran.
       def consume_pending_frame_submit
-        if (realm_id, spec, kind, at, source, policy = @runtime.call('takeRoutedSubmission'))
+        if (realm_id, spec, *route = @runtime.call('takeRoutedSubmission'))
           invalidate_find_cache
-          frame = {'frame' => at, 'self' => (realm_id unless @runtime.window_realm_meta.key?(realm_id))}[kind]
+          route = submission_route(*route)
+          frame = route[:at] if route[:how] == :frame
           parent = frame && @runtime.frame_realm_parent(frame)
           container = parent && frame_container_handle(frame, parent)
           begin
-            from_document(realm_id) { submit_routed_form(realm_id, spec, submission_route(kind, at, source, policy)) }
+            from_document(realm_id) { submit_routed_form(realm_id, spec, route) }
           rescue StandardError => e
             log_console('warn', "nested-context form submission failed: #{e.message}")
           ensure
@@ -11264,65 +11265,61 @@ module Capybara
       end
       # …where it goes, as the engine routes it (navigation_plan.rs `submissionRoute`).
       def form_route(realm_id, spec)
-        kind, at, source, policy = @runtime.call('submissionRoute', realm_id.to_i, spec['target'].to_s, spec['rel'].to_s)
-        submission_route(kind, at, source, policy)
+        submission_route(*@runtime.call('submissionRoute', realm_id.to_i, spec['target'].to_s, spec['rel'].to_s, spec['action'].to_s))
       end
-      # The route a submission takes, as the engine answers it (navigation_plan.rs `route_items`): `to` the navigable it
-      # chose — `:self` its own document's, `:top` the page (`_top`, a `_parent` that is the page, or a name the page has),
-      # a frame's realm (a name's, `_parent`'s: made now, where its navigable has no document yet), `:window` a
-      # same-isolate window's, `:new_window` a new one, named `name` ('' for `_blank`: made as the form is submitted,
-      # `open_form_window`), `:blocked` / `:none` none (its sandbox refuses it; the frame is gone) — and its Referer: the
-      # form document's, under its policy or `noreferrer`'s.
-      def submission_route(kind, at, source, policy)
+      # The route a submission takes, as the engine answers it (navigation_plan.rs `route_items`): `how` what it navigates —
+      # `:page`, a `:window` of this isolate, a `:frame` (`at` the realm of its document: made now, where its navigable had
+      # none), a `:new_window` named `name` ('' for `_blank`: made as the form is submitted, `open_form_window`), or none
+      # (`:blocked` its sandbox refuses it, `:none` the frame is gone) — whether that is the form document's own navigable
+      # (`own`), whether its action is a `javascript:` URL (`script`), and its Referer: the form document's, under its policy
+      # or `noreferrer`'s.
+      def submission_route(how, at, own, script, source, policy)
         {
-          to:       kind == 'frame' ? at : kind.to_sym,
-          name:     (at.to_s if kind == 'new_window'),
-          window:   (at if kind == 'window'),
+          how:      how.to_sym,
+          at:       (at unless how == 'new_window'),
+          name:     (at.to_s if how == 'new_window'),
+          own:      own == true,
+          script:   script == true,
           referrer: [source, policy]
         }
       end
       def submit_routed_form(realm_id, spec, route)
-        to = route[:to]
-        # (…the page's own navigable its top-level traversable)
-        to = :top if to == :self && realm_id.zero?
+        how, at = route.values_at(:how, :at)
+        return unless %i[page window frame].include?(how)
+
         # (…a `javascript:` action its target navigated to it — the URL's script run there, where the form's document may
         # run it (location.js `navigateFrom`): no request is made of it — HTML "submit", "navigate to a javascript:
         # URL")
-        if spec['action'].to_s.match?(/\Ajavascript:/i)
-          target = {self: realm_id, top: 0, window: route[:window]}.fetch(to) { to if to.is_a?(Integer) }
-          return javascript_form_action(target, spec['action'].to_s, realm_id) if target
-        end
-        frame = to == :self ? (realm_id unless @runtime.window_realm_meta.key?(realm_id)) : (to if to.is_a?(Integer))
+        return javascript_form_action(at, spec['action'].to_s, realm_id) if route[:script]
+
         begin
           request = form_request(spec, spec['action'].to_s)
         rescue IOError
-          raise unless frame
+          raise unless how == :frame
 
           # (…a file gone since it was picked fails the frame's navigation, as Chrome's upload does: an error document)
-          return commit_failed_frame_form(frame, spec['action'].to_s)
+          return commit_failed_frame_form(at, spec['action'].to_s)
         end
         return unless request
 
         method, url, body, content_type = request
         post = method == 'GET' ? nil : [body, content_type]
-        # (…a GET to a fragment of the document its frame is at moved within it: HTML "navigate to a fragment", the frame's
-        # document's to tell — session_history.rs `navigateToFragment`, none of another URL)
-        return if frame && !post && @runtime.frame_realm_alive?(frame) && @runtime.realm_call(frame, 'fragmentNavigate', url, false) == true
         initiator = route[:referrer]
         # (…whether its window had transient activation as it was submitted: navigation_plan.rs `planSubmission`)
         activated = spec['userActivated'] == true
-        # (…a window's of this isolate — its own document's, or the one its target names — navigated as its own location
-        # navigates it: `navigate_window_realm`)
-        window = route[:window] || (realm_id if to == :self && @runtime.window_realm_meta.key?(realm_id))
-        if window
-          return navigate_window_realm(window, 'location', [url, spec['replace'] == true && to == :self, realm_id, *initiator, activated, nil], post: post)
-        end
+        case how
+        # (…a window's of this isolate navigated as its own location navigates it, its entry replaced by its own form's
+        # submission alone: `navigate_window_realm`)
+        when :window
+          navigate_window_realm(at, 'location', [url, spec['replace'] == true && route[:own], realm_id, *initiator, activated, nil], post: post)
+        when :frame
+          # (…a GET to a fragment of the document its frame is at moved within it: HTML "navigate to a fragment", the
+          # frame's document's to tell — session_history.rs `navigateToFragment`, none of another URL)
+          return if !post && @runtime.frame_realm_alive?(at) && @runtime.realm_call(at, 'fragmentNavigate', url, false) == true
 
-        case to
-        when :self, Integer
-          navigate_frame_realm(to == :self ? realm_id : to, url, post, referrer: initiator, initiator: realm_id, user_activated: activated)
-        when :top
-          submit_into_page(realm_id, spec, url, post, initiator, activated)
+          navigate_frame_realm(at, url, post, referrer: initiator, initiator: realm_id, user_activated: activated)
+        when :page
+          submit_into_page(realm_id, spec, url, post, initiator, activated, own: route[:own])
         end
       end
       # …a frame's navigation by a form whose request could not be made: its document asked whether it may be unloaded, its
@@ -11338,8 +11335,8 @@ module Capybara
       # completely loaded yet (`spec['replace']`), with no Referer for `rel=noreferrer` — or a frame's adding the page's
       # entry, whether the frame's document is completely loaded or not: a form's replaces only its own navigable's (HTML
       # "plan to navigate", the form document the target's active document).
-      private def submit_into_page(realm_id, spec, url, post, initiator, activated)
-        unless realm_id.zero?
+      private def submit_into_page(realm_id, spec, url, post, initiator, activated, own:)
+        unless own
           return in_top_context { navigate_top_from(realm_id, initiator, url, post: post, user_activated: activated) }
         end
 
@@ -11378,10 +11375,9 @@ module Capybara
           log_console('warn', "form submit (target=#{spec['target'].to_s.inspect}) into a new window is not modeled")
           return
         end
-        action     = spec['action'].to_s
-        javascript = action.match?(/\Ajavascript:/i)
-        request    = form_request(spec, action) unless javascript
-        route      = form_route(realm_id, spec)
+        action  = spec['action'].to_s
+        route   = form_route(realm_id, spec)
+        request = form_request(spec, action) unless route[:script]
         made       = new_window(realm_id, action, route[:name], !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
         source, policy = route[:referrer]
         window = {
