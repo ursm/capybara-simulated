@@ -2102,7 +2102,7 @@ module Capybara
       def open_hyperlink_window(url, name:, opener:, link_policy:, user_activated:, realm_id:, blob: nil)
         # (…none of a realm gone since it was followed)
         made = new_window(realm_id, url, name, opener) or return
-        referrer, document_policy = realm_referrer_initiator(realm_id)
+        referrer, policy = realm_referrer(realm_id, link_policy)
         @driver.open_aux_window(
           url,
           made:            made,
@@ -2111,7 +2111,7 @@ module Capybara
           activated:       user_activated,
           blob_snapshot:   blob,
           referrer:        referrer || '',
-          referrer_policy: link_policy.to_s.empty? ? document_policy : link_policy.to_s
+          referrer_policy: policy
         )
       end
       # The new window the document of realm `realm` opens for `url` under the target name `name`, as the engine says it
@@ -6938,9 +6938,9 @@ module Capybara
       # "process the iframe attributes": navigate, its source document the container's node document) — fetched as any
       # navigation that makes a request is (navigate.rs, `run_navigation`): its referrer the container's document's —
       # a srcdoc one's its own container's — under the policy the container's `referrerpolicy` attribute sets, else that
-      # document's (`realm_referrer_initiator`); a reload's by the document reloading, referred as its entry's document's
-      # request was (`entry_referrer`), another document's — a link's targeting it — by that one under the policy it
-      # navigates under (`link_policy`), else its own (Chrome: the container's attribute none of its). Its hops through a
+      # document's (`realm_referrer`); a reload's by the document reloading, referred as its entry's document's request was
+      # (`entry_referrer`), another document's by that one under its own policy (Chrome: the container's attribute none of
+      # its). Its hops through a
       # service worker that controls it where every ancestor is a secure context (`secure_ancestors`, the JS caller's
       # chain), matched in the frame's container's top-level site. A request into the scope of a worker still activating
       # waits for it — but a caller in a script (`defer_ok`: the iframe build) can't block for it, the settling message
@@ -6962,7 +6962,6 @@ module Capybara
         container_realm: nil,
         referrer_policy: nil,
         initiator_realm: nil,
-        link_policy: nil,
         sandbox: nil,
         download_realm: container_realm,
         user_activated: false,
@@ -6976,14 +6975,9 @@ module Capybara
           return {'no_document' => true}
         end
         source_realm = container_realm
-        referrer = [referrer_source, referrer_policy]
-        if container_realm
-          source, document_policy = realm_referrer_initiator(container_realm.to_i)
-          referrer = [source, referrer_policy.to_s.empty? ? document_policy : referrer_policy]
-        end
+        referrer = container_realm ? realm_referrer(container_realm.to_i, referrer_policy) : [referrer_source, referrer_policy]
         if initiator_realm && (initiator_realm.to_i.zero? || @runtime.frame_realm_present?(initiator_realm.to_i))
-          referrer = is_reload ? entry_referrer(initiator_realm.to_i, current_frame_history_entry(initiator_realm.to_i) || {}) : realm_referrer_initiator(initiator_realm.to_i)
-          referrer = [referrer[0], link_policy] unless link_policy.to_s.empty?
+          referrer = is_reload ? entry_referrer(initiator_realm.to_i, current_frame_history_entry(initiator_realm.to_i) || {}) : realm_referrer(initiator_realm.to_i)
           source_realm = initiator_realm
         end
         sw = sw_registered?
@@ -7943,7 +7937,7 @@ module Capybara
       # navigation's referrer the calling document, realm `opener_realm_id`'s — none for `noreferrer`.
       def open_child_window(opener_realm_id, made)
         return nil unless @driver.respond_to?(:open_script_window)
-        referrer, policy = made['noreferrer'] ? ['', 'no-referrer'] : realm_referrer_initiator(opener_realm_id.to_i)
+        referrer, policy = made['noreferrer'] ? ['', 'no-referrer'] : realm_referrer(opener_realm_id.to_i)
         @driver.open_script_window(self, made, realm: opener_realm_id.to_i, referrer: referrer || '', referrer_policy: policy)
       end
 
@@ -10635,7 +10629,7 @@ module Capybara
         # the document that began it, else the page's own. (…none to a fragment of its document, which its realm navigated
         # in place before it planned any: session_history.rs `navigateToFragment`; nor one a top-level traversable
         # refuses: `navigate_top_from`)
-        realm, referrer = initiator_realm ? [initiator_realm.to_i, [source, policy]] : [0, realm_referrer_initiator(0)]
+        realm, referrer = initiator_realm ? [initiator_realm.to_i, [source, policy]] : [0, realm_referrer(0)]
         blob = host_blob(blob)
         in_top_context do
           navigate_top_from(realm, referrer, url, replace: replace, blob: blob, user_activated: activated, ongoing: ongoing&.to_i, container: container)
@@ -10796,7 +10790,7 @@ module Capybara
         # document, "as if navigable navigated itself"; the user's by none, as the page's (`replay_history_entry`) — its
         # client the window's, Sec-Fetch-Site a user's (navigate.rs `request`).
         initiator ||= realm_id unless by_user
-        source, policy = realm_referrer_initiator(initiator.to_i) if source.nil? && initiator && !by_user
+        source, policy = realm_referrer(initiator.to_i) if source.nil? && initiator && !by_user
         sw = sw_registered?
         navigation = Native::Navigation.new({
           kind:           'window',
@@ -10984,8 +10978,7 @@ module Capybara
       private def window_about_blank_referrer(kind, initiator, source, policy, referred, url)
         return referred if kind == 'traverse'
 
-        source, own = realm_referrer_initiator(initiator) if source.nil?
-        policy      = own if policy.to_s.empty?
+        source, policy = realm_referrer(initiator, policy) if source.nil?
         source && Native.request_referrer(policy, source, url)
       end
       # The page's reload its `location.reload()` planned (navigation_plan.rs `planReload`), taken after the call returns:
@@ -11532,7 +11525,7 @@ module Capybara
         return commit_failed_frame_form(realm_id, url) if route == 'fail'
 
         if route == 'fetch'
-          referrer ||= realm_referrer_initiator(realm_id)
+          referrer ||= realm_referrer(realm_id)
           navigate_realm_self(realm_id, url, *post, handling: handling.to_s, referrer: referrer, initiator: initiator, user_activated: user_activated, superseded: superseded)
         elsif !superseded
           navigate_frame_by_realm(realm_id, url, handling, sandbox, prompted: route != 'javascript')
@@ -11853,24 +11846,24 @@ module Capybara
 
       private
 
-      # A navigation's initiating document as its Referer is made of it: its URL and its referrer policy (the policy its
-      # `<meta name="referrer">` sets) — the browsing context the page is in, its link or form or script the initiator
-      # (`current_referrer_initiator`), or a frame's own document navigating itself (`realm_referrer_initiator`; realm 0
-      # the main document). An iframe srcdoc document refers as its container document does (Referrer Policy's "determine
-      # request's referrer": "while document is an iframe srcdoc document, let document be document's browsing context's
-      # browsing context container's node document"), under the policy it inherits from it unless its own meta sets one.
-      # One whose origin is opaque — a sandboxed document's — refers as none, a step before (`no-referrer`): its URL stays
-      # the initiator its Origin and Sec-Fetch-Site are made of.
-      def current_referrer_initiator = realm_referrer_initiator(@current_realm_id.to_i)
-      def realm_referrer_initiator(realm_id) = request_client(realm_id).values_at(4, 1)
+      # The document of realm `realm_id` (0 the page) as a navigation's Referer is made of it, `[source, policy]` (the
+      # engine's: referrer.rs `requestClient`): its URL and the policy the element that navigates sets
+      # (`element_policy`: a link's `referrerpolicy` / `rel=noreferrer`, a container's `referrerpolicy`), else its own (the
+      # policy its `<meta name="referrer">` and its response set). An iframe srcdoc document refers as its container
+      # document does (Referrer Policy's "determine request's referrer": "while document is an iframe srcdoc document, let
+      # document be document's browsing context's browsing context container's node document"), under the policy it
+      # inherits from it unless its own meta sets one. One whose origin is opaque — a sandboxed document's — refers as
+      # none, whatever the element's policy ("If document's origin is an opaque origin, return no referrer": Chrome 158;
+      # Firefox 159 refers by its URL — measured 2026-12-10): its URL stays the initiator its Origin and Sec-Fetch-Site
+      # are made of.
+      def realm_referrer(realm_id, element_policy = nil) = request_client(realm_id, element_policy).values_at(4, 1)
       # The top-level browsing context navigated by the page — a link followed in it or `target=_top` from a frame
       # within it — its Referer the browsing context it was followed in, under the policy the link sets (`policy`: its
       # `referrerpolicy`, `no-referrer` for `rel=noreferrer`), else that document's.
       # (…`user_activated` whether that document's window had transient activation as the link was followed)
       def navigate_top_from_page(url, blob: nil, policy: nil, user_activated: false)
-        initiator = current_referrer_initiator
-        initiator = [initiator[0], policy] unless policy.to_s.empty?
-        navigate_top_from(@current_realm_id.to_i, initiator, url, blob: blob, user_activated: user_activated)
+        realm = @current_realm_id.to_i
+        navigate_top_from(realm, realm_referrer(realm, policy), url, blob: blob, user_activated: user_activated)
       end
       # …by the document of realm `realm`, its Referer `initiator` ([url, policy]): a GET, or a POST of `post` ([body,
       # content type]).
