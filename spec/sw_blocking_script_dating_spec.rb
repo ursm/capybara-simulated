@@ -15,7 +15,9 @@ RSpec.describe 'a parser-blocking script a service worker lets through' do
   let(:app) {
     worker = <<~JS
       self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
-      self.addEventListener('fetch', () => {});
+      self.addEventListener('fetch', e => {
+        if (new URL(e.request.url).pathname === '/scope/moved.js') e.respondWith(Response.redirect('/scope/slow.js'));
+      });
     JS
     page = '<!DOCTYPE html><meta charset="utf-8"><script>window.t0 = Date.now()</script>' \
            '<script src="/scope/b1.js"></script><script src="/scope/b2.js"></script><script>window.dt = Date.now() - t0</script>'
@@ -25,6 +27,11 @@ RSpec.describe 'a parser-blocking script a service worker lets through' do
         when '/'                then [200, {'content-type' => 'text/html'}, ['<html><body>main</body></html>']]
         when '/sw.js'           then [200, {'content-type' => 'text/javascript'}, [worker]]
         when '/scope/page.html' then [200, {'content-type' => 'text/html'}, [page]]
+        when '/scope/moved.html'
+          [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><script>window.t0 = Date.now()</script><script src="/scope/moved.js"></script><script>window.dt = Date.now() - t0</script>']]
+        when '/scope/slow.js'
+          sleep 0.3
+          [200, {'content-type' => 'text/javascript', 'cache-control' => 'no-store'}, ['window.ran = (window.ran || 0) + 1']]
         when %r{\A/scope/b\d\.js\z}
           sleep 0.15
           [200, {'content-type' => 'text/javascript', 'cache-control' => 'no-store'}, ['window.ran = (window.ran || 0) + 1']]
@@ -34,7 +41,7 @@ RSpec.describe 'a parser-blocking script a service worker lets through' do
     }.to_app
   }
 
-  it 'waits for the second only what is left of its server time past the parse beginning' do
+  def controlled_session
     session = simulated_session(app)
     session.visit '/'
     session.execute_script(<<~JS)
@@ -46,8 +53,22 @@ RSpec.describe 'a parser-blocking script a service worker lets through' do
       });
     JS
     poll_until { session.evaluate_script('globalThis.__active') }
+    session
+  end
+
+  it 'waits for the second only what is left of its server time past the parse beginning' do
+    session = controlled_session
     session.visit '/scope/page.html'
     expect(session.evaluate_script('[window.ran, !!navigator.serviceWorker.controller]')).to eq([2, true])
     expect(session.evaluate_script('window.dt')).to be_between(140, 250)
+  end
+
+  # …and one the worker redirects to a script it lets through, as long as its server took: the time it really took none
+  # of the page's script time, counted once (the network's hop, sw_request.rs `SwChain`, Browser#sw_hop_from_network)
+  it 'waits for a redirect it lets through as long as its server took' do
+    session = controlled_session
+    session.visit '/scope/moved.html'
+    expect(session.evaluate_script('[window.ran, !!navigator.serviceWorker.controller]')).to eq([1, true])
+    expect(session.evaluate_script('window.dt')).to be_between(290, 400)
   end
 end

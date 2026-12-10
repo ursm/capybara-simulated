@@ -3508,6 +3508,16 @@ module Capybara
         tick_real_time(step_ms: ms - SERVER_TIE_MS, drain: false) if ms > SERVER_TIE_MS
         @runtime.call('clockOn', [ms, SERVER_TIE_MS].min)
       end
+      # …a synchronous fetch's server time `slept` (`server_timed_sleeps`), which what is waiting inside it waits through: the
+      # page's clock moved on by it as the server took it — none of the time it really took its scripts' (`agentExcuse`), as
+      # a script's own fetch's is none (`script_fetch_start`). Where the clock can't move now (a step of the event loop's
+      # under way, a script on the stack) the real time stays its scripts', which is all the time it had.
+      def server_time_waited(slept)
+        return unless slept.positive? && !@ticking && !@runtime.call('scriptOnStack')
+
+        @runtime.call('agentExcuse', slept)
+        server_slept_ms(slept)
+      end
       # A request the app answers on this thread inside the block, its server's sleeps counted rather than run on the event
       # loop (`SleepHook`'s thread variable): its answer, a Hash, with how long they came to, `'slept'` (none for none) — a
       # frame navigation's whose build waits for that much virtual time as a script's fetch lands (frame_response.rs).
@@ -5370,7 +5380,7 @@ module Capybara
           r = sw_direct_fetch(handle.to_i, wire, -handle.to_i, follower:)
           if r.nil? || r['fallthrough']
             at = chain.fallthrough or return nil
-            r = sw_hop_from_network(JSON.parse(at)) or return {'blocked' => true}
+            r = sw_hop_from_network(JSON.parse(at), follower) or return {'blocked' => true}
             break
           end
           return {'blocked' => true} if r['networkError']
@@ -5439,9 +5449,11 @@ module Capybara
 
       # …the network's answer to the request at a hop the worker let through (`Native::SwChain#fallthrough`: the request as
       # the host takes one — its referrer, redirect-taint and Sec-Fetch-Site latch the chain's), in the shape a worker's
-      # answer has — a redirected response, an opaque one's bytes on its private render channel — nil for a network error.
-      private def sw_hop_from_network(request)
-        res = rack_fetch_request(request, '')
+      # answer has — a redirected response, an opaque one's bytes on its private render channel — nil for a network error:
+      # its server's sleeps counted, the time the window `follower` waits on it (`server_time_waited`).
+      private def sw_hop_from_network(request, follower)
+        res, slept = server_timed_sleeps { rack_fetch_request(request, '') }
+        follower.server_time_waited(slept)
         return nil unless resource_loaded?(res)
 
         bytes  = res['body_bytes'] || res['body'].to_s.b
