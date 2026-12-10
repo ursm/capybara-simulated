@@ -55,7 +55,7 @@ struct XhrState {
     timing_start: f64,
     aborted: bool,
     response_type: usize,
-    override_mime: Option<(Vec<u16>, Option<Vec<u16>>)>,
+    override_mime: Option<(String, Option<String>)>,
     status: u32,
     status_text: Vec<u16>,
     response_url: Vec<u16>,
@@ -445,10 +445,11 @@ fn open_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     rv.set_int32(i32::from(!was_opened));
 }
 
-// __dom.xhrCredentials(state, base) -> `[username, password]` the request answers a server's "Basic" challenge with
-// (each null for none): open()'s, which override the URL's userinfo, else the URL's, percent-decoded (a malformed escape
-// kept as it is) — the URL's stripped from it either way, as the URL setters set them empty, so the request never sends
-// them in its URL (transparent HTTP auth, send-authentication).
+// __dom.xhrCredentials(state, base) -> the credentials the request answers a server's "Basic" challenge with, as its
+// `Authorization` carries them (RFC 7617: the base64 of `username:password`, each UTF-8-encoded — Chrome and Firefox,
+// csim-bench net44 `authsrv.rb`), null for none: open()'s username and password, which override the URL's userinfo,
+// else the URL's, percent-decoded (a malformed escape kept as it is) — the URL's stripped from it either way, as the
+// URL setters set them empty, so the request never sends them in its URL (transparent HTTP auth, send-authentication).
 fn credentials_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let base = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
     let Some(s) = state(scope, args.get(0)) else { return };
@@ -478,14 +479,13 @@ fn credentials_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let user = s.username.clone().or(user);
     let pass = s.password.clone().or(pass);
     drop(s);
-    let mut items: Vec<v8::Local<'_, v8::Value>> = Vec::with_capacity(2);
-    for value in [user, pass] {
-        items.push(match value {
-            Some(units) => crate::dom::utf16_value(scope, &units),
-            None => v8::null(scope).into(),
-        });
+    if user.is_none() && pass.is_none() {
+        return rv.set_null();
     }
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    let pair = format!("{}:{}", String::from_utf16_lossy(&user.unwrap_or_default()), String::from_utf16_lossy(&pass.unwrap_or_default()));
+    if let Some(token) = v8::String::new(scope, &crate::data_url::base64_encode(pair.as_bytes())) {
+        rv.set(token.into());
+    }
 }
 
 // __dom.xhrFinal(state, contentType) -> `[mime, isXml, label]`: XHR "get a final MIME type" and "get a final encoding",
@@ -499,7 +499,7 @@ fn final_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let Some(s) = state(scope, args.get(0)) else { return };
     let response = crate::mime::extract(&content_type);
     let (overridden, override_charset) = match &s.borrow().override_mime {
-        Some((essence, charset)) => (Some(String::from_utf16_lossy(essence)), charset.as_ref().map(|c| String::from_utf16_lossy(c))),
+        Some((essence, charset)) => (Some(essence.clone()), charset.clone()),
         None => (None, None),
     };
     let mime = overridden.or_else(|| response.as_ref().map(|r| r.essence.clone())).unwrap_or_else(|| "text/xml".into());
@@ -720,19 +720,29 @@ fn set_response_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     rv.set_uint32(0);
 }
 
-// __dom.xhrOverrideMimeType(state, essence, charset) -> whether the override MIME type was set — the final MIME type's
-// essence and, given, the final encoding's charset (parsed by the bindings: application/octet-stream with none for one
-// that does not parse) — which it is not once the response is LOADING or DONE (InvalidStateError). It survives open().
+// __dom.xhrOverrideMimeType(state, mime) -> whether the override MIME type was set (XHR `overrideMimeType()`): `mime`
+// parsed — application/octet-stream for one that does not parse, a `charset` of it dropped with it — its essence the
+// final MIME type's and its charset, given, the final encoding's (`final_op`); not once the response is LOADING or DONE
+// (InvalidStateError). It survives open().
 fn override_mime_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let essence = crate::dom::utf16_arg(scope, args.get(1));
-    let charset = Some(args.get(2)).filter(|c| c.is_string()).map(|c| crate::dom::utf16_arg(scope, c));
+    let mime = args.get(1).to_rust_string_lossy(scope);
     let Some(s) = state(scope, args.get(0)) else { return rv.set_bool(false) };
     let mut s = s.borrow_mut();
     if s.ready == LOADING || s.ready == DONE {
         return rv.set_bool(false);
     }
-    s.override_mime = Some((essence, charset));
+    s.override_mime = Some(override_mime(&mime));
     rv.set_bool(true);
+}
+// …`mime` parsed so: `(essence, charset)`.
+fn override_mime(mime: &str) -> (String, Option<String>) {
+    match crate::mime::parse(mime) {
+        Some(m) => {
+            let charset = m.parameters.into_iter().find(|(n, _)| n == "charset").map(|(_, v)| v);
+            (m.essence, charset)
+        }
+        None => ("application/octet-stream".to_owned(), None),
+    }
 }
 
 #[cfg(test)]
@@ -776,5 +786,14 @@ mod tests {
         assert_eq!(s.next(id), NEXT_DONE);
         let id = s.begin(vec![Op::Fire(EV_READYSTATECHANGE, false, 0), Op::UploadCut(EV_ABORT), Op::Fire(EV_ABORT, false, 0)]);
         assert_eq!(steps(&mut s, id), vec![ev(EV_READYSTATECHANGE, false, 0), ev(EV_ABORT, false, 0)]);
+    }
+
+    // overrideMimeType's argument parsed: its essence and charset, application/octet-stream with none for one that does
+    // not parse (a `charset` on it dropped).
+    #[test]
+    fn an_override_mime_type_is_parsed_and_falls_back_to_octet_stream() {
+        assert_eq!(override_mime("Text/HTML;Charset=\"Shift_JIS\""), ("text/html".to_owned(), Some("Shift_JIS".to_owned())));
+        assert_eq!(override_mime("text/plain"), ("text/plain".to_owned(), None));
+        assert_eq!(override_mime("bogus;charset=utf-8"), ("application/octet-stream".to_owned(), None));
     }
 }

@@ -42,6 +42,14 @@ RSpec.describe 'HTTP authentication entries' do
     expect(seen.drop(1)).to eq([['/open', nil], ['/after', nil], ['/guarded', nil], ['/guarded', basic], ['/later', basic]])
   end
 
+  # (…its user name and password UTF-8-encoded, whatever code points they hold: Chrome and Firefox send
+  # `Basic w7w6cA==` for `ü` and `p`, where a Latin-1 encoding sent `/Dpw` and one beyond Latin-1 threw from send())
+  it "sends a user name of any code point as its UTF-8" do
+    session.visit '/'
+    expect([xhr('/guarded', "\u00fc"), xhr('/guarded', "\u65e5")]).to eq([200, 200])
+    expect(seen.select {|path, auth| path == '/guarded' && auth }.map(&:last)).to eq(["\u00fc:p", "\u65e5:p"].map {|pair| "Basic #{[pair].pack('m0')}" })
+  end
+
   # (…but a CORS request off its origin prompts for none: Fetch answers a 401 only where the response tainting is not
   # "cors", so the challenge reaches script as it is)
   # (…the other origin served in-process)
