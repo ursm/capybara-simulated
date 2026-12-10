@@ -53895,22 +53895,6 @@ html/browsers/origin/cross-origin-objects/cross-origin-objects.html:
   nor add another copy of 'then' (cross-site)"
 - "[[OwnPropertyKeys]] should not reorder where 'then' appears if it's a named subframe,
   nor add another copy of 'then' (same-origin + document.domain)"
-- "[[OwnPropertyKeys]] should place the symbols after the property names after the
-  subframe indices (cross-origin)"
-- "[[OwnPropertyKeys]] should place the symbols after the property names after the
-  subframe indices (cross-site)"
-- "[[OwnPropertyKeys]] should place the symbols after the property names after the
-  subframe indices (same-origin + document.domain)"
-- "[[OwnPropertyKeys]] should return all properties from cross-origin objects (cross-origin)"
-- "[[OwnPropertyKeys]] should return all properties from cross-origin objects (cross-site)"
-- "[[OwnPropertyKeys]] should return all properties from cross-origin objects (same-origin
-  + document.domain)"
-- "[[OwnPropertyKeys]] should return the right symbol-named properties for cross-origin
-  objects (cross-origin)"
-- "[[OwnPropertyKeys]] should return the right symbol-named properties for cross-origin
-  objects (cross-site)"
-- "[[OwnPropertyKeys]] should return the right symbol-named properties for cross-origin
-  objects (same-origin + document.domain)"
 - "{}.toString.call() does the right thing on cross-origin objects (cross-origin)"
 - "{}.toString.call() does the right thing on cross-origin objects (cross-site)"
 - "{}.toString.call() does the right thing on cross-origin objects (same-origin +

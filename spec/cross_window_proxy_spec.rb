@@ -171,7 +171,14 @@ RSpec.describe 'a WindowProxy of a pop-up', :app_answers_every_host do
       expect(read('w.location.href')).to eq('SecurityError')
       expect(read('w.location.pathname')).to eq('SecurityError')
       expect(read('w.location.reload')).to eq('SecurityError')
-      expect(read('Object.keys(Object.getOwnPropertyDescriptors(w.location))')).to eq(['href', 'replace'])
+      expect(read('Object.keys(Object.getOwnPropertyDescriptors(w.location))')).to eq(['href', 'replace', 'then'])
+    end
+
+    # HTML's CrossOriginOwnPropertyKeys: the CrossOriginProperties' names, then the fallback keys.
+    it 'lists its Location the fallback keys after the CrossOriginProperties' do
+      expect(read('Reflect.ownKeys(w.location).map(String)')).to eq(
+        ['href', 'replace', 'then', 'Symbol(Symbol.toStringTag)', 'Symbol(Symbol.hasInstance)', 'Symbol(Symbol.isConcatSpreadable)']
+      )
     end
 
     it 'answers its CrossOriginProperties' do
