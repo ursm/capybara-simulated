@@ -619,11 +619,6 @@ pub(crate) fn module_content(content_type: &str, kind: &str) -> bool {
         _ => crate::mime::extract(content_type).is_some_and(|m| is_javascript_mime(&m.essence)),
     }
 }
-// Capybara::Simulated::Native.module_content(content_type, type) -> `module_content` for a module of the module type
-// `type` (module_map.rs `ModuleType`): its destination's.
-pub(crate) fn module_content_for_ruby(content_type: String, ty: u32) -> bool {
-    module_content(&content_type, crate::module_map::destination(ty))
-}
 // __dom.moduleContent(contentType, kind) -> `module_content`.
 fn module_content_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let header = args.get(0).to_rust_string_lossy(scope);
@@ -860,8 +855,9 @@ mod tests {
         assert!(!module_content("text/javascript", "style") && !module_content("text/javascript", "json"));
         assert!(module_content("text/css", "style") && module_content("application/ld+json", "json"));
         assert!(module_content("text/plain", "text") && !module_content("text/plain", "script"));
-        assert!(module_content_for_ruby("application/json".into(), 1) && !module_content_for_ruby("text/javascript".into(), 1));
-        assert!(!module_content_for_ruby("application/json".into(), 0) && module_content_for_ruby("text/plain".into(), 3));
+        let of_type = |content_type: &str, ty| module_content(content_type, crate::module_map::destination(ty));
+        assert!(of_type("application/json", 1) && !of_type("text/javascript", 1));
+        assert!(!of_type("application/json", 0) && of_type("text/plain", 3));
     }
 
     #[test]

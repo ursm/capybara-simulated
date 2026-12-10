@@ -1718,10 +1718,10 @@ module Capybara
       # inline one's source compiled (`H_MODULE_INLINE`), a module script's graph run, an `import()`'s graph come to what
       # it settles it with (`settleImport`).
       def attach_module_steps(c, realm = nil)
-        c.attach('@moduleFetchTake', ->(id, type, plan, now) {
+        c.attach('@moduleFetchTake', ->(r) {
           RuntimeShared.safe_call {
-            answer = @browser.module_fetch_take(id, now)
-            answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], type, plan) : answer
+            answer = @browser.module_fetch_take(r)
+            answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], r['type'], r['plan']) : answer
           }
         })
         c.attach('@moduleInline', ->(source, base, plan) {

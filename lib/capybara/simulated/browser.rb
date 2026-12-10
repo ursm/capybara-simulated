@@ -493,9 +493,6 @@ module Capybara
         @asset_flights      = {}
         # The memory cache of its documents (http_cache.rs `DocumentMemos`): `asset_document_started`.
         @asset_memos        = Native::DocumentMemos.new
-        # …and of those a module graph began (`module_fetch_start`), what each one is: its URL, module type, integrity
-        # metadata and its beginning on the page's clock.
-        @module_fetches     = {}
         # The module fetches each thread's graphs noted for this window, until a realm files them (`note_module_fetch`) — the
         # window's own, which another session's never takes.
         @module_rt          = {}.compare_by_identity
@@ -3694,7 +3691,6 @@ module Capybara
           @image_fetch_flights.clear
         end
         @script_fetches.clear
-        @module_fetches.clear
         # (…and the module fetches its graphs noted and no realm filed — a frame's `import()` whose page went before its
         # timing was taken: `note_module_fetch`)
         @module_rt.clear
@@ -8467,17 +8463,12 @@ module Capybara
       # module's worker context: subresource-host.js `moduleWorkerContext`) from its `fetch` event, any other through the
       # asset cache — its document's module map's memo, which a modulepreload's fetch fills — on the network. How long its
       # server took, the virtual milliseconds after `began` it lands at; nil for a URL that resolves to none.
-      # (…`started` when it began on the page's clock, which its Resource Timing entry is timed from)
       MODULE_DESTINATIONS = %w[script json style text].freeze
-      def module_fetch_start(url, realm, plan, document, referrer, integrity, type, began, id, started, sw)
-        realm = realm.to_i
-        url   = url.to_s
-        # (…`type` its module type, its high bits the consumer kind its Resource Timing entry is filed as: a modulepreload's
-        # link's, none a module script's)
-        type, rt_kind = type.to_i & 0xff, type.to_i >> 8
-        @module_fetches[id.to_i] = {url: url, type: type, integrity: integrity.to_s, started: started.to_f, realm: realm, rt_kind: rt_kind}
+      def module_fetch_start(url, realm, plan, document, referrer, type, began, id, sw)
+        realm    = realm.to_i
+        url      = url.to_s
         referrer = nil if referrer.to_s.empty?
-        dest = MODULE_DESTINATIONS[type] || 'script'
+        dest     = MODULE_DESTINATIONS[type.to_i] || 'script'
         if (local = local_module_source(url, realm))
           @script_fetches[id.to_i] = {began: began.to_f, slept: 0.0, cookies: nil, request: nil, realm: realm, result: {local: local}}
           return 0.0
@@ -8492,7 +8483,7 @@ module Capybara
 
         _, credentials, policy = request_of_plan(plan)
         request = asset_request(url, document, realm, policy, referrer: referrer, dest: dest, mode: 'cors', credentials: credentials, joins: false)
-        return @module_fetches.delete(id.to_i) && nil unless request
+        return nil unless request
         # (…its document's memo's, or the cross-visit cache's, answer at once)
         unless request.is_a?(AssetRequest)
           @script_fetches[id.to_i] = {began: began.to_f, slept: 0.0, cookies: nil, request: nil, realm: realm, result: {answered: request}}
@@ -8502,24 +8493,24 @@ module Capybara
         slot, wait = asset_slot(request, document, began, id)
         wait || slot[:slept]
       end
-      # …a controlling service worker's answer to a module's request, asked now (`sw` its worker context): its answer,
-      # timed — or, where the worker lets the request through, the network's, through the asset cache.
-      private def module_worker_answer(url, mod, result)
+      # …a controlling service worker's answer to a module's request of `integrity` metadata, asked now (`sw` its worker
+      # context): its answer, timed — or, where the worker lets the request through, the network's, through the asset cache.
+      private def module_worker_answer(url, integrity, result)
         handle, client_id, client_url, credentials, policy, client = result[:worker]
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         _, plan, referrer, dest = result[:network]
-        answer = sw_script_subresource_fetch(handle, url, client_id, referrer || client_url, dest, 'cors', credentials || 'same-origin', integrity: mod[:integrity],
+        answer = sw_script_subresource_fetch(handle, url, client_id, referrer || client_url, dest, 'cors', credentials || 'same-origin', binary: true, integrity: integrity,
                                                                                                                                    referrer_policy: policy, client: client)
         answer && {sw: answer, times: [started, Process.clock_gettime(Process::CLOCK_MONOTONIC)]}
       end
-      # …or, the worker letting the request through, the network's: a slot of its own filed as `id`, made now and dated
-      # `began` (its landing's), its server's sleeps counted in it — answered at once where a memo has it (a result), else
-      # how long its server took, which it lands that much later by (the module map's entry fetching again) or, none,
-      # its slot.
-      private def module_passthrough(url, mod, network, id, began)
+      # …or, the worker letting the request through, the network's — of realm `realm`'s — a slot of its own filed as `id`,
+      # made now and dated `began` (its landing's), its server's sleeps counted in it — answered at once where a memo has it
+      # (a result), else how long its server took, which it lands that much later by (the module map's entry fetching
+      # again) or, none, its slot.
+      private def module_passthrough(url, realm, network, id, began)
         document, plan, referrer, dest = network
         _, credentials, policy = request_of_plan(plan)
-        request = asset_request(url, document, mod[:realm], policy, referrer: referrer, dest: dest, mode: 'cors', credentials: credentials, joins: false)
+        request = asset_request(url, document, realm, policy, referrer: referrer, dest: dest, mode: 'cors', credentials: credentials, joins: false)
         return {answered: [nil, nil, nil]} unless request
         return {answered: request} unless request.is_a?(AssetRequest)
 
@@ -8531,31 +8522,28 @@ module Capybara
       end
       # …the milliseconds a request took, of its host times (`asset_fetch`'s `[started, ended]`), 0 for none.
       private def request_ms(times) = times ? (times[1] - times[0]) * 1000 : 0
-      # …and as it lands: what came in, judged — `{source:, base:}`, the module's source text and its base URL (its
-      # response's URL), its Resource Timing entry noted (`take_module_rt`, timed from its beginning to `now` on the page's
-      # clock) — nil where none came in: a network error, a response the integrity metadata does not match (SRI), one of a
-      # MIME type no module of its type is (a text module's any) — or, a controlling worker letting it through to a server
-      # that takes time, how many milliseconds later it lands (`module_passthrough`).
-      def module_fetch_take(id, now)
-        mod  = @module_fetches.delete(id.to_i)
-        slot = @script_fetches.delete(id.to_i)
-        return nil unless mod && slot
-
+      # …and as it lands (`r` the module map's facts of it, module_map.rs `H_MODULE_TAKE`: the slot `id`, its request's URL,
+      # module type and integrity metadata, when it began on the page's clock, `started`, and the consumer kind its
+      # Resource Timing entry is filed as, `initiator`): what came in — `{source:, base:}`, the module's source bytes and
+      # its base URL (its response's URL), its Resource Timing entry noted (`take_module_rt`, timed from its beginning to
+      # `now` on the page's clock) — where the engine finds it may be the module (`Native.module_response`: its integrity
+      # matched, its MIME type its type's); nil where none came in, or none it may be — or, a controlling worker letting it
+      # through to a server that takes time, how many milliseconds later it lands (`module_passthrough`).
+      def module_fetch_take(r)
+        id, url, kind = r['id'].to_i, r['url'].to_s, r['initiator'].to_i
+        slot = @script_fetches.delete(id) or return nil
         script_fetch_landed(slot)
         store_kept_cookies(slot[:cookies])
-        url    = mod[:url]
         result = slot[:result] or return nil
         if result[:worker]
           worker = result
-          result = module_worker_answer(url, mod, worker)
+          result = module_worker_answer(url, r['integrity'].to_s, worker)
           unless result
-            landed = module_passthrough(url, mod, worker[:network], id, slot[:began])
-            if landed.is_a?(Float)
-              @module_fetches[id.to_i] = mod
-              return landed
-            end
+            landed = module_passthrough(url, slot[:realm], worker[:network], id, slot[:began])
+            return landed if landed.is_a?(Float)
+
             if landed.is_a?(Hash) && landed.key?(:began)
-              slot = @script_fetches.delete(id.to_i)
+              slot = @script_fetches.delete(id)
               script_fetch_landed(slot)
               store_kept_cookies(slot[:cookies])
               landed = slot[:result] || {answered: [nil, nil, nil]}
@@ -8565,46 +8553,33 @@ module Capybara
         end
         if (local = result[:local])
           source, content_type = local
-          # (…its integrity metadata a `data:` or a `blob:` URL's to match too: Fetch's main fetch checks a scheme fetch's
-          # response as it does the network's — Chrome and Firefox)
-          return nil if source && integrity_refuses?(source, mod[:integrity])
-
           base = url
         elsif (answer = result[:sw])
           return nil if answer['blocked']
 
-          note_module_fetch(url, answer: answer, times: result[:times], kind: mod[:rt_kind])
-          # (…its integrity metadata the worker's answer's to match too, as the network's: Fetch's main fetch checks
-          # whatever response it came to — Chrome and Firefox)
-          return nil if integrity_refuses?(answer['body_bytes'] || answer['body'], mod[:integrity])
-
-          source, content_type = answer['body'], answer['contentType']
+          note_module_fetch(url, answer: answer, times: result[:times], kind: kind)
+          source, content_type = answer['bytes'], answer['contentType']
           base = answer['url'].to_s.empty? ? url : answer['url'].to_s
         else
           # (…timed on the page's clock, as a classic script's — from its beginning to its landing, or, a fetch made for it
           # that lands as it began (none of its server's time to wait: an import fetched as its referrer landed), as long as
           # the request took)
-          times = [:page, mod[:started], [now.to_f, mod[:started] + request_ms(result[:times])].max]
-          source, meta, raw = result[:answered] || asset_answer(slot[:request], result.merge(times: times))
+          started = r['started'].to_f
+          times = [:page, started, [r['now'].to_f, started + request_ms(result[:times])].max]
+          text, meta, raw = result[:answered] || asset_answer(slot[:request], result.merge(times: times))
           # (…its entry filed whatever came in, a 404's too: Chrome and Firefox)
-          note_module_fetch(url, meta: meta, times: times, kind: mod[:rt_kind])
-          return nil unless source
-          return nil if integrity_refuses?(raw || source, mod[:integrity])
-
-          content_type = meta&.dig('headers', 'content-type')
-          base = meta&.[]('url').to_s.empty? ? url : meta['url']
+          note_module_fetch(url, meta: meta, times: times, kind: kind)
           # (…its bytes, where its text was decoded by a charset: a module script's are UTF-8 whatever its Content-Type,
           # its element or its document says — HTML "fetch a single module script", WPT module/charset-01, -03)
-          source = raw if raw
+          source = raw || text
+          content_type = meta&.dig('headers', 'content-type')
+          base = meta&.[]('url').to_s.empty? ? url : meta['url']
         end
-        return nil unless source && Native.module_content(Array(content_type).join(', '), mod[:type])
+        return nil unless source && Native.module_response(source, Array(content_type).join(', '), r['type'].to_i, r['integrity'].to_s)
 
         note_module_source_map(url, source)
         {source: source, base: base}
       end
-      # …whether integrity metadata `integrity` refuses a response of body `body` (SRI "do bytes match metadataList?"):
-      # none refuses none.
-      private def integrity_refuses?(body, integrity) = !integrity.to_s.empty? && Native.integrity_refuses(body.b, integrity.to_s)
       # …and a font's download (CSS Font Loading "load()", font_files.rs): made now — a slot as a script's, its server's
       # sleeps counted in it — and taken as it lands, the face's file `{path, meta, ok}` (`web_font_fetch`); answered at
       # once, no slot, where the font cache has the file (another visit fetched it) or this session found none there.
@@ -8668,7 +8643,6 @@ module Capybara
       # …or let go of, unanswered: its fetch cancelled (its document aborted, its realm gone), never made where it was still
       # to be.
       def script_fetch_forget(id)
-        @module_fetches.delete(id.to_i)
         slot = @script_fetches.delete(id.to_i)
         script_fetch_landed(slot) if slot
         nil
@@ -8681,7 +8655,6 @@ module Capybara
           next false unless slot[:realm] == realm
 
           script_fetch_landed(slot)
-          @module_fetches.delete(id)
           true
         end
         nil

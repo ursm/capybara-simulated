@@ -27,8 +27,11 @@ use crate::subresource_obtain::{call, next_slot, slept_ms, text};
 //   H_MODULE_START (url, plan, referrer, integrity, type, began, id)
 //                                     a module's fetch begun at `began`, its request made now, filed as slot `id`: the
 //                                     time its server took — null where none began (a URL that resolves to none)
-//   H_MODULE_TAKE (id, type, plan)
-//                                     its answer as it lands, made a record: `[record, requests, base URL, script id]` — the
+//   H_MODULE_TAKE (id, type, plan, url, integrity, started, initiator)
+//                                     its answer as it lands — its request's URL, module type and integrity metadata
+//                                     the entry's, its Resource Timing entry timed from `started` on the page's clock and
+//                                     filed as the consumer kind `initiator` — made a record: `[record, requests, base
+//                                     URL, script id]` — the
 //                                     record's number, its requests `[specifier, type, …]` (`type` its `type` import
 //                                     attribute, null for none), the response's URL, the id its code's stack frames name it
 //                                     by (none: a synthetic one) — or a parse error `[name, message, filename, lineno]`,
@@ -93,6 +96,16 @@ pub(crate) fn destination(code: u32) -> &'static str {
     }
 }
 
+// Capybara::Simulated::Native.module_response(body, content_type, type, integrity) -> whether a response of `body` and
+// Content-Type `content_type` may be the module script of the module type `type` (`ModuleType`) its request asked for, of
+// `integrity` metadata (HTML "fetch a single module script" processResponseConsumeBody): its bytes match the metadata —
+// Fetch's main fetch checks whatever answered, the network, a service worker, a `data:` or `blob:` URL's processor; a
+// CORS response, never opaque — and its MIME type is its type's (script.rs `module_content`).
+pub(crate) fn module_response_for_ruby(body: magnus::RString, content_type: String, ty: u32, integrity: String) -> bool {
+    // SAFETY: the bytes are read here, no Ruby code running meanwhile to move or free them.
+    !crate::integrity::integrity_refuses(unsafe { body.as_slice() }, &integrity, false) && crate::script::module_content(&content_type, destination(ty))
+}
+
 type Key = (String, ModuleType);
 
 // The global's module map, import map and resolved module set (`RealmState::modules`), and the graphs it fetches.
@@ -114,15 +127,28 @@ pub(crate) struct ModuleMap {
 }
 
 enum Entry {
-    // Its fetch under way: the host's slot, landing at `due` on the event loop's clock, made with the fetch options `plan`
-    // (the referring module's, or its graph's), which its own imports are fetched with.
-    Fetching { slot: u32, due: f64, plan: u32 },
+    // Its fetch under way.
+    Fetching(Fetch),
     // None to be had: what a graph waiting on it reads as a failure; the next one to ask fetches again — HTML "fetch a
     // single module script" removes the map's entry of a fetch that failed (processResponseConsumeBody steps 1 and 9,
     // whatwg/html 7600b24f3; Chrome and Firefox fetch it again, rr029p `t_refetch`).
     Failed,
     // A module script, which came in at `at`.
     Ready(Script, f64),
+}
+
+// A module's fetch under way: the host's slot, landing at `due` on the event loop's clock, made with the fetch options
+// `plan` (the referring module's, or its graph's), which its own imports are fetched with, and the integrity metadata
+// its response must match; begun at `started` on the page's clock (`performance.now()`), its Resource Timing entry filed
+// as the consumer kind `initiator` (a modulepreload's link's; 0 a module script's).
+#[derive(Clone)]
+struct Fetch {
+    slot: u32,
+    due: f64,
+    plan: u32,
+    integrity: String,
+    started: f64,
+    initiator: u32,
 }
 
 // A module script (HTML "module script").
@@ -478,24 +504,26 @@ fn begin_inline(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: String, base
 // script's)
 fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32, referrer: Option<&str>, integrity: Option<String>, began: f64, initiator: u32) -> Result<(), Terminated> {
     let Some(map) = map_of(scope, cid) else { return Ok(()) };
-    if matches!(map.entries.get(key), Some(Entry::Fetching { .. } | Entry::Ready(..))) {
+    if matches!(map.entries.get(key), Some(Entry::Fetching(_) | Entry::Ready(..))) {
         return Ok(());
     }
     let integrity = integrity.unwrap_or_else(|| map.integrity(&key.0).to_owned());
     let Some(host) = host_of(scope, cid) else { return Ok(()) };
     let id = next_slot();
+    // (…when it began on the page's clock: as long before now as the event loop's clock is past `began`)
+    let started = crate::subresource_obtain::now(scope, host)? - (realm(scope, cid).event_loop.clock - began);
     let args = [
         text(scope, &key.0),
         v8::Integer::new_from_unsigned(scope, plan).into(),
         crate::subresource_obtain::text_or_null(scope, referrer),
         text(scope, &integrity),
-        v8::Integer::new_from_unsigned(scope, key.1 as u32 | initiator << 8).into(),
+        v8::Integer::new_from_unsigned(scope, key.1 as u32).into(),
         v8::Number::new(scope, began).into(),
         v8::Integer::new_from_unsigned(scope, id).into(),
     ];
-    let started = call(scope, host, H_MODULE_START, &args)?.map(|s| v8::Local::new(scope, s)).filter(|s| s.is_number());
-    let entry = match started {
-        Some(slept) => Entry::Fetching { slot: id, due: began + slept_ms(scope, slept), plan },
+    let slept = call(scope, host, H_MODULE_START, &args)?.map(|s| v8::Local::new(scope, s)).filter(|s| s.is_number());
+    let entry = match slept {
+        Some(slept) => Entry::Fetching(Fetch { slot: id, due: began + slept_ms(scope, slept), plan, integrity, started, initiator }),
         None => Entry::Failed,
     };
     if let Some(map) = map_of(scope, cid) {
@@ -574,13 +602,14 @@ fn advance(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, sync: bool) -> 
             queue.put_back(at, key, reached);
             break;
         }
-        if let Some(&Entry::Fetching { slot, due, plan }) = map_of(scope, cid).and_then(|map| map.entries.get(&key)) {
+        if let Some(Entry::Fetching(fetch)) = map_of(scope, cid).and_then(|map| map.entries.get(&key)) {
+            let fetch = fetch.clone();
             if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
                 graph.fetched = true;
             }
-            land(scope, cid, &key, slot, due, plan)?;
+            land(scope, cid, &key, fetch)?;
             // (…one landing later than it was due: waited for again)
-            if let Some(&Entry::Fetching { due, .. }) = map_of(scope, cid).and_then(|map| map.entries.get(&key)) {
+            if let Some(&Entry::Fetching(Fetch { due, .. })) = map_of(scope, cid).and_then(|map| map.entries.get(&key)) {
                 queue.put_back(due, key, reached);
                 continue;
             }
@@ -621,7 +650,7 @@ impl Queue {
     fn add(&mut self, entries: &HashMap<Key, Entry>, waiting: Vec<(Key, f64)>) {
         for (key, reached) in waiting {
             let at = match entries.get(&key) {
-                Some(&Entry::Fetching { due, .. }) => due,
+                Some(&Entry::Fetching(Fetch { due, .. })) => due,
                 _ => reached,
             };
             self.put_back(at, key, reached);
@@ -643,22 +672,30 @@ impl Queue {
         order.into_iter().filter_map(|i| items[i as usize].take()).collect()
     }
 }
-// The entry `key`'s fetch, slot `slot`, landed at `due`: taken, compiled — a module script of the fetch options `plan`
-// (its fetch's), or none.
-fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, slot: u32, due: f64, plan: u32) -> Result<(), Terminated> {
+// The entry `key`'s `fetch`, landed at its due time: taken, compiled — a module script of the fetch options its fetch was
+// made with, or none.
+fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, fetch: Fetch) -> Result<(), Terminated> {
     let Some(host) = host_of(scope, cid) else { return Ok(()) };
-    let (id, ty) = (v8::Integer::new_from_unsigned(scope, slot).into(), v8::Integer::new_from_unsigned(scope, key.1 as u32).into());
-    let plan_value = v8::Integer::new_from_unsigned(scope, plan).into();
-    let answer = call(scope, host, H_MODULE_TAKE, &[id, ty, plan_value])?;
+    let args = [
+        v8::Integer::new_from_unsigned(scope, fetch.slot).into(),
+        v8::Integer::new_from_unsigned(scope, key.1 as u32).into(),
+        v8::Integer::new_from_unsigned(scope, fetch.plan).into(),
+        text(scope, &key.0),
+        text(scope, &fetch.integrity),
+        v8::Number::new(scope, fetch.started).into(),
+        v8::Integer::new_from_unsigned(scope, fetch.initiator).into(),
+    ];
+    let answer = call(scope, host, H_MODULE_TAKE, &args)?;
     // (…a controlling worker letting it through to a server that takes time: its fetch going on that much later)
     let later = answer.as_ref().map(|a| v8::Local::new(scope, a)).filter(|a| a.is_number());
     if let Some(later) = later {
-        let due = due + slept_ms(scope, later);
+        let due = fetch.due + slept_ms(scope, later);
         if let Some(map) = map_of(scope, cid) {
-            map.entries.insert(key.clone(), Entry::Fetching { slot, due, plan });
+            map.entries.insert(key.clone(), Entry::Fetching(Fetch { due, ..fetch }));
         }
         return Ok(());
     }
+    let (due, plan) = (fetch.due, fetch.plan);
     let entry = match script_of(scope, cid, answer, key.1, &key.0, plan) {
         Some(script) => Entry::Ready(script, due),
         None => Entry::Failed,
@@ -764,7 +801,7 @@ pub(crate) fn due_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32) -> Op
     let mut next: Option<f64> = None;
     for (key, _) in &graph.waiting {
         let at = match map.entries.get(key) {
-            Some(&Entry::Fetching { due, .. }) => due,
+            Some(&Entry::Fetching(Fetch { due, .. })) => due,
             _ => now,
         };
         next = Some(next.map_or(at, |n: f64| n.min(at)));
@@ -784,7 +821,7 @@ pub(crate) fn drop_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, c
     let mut slots = Vec::new();
     for (key, _) in graph.waiting {
         let waited = map.graphs.iter().any(|g| g.waiting.iter().any(|(k, _)| *k == key));
-        if let (false, Some(&Entry::Fetching { slot, .. })) = (waited, map.entries.get(&key)) {
+        if let (false, Some(&Entry::Fetching(Fetch { slot, .. }))) = (waited, map.entries.get(&key)) {
             map.entries.remove(&key);
             slots.push(slot);
         }

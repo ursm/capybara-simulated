@@ -118,18 +118,18 @@ module Capybara
         @ctx.attach('@moduleFetchStart', ->(r) {
           id, url = r['id'].to_i, r['url'].to_s
           @fetched[id] = seeded.delete(url) || begin
-            fetch_import.call(url, r['type'].to_i & 0xff)
+            fetch_import.call(url, r['type'].to_i)
           rescue StandardError
             nil
           end
           # (…how long its server took: `fetch_import`'s fourth, the sleeps it counted — what the module lands after)
           @fetched[id] && @fetched[id][3].to_f
         })
-        @ctx.attach('@moduleFetchTake', ->(id, type, plan, _now) {
-          source, base, content_type = @fetched.delete(id.to_i)
-          next nil unless source && Native.module_content(content_type.to_s, type.to_i)
+        @ctx.attach('@moduleFetchTake', ->(r) {
+          source, base, content_type = @fetched.delete(r['id'].to_i)
+          next nil unless source && Native.module_response(source, content_type.to_s, r['type'].to_i, r['integrity'].to_s)
 
-          module_record(source, base.to_s, type, plan)
+          module_record(source, base.to_s, r['type'], r['plan'])
         })
       end
       def module_record(source, base, type, plan)

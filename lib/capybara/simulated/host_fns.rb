@@ -223,7 +223,7 @@ module Capybara
         'scriptFetchTake'              => ->(b, id) { b.script_fetch_take(id) },
         # …a module script's (Browser#module_fetch_start).
         'moduleFetchStart'             => lambda {|b, r|
-          b.module_fetch_start(r['url'], r['realm'], r['plan'], r['document'], r['referrer'], r['integrity'], r['type'], r['began'].to_f, r['id'], r['started'].to_f, r['worker'])
+          b.module_fetch_start(r['url'], r['realm'], r['plan'], r['document'], r['referrer'], r['type'], r['began'].to_f, r['id'], r['worker'])
         },
         'scriptFetchForget'            => ->(b, id) { b.script_fetch_forget(id) },
         'scriptFetchesForgetRealm'     => ->(b, realm) { b.script_fetches_forget_realm(realm) },
