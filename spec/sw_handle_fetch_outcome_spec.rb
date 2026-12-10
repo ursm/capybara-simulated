@@ -92,6 +92,8 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
     )
   end
 
+  # (…a Location's navigation the incumbent's: the frame's own script's, the frame's document; the parent's script
+  # writing the frame's `location`, the parent's — HTML "Location-object navigate", WPT context-for-location-href)
   it "gives a navigation the document that began it as its client: a frame's own, its parent's, none of an address bar's" do
     session = controlled_session
     frame = lambda {|code|
@@ -103,7 +105,8 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
       JS
     }
     frame.call("f.src = '/framed';")
-    frame.call("f.contentWindow.location.href = '/itself';")
+    frame.call("f.contentWindow.eval(\"location.href = '/itself'\");")
+    frame.call("f.contentWindow.location.href = '/written';")
     frame.call("f.src = '/parent';")
     report = ask(session)
     me = report['me']
@@ -113,6 +116,9 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
     itself = report['ids'].fetch('/itself')
     expect(itself[0]).to eq(report['ids'].fetch('/framed')[1])
     expect(itself[1]).not_to eq(itself[0])
+    written = report['ids'].fetch('/written')
+    expect(written[0]).to eq(me)
+    expect(written[1]).not_to eq(itself[1])
 
     session.visit '/typed'
     expect(ask(session)['ids'].fetch('/typed')[0]).to eq('')

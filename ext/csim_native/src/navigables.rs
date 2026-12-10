@@ -1225,8 +1225,12 @@ impl RealmArena {
     // navigate it (`navigation_allowed`, asked where `check_allowed`: another window's `location` set — a SecurityError
     // its caller throws), "ignored" for a `javascript:` URL across origins (HTML "navigate to a javascript: URL": the
     // initiator origin same origin-domain with the target's document — a `document.domain` write may make two origins
-    // so, or no longer so: realm_location.rs `same_origin_domain`), else "navigate".
+    // so, or no longer so: realm_location.rs `same_origin_domain`), "ignored" too by a document no longer fully active
+    // (its frame removed: Chrome's `Location::SetLocation`, Firefox), else "navigate".
     pub(crate) fn navigation_verdict(&self, source: i32, target: i32, url: &str, check_allowed: bool) -> &'static str {
+        if !self.navigables.fully_active(source) {
+            return "ignored";
+        }
         if check_allowed && !self.navigation_allowed(source, target) {
             return "refused";
         }
@@ -2290,7 +2294,9 @@ fn location_access(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // whose task or script ran the checkpoint; the job's own context (`GetEnteredOrMicrotaskContext`) only where no
 // JavaScript is on the stack — where HTML's HostMakeJobCallback keeps the incumbent of the `then` that queued it. V8
 // records no incumbent with a promise reaction job (a justified gap, CLAUDE.md).
-// (What `postMessage`'s source is: HTML "window post message steps" 8.)
+// (Whose it is: `postMessage`'s source — HTML "window post message steps" 8 —, a Location's navigation's initiator
+// — "Location-object navigate"'s source document, location.js `navigateAs` — and the incumbent a [[Set]] on a
+// Document hands its `incumbent` members: webidl.js `legacyPlatformObject`.)
 fn incumbent_operation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(steps) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
     let name = args.get(1).to_rust_string_lossy(scope);

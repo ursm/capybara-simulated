@@ -66,6 +66,12 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // way (a worker's global, the window's Location behind its Proxy, a Range the engine wraps), the test that tells them
 // apart that code's to register. `define<Name>` answers the class, or, where its install answers what it defines on an
 // object (`installAnswers`: a [Global] interface's members, [LegacyUnforgeable] ones), `{ iface, members }`.
+// `incumbent`: [LegacyUnforgeable] members whose steps the incumbent is handed — the global of the realm of the script
+// that called them (HTML's incumbent settings object), its implementation's last argument: an attribute's setter, an
+// operation (of required arguments alone). Each one's function the engine's native operation (webidl.js
+// `unforgeableMembers`), which pushes no JavaScript frame of its own; a [PutForwards] attribute's write forwards the
+// incumbent to the setter it writes (`putForward`). Location's navigations are made by the incumbent's document (HTML
+// "Location-object navigate"), `window.location = …` and `document.location = …` theirs.
 // `engine`, with `shell`: the slot of the object's that holds its engine — an object whose methods ARE the interface's
 // steps, `get_x()` / `set_x(v)` an attribute's and an operation's (an overload's) its name, called with the converted
 // arguments alone and no implementation between: the binding's `this` check reads the engine.
@@ -121,6 +127,7 @@ const INTERFACES = [
   }],
   ['dom', 'Document', {
     install: true,
+    incumbent: ['location'],
     omit: {
       ...NO_TOUCH,
       SVG: 'rootElement: the SVG document is not modelled',
@@ -403,6 +410,7 @@ const INTERFACES = [
   ['mathml-core', 'MathMLElement', { install: true, omit: { ...NO_TOUCH, 'css-typed-om': 'attributeStyleMap: the Typed OM is not implemented' } }],
   ['html', 'Window', {
     install: true,
+    incumbent: ['location'],
     omit: {
       ...NO_TOUCH,
       ...NO_WINDOW_HANDLERS,
@@ -602,7 +610,11 @@ const INTERFACES = [
   ['IndexedDB', 'IDBCursor', { shell: true, platform: 1, slots: ['source', 'direction', 'request', { key: 'keyValue', primaryKey: 'primaryKeyValue' }] }],
   ['IndexedDB', 'IDBCursorWithValue', { shell: true, platform: 1 }],
   ['html', 'DOMStringList'],
-  ['html', 'Location', { classOnly: true, crossOrigin: { href: 'set', replace: 'method' } }],
+  ['html', 'Location', {
+    classOnly: true,
+    crossOrigin: { href: 'set', replace: 'method' },
+    incumbent: ['href', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'assign', 'replace']
+  }],
   ['html', 'History', { shell: true, platform: 0 }],
   ['css-font-loading', 'FontFaceSetLoadEvent', { event: {} }],
   ['gamepad', 'GamepadEvent', { event: {} }],
@@ -904,7 +916,7 @@ const RUNTIME = [
   'isBufferOf', 'toBuffer', 'checkBuffer', 'toDOMString', 'toUSVString', 'toByteString', 'toEnum', 'enumValue', 'toBoolean', 'toUnsignedShort', 'toUnsignedLong', 'toShort', 'toLong', 'toUnsignedLongLong', 'toLongLong', 'toEnforcedInteger', 'toClampedInteger', 'toDouble', 'toFloat', 'toUnrestrictedFloat',
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
   'NO_ARGUMENTS', 'pageList', 'defineConstants', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
-  'defineLength', 'defineUnscopables', 'unforgeableMembers', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
+  'defineLength', 'defineUnscopables', 'unforgeableMembers', 'putForward', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
   'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace'
 ];
 
@@ -1819,6 +1831,10 @@ function legacyKind(def, options) {
   } else if (specials['named setter'] || specials['named deleter']) {
     throw new Error(`${name}: a named setter or deleter with no named getter is no Web IDL`);
   }
+  // (…its `incumbent` setters, of its own properties, written through its [[Set]] with the incumbent: webidl.js
+  // `legacyPlatformObject`)
+  const incumbent = (options.incumbent || []).filter((n) => unforgeable.has(n));
+  if (incumbent.length) entries.push(`incumbent: ${JSON.stringify(incumbent)}`);
   const lines = [];
   const what = [indexedGetter && 'indexed', namedGetter && 'named'].filter(Boolean).join(' and ');
   lines.push(`// interface ${name}: a legacy platform object (Web IDL §3.9), of ${what} properties`);
@@ -1837,6 +1853,13 @@ function generateInterface(def, options = {}) {
   const name = def.name;
   if (def.inheritance && !options.install && !options.event) throw new Error(`${name}: an inherited interface is not generated yet`);
   const members = [], constants = [], body = [], statics = [], unforgeables = [], checks = new Set(), unscopables = [], handlers = [], preamble = [];
+  // (…and of its `incumbent` members, the setters' steps and the operations' names)
+  const incumbentSetters = [], incumbentOperations = [];
+  const takesIncumbent = (m, label, out) => {
+    if (!options.incumbent?.includes(m.name)) return false;
+    if (out !== unforgeables || !options.install) throw new Error(`${label}: an \`incumbent\` member that is no [LegacyUnforgeable] one of an installed interface is not generated yet`);
+    return true;
+  };
   // (…`this` checked: by its brand where the binding makes the object, by the test its class registered where it is
   // installed on that class)
   // (…a null or undefined `this` the realm's global — Web IDL's operation and attribute steps: a bare
@@ -1858,6 +1881,9 @@ function generateInterface(def, options = {}) {
   const memberList = membersOf(def, options.omit, options.omitMembers, addedSecure);
   listSecureContext(def, memberList, addedSecure);
   const slotOfAttribute = attributeSlots(name, options.slots, memberList);
+  for (const member of options.incumbent || []) {
+    if (!memberList.some((m) => m.name === member)) throw new Error(`${name}: \`incumbent\` names ${member}, which is no member of it`);
+  }
   if (options.event) {
     const { steps = [], slots = {}, init = [] } = options.event;
     for (const attribute of [...steps, ...Object.keys(slots), ...init]) {
@@ -1945,6 +1971,7 @@ function generateInterface(def, options = {}) {
       const setStep = (target, value) => descriptor ? `impl.set_descriptor(${target}, ${descriptor}, ${value})`
         : options.engine ? `${target}.set_${m.name}(${value})`
         : key === m.name ? `impl.set_${m.name}(${target}, ${value})` : `impl[${JSON.stringify(`set_${m.name}`)}](${target}, ${value})`;
+      const incumbent = takesIncumbent(m, label, out);
       // (…[LegacyLenientThis] only an event handler's here, whose accessors the installing class's are)
       if ((m.extAttrs || []).some((e) => e.name === 'LegacyLenientThis')) throw new Error(`${label}: a [LegacyLenientThis] attribute is not generated yet`);
       const reflection = options.install ? reflectionOf(name, m, { iface: name, member: m.name }) : null;
@@ -1968,7 +1995,19 @@ function generateInterface(def, options = {}) {
         : `return ${getStep(self)};`;
       out.push(`    get ${key}() { ${promiseOf(m) ? rejecting(getter) : getter} }`);
       const forwards = (m.extAttrs || []).find((e) => e.name === 'PutForwards');
-      if (forwards) {
+      if (incumbent) {
+        // (…its setter's steps `(incumbent, v)`, the incumbent its implementation's last argument — a [PutForwards] one's
+        // handed on to the setter it writes)
+        if (forwards) {
+          const notObject = JSON.parse(failure({ iface: name, member: m.name }, 'The attribute value is not an object'));
+          incumbentSetters.push(`    ${key}(incumbent, v) { const object = ${slotRead ?? getStep(self)}; if (!isObject(object)) throw new TypeError(${JSON.stringify(notObject)}); putForward(object, '${forwards.rhs.value}', v, incumbent); }`);
+        } else if (!m.readonly && !reflection && !eventSlot && !observed && !ceReactionsOf(m) && !enums.has(m.idlType.idlType)) {
+          const v = conversion(m.idlType, 'v', { iface: name, member: m.name }, checks);
+          incumbentSetters.push(`    ${key}(incumbent, v) { ${setStep(self, `${v}, incumbent`)}; }`);
+        } else {
+          throw new Error(`${label}: an \`incumbent\` attribute of no plain setter is not generated yet`);
+        }
+      } else if (forwards) {
         // [PutForwards=x] (Web IDL §3.7.6): a write to the attribute is a write of `x` on the object it answers
         // (`el.classList = 'a b'` sets the list's `value`).
         // (…the object no object — a document's `location` with no window — a TypeError)
@@ -2061,6 +2100,14 @@ function generateInterface(def, options = {}) {
       // (…[LegacyUnforgeable] an own property of each object, as an attribute's: Location's assign / replace / reload)
       const out = (m.extAttrs || []).some((e) => e.name === 'LegacyUnforgeable') ? unforgeables : body;
       const steps = options.event && /^init[A-Z]/.test(m.name) ? eventInitSteps(def, m, memberList) : undefined;
+      if (takesIncumbent(m, label, out)) {
+        if (group.length > 1 || m.arguments.some((a) => a.optional || a.variadic) || promiseOf(m) || ceReactionsOf(m)) {
+          throw new Error(`${label}: an \`incumbent\` operation of other than required arguments is not generated yet`);
+        }
+        incumbentOperations.push(m.name);
+        out.push(`    ${operation(name, m, checks, selfCheck, m.name, undefined, true)}`);
+        continue;
+      }
       out.push(`    ${group.length > 1 ? overloadedOperation(name, group, checks, selfCheck) : operation(name, m, checks, selfCheck, m.name, steps)}`);
       continue;
     }
@@ -2084,7 +2131,7 @@ function generateInterface(def, options = {}) {
     // interface's; and a value iterator's members %Array.prototype%'s, NodeList's)
     if (setlike) setlike.declared = memberList.filter((o) => o.type === 'operation' && ['add', 'delete', 'clear'].includes(o.name)).map((o) => o.name);
     if (maplike) maplike.declared = memberList.filter((o) => o.type === 'operation' && ['set', 'delete', 'clear'].includes(o.name)).map((o) => o.name);
-    const installed = installInterface(def, { shell: options.shell, body, statics, unforgeables, checks, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties: globalNamedProperties(def) });
+    const installed = installInterface(def, { shell: options.shell, body, statics, unforgeables, incumbentSetters, incumbentOperations, checks, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties: globalNamedProperties(def) });
     const returns = installAnswers(def, unforgeables);
     const made = options.shell ? `${installed}\n${shellClass(def, constructors, legacy !== null)}`
       : options.classOnly ? `${installed}\n${onlyClass(def, constructors, returns)}`
@@ -2198,7 +2245,7 @@ const EVENT_HANDLERS_OF = new Map();
 // on its global, or its [LegacyUnforgeable] members, to define on each object.
 function isGlobal(def) { return (def.extAttrs || []).some((e) => e.name === 'Global'); }
 function installAnswers(def, unforgeables) { return isGlobal(def) || unforgeables.length > 0; }
-function installInterface(def, { shell, body, statics, unforgeables, checks, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties }) {
+function installInterface(def, { shell, body, statics, unforgeables, incumbentSetters, incumbentOperations, checks, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties }) {
   const name = def.name;
   EVENT_HANDLERS_OF.set(name, handlers);
   const global = isGlobal(def);
@@ -2242,6 +2289,10 @@ function installInterface(def, { shell, body, statics, unforgeables, checks, uns
   // reads it — `defineElementInterfaces`, `installLazyElementInterfaces` — and a [Global] interface's its global's)
   if (!global && !isElementInterface(def)) lines.push(`  exposeInterface('${name}', iface);`);
   if (unforgeables.length) lines.push(`  class Unforgeables {`, ...unforgeables, `  }`);
+  if (incumbentSetters.length) lines.push(`  class IncumbentSetters {`, ...incumbentSetters, `  }`);
+  const defineUnforgeables = !unforgeables.length ? '() => {}'
+    : !incumbentSetters.length && !incumbentOperations.length ? 'unforgeableMembers(Unforgeables.prototype)'
+    : `unforgeableMembers(Unforgeables.prototype, ${[incumbentSetters.length ? 'IncumbentSetters.prototype' : 'null', ...(incumbentOperations.length ? [JSON.stringify(incumbentOperations)] : [])].join(', ')})`;
   // (…its constructor's arguments, a shell's own class's to convert)
   if (!shell && constructors.length > 1) lines.unshift(overloadedConstructorArguments(name, constructors), '');
   else if (!shell && constructors.length && constructors[0].arguments.length) lines.unshift(constructorArguments(name, constructors[0]), '');
@@ -2252,11 +2303,11 @@ function installInterface(def, { shell, body, statics, unforgeables, checks, uns
     lines.push(`  return {`);
     lines.push(`    names: objectKeys(descriptors),`);
     lines.push(`    defineMembers: (global) => objectDefineProperties(global, descriptors),`);
-    lines.push(`    defineUnforgeables: ${unforgeables.length ? 'unforgeableMembers(Unforgeables.prototype)' : '() => {}'}${namedProperties ? ',' : ''}`);
+    lines.push(`    defineUnforgeables: ${defineUnforgeables}${namedProperties ? ',' : ''}`);
     if (namedProperties) lines.push(`    namedPropertiesObject: ${namedProperties}`);
     lines.push(`  };`);
   } else if (unforgeables.length) {
-    lines.push(`  return unforgeableMembers(Unforgeables.prototype);`);
+    lines.push(`  return ${defineUnforgeables};`);
   }
   lines.push(`}`);
   return lines.join('\n');
@@ -2559,7 +2610,10 @@ function stepCall(iface, step, args) {
 // An operation: its required arguments its parameters (so its `length` is their count, Web IDL §3.7.7), the optional
 // ones read from `arguments`, a variadic one the rest — each converted, and handed to the implementation (or to `steps`,
 // the binding's own).
-function operation(iface, m, checks, selfCheck, implName = m.name, steps = (converted) => withCEReactions(m, `return ${stepCall(iface, implName, ['self', ...converted])};`)) {
+// (…`incumbent`: its steps `(incumbent, …arguments)`, the incumbent its implementation's last argument — the arguments
+// counted past it)
+function operation(iface, m, checks, selfCheck, implName = m.name, steps = undefined, incumbent = false) {
+  steps ??= (converted) => withCEReactions(m, `return ${stepCall(iface, implName, ['self', ...converted, ...(incumbent ? ['incumbent'] : [])])};`);
   const args = m.arguments;
   const requiredCount = args.filter((a) => !a.optional && !a.variadic).length;
   if (args.some((a, i) => (a.optional || a.variadic) && i < requiredCount)) throw new Error(`${iface}.${m.name}: a required argument after an optional one`);
@@ -2568,10 +2622,10 @@ function operation(iface, m, checks, selfCheck, implName = m.name, steps = (conv
   const params = args.filter((a) => !a.optional && (rest || !a.variadic)).map((a) => (a.variadic ? `...${argName(a)}` : argName(a))).join(', ');
   const converted = convertArguments(iface, m, checks, (a) => ((a.variadic && rest) || (!a.optional && !a.variadic) ? argName(a) : null));
   // (…`this` checked first, then the arguments counted — Web IDL's order, as Chrome's)
-  const check = requiredCount ? `required(arguments, ${requiredCount}, '${m.name}', '${iface}'); ` : '';
+  const check = requiredCount ? `required(arguments, ${requiredCount}, '${m.name}', '${iface}'${incumbent ? ', 1' : ''}); ` : '';
   const self = selfCheck ? `const self = ${selfCheck(promiseOf(m) && `Failed to execute '${m.name}' on '${iface}': `)}; ` : '';
   const body = `${self}${check}${steps(converted)}`;
-  return `${m.name}(${params}) { ${promiseOf(m) ? rejecting(body) : body} }`;
+  return `${m.name}(${incumbent ? `incumbent${params ? ', ' : ''}` : ''}${params}) { ${promiseOf(m) ? rejecting(body) : body} }`;
 }
 
 // Whether an operation returns a promise — which every exception its steps throw rejects instead, `this` and argument
