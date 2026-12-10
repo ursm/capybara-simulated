@@ -52,17 +52,14 @@ impl Handshake {
     // What the response whose head is `head` — its status line and header fields, as they came — establishes: none
     // where it fails the connection.
     pub(crate) fn response(&self, head: &[u8]) -> Option<Established> {
-        let mut lines = head.split(|&b| b == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line));
-        let status = lines.next()?;
+        let status = head.split(|&b| b == b'\n').next().map(|line| line.strip_suffix(b"\r").unwrap_or(line))?;
         // (…HTTP/1.1 or higher, §4.2.2's status line — "HTTP/1.1 101 Switching Protocols" — whatever its reason)
         if !(status.len() >= 12 && upgradable(&status[..9]) && &status[9..12] == b"101" && status.get(12).is_none_or(|&b| b == b' ')) {
             return None;
         }
         let (mut upgrade, mut connection, mut accept, mut extensions, mut protocol): (Vec<&[u8]>, Vec<&[u8]>, Vec<&[u8]>, Vec<&[u8]>, Vec<&[u8]>) = Default::default();
         let mut cookies = Vec::new();
-        for line in lines.take_while(|line| !line.is_empty()) {
-            let Some(colon) = line.iter().position(|&b| b == b':') else { continue };
-            let (name, value) = (line[..colon].trim_ascii(), line[colon + 1..].trim_ascii());
+        for (name, value) in crate::http1::head(head)?.fields {
             for (field, values) in [("upgrade", &mut upgrade), ("connection", &mut connection), ("sec-websocket-accept", &mut accept), ("sec-websocket-extensions", &mut extensions), ("sec-websocket-protocol", &mut protocol)] {
                 if name.eq_ignore_ascii_case(field.as_bytes()) {
                     values.push(value);

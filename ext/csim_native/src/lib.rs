@@ -112,6 +112,7 @@ mod paint;
 mod perf_timeline;
 mod request_state;
 mod response_state;
+mod http1;
 mod response_wire;
 mod search_params;
 mod select_options;
@@ -328,6 +329,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // A WebSocket connection's frames, written and read (ws_frame.rs).
     // A response as the host hands it to the realm that asked for it (response_wire.rs).
     response_wire::define(native)?;
+    // …and an HTTP/1.1 response the host reads off a connection itself (http1.rs).
+    http1::define(native, ruby)?;
     ws_frame::define(native, ruby)?;
     // …and its opening handshake, asked and judged (ws_handshake.rs).
     ws_handshake::define(native, ruby)?;

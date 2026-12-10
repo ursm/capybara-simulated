@@ -4330,12 +4330,12 @@ module Capybara
         socket.flush
         # (…an interim response — a 100, a 103 — read past: the final one follows it, RFC 9110 §15.2)
         loop do
-          code    = socket.gets.to_s[%r{\AHTTP/[\d.]+\s+(\d{3})}, 1] or return :network_error
-          headers = read_event_stream_head(socket)
-          next if code.start_with?('1')
+          head = Native.http1_head(read_event_stream_head(socket)) or return :network_error
+          status, headers, chunked = head
+          next if status < 200
 
-          chunked = header_field(headers, 'transfer-encoding').to_s.match?(/chunked/i)
-          return [code.to_i, headers, EventStreamBody.new(socket, chunked)]
+          chunks = Native::Http1Chunks.new if chunked
+          return [status, headers, EventStreamBody.new(socket, chunks)]
         end
       rescue IOError, SystemCallError, SocketError, OpenSSL::SSL::SSLError
         # (…no response at all: the reader reconnects after it, as it does after a stream that ends)
@@ -4343,34 +4343,25 @@ module Capybara
         :network_error
       end
 
-      # A response head's fields as the connection brings them, by lowercased name: each field's bytes, as the wire has
-      # them, and a name's repeated fields each kept, as Rack 3 keeps them.
+      # A response head's bytes as the connection brings them, up to the blank line that ends it (http1.rs `head`).
       private def read_event_stream_head(socket)
-        headers = {}
-        while (line = socket.gets) && !line.strip.empty?
-          name, value = line.chomp.split(':', 2)
-          next unless value
-
-          key          = name.strip.downcase
-          value        = value.strip.b
-          headers[key] = headers.key?(key) ? [*headers[key], value] : value
+        head = String.new(encoding: Encoding::BINARY)
+        while (line = socket.gets)
+          head << line.b
+          break if line.strip.empty?
         end
-        headers
+        head
       end
 
-      # An event stream's body as its connection brings it: each chunk as it comes, a chunked one's chunks undone.
-      EventStreamBody = Struct.new(:socket, :chunked) {
+      # An event stream's body as its connection brings it: each read as it comes, a chunked one's chunks undone
+      # (`chunks`, http1.rs `Chunks`).
+      EventStreamBody = Struct.new(:socket, :chunks) {
         def each
           loop do
-            if chunked
-              size = socket.gets.to_s.strip.to_i(16)
-              break if size.zero?
-
-              yield socket.read(size).to_s
-              socket.read(2) # (…the CRLF after it)
-            else
-              yield socket.readpartial(4096)
-            end
+            bytes = socket.readpartial(4096)
+            bytes = chunks.feed(bytes) if chunks
+            yield bytes unless bytes.empty?
+            break if chunks&.done?
           end
         rescue EOFError
           # (…the stream's end)
@@ -4936,7 +4927,9 @@ module Capybara
             next
           end
         end
-        queue << {'handle' => id, **parse_hijacked_http_response(buf)}
+        # (…a connection that ended before its response's head is a network error, none made up for it)
+        response = Native.http1_response(buf)
+        queue << (response ? {'handle' => id, **response} : {'handle' => id, 'error' => 'the connection closed with no response'})
       rescue StandardError => e
         queue << {'handle' => id, 'error' => "#{e.class}: #{e.message}"}
       ensure
@@ -4946,58 +4939,6 @@ module Capybara
         rescue StandardError
           # pipe already closed by the middleware; ignore.
         end
-      end
-
-      # Hijacked middleware writes raw HTTP/1.1 over the socket:
-      # `HTTP/1.1 200 OK\r\nheader: value\r\n...\r\n\r\nbody`.
-      private def parse_hijacked_http_response(buf)
-        status   = 200
-        reason   = nil
-        headers  = {}
-        sep_idx  = buf.index("\r\n\r\n") || buf.index("\n\n")
-        head, body =
-          if sep_idx
-            sep_len = buf[sep_idx, 4] == "\r\n\r\n" ? 4 : 2
-            [buf[0...sep_idx], buf[(sep_idx + sep_len)..]]
-          else
-            [buf, '']
-          end
-        head.split(/\r?\n/).each_with_index do |line, i|
-          if i == 0 && (m = line.match(%r{\AHTTP/[\d.]+\s+(\d+)(?: (.*))?}n))
-            status = m[1].to_i
-            reason = m[2]
-          elsif (idx = line.index(':'))
-            k = line[0...idx].strip.downcase
-            v = line[(idx + 1)..].to_s.strip
-            # Slices of the BINARY socket buffer (see `RuntimeShared.utf8_text`) — a repeated one's values combined:
-            # Set-Cookie's a line each, as `store_set_cookies` reads them, any other's with `, ` (Fetch's "combine").
-            k = RuntimeShared.utf8_text(k)
-            v = RuntimeShared.utf8_text(v)
-            headers[k] = headers.key?(k) ? [headers[k], v].join(k == 'set-cookie' ? "\n" : ', ') : v
-          end
-        end
-        # (…the body as its bytes — decoded at delivery as any response's is — a chunked one's chunks joined)
-        body = body.to_s.b
-        if headers['transfer-encoding'].to_s.downcase.include?('chunked')
-          headers.delete('transfer-encoding')
-          body = dechunk_http_body(body)
-        end
-        # (…its status line's reason phrase its status message: its bytes, which the page reads isomorphic-decoded)
-        {'status' => status, 'status_text' => reason, 'headers' => headers, 'body' => body}
-      end
-
-      # An HTTP/1.1 chunked body's chunks, joined: each a hex size line and its bytes, up to the zero-size one (RFC 9112
-      # §7.1; its trailers dropped).
-      private def dechunk_http_body(raw)
-        out = String.new(encoding: Encoding::BINARY)
-        pos = 0
-        while (eol = raw.index("\r\n", pos))
-          size = raw[pos...eol].split(';', 2).first.to_s.strip.to_i(16)
-          break if size.zero?
-          out << raw.byteslice(eol + 2, size).to_s
-          pos = eol + 2 + size + 2
-        end
-        out
       end
 
       # ── Web Workers ────────────────────────────────────────────────
