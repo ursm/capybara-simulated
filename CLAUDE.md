@@ -260,7 +260,7 @@ message's time is on the agent's `Date` scale, converted at each end
 `performance.now()` back too. A navigation
 into the scope of a worker still activating waits for it as Handle Fetch
 says — in place, as long as the worker is at work, the host's event loop
-stepped to whatever of it is due next (`await_sw_activation`), or deferred
+stepped to whatever of it is due next (`sw_activation_awaited`), or deferred
 where it can't wait so (a script of the host's on the stack, the worker
 parked with nothing of its own to do, `SW_ACTIVATION_VIRTUAL_MS` of virtual
 time gone) and made again once the worker activates, if no navigation,
@@ -276,7 +276,7 @@ that needs a lifecycle step, whose steps run in no wait: an unregister job queue
 changed script going to the network — a frame's wait
 holds its parent too (a 60 s handler in an iframe, the parent's timers at 60 s of its clock all at once),
 a 400 s timer's answer is still taken, where Chrome gives up at about 300 s and Firefox at 60 s
-(`WORKER_ANSWER_VIRTUAL_MS`), and a handler in its script past `WORKER_ANSWER_GUARD` (an 8 s compute
+(worker_records.rs `ANSWER_VIRTUAL_MS`), and a handler in its script past `WORKER_ANSWER_GUARD` (an 8 s compute
 answers, a 12 s one doesn't, Chrome and Firefox allow about 60 s) is ended for good: nothing restarts
 it on demand, so its registration's `active.state` stays `activated`, the next page has no controller and
 no Soft Update, its timer died with it, until a client's `update()` brings the registration back: the
