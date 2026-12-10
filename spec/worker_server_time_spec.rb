@@ -52,6 +52,20 @@ RSpec.describe "a worker's server time" do
     HTML
   end
 
+  # …and one its server answers at once runs at once, whatever task made it — a timer's, whose step ran on through the
+  # page's later timers before the worker was run (`ran` after `t100`, its `Date` 60 ms on), as Chrome's comes first.
+  it "runs at once a worker's script a timer's task made" do
+    files = {'/w.js' => 'postMessage(Date.now());'}
+    expect(log_of(<<~HTML, files)).to eq('ran:true t100 t300')
+      <script>
+        setTimeout(() => {
+          const made = Date.now();
+          new Worker('/w.js').onmessage = (e) => { L.push('ran:' + (e.data - made < 10)); setTimeout(done, 300); };
+        }, 40);
+      </script>
+    HTML
+  end
+
   # A worker's script is fetched in parallel, its creator going on meanwhile; the worker runs it that much later — and
   # the messages posted to it meanwhile reach it after, in order.
   it "runs a worker's script as late as its server took" do
