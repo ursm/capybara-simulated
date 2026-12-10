@@ -708,8 +708,8 @@ const INTERFACES = [
     install: true,
     omitMembers: { trigger: 'Animation Triggers are not implemented (an unratified draft only Chrome ships)' }
   }],
-  ['css-animations-2', 'CSSAnimation', { install: true }],
-  ['css-transitions-2', 'CSSTransition', { install: true }],
+  ['css-animations-2', 'CSSAnimation', { classOnly: true, slots: ['animationName'] }],
+  ['css-transitions-2', 'CSSTransition', { classOnly: true, slots: ['transitionProperty'] }],
   ['html', 'DOMParser', { shell: true }],
   ['html', 'XMLSerializer', { shell: true }],
   ['intersection-observer', 'IntersectionObserver', { shell: true, slots: ['root', 'rootMargin', 'scrollMargin', 'thresholds', 'delay', 'trackVisibility'] }],
