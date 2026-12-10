@@ -1669,6 +1669,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "discardWindow", discard_window, context_id);
     crate::dom::register(scope, ns, "windowClosed", window_closed, context_id);
     crate::dom::register(scope, ns, "windowOpener", window_opener, context_id);
+    crate::dom::register(scope, ns, "windowKeyOf", window_key_of, context_id);
+    crate::dom::register(scope, ns, "windowRealmOf", window_realm_of, context_id);
     crate::dom::register(scope, ns, "enterRealm", enter_realm, context_id);
     crate::dom::register(scope, ns, "exitRealm", exit_realm, context_id);
     crate::dom::register(scope, ns, "entryRealm", entry_realm, context_id);
@@ -2208,6 +2210,20 @@ fn window_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(realm) = args.get(0).int32_value(scope) else { return rv.set_int32(-1) };
     let cid = realm_id(scope, &args);
     rv.set_int32(crate::dom::realm(scope, cid).window_opener(realm).unwrap_or(-1));
+}
+// __dom.windowKeyOf(realm) -> the key of the window realm `realm`'s document is a document of, -1 for a realm that is no
+// window's (`window_keys`).
+fn window_key_of(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let realm = args.get(0).int32_value(scope).unwrap_or(-1);
+    let cid = realm_id(scope, &args);
+    rv.set_int32(crate::dom::realm(scope, cid).navigables.window_keys.get(&realm).copied().unwrap_or(-1));
+}
+// __dom.windowRealmOf(key) -> the realm of the document window `key` is at now, -1 for none: no such window, or one gone
+// with its page (`window_realms`).
+fn window_realm_of(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let key = args.get(0).int32_value(scope).unwrap_or(-1);
+    let cid = realm_id(scope, &args);
+    rv.set_int32(crate::dom::realm(scope, cid).navigables.window_realms.get(&key).copied().unwrap_or(-1));
 }
 // __dom.enterRealm(realm) -> the entry realm before — realm `realm`'s script about to run, the entry realm while it does
 // (`Navigables::entry`; -1 none: no realm entered by name, the entered context's — `enteredGlobal`) — and

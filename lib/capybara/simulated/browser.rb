@@ -2529,7 +2529,7 @@ module Capybara
       private def traverse_window(realm, step, entry, by_user)
         return unless (history = window_history(realm))
 
-        key = @runtime.window_realm_meta.dig(realm, :window_key)
+        key = @runtime.window_key(realm)
         apply_history_step(history, history.apply_replay(step, entry), top: realm, by_user: by_user)
         window = window_realm_made(key)
         @runtime.realm_call(window, 'applyOwnTraversals', true) if window && @runtime.frame_realm_alive?(window)
@@ -3385,7 +3385,7 @@ module Capybara
       # Whether a window `window.open` made in this isolate has a navigation of its own planned, or a traversal queued that
       # plans one (`consume_pending_window_nav`) — none asked where it made none.
       private def windows_planned?
-        !@runtime.window_realm_meta.empty? && @runtime.call('windowsPlanned') == true
+        !@runtime.window_realms.empty? && @runtime.call('windowsPlanned') == true
       end
       private def pending_navigation_besides_traversals?
         own_planned.anybits?(~OWN_TRAVERSAL)
@@ -3662,6 +3662,7 @@ module Capybara
 
       def reset!
         @font_files_fetched = nil   # what this session's documents fetched of @font-face sources: the next test's fetch again
+        @window_responses = nil     # the responses of the windows this session's pages opened: none of the next test's
         # Background app requests must not cross the session boundary — QUIESCE them
         # before touching anything else. Diagnosed on Discourse (2026-08-22): a
         # leftover async image fetch, holding ActiveRecord's pinned-connection + pool
@@ -7923,7 +7924,7 @@ module Capybara
       end
       # ── The windows `window.open` made in this isolate, as the driver addresses them (RealmWindow) ──
       # The realm of the document window `key` shows now — the one its first document's was, a navigation's after each
-      # (v8_runtime.rb `window_realm_meta`) — none for one gone: closed by a script or the user, its realm
+      # (navigables.rs `windowRealmOf`) — none for one gone: closed by a script or the user, its realm
       # discarded with its page's (`dispose_frame_realms`).
       # …as `[realm, closing, gone]`: whether its close was asked (a script's `close()`, its close a task to come) or ran
       # (window.js `windowState`).
@@ -7936,7 +7937,7 @@ module Capybara
       # counts those (v8_runtime.rb `window_realms_changed`), its RealmWindow's cache key.
       def window_realm_gen = @runtime.window_gen
       def window_realms_changed = @runtime.window_realms_changed
-      private def window_realm_made(key) = @runtime.window_realm_meta.find {|_, meta| meta[:window_key] == key }&.first
+      private def window_realm_made(key) = @runtime.window_realm(key)
       # Its URL and its title: its document's.
       def window_realm_url(realm)   = @runtime.realm_url(realm)
       def window_realm_title(realm) = @runtime.realm_call(realm, 'documentTitle').to_s
@@ -7953,8 +7954,11 @@ module Capybara
       # …and a traversal of its session history (`go_back` / `go_forward`): `traverse_history`.
       # …and its viewport (`resize_to`), its resize steps run: as the page's (`set_viewport`), in its realm.
       def window_realm_viewport(realm) = @runtime.realm_call(realm, 'viewportSize').map(&:to_i)
-      # …and the response its document was made of, `[status, headers]` — one no response made, 200.
-      def window_realm_response(realm) = @runtime.window_realm_meta.dig(realm, :response) || ABOUT_BLANK_RESPONSE
+      # …and the response its document was made of, `[status, headers]` — one no response made, 200: what Capybara's
+      # `status_code` and `response_headers` read of it, as the page's (`record_response`), let go of with its realm
+      # (`frame_realm_disposed`).
+      def window_realm_response(realm) = @window_responses&.[](realm) || ABOUT_BLANK_RESPONSE
+      private def window_document_responded(realm, response) = (@window_responses ||= {})[realm] = response
       # The window manager's focus: given to the window of realm `realm` (nil: the page's) as the driver switches to it,
       # or taken from this isolate's windows for one of another (focus_update.rs `systemFocusHere` / `systemFocusAway`).
       def take_system_focus(realm = nil) = @runtime.realm_call(realm, 'systemFocusHere')
@@ -10622,7 +10626,7 @@ module Capybara
       # (…a traversal a script queued that makes a window's document again applied first, as the page's are: its task's the
       # host's now — history.js `applyWindowTraversals`)
       def consume_pending_window_nav
-        return if @runtime.window_realm_meta.empty?
+        return if @runtime.window_realms.empty?
 
         @runtime.call('applyWindowTraversals')
         navs = @runtime.call('takeWindowNavigations', true)
@@ -10719,7 +10723,7 @@ module Capybara
       # …whether window realm `realm`'s browsing context is an auxiliary one whose opener is there, not disowned
       # (navigables.rs `window_opener`): one whose target name a navigation to another origin keeps (navigation_commit.rs).
       private def window_opened?(realm)
-        key = @runtime.window_realm_meta.dig(realm, :window_key) or return false
+        key = @runtime.window_key(realm) or return false
         @runtime.call('windowOpener', key.to_i).to_i >= 0
       end
       # …its navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that
@@ -10802,7 +10806,7 @@ module Capybara
         new_id = replace_window_document(realm_id, body, init, client_id: client_id, reuses: kind == 'location', opener_policy: init['openerPolicy'])
         return unless new_id
 
-        @runtime.window_realm_meta[new_id][:response] = response || [200, {'content-type' => init['contentType'] || 'text/html'}]
+        window_document_responded(new_id, response || [200, {'content-type' => init['contentType'] || 'text/html'}])
         retarget_scope(realm_id, new_id)
         new_id
       end
@@ -10859,7 +10863,7 @@ module Capybara
         new_id = replace_window_document(realm_id, markup, init, reuses: true, keep_traversals: true)
         return unless new_id
 
-        @runtime.window_realm_meta[new_id][:response] = [200, headers]
+        window_document_responded(new_id, [200, headers])
         retarget_scope(realm_id, new_id)
         # (…a traversal its script asked for applied after it, as the page's is: `commit_javascript_document`)
         @runtime.realm_call(new_id, 'applyOwnTraversals', true)
@@ -11141,6 +11145,7 @@ module Capybara
       # until the history is rebuilt or cleared: session_history.rs `leaving_frames`.)
       def frame_realm_disposed(realm_id)
         script_fetches_forget_realm(realm_id)
+        @window_responses&.delete(realm_id)
       end
       # The referrer policy a response's `Referrer-Policy` header sets — its last valid token (Referrer Policy "parse a
       # referrer policy from a Referrer-Policy header") — nil for none: a redirect's for the next hop, a document's for its

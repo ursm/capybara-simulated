@@ -597,11 +597,27 @@ module Capybara
         frame_realm_tree(realm_id)[0]
       end
 
-      # Per-window-realm metadata (opener id + window.name) captured at create time so a
-      # window's self-navigation (which builds a fresh realm via `reload_window_realm`)
-      # can carry them across, the way a real popup keeps `window.opener` / `window.name`
-      # through its own navigation.
-      def window_realm_meta = (@window_realm_meta ||= {})
+      # The realms of the windows `window.open` made in this isolate that the host made (`create_window_realm`) — each
+      # one of a window's documents, a navigation's the next — and has not disposed. What is known of each window — its
+      # key, its opener, its session history — is the engine's (navigables.rs `window_keys`), and its browsing context
+      # group its realms' (realm_location.rs `browsingContextGroup`).
+      def window_realms = (@window_realms ||= Set.new)
+      # …the key of the window realm `realm`'s document is of (navigables.rs `windowKeyOf`), nil for a realm no window's.
+      # (…none asked where no window is: a page that opened none, a runtime disposed)
+      def window_key(realm)
+        return nil unless window_realms.include?(realm.to_i)
+
+        key = V8Runtime.engine_call(ctx, 'windowKeyOf', realm.to_i).to_i
+        key unless key.negative?
+      end
+      # …and the realm of the document window `key` is at now, nil for one gone: closed by a script or the user, its realm
+      # disposed, or discarded with its page's (`dispose_frame_realms`).
+      def window_realm(key)
+        return nil if key.nil? || window_realms.empty?
+
+        realm = V8Runtime.engine_call(ctx, 'windowRealmOf', key.to_i).to_i
+        realm if window_realms.include?(realm)
+      end
       # How many times a window `window.open` made in this isolate was made, navigated, closed or let go of — what a
       # driver's handle on one keys its cache on (RealmWindow).
       def window_gen = @window_gen || 0
@@ -610,7 +626,7 @@ module Capybara
       # (…but those of `kept`: the windows `window.open` made in this isolate and their frames, top-level traversables of
       # their own, which outlive the page that opened them — `window_realm_trees`)
       def dispose_frame_realms(kept: [])
-        [@realm_module_tables, @window_realm_meta, @loading_frame_realms].each do |realms|
+        [@realm_module_tables, @window_realms, @loading_frame_realms].each do |realms|
           realms&.select! {|id, _| kept.include?(id) }
         end
         # Free each frame realm's native arena (an isolate-global Dom entry keyed by its context_id)
@@ -655,7 +671,7 @@ module Capybara
       # which a navigation of the page leaves as they are: each window a top-level traversable of its own, its opener the
       # page's browsing context, whichever document it shows next (HTML).
       def window_realm_trees
-        windows = window_realm_meta.keys.select {|id| frame_realms.key?(id) }
+        windows = window_realms.select {|id| frame_realms.key?(id) }
         windows.flat_map {|id| [id, *realms_made_under(id)] }
       end
       # …and the page's own document's: its realm and its frames' (`realms_made_under` 0) — what HTML "destroy a
@@ -731,14 +747,15 @@ module Capybara
       # Returns the new realm's context id; `init` what the document is made of (Browser#document_init), `client_id` the
       # client its navigation reserved, `viewport` the window's.
       def reload_window_realm(old_id, body, init, client_id: nil, viewport: nil)
-        meta = window_realm_meta[old_id] || {}
+        # (…the window the one window, its key and its browsing context group the ones its documents had — its opener
+        # the engine's, which the window keeps by its key)
+        key, group = window_key(old_id), window_group(old_id)
         # Like reload_frame_realm, a re-navigated window discards its child browsing contexts — dispose
         # the descendant frame realms too, not just old_id, so a popup's iframes don't linger.
         dispose_frame_realm_tree(old_id, keep_proxies: true)
         create_window_realm(
           init['url'], body,
-          opener_id: meta[:opener_id], window_key: meta[:window_key], retarget_from: old_id, group: meta[:group],
-          init: init, client_id: client_id, viewport: viewport
+          window_key: key, retarget_from: old_id, group: group, init: init, client_id: client_id, viewport: viewport
         )
       end
       # The navigation's reserved client id — the realm ADOPTS it as its service-worker Client identity
@@ -795,7 +812,7 @@ module Capybara
         # …and the fetches it made let go of (Browser#frame_realm_disposed).
         @browser.frame_realm_disposed(id)
         @realm_module_tables&.delete(id)
-        window_realms_changed if @window_realm_meta&.delete(id)
+        window_realms_changed if @window_realms&.delete?(id)
         # Evict from the main realm's stepped windows so the event loop stops
         # running a disposed context's tasks. A FRAME realm is also evicted via the DOM
         # unregister path (its iframe element going away), but a WINDOW realm has no
@@ -1286,9 +1303,10 @@ module Capybara
       # …and that of the top-level document realm `realm`'s is in: a window's its own, the page's otherwise — that of a
       # realm the tree does not know among them, which no window's group is kept for.
       def window_group(realm)
-        return page_group if window_realm_meta.empty?
+        return page_group if window_realms.empty?
 
-        window_realm_meta.dig(top_level_realm(realm), :group) || page_group
+        top = top_level_realm(realm)
+        (realm_direct_call(top, 'browsingContextGroup') if top&.positive? && window_realms.include?(top)) || page_group
       end
       # The realm of the top-level document realm `realm`'s is in: a window's `window.open` made in this isolate, or the
       # page's, 0 — nil for a realm the tree does not know (`frame_realm_tree`): one dropped, whose document has no
@@ -1597,9 +1615,7 @@ module Capybara
         # BroadcastChannel delivery from a blob document) never fire.
         V8Runtime.engine_call(ctx, 'setSteppedWindow', realm.id, true, opener_id&.to_i, window_key.to_i)
         V8Runtime.engine_call(realm, 'setWindowName', window_name.to_s) unless window_name.nil?
-        # Remember the window's opener so a self-navigation (reload_window_realm builds a FRESH realm) can carry it across
-        # — a real popup keeps window.opener through its own navigation.
-        window_realm_meta[realm.id] = {opener_id: opener_id, window_key: window_key, group: group}
+        window_realms << realm.id
         window_realms_changed
         retarget_window_proxies(retarget_from, realm.id) if retarget_from
         if initial

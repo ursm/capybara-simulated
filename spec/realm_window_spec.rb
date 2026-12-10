@@ -1177,10 +1177,10 @@ RSpec.describe 'a window of another site made in its opener\'s isolate', :every_
       runtime = session.driver.browser.instance_variable_get(:@runtime)
       session.execute_script("window.w = open(#{url.to_json})")
       session.has_css?('#none', wait: 0.1)
-      expect(runtime.window_realm_meta.size).to eq(1)
+      expect(runtime.window_realms.size).to eq(1)
       session.execute_script('w.close()')
       expect(session.evaluate_script('w.closed')).to be(true)
-      expect(runtime.window_realm_meta).to be_empty
+      expect(runtime.window_realms).to be_empty
     end
   end
 end

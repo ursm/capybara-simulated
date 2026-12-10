@@ -238,6 +238,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "setAgentClusterKey", set_agent_cluster_key, context_id);
     register(scope, ns, "agentClusterKey", agent_cluster_key_op, context_id);
     register(scope, ns, "setBrowsingContextGroup", set_browsing_context_group, context_id);
+    register(scope, ns, "browsingContextGroup", browsing_context_group, context_id);
     register(scope, ns, "effectiveDomain", effective_domain_op, context_id);
     register(scope, ns, "setDomain", set_domain_op, context_id);
     let domain_writes = crate::dom::dom(scope).arena.domain_writes.store();
@@ -740,6 +741,17 @@ fn set_browsing_context_group(scope: &mut v8::PinScope<'_, '_>, args: v8::Functi
     let (group, window) = (args.get(0).to_rust_string_lossy(scope), args.get(1).to_rust_string_lossy(scope));
     let cid = realm_id(scope, &args);
     realm(scope, cid).location.group = (group, window);
+}
+
+// __dom.browsingContextGroup() -> [group, cross-origin isolated] of the calling realm's window: what a window
+// `window.open` made in this isolate keeps for its documents and its frames to be made in, its page's left since
+// (v8_runtime.rb `window_group`).
+fn browsing_context_group(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let location = &realm(scope, cid).location;
+    let (group, isolated) = (location.group.0.clone(), location.cross_origin_isolated);
+    let items = [v8::String::new(scope, &group).unwrap().into(), v8::Boolean::new(scope, isolated).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // __dom.locationPart(part) -> the realm's URL's part number `part` (url_ops.rs `parts`' order) — its origin the one a
