@@ -95,13 +95,22 @@ for (let i = 0; i < lines.length; i++) {
                    `initialised later, at line ${at + 1}`);
     }
   }
-  // (…and a value it READS as it runs: a member of the record a binding is installed with, `name: value` or `...value`,
-  // holding a variable still `undefined` — the member then undefined for good)
-  for (const line of stmt) {
-    const read = new RegExp(`^    (?:[\\w$]+:\\s*|\\.\\.\\.)(${IDENT}),?\\s*$`).exec(line);
-    const at = read && declaredAt.get(read[1]);
-    if (at !== undefined && at !== null && at > i) {
-      problems.add(`${file}:${i + 1}: this runs as the bundle loads and reads \`${read[1]}\`, whose initialiser at line ` +
+  // (…and a value it READS as it runs, holding a variable still `undefined` — read then, undefined for good: a member of
+  // a record it is handed, `name: value`, `...value` or the shorthand `value`, and a bare argument of a call it makes,
+  // `install(value)` — of a statement that defines a function, only its first line and the record's own members that
+  // are a name alone, at the indent of the statement's body: a function's body runs later)
+  const reads = new Set();
+  for (const line of defines ? stmt.filter((l, k) => k === 0 || /^    [^\s(]*$|^    [\w$]+:\s*[\w$]+,?\s*$/.test(l)) : stmt) {
+    if (isComment(line)) continue;
+    for (const [, v] of line.matchAll(new RegExp(`(?:[{,]\\s*|^\\s+)(?:[\\w$]+:\\s*|\\.\\.\\.)?(${IDENT})\\s*(?=[,}]|$)`, 'g'))) reads.add(v);
+    for (const [, args] of line.matchAll(new RegExp(`${IDENT}\\(([^()]*)\\)`, 'g'))) {
+      for (const arg of args.split(',')) if (new RegExp(`^\\s*${IDENT}\\s*$`).test(arg)) reads.add(arg.trim());
+    }
+  }
+  for (const v of reads) {
+    const at = declaredAt.get(v);
+    if (at !== undefined && at > i) {
+      problems.add(`${file}:${i + 1}: this runs as the bundle loads and reads \`${v}\`, whose initialiser at line ` +
                    `${at + 1} runs later: it reads undefined`);
     }
   }
