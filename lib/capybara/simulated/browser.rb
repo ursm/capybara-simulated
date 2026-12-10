@@ -4957,7 +4957,6 @@ module Capybara
         # (…as its creator's document requests it: its URL the referrer, its origin the request's)
         script_fetch = if !service && http_url?(target)
           {
-            sw:            sw_controller_for_navigation(target, site),
             client_url:    parent_worker ? @worker_host.worker_url(parent_worker) : frame_realm_url(realm_id),
             client_origin: Native.opaque_origin_key?(creator_key.to_s) ? 'null' : creator_key
           }
@@ -5212,12 +5211,11 @@ module Capybara
       # error, a network-error respondWith, a response type same-origin mode forbids, a cross-origin / non-http Location, a
       # redirect loop) — it must fail the worker start, never fall back to the network.
       # (…`site` the top-level site of its storage key: its record's)
-      def worker_script_fetch(url, client_handle, site:, sw:, client_url:, client_origin:, credentials:, shared: false, creator_client: nil)
+      def worker_script_fetch(url, client_handle, site:, client_url:, client_origin:, credentials:, shared: false, creator_client: nil)
         fetch = Native::WorkerScriptFetch.new(url.to_s, shared)
         loop do
           current = fetch.begin_hop
-          sw = sw_controller_for_navigation(current, site) if fetch.redirected?
-          break unless sw
+          sw = worker_hop_controller(current, site, client_handle) or break
 
           # (…the worker's answer judged by the engine: nil where it let the hop through, or gave none — the network's
           # then)
@@ -5241,8 +5239,26 @@ module Capybara
         }
       end
 
-      # …what an answer that ended the fetch (`WorkerScriptFetch#worker_reply` / `#network`) gives the worker: its script (the block's),
-      # none for a response that is no script, or :error for a network error.
+      # …the service worker whose scope a hop of it is in, nil for none: Handle Fetch's, one still activating waited for ("If
+      # activeWorker's state is "activating", wait for activeWorker's state to become "activated"") — on this thread, the
+      # window's event loop going on meanwhile, which the activating worker's clock follows: this one blocked, no worker
+      # its steps wait on (worker_records.rs `blocked`, as for a service worker's answer: `await_worker_reply`) — for as
+      # long as SW_ACTIVATION_HANG_GUARD of wall time while it is not asked to stop, then the next worker's, or the
+      # network's.
+      private def worker_hop_controller(url, site, handle)
+        if sw_activating_controller_for(url, site)
+          @worker_host.worker_blocked(handle, 0)
+          begin
+            guard = Process.clock_gettime(Process::CLOCK_MONOTONIC) + SW_ACTIVATION_HANG_GUARD
+            sleep WORKER_POLL_INTERVAL while sw_activating_controller_for(url, site) && !@worker_host.worker_stopping?(handle) && Process.clock_gettime(Process::CLOCK_MONOTONIC) < guard
+          ensure
+            @worker_host.worker_unblocked(handle)
+          end
+        end
+        sw_controller_for_navigation(url, site)
+      end
+      # …what an answer that ended the fetch (`WorkerScriptFetch#worker_reply` / `#network`) gives the worker: its script
+      # (the block's), none for a response that is no script, or :error for a network error.
       private def worker_script_answer(step)
         case step
         when 'script' then yield

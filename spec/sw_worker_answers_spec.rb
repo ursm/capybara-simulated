@@ -146,3 +146,42 @@ RSpec.describe "a controlled worker's request through its service worker, let th
     expect(got).to eq(['classic=/scope/worker.js', 'module=json,/scope/modworker.js,worker'])
   end
 end
+
+# …and a worker made while the service worker whose scope its script is in still activates waits for it to activate, its
+# script's request that worker's fetch event (Service Workers "Handle Fetch": "If activeWorker's state is "activating",
+# wait for activeWorker's state to become "activated""), whatever its `activate` handler waits on of the window's clock.
+RSpec.describe 'a worker made while its service worker activates' do
+  include PollUntil
+
+  [0, 300].each do |delay|
+    it "waits for the activation, #{delay} ms of its handler's" do
+      worker = <<~JS
+        addEventListener('install', () => skipWaiting());
+        addEventListener('activate', (e) => e.waitUntil(clients.claim().then(() => new Promise((r) => setTimeout(r, #{delay})))));
+        addEventListener('fetch', (e) => { if (e.request.url.endsWith('/scope/w.js')) e.respondWith(new Response('postMessage("worker")', {headers: {'content-type': 'text/javascript'}})); });
+      JS
+      js = {'content-type' => 'text/javascript'}
+      session = simulated_session(lambda {|env|
+        case env['PATH_INFO']
+        when '/sw.js'      then [200, js, [worker]]
+        when '/scope/w.js' then [200, js, ['postMessage("network")']]
+        else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+        end
+      })
+      session.visit '/scope/page.html'
+      session.execute_script(<<~JS)
+        globalThis.__out = [];
+        navigator.serviceWorker.oncontrollerchange = () => {
+          __out.push(navigator.serviceWorker.controller.state);
+          const w = new Worker('/scope/w.js');
+          w.onmessage = (e) => __out.push(e.data);
+          w.onerror = () => __out.push('error');
+        };
+        navigator.serviceWorker.register('/sw.js', {scope: '/scope/'});
+      JS
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      expect(poll_until { session.evaluate_script('__out.length == 2 && __out') }).to eq(%w[activating worker])
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 5
+    end
+  end
+end
