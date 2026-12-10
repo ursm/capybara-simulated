@@ -231,7 +231,7 @@ RSpec.describe 'web fonts loading in parallel' do
       HTML
       # A loading cycle once the document's own is over — `ready` fulfilled, the set no longer pending on the environment,
       # the task its switch to loaded queued run before this one: one face loads, a later one fails.
-      '/cycle.html' => head + <<~HTML
+      '/cycle.html' => head + <<~HTML,
         <span id="s">abcd</span><script>
           document.fonts.ready.then(function () {
             setTimeout(function () {
@@ -246,6 +246,29 @@ RSpec.describe 'web fonts loading in parallel' do
               bad.load().catch(function () { L.push('failed'); });
               fs.ready.then(function () { L.push('ready'); });
               L.push('sync:' + fs.status);
+            }, 0);
+          });
+        </script>
+      HTML
+      # Text an animation frame callback inserts, of a face nothing has loaded: the update's layout after the callbacks
+      # begins its load, so a task the callback queued reads the set `loading`, the callback itself and its microtasks
+      # `loaded` (Chrome and Firefox, csim-bench gen46 `fontraf`).
+      '/raf.html' => head + <<~HTML
+        <style>@font-face { font-family: R; src: url(#{font(300)}) }</style><span id="s">abcd</span><script>
+          addEventListener('load', function () {
+            setTimeout(function () {
+              var fs = document.fonts;
+              fs.onloading = function () { L.push('loading'); };
+              requestAnimationFrame(function () {
+                var p = document.createElement('p');
+                p.style.fontFamily = 'R';
+                p.textContent = 'hello';
+                document.body.append(p);
+                L.push('raf:' + fs.status);
+                Promise.resolve().then(function () { L.push('microtask:' + fs.status); });
+                setTimeout(function () { L.push('task:' + fs.status); }, 0);
+                requestAnimationFrame(function () { L.push('next raf:' + fs.status); });
+              });
             }, 0);
           });
         </script>
@@ -402,6 +425,12 @@ RSpec.describe 'web fonts loading in parallel' do
   # `loading`. "…to loaded" sets `status` and fulfils `ready` at once, then queues ONE task that fires `loadingdone` and
   # then `loadingerror`, so `ready`'s reaction (a microtask) runs before either event. The spec's order. Chrome and
   # Firefox each depart from it, in different ways, so they are no tiebreak here.
+  it 'begins loading the faces of text an animation frame callback inserts at the layout after the callbacks' do
+    s = visit('/raf.html')
+    s.document.synchronize { raise Capybara::ExpectationNotMet unless log(s).any? {|e| e.start_with?('next raf') } }
+    expect(log(s).drop_while {|e| !e.start_with?('raf') }).to eq(['raf:loaded', 'microtask:loaded', 'task:loading', 'loading', 'next raf:loading'])
+  end
+
   it 'goes through the FontFaceSet loading cycle in the spec order' do
     s = visit('/cycle.html')
     s.document.synchronize { raise Capybara::ExpectationNotMet unless log(s).any? {|e| e.start_with?('loadingerror') } }

@@ -417,17 +417,22 @@ fn connect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set(v8::Array::new_with_elements(scope, &[faces.into(), made.into(), statuses.into()]).into());
 }
 
-// __dom.fsUsedFontsDue(set) -> whether the rendering update lays the set's document out, to load the faces its rendered
-// text needs (font-face.js `loadUsedFonts`): where a face was added since it last did, or once initially (the page's own
-// faces), or its realm's `@font-face` rules moved — a sheet declaring one inserted, not every rule-set change — so a page
-// whose faces have all settled pays nothing.
+// __dom.fsUsedFontsDue(set) -> whether the rendering update lays the set's document out (where its layout is due), to load
+// the faces its rendered text needs (font-face.js `loadUsedFonts`): where a face was added since it last did, or once
+// initially (the page's own faces), or its realm's `@font-face` rules moved — a sheet declaring one inserted, not every
+// rule-set change — or a face of the realm's list is one nothing has asked for yet (font_faces.rs `hand`; its file
+// none): text the page changed may use it now. A page whose faces have all been asked for pays nothing.
 fn used_fonts_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(s) = set(scope, args.get(0)) else { return rv.set_bool(false) };
     let cid = crate::dom::realm_id(scope, &args);
     crate::font_resolve::declared_rules(scope, cid);
     let at = Some(crate::dom::realm(scope, cid).rule_rows_gen);
     let due = s.used_fonts_due.replace(false) | (s.used_fonts_at.replace(at) != at);
-    rv.set_bool(due);
+    if due {
+        return rv.set_bool(true);
+    }
+    crate::font_faces::hand(scope, cid);
+    rv.set_bool(crate::dom::realm(scope, cid).face_files.iter().any(Option::is_none));
 }
 // …a face made for `rule` by the bindings' `make`, as `[face, state]`.
 fn make_face<'s>(scope: &mut v8::PinScope<'s, '_>, make: v8::Local<'_, v8::Function>, rule: &crate::font_faces::RuleFace) -> Option<(v8::Local<'s, v8::Object>, v8::Local<'s, v8::Object>)> {
