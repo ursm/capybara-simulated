@@ -129,6 +129,44 @@ RSpec.describe 'Media element state' do
     expect(s.evaluate_script('[v.ended, v.paused, events.slice(0, 5).join()]')).to eq([false, false, 'seeking,play,playing,timeupdate,seeked'])
   end
 
+  # A looping element playing reaches the end of the resource — a seek takes it there, or play() starts it from there —
+  # and seeks back to the start (HTML §4.8.11.8 "reaches the end", step 1): a task after the seek's (or the play steps')
+  # fires that seek's `seeking`, `timeupdate`, `seeked`, the position read at the end until it runs; no `pause`, no
+  # `ended`. A paused one stays at the end. Firefox: 'seeking,timeupdate,seeked,seeking,timeupdate,seeked' with 1 read
+  # after the write, and 'play,playing,seeking,timeupdate,seeked' for play() at the end of a paused one (Chrome folds
+  # the two seeks into one to 0).
+  it 'seeks a playing looping element back to the start at the end of the resource' do
+    video = File.binread(File.expand_path('fixtures/media/full.mp4', __dir__))
+    app = lambda {|env|
+      next [200, {'content-type' => 'video/mp4'}, [video]] if env['PATH_INFO'] == '/m.mp4'
+
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+    }
+    s = simulated_session(app).tap {|session| session.visit '/' }
+    s.execute_script(<<~'JS')
+      window.v = document.createElement('video');
+      v.muted = true;
+      v.loop = true;
+      v.src = 'm.mp4';
+    JS
+    expect(s.evaluate_script('v.readyState')).to eq(4)
+    s.execute_script(<<~'JS')
+      window.events = [];
+      for (const t of ['seeking', 'seeked', 'timeupdate', 'ended', 'pause', 'play', 'playing']) v.addEventListener(t, () => events.push(t));
+      v.currentTime = 1e9;
+      window.read = v.currentTime;
+    JS
+    expect(s.evaluate_script('[read, v.currentTime, v.paused, events.join()]')).to eq([1, 1, true, 'seeking,timeupdate,seeked'])
+    s.execute_script('events.length = 0; v.play()')
+    expect(s.evaluate_script('[v.currentTime, v.paused, v.ended, events.join()]')).to eq([0, false, false, 'play,playing,seeking,timeupdate,seeked'])
+    s.execute_script('events.length = 0; v.currentTime = 1e9; window.read = v.currentTime')
+    expect(s.evaluate_script('[read, v.currentTime, v.paused, events.join()]')).to eq([1, 0, false, 'seeking,timeupdate,seeked,seeking,timeupdate,seeked'])
+    # …and its `loop` removed before the end is reached — the same task as the seek there — it ends there instead, as one
+    # with none does (Firefox, the spec's end reached after the seek; Chrome decides at the seek and loops).
+    s.execute_script('events.length = 0; v.currentTime = 1e9; v.loop = false')
+    expect(s.evaluate_script('[v.currentTime, v.paused, v.ended, events.join()]')).to eq([1, true, true, 'seeking,timeupdate,seeked,timeupdate,pause,ended'])
+  end
+
   # The parser's media element, its `src` set as it is made — no attribute change steps run there — invokes its resource
   # selection as it is created: a resource that cannot be fetched fails it (MEDIA_ERR_SRC_NOT_SUPPORTED,
   # NETWORK_NO_SOURCE); one of no `src` stays EMPTY.

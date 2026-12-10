@@ -116,11 +116,15 @@ impl Media {
     fn current_time(&self) -> f64 {
         if self.ready == HAVE_NOTHING && self.default_start != 0.0 { self.default_start } else { self.current_time }
     }
-    // Whether it has ended playback with its direction of playback forwards (HTML §4.8.11.8) — what `ended` reads: its
-    // metadata there, its position the end of the resource, its playback rate not negative, and no `loop` attribute
+    // Whether its position is the end of the resource, its direction of playback forwards: its metadata there, its
+    // position the end, its playback rate not negative.
+    fn at_end(&self) -> bool {
+        self.ready >= HAVE_METADATA && self.current_time == self.duration && self.rate >= 0.0
+    }
+    // …and whether it has ended playback so (HTML §4.8.11.8) — what `ended` reads: at the end, with no `loop` attribute
     // (`looping`).
     fn ended(&self, looping: bool) -> bool {
-        self.ready >= HAVE_METADATA && self.current_time == self.duration && self.rate >= 0.0 && !looping
+        self.at_end() && !looping
     }
 }
 // Whether the element `id` has a `loop` attribute.
@@ -368,15 +372,22 @@ fn media_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
 }
 // HTML §4.8.11.8: the current playback position reaching the end of the resource, the direction of playback forwards —
-// as a seek takes it there, nothing else moving it here — a task queued that fires `timeupdate`, pauses an element
-// playing (its `pause`, its pending play promises rejected with an AbortError) and fires `ended`. (An element with a
-// `loop` attribute has not ended playback: its seek back to the start is left out, as Chrome leaves it for a paused
-// one.)
+// as a seek takes it there, or play() starts it playing from there, nothing else moving it here. An element with a
+// `loop` attribute seeks back to the start: a task queued that does (`Task::Loop`) — where it plays; a paused one stays
+// at the end, as Chrome and Firefox leave it (csim-bench gen46 `loop2`), its playback not moving on from there. Else a
+// task queued that fires `timeupdate`, pauses an element playing (its `pause`, its pending play promises rejected with
+// an AbortError) and fires `ended`.
 fn reached_end(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
     let arena = &mut crate::dom::dom(scope).arena;
     let looping = looping(arena, id);
     let m = arena.media_mut(id);
-    if !m.ended(looping) {
+    if !m.at_end() {
+        return;
+    }
+    if looping {
+        if m.playing {
+            queue_task(scope, id, Task::Loop, None);
+        }
         return;
     }
     if std::mem::take(&mut m.playing) {
@@ -695,6 +706,10 @@ fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     if !events.is_empty() {
         queue_events(scope, id, &events);
     }
+    // (…a looping element playing from the end of the resource, sought back to the start behind them)
+    if looped {
+        reached_end(scope, id);
+    }
     let m = crate::dom::dom(scope).arena.media_mut(id);
     m.play_requested = true;
     if std::mem::take(&mut m.deferred) {
@@ -736,6 +751,7 @@ enum Task {
     Data = 3,
     Failed = 4,
     SourceError = 5,
+    Loop = 6,
 }
 
 // A media element task of the element `id`'s current load queued, each at its own turn of the event loop — `source` the
@@ -787,7 +803,7 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let [el, load, task, extra] = [0, 1, 2, 3].map(|i| data.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
     let Some(id) = element(scope, el) else { return };
     let (load, task) = (load.uint32_value(scope).unwrap_or(0), task.uint32_value(scope).unwrap_or(u32::MAX));
-    let tasks = [Task::Events, Task::Fetched, Task::Metadata, Task::Data, Task::Failed, Task::SourceError];
+    let tasks = [Task::Events, Task::Fetched, Task::Metadata, Task::Data, Task::Failed, Task::SourceError, Task::Loop];
     let Some(task) = tasks.into_iter().find(|&t| t as u32 == task) else { return };
     let current = |scope: &mut v8::PinScope<'_, '_>| is_current(&crate::dom::dom(scope).arena, id, load);
     if !current(scope) {
@@ -817,6 +833,7 @@ fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             }
             return;
         }
+        Task::Loop => loop_steps(&mut crate::dom::dom(scope).arena, id).iter().map(|e| (*e).to_owned()).collect(),
         Task::Metadata => metadata_steps(&mut crate::dom::dom(scope).arena, id).iter().map(|e| (*e).to_owned()).collect(),
         Task::Data => data_steps(&mut crate::dom::dom(scope).arena, id).iter().map(|e| (*e).to_owned()).collect(),
     };
@@ -875,6 +892,27 @@ fn failure_steps(arena: &mut RealmArena, id: NodeId) {
     m.failures += 1;
     m.network = NETWORK_NO_SOURCE;
     m.delaying = false;
+}
+// A looping element's playback at the end of the resource (`reached_end`): the seek to its start — `seeking`, `timeupdate`,
+// `seeked` — where it still plays there with its `loop` attribute, its position read at the end until this task, as a
+// seek's new one is (Firefox; Chrome reads 0 from the first). Its playback goes on from the start: no `pause`, no
+// `ended`. Its playback reaches the end as this task runs, where a browser's asynchronous seek gets there: one whose
+// `loop` was removed since ends there as an element with none does — `timeupdate`, `pause`, its play promises rejected,
+// `ended` — and one paused since stays.
+fn loop_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
+    let looping = looping(arena, id);
+    let m = arena.media_mut(id);
+    if !m.at_end() {
+        return Vec::new();
+    }
+    if !looping {
+        return if std::mem::take(&mut m.playing) { vec!["timeupdate", "pause", ABORT_PLAY, "ended"] } else { Vec::new() };
+    }
+    if !m.playing {
+        return Vec::new();
+    }
+    m.current_time = 0.0;
+    vec!["seeking", "timeupdate", "seeked"]
 }
 // The resource's metadata (§4.8.11.5 "media data processing", §4.8.11.7): its duration — a video's decoded, an audio's
 // its container's — a video's size and taint, HAVE_METADATA, and the seek to the default
