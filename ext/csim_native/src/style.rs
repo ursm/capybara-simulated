@@ -2874,11 +2874,15 @@ const _: () = assert!(std::mem::size_of::<ComputedValues>() == COMPUTED_VALUES_S
 fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues) -> bool {
     // (…a struct equal to `new`'s once its paint-only fields are `new`'s)
     macro_rules! same_but {
-        ($get:ident $(, $field:ident)*) => {{
+        ($get:ident) => {{
+            let (o, n) = (old.$get(), new.$get());
+            std::ptr::eq(o, n) || o == n
+        }};
+        ($get:ident $(, $field:ident)+) => {{
             let (o, n) = (old.$get(), new.$get());
             std::ptr::eq(o, n) || o == n || {
                 let mut o = o.clone();
-                $( o.$field = n.$field.clone(); )*
+                $( o.$field = n.$field.clone(); )+
                 o == *n
             }
         }};

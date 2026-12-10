@@ -472,7 +472,7 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         name,
     };
     let out = v8::Object::new(scope);
-    let mut set = |scope: &mut v8::PinScope<'_, '_>, k: &str, value: v8::Local<'_, v8::Value>| {
+    let set = |scope: &mut v8::PinScope<'_, '_>, k: &str, value: v8::Local<'_, v8::Value>| {
         if let Some(k) = key(scope, k) {
             out.set(scope, k.into(), value);
         }

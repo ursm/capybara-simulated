@@ -969,7 +969,7 @@ const ATTR_NAV_REPLACE: u32 = 3;
 // about:srcdoc, about:blank for none. Replaced where its document is not completely loaded (HTML "navigate an iframe or
 // frame"), and where the URL is its document's own and of its origin (HTML "navigate", `auto`): `f.src = f.src` loads again
 // and adds nothing, nor does a `srcdoc` set on one at about:srcdoc (Chrome and Firefox, `h` flat).
-fn frame_attributes_navigate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn frame_attributes_navigate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     let answer = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, code: u32, url: &str| {
         let items = [v8::Integer::new_from_unsigned(scope, code).into(), crate::subresource_obtain::text(scope, url)];
         rv.set(v8::Array::new_with_elements(scope, &items).into());
@@ -1659,7 +1659,7 @@ const DUE_FIRE: u32 = 2;
 // it connects (`builds_eagerly`), that build — a `blob:` `src` snapshotted now,
 // so a revoke right after the insertion still loads: the navigation took its reference here — then its load. `host`
 // the bindings' (subresource-host.js), `now` the virtual clock.
-fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     let answer = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, step: u32, delay: f64, run: u32| {
         let items = [v8::Integer::new_from_unsigned(scope, step).into(), v8::Number::new(scope, delay).into(), v8::Integer::new_from_unsigned(scope, run).into()];
         rv.set(v8::Array::new_with_elements(scope, &items).into());
