@@ -218,4 +218,50 @@ RSpec.describe "the host's reach into a page" do
     poll_until { session.evaluate_script('done >= 4') }
     expect(session.evaluate_script('(() => { const l = leaks.slice(); restore(); return l; })()')).to eq([])
   end
+
+  # …nor what a page puts in place of a method of String.prototype's or RegExp.prototype's that the bindings' text steps
+  # would call by name: an ASCII fold and a token split (ascii.js), a parse and its well-formedness, an attribute name, a
+  # selector, a CSS animation event's type read the code units with the builtins intrinsics.js took as the bundle loaded,
+  # and call no method taking a pattern (whose @@replace / @@split / @@match a page may write).
+  it "makes elements, parses, matches and fires with a page's String and RegExp methods replaced" do
+    session.visit '/state'
+    session.execute_script(<<~JS)
+      window.saved = [];
+      window.heard = [];
+      const poison = (proto, names) => {
+        for (const name of names) {
+          saved.push([proto, name, proto[name]]);
+          proto[name] = function () { throw new Error('page ' + String(name)); };
+        }
+      };
+      poison(RegExp.prototype, ['test', 'exec', Symbol.replace, Symbol.split, Symbol.match, Symbol.matchAll]);
+      poison(String.prototype, [
+        'toLowerCase', 'toUpperCase', 'startsWith', 'endsWith', 'charCodeAt', 'slice', 'indexOf', 'trim', 'includes',
+        'isWellFormed', 'toWellFormed', 'replace', 'replaceAll', 'split', 'match', 'matchAll'
+      ]);
+      window.restore = () => { for (const [proto, name, f] of saved) proto[name] = f; };
+      try {
+        const style = document.createElement('STYLE');
+        style.textContent = '@keyframes K { to { opacity: 0.5 } } .anim { animation: K 1ms }';
+        document.head.append(style);
+        const div = document.createElement('DIV');
+        div.setAttribute('DATA-X', '1');
+        div.className = ' A  b anim ';
+        div.innerHTML = '<P CLASS="x Y">hi</P><svg viewBox="0 0 1 1"><foreignObject/></svg>';
+        div.addEventListener('animationstart', (e) => { heard.push(e.type + ':' + e.animationName); });
+        document.body.append(div);
+        window.made = [
+          div.localName, div.getAttribute('data-x'), div.classList.contains('A'), div.classList.length,
+          document.querySelectorAll('div > p.x.Y').length, div.querySelector('foreignObject') !== null
+        ];
+      } catch (e) {
+        window.made = String(e);
+      }
+    JS
+    poll_until { session.evaluate_script('heard.length > 0') }
+    expect(session.evaluate_script('(() => { restore(); return [made, heard]; })()')).to eq([
+      ['div', '1', true, 3, 1, true],
+      ['animationstart:K']
+    ])
+  end
 end

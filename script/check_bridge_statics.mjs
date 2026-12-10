@@ -1,5 +1,6 @@
 // Every static of Reflect / Object / JSON / Array / Promise / Symbol / ArrayBuffer / Number / String / Math / the typed
-// arrays the bindings call — and every method of one's prototype — read as the bundle loads, never once a page runs; and
+// arrays the bindings call — and every method of one's prototype, a string's and a RegExp's included — read as the bundle
+// loads, never once a page runs; and
 // nothing of the bindings' — a function, a list, a typed array, a WeakRef — handed to a method of Array.prototype's, of
 // %TypedArray%.prototype's or of %ArrayIteratorPrototype%'s, to an ArrayBufferView's or an ArrayBuffer's accessor or to
 // WeakRef's `deref`: no such method called, nor accessor read, by name, and no for…of, spread or array destructuring,
@@ -42,6 +43,15 @@ const CALLBACK_METHODS = new Set(['map', 'filter', 'forEach', 'some', 'every', '
 const LIST_METHODS = new Set(['at', 'concat', 'copyWithin', 'entries', 'fill', 'flat', 'includes', 'indexOf', 'join', 'keys',
   'lastIndexOf', 'pop', 'reverse', 'shift', 'slice', 'splice', 'subarray', 'toReversed', 'toSpliced', 'unshift', 'values',
   'with']);
+// …and the methods of String.prototype's no array has, and RegExp.prototype's `exec` / `test`, each a page's to replace and
+// called by name handed the bindings' string: intrinsics.js's (`stringStartsWith`, `stringCharCodeAt`, `regExpExec`,
+// `regExpTest`, …). The ones that take a pattern — `replace`, `split`, `match`, … — look its @@replace / @@split / @@match
+// up, a page's too, on String.prototype or RegExp.prototype: none is called (intrinsics.js `stringReplaceAll`, a loop).
+// (…a native `dom` op of the name, `dom.normalize`, is none of them)
+const STRING_METHODS = new Set(['charAt', 'charCodeAt', 'codePointAt', 'endsWith', 'isWellFormed', 'localeCompare', 'match',
+  'matchAll', 'normalize', 'padEnd', 'padStart', 'repeat', 'replace', 'replaceAll', 'search', 'split', 'startsWith',
+  'substr', 'substring', 'toLocaleLowerCase', 'toLocaleUpperCase', 'toLowerCase', 'toUpperCase', 'toWellFormed', 'trim',
+  'trimEnd', 'trimStart', 'exec', 'test']);
 // (…and an ArrayBufferView's or an ArrayBuffer's accessors, and a WeakRef's `deref`, each a page's to replace on its
 // prototype and so handed what the bindings read: intrinsics.js's `viewBuffer`, `viewByteLength`, `byteLengthOf`,
 // `weakRefDeref`, …)
@@ -87,6 +97,11 @@ for (const entry of sources) {
         && !(receiver.type === 'Identifier' && receiver.name === 'impl')
         && !(receiver.type === 'CallExpression' && receiver.callee.type === 'Identifier' && receiver.callee.name === 'engineOf')) {
       console.error(`${at}: \`.${node.callee.property.name}(…)\` — call engine.js's list helper`);
+      failures++;
+    }
+    if (inFunction && receiver && !node.callee.computed && STRING_METHODS.has(node.callee.property.name)
+        && !(receiver.type === 'Identifier' && (receiver.name === 'impl' || receiver.name === 'dom'))) {
+      console.error(`${at}: \`.${node.callee.property.name}(…)\` — a page's String.prototype / RegExp.prototype method: call intrinsics.js's`);
       failures++;
     }
     if (inFunction && node.type === 'MemberExpression' && !node.computed && ACCESSORS.has(node.property.name)) {
