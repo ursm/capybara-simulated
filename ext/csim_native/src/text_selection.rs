@@ -582,10 +582,12 @@ fn set_text_selection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 }
 
 // __dom.rangeTextEdit(nid, replacement, start, end, mode) -> [value, start, end, direction] (`range_text`: the value to write
-// and the selection to set after), or 1 where the selection APIs do not apply, 2 for a start past the end. `start` and
-// `end` undefined for the selection's.
+// and the selection to set after), or `RANGE_TEXT_NOT_APPLICABLE` where the selection APIs do not apply,
+// `RANGE_TEXT_INDEX` for a start past the end. `start` and `end` undefined for the selection's.
+const RANGE_TEXT_NOT_APPLICABLE: i32 = 1;
+const RANGE_TEXT_INDEX: i32 = 2;
 fn range_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_int32(1) };
+    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_int32(RANGE_TEXT_NOT_APPLICABLE) };
     let replacement = utf16_arg(scope, args.get(1));
     let range = if args.get(2).is_undefined() {
         None
@@ -604,8 +606,8 @@ fn range_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
             ];
             rv.set(v8::Array::new_with_elements(scope, &items).into());
         }
-        Err(RangeTextError::NotApplicable) => rv.set_int32(1),
-        Err(RangeTextError::Index) => rv.set_int32(2),
+        Err(RangeTextError::NotApplicable) => rv.set_int32(RANGE_TEXT_NOT_APPLICABLE),
+        Err(RangeTextError::Index) => rv.set_int32(RANGE_TEXT_INDEX),
     }
 }
 

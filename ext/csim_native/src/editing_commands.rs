@@ -814,6 +814,11 @@ enum Caret {
     Around(NodeId, u32, NodeId, u32),
     Moved(NodeId, u32),
 }
+// …by the code `editCommand` answers it with.
+const CARET_KEEP: i32 = 0;
+const CARET_AT: i32 = 1;
+const CARET_AROUND: i32 = 2;
+const CARET_MOVED: i32 = 3;
 
 // __dom.editCommand(hostNid, anchorNid, anchorOffset, focusNid, focusOffset, command, value, documentNid, steps) -> [fire,
 // data, alignment, caret, place…, styled, nodes…, copies, changes…], or undefined for a command it does not know or a
@@ -1015,19 +1020,19 @@ fn answer_edit(
     ];
     let places: Vec<(NodeId, u32)> = match caret {
         Caret::Keep => {
-            out.push(v8::Integer::new(scope, 0).into());
+            out.push(v8::Integer::new(scope, CARET_KEEP).into());
             Vec::new()
         }
         Caret::At(node, offset) => {
-            out.push(v8::Integer::new(scope, 1).into());
+            out.push(v8::Integer::new(scope, CARET_AT).into());
             vec![(node, offset)]
         }
         Caret::Around(a, ao, b, bo) => {
-            out.push(v8::Integer::new(scope, 2).into());
+            out.push(v8::Integer::new(scope, CARET_AROUND).into());
             vec![(a, ao), (b, bo)]
         }
         Caret::Moved(node, offset) => {
-            out.push(v8::Integer::new(scope, 3).into());
+            out.push(v8::Integer::new(scope, CARET_MOVED).into());
             vec![(node, offset)]
         }
     };

@@ -122,16 +122,20 @@ fn table_parts(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set(nodes_value(scope, cid, &parts));
 }
 
-// __dom.tableIndex(nid, which) -> a row's rowIndex (0) or sectionRowIndex (1), a cell's cellIndex (2).
+// __dom.tableIndex(nid, which) -> a row's rowIndex (`ROW_INDEX`) or sectionRowIndex (`SECTION_ROW_INDEX`), a cell's
+// cellIndex (`CELL_INDEX`).
+const ROW_INDEX: u32 = 0;
+const SECTION_ROW_INDEX: u32 = 1;
+const CELL_INDEX: u32 = 2;
 fn table_index(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_int32(-1) };
     let which = args.get(1).uint32_value(scope);
     let arena = realm(scope, cid);
     rv.set_int32(match which {
-        Some(0) => arena.row_index(id),
-        Some(1) => arena.section_row_index(id),
-        Some(2) => arena.cell_index(id),
+        Some(ROW_INDEX) => arena.row_index(id),
+        Some(SECTION_ROW_INDEX) => arena.section_row_index(id),
+        Some(CELL_INDEX) => arena.cell_index(id),
         _ => -1,
     });
 }

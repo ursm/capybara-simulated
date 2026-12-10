@@ -117,15 +117,18 @@ enum Source {
     Network,
     Response,
 }
+const TURN: i32 = 1;
+const NETWORK: i32 = 2;
+const RESPONSE: i32 = 3;
 const SPECULATIVE: i32 = 4;
 const LOAD: i32 = 5;
 const SPECULATIVE_PLACES: u64 = 4096;
 impl Source {
     fn of(code: i32) -> Option<Source> {
         match code {
-            1 => Some(Source::Turn),
-            2 => Some(Source::Network),
-            3 | SPECULATIVE => Some(Source::Response),
+            TURN => Some(Source::Turn),
+            NETWORK => Some(Source::Network),
+            RESPONSE | SPECULATIVE => Some(Source::Response),
             _ => None,
         }
     }

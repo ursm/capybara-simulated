@@ -326,9 +326,12 @@ fn form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 }
 
 // __dom.formEntries(formNid, submitterNid, encoding, x, y) -> [entries, nodes] — `x`, `y` an image submitter's selected
-// coordinate: `entries` flat, three to an entry — `0, name,
-// value` a string entry, `1, name, k` the files of `nodes[k]`, `2, null, k` the custom element `nodes[k]`'s — and
-// `nodes` those elements, as `nodes_value` answers them.
+// coordinate: `entries` flat, three to an entry — `ENTRY_TEXT, name, value` a string entry, `ENTRY_FILES, name, k` the
+// files of `nodes[k]`, `ENTRY_CUSTOM, null, k` the custom element `nodes[k]`'s — and `nodes` those elements, as
+// `nodes_value` answers them.
+const ENTRY_TEXT: i32 = 0;
+const ENTRY_FILES: i32 = 1;
+const ENTRY_CUSTOM: i32 = 2;
 fn form_entries(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(form) = nid_arg(scope, &args, 0) else { return };
     let submitter = nid_arg(scope, &args, 1);
@@ -345,14 +348,14 @@ fn form_entries(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let (mut flat, mut nodes): (Vec<v8::Local<'_, v8::Value>>, Vec<NodeId>) = (Vec::new(), Vec::new());
     for entry in entries {
         let (kind, name, value) = match entry {
-            Entry::Text(name, value) => (0, Some(name), crate::dom::utf16_value(scope, &value)),
+            Entry::Text(name, value) => (ENTRY_TEXT, Some(name), crate::dom::utf16_value(scope, &value)),
             Entry::Files(name, field) => {
                 nodes.push(field);
-                (1, Some(name), v8::Integer::new(scope, nodes.len() as i32 - 1).into())
+                (ENTRY_FILES, Some(name), v8::Integer::new(scope, nodes.len() as i32 - 1).into())
             }
             Entry::Custom(field) => {
                 nodes.push(field);
-                (2, None, v8::Integer::new(scope, nodes.len() as i32 - 1).into())
+                (ENTRY_CUSTOM, None, v8::Integer::new(scope, nodes.len() as i32 - 1).into())
             }
         };
         flat.push(v8::Integer::new(scope, kind).into());

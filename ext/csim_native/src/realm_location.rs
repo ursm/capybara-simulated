@@ -251,19 +251,23 @@ fn document_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set(v8::String::new(scope, &origin).unwrap().into());
 }
 // __dom.opaqueOriginCause() -> why the calling realm's document's origin is opaque, as a refusal of its storage or its
-// cookies tells it: 0 it is not, 1 its document is sandboxed — first, whatever its URL — 2 its URL is a `data:` one's,
-// 3 it inherited one (an about:blank frame of a `data:` document).
+// cookies tells it: it is not (OPAQUE_NONE), its document is sandboxed — first, whatever its URL — its URL is a `data:`
+// one's, it inherited one (an about:blank frame of a `data:` document).
+const OPAQUE_NONE: u32 = 0;
+const OPAQUE_SANDBOXED: u32 = 1;
+const OPAQUE_DATA_URL: u32 = 2;
+const OPAQUE_INHERITED: u32 = 3;
 fn opaque_origin_cause(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let location = &realm(scope, cid).location;
     let cause = if location.origin() != "null" {
-        0
+        OPAQUE_NONE
     } else if location.sandboxed_origin() {
-        1
+        OPAQUE_SANDBOXED
     } else if location.href().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:")) {
-        2
+        OPAQUE_DATA_URL
     } else {
-        3
+        OPAQUE_INHERITED
     };
     rv.set_uint32(cause);
 }
@@ -403,13 +407,12 @@ pub(crate) fn seed_frame_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, pa
     }
 }
 // __dom.sandboxed(flag, nid) -> whether the document of the realm node `nid` is in — the calling realm's for null — is
-// sandboxed by `flag` (`SANDBOXED_*`, the bindings' names for sandbox.rs's flags): against scripts (scripting disabled —
-// no script of its runs, no event handler content attribute compiles, no javascript: URL is evaluated), forms (no form
-// submits: HTML "submit" step 4) or modals (no simple dialog shows, nothing prints). (Downloads the engine asks itself:
-// navigables.rs `followHyperlink`.)
-const SANDBOXED_FLAGS: [u32; 3] = [crate::sandbox::SCRIPTS, crate::sandbox::FORMS, crate::sandbox::MODALS];
+// sandboxed by `flag`, one of sandbox.rs's the bindings ask (document-origin.js `SANDBOXED_*`): against scripts
+// (scripting disabled — no script of its runs, no event handler content attribute compiles, no javascript: URL is
+// evaluated), forms (no form submits: HTML "submit" step 4) or modals (no simple dialog shows, nothing prints).
+// (Downloads the engine asks itself: navigables.rs `followHyperlink`.)
 fn sandboxed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(&flag) = args.get(0).uint32_value(scope).and_then(|i| SANDBOXED_FLAGS.get(i as usize)) else { return rv.set_bool(false) };
+    let Some(flag) = args.get(0).uint32_value(scope).filter(|&f| f != 0) else { return rv.set_bool(false) };
     let id = nid_arg(scope, &args, 1);
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);

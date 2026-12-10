@@ -47,8 +47,9 @@ fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 
 // __dom.layoutBuild(rootNid, records, check, wanted): a whole layout pass the Rust walk builds from the arena and the style
 // engine — its records, runs and tables — and lays out against the realm's viewport (viewport.rs, the root placed
-// natively), its boxes kept in the arena for the geometry (geometry.rs `store_layout`) — `records` 1 or 2 recording its
-// text pieces for the text geometry too (text_geometry.rs) — and where `records` is 2, for a pass a painter records,
+// natively), its boxes kept in the arena for the geometry (geometry.rs `store_layout`) — `records` `RECORD_GEOMETRY` or
+// `RECORD_PAINT` recording its text pieces for the text geometry too (text_geometry.rs) — and where it is `RECORD_PAINT`,
+// for a pass a painter records,
 // each text piece as it draws it, kept for the painter (paint.rs `Painted`): answered `true`. Or `false`: the faces the
 // walk needed first were told (font_resolve.rs `teach`), and the pass is to be asked again once the style engine has
 // restyled with them — or the walk's decline, a string. A pass built is laid out again, once, where the `unicode-range`
@@ -91,8 +92,10 @@ enum Pass {
     Declined(String),
     Gone,
 }
+const RECORD_GEOMETRY: i64 = 1;
+const RECORD_PAINT: i64 = 2;
 fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: Basis, records: i64, check: bool) -> Pass {
-    let (texts, paints) = (records >= 1, records == 2);
+    let (texts, paints) = (records >= RECORD_GEOMETRY, records == RECORD_PAINT);
     let generation = crate::font_resolve::generation(scope, cid);
     let d = dom(scope);
     let Some(arena) = d.arena.enter_known(cid) else { return Pass::Gone };

@@ -67,11 +67,15 @@ enum Mode {
     Storage,
 }
 
+// …by its number: WITHIN_AGENT, ACROSS_AGENTS, FOR_STORAGE (structured-clone.js).
+const WITHIN_AGENT: u32 = 0;
+const ACROSS_AGENTS: u32 = 1;
+const FOR_STORAGE: u32 = 2;
 impl Mode {
     fn numbered(n: u32) -> Self {
         match n {
-            1 => Mode::Across,
-            2 => Mode::Storage,
+            ACROSS_AGENTS => Mode::Across,
+            FOR_STORAGE => Mode::Storage,
             _ => Mode::Agent,
         }
     }
@@ -768,7 +772,7 @@ fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, across: boo
 // SharedArrayBuffers or WebAssembly.Modules a realm of the agent cluster it was serialized in alone.
 fn structured_serialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let mode = Mode::numbered(args.get(2).uint32_value(scope).unwrap_or(0));
+    let mode = Mode::numbered(args.get(2).uint32_value(scope).unwrap_or(WITHIN_AGENT));
     let across = mode == Mode::Across;
     let check = Step::named("transferCheck");
     let Some(list) = listed(scope, args.get(1), across, &check) else { return };

@@ -8,8 +8,12 @@
 //   node script/gen_engine_constants.mjs --check   # fail where one written is not what the Rust says now
 //
 // A constant is a Rust `const NAME: <integer type> = <integer literal>;` of the module (decimal or hex, negative or not,
-// digits separated or not), or a literal shifted by one (`1 << 5`, a flag's) — a name the module defines twice, or as
-// anything else, is an error, not a guess.
+// digits separated or not), a literal shifted by one (`1 << 5`, a flag's), the type's MAX (`u32::MAX`), or a float's that
+// is a whole number (`-1.0`, a code an f64 list carries); or a variant of an enum of the module whose every variant gives
+// its discriminant (`enum Refusal { ParentKind = 1, … }`), named as its enum and its variant are in SCREAMING_SNAKE_CASE
+// (`REFUSAL_PARENT_KIND`) — an enum any variant of which counts on from the one before is none, as its discriminants
+// need not be the codes it is answered by. A name the module defines twice, or as anything else, is an error, not a
+// guess.
 
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,18 +37,46 @@ for (const entry of readdirSync(SRC, { recursive: true }).filter((e) => e.endsWi
 
 // A Rust module's integer constants, by name: its value's text as JS reads it, and the line that declares it.
 const INTEGER = '-?(?:0x[0-9a-fA-F_]+|[0-9][0-9_]*)';
-const CONST = new RegExp(`^\\s*(?:pub(?:\\([a-z]+\\))? )?const ([A-Z][A-Z0-9_]*): *[iu](?:8|16|32|64|size) = (${INTEGER}(?: << ${INTEGER})?);`);
+const CONST = new RegExp(`^\\s*(?:pub(?:\\([a-z]+\\))? )?const ([A-Z][A-Z0-9_]*): *(?:[iu](?:8|16|32|64|size) = (${INTEGER}(?: << ${INTEGER})?|([iu](?:8|16|32|64))::MAX)|f64 = (${INTEGER})\\.0);`);
 const DECLARED = /^\s*(?:pub(?:\([a-z]+\))? )?(?:const|static) ([A-Z][A-Z0-9_]*)\b/;
+const ENUM = /^\s*(?:pub(?:\([a-z]+\))? )?enum ([A-Z][A-Za-z0-9]*) \{\s*$/;
+const VARIANT = new RegExp(`^\\s*([A-Z][A-Za-z0-9]*)(?: = (${INTEGER}))?,?\\s*$`);
+const MAX = { u8: '0xff', u16: '0xffff', u32: '0xffffffff', u64: '0xffffffffffffffff', i8: '127', i16: '32767', i32: '2147483647', i64: '9223372036854775807' };
+const screaming = (camel) => camel.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').toUpperCase();
+const valueOf = (text) => text.replace(/_/g, '').replace(/^(-?)0x/, '$10x');
 function constantsOf(module) {
   const path = join(RUST, `${module}.rs`);
   if (!existsSync(path)) throw new Error(`generated/engine/${module}.js: no ext/csim_native/src/${module}.rs`);
   const found = new Map();
+  const define = (name, value, line) => found.set(name, found.has(name) ? { duplicate: true } : { value, line });
+  // (…an enum's variants, gathered until its closing brace: its constants where every one gives its discriminant)
+  let inEnum = null;
   readFileSync(path, 'utf8').split('\n').forEach((line, i) => {
+    if (inEnum) {
+      if (/^\s*\}/.test(line)) {
+        if (inEnum.explicit) for (const [variant, value, at] of inEnum.variants) define(`${screaming(inEnum.name)}_${screaming(variant)}`, value, at);
+        inEnum = null;
+        return;
+      }
+      const variant = line.match(VARIANT);
+      if (variant) {
+        inEnum.variants.push([variant[1], variant[2] === undefined ? null : valueOf(variant[2]), i + 1]);
+        if (variant[2] === undefined) inEnum.explicit = false;
+      } else if (!/^\s*(?:\/\/.*|#\[.*\])?\s*$/.test(line)) {
+        inEnum.explicit = false;
+      }
+      return;
+    }
+    const opened = line.match(ENUM);
+    if (opened) {
+      inEnum = { name: opened[1], variants: [], explicit: true };
+      return;
+    }
     const declared = line.match(DECLARED);
     if (!declared) return;
-    const name = declared[1], literal = line.match(CONST);
-    const value = literal ? literal[2].replace(/_/g, '').replace(/^(-?)0x/, '$10x') : null;
-    found.set(name, found.has(name) ? { duplicate: true } : { value, line: i + 1 });
+    const literal = line.match(CONST);
+    const value = !literal ? null : literal[3] ? MAX[literal[3]] : valueOf(literal[2] ?? literal[4]);
+    define(declared[1], value, i + 1);
   });
   return found;
 }

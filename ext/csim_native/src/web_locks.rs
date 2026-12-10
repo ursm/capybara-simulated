@@ -222,15 +222,18 @@ fn refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 
 // __dom.locksRequest(storageKey, name, exclusive, ask, clientId) -> the request's number, or null where it asked only
-// if available (ask 1) and was not, or where this realm is no agent. Ask 2 steals.
+// if available (`IF_AVAILABLE`) and was not, or where this realm is no agent. `STEAL` steals; `QUEUED` waits its turn.
+const QUEUED: u32 = 0;
+const IF_AVAILABLE: u32 = 1;
+const STEAL: u32 = 2;
 fn request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(agent) = agent_of(scope, &args) else { return rv.set_null() };
     let Some(bucket) = bucket(scope, &args, agent) else { return rv.set_null() };
     let Some(name) = name_arg(scope, args.get(1)) else { return rv.set_null() };
     let exclusive = args.get(2).boolean_value(scope);
-    let ask = match args.get(3).uint32_value(scope).unwrap_or(0) {
-        1 => Ask::IfAvailable,
-        2 => Ask::Steal,
+    let ask = match args.get(3).uint32_value(scope).unwrap_or(QUEUED) {
+        IF_AVAILABLE => Ask::IfAvailable,
+        STEAL => Ask::Steal,
         _ => Ask::Queued,
     };
     let client = args.get(4).to_rust_string_lossy(scope);

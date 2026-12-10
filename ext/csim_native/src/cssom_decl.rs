@@ -37,12 +37,16 @@ pub(crate) enum Kind {
     Page,
     FontFace,
 }
+// …by the number the bindings give it (cssom.js): a style rule's, any other.
+const KEYFRAME_BLOCK: u32 = 1;
+const PAGE_BLOCK: u32 = 2;
+const FONT_FACE_BLOCK: u32 = 3;
 impl Kind {
     pub(crate) fn from_u32(n: u32) -> Kind {
         match n {
-            1 => Kind::Keyframe,
-            2 => Kind::Page,
-            3 => Kind::FontFace,
+            KEYFRAME_BLOCK => Kind::Keyframe,
+            PAGE_BLOCK => Kind::Page,
+            FONT_FACE_BLOCK => Kind::FontFace,
             _ => Kind::Style,
         }
     }

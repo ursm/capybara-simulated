@@ -106,11 +106,15 @@ fn viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set_double(here(scope, &args)[axis]);
 }
 
-// __dom.screen(field) -> the display's width (field 0), height (1) or colour depth (2).
+// __dom.screen(field) -> the display's width (`SCREEN_FIELD_WIDTH`), height (`SCREEN_FIELD_HEIGHT`) or colour depth
+// (`SCREEN_FIELD_COLOR_DEPTH`).
+const SCREEN_FIELD_WIDTH: u32 = 0;
+const SCREEN_FIELD_HEIGHT: u32 = 1;
+const SCREEN_FIELD_COLOR_DEPTH: u32 = 2;
 fn screen_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_double(match args.get(0).uint32_value(scope) {
-        Some(2) => SCREEN_COLOR_DEPTH,
-        Some(1) => SCREEN[1],
+    rv.set_double(match args.get(0).uint32_value(scope).unwrap_or(SCREEN_FIELD_WIDTH) {
+        SCREEN_FIELD_COLOR_DEPTH => SCREEN_COLOR_DEPTH,
+        SCREEN_FIELD_HEIGHT => SCREEN[1],
         _ => SCREEN[0],
     });
 }

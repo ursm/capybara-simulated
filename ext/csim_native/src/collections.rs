@@ -239,11 +239,14 @@ fn all_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 }
 
 // __dom.windowNamed(docNid, name, kind) -> the named objects of the document's window with the name
-// (`RealmArena::window_named`): kind 0 its navigables' containers, 1 its elements of the id alone, 2 all its elements.
+// (`RealmArena::window_named`): its navigables' containers, its elements of the id alone, all its elements.
+const WINDOW_NAVIGABLES: i32 = 0;
+const WINDOW_IDS: i32 = 1;
+const WINDOW_OBJECTS: i32 = 2;
 fn window_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let name = utf16_arg(scope, args.get(1));
-    let kind = args.get(2).int32_value(scope).unwrap_or(2);
+    let kind = args.get(2).int32_value(scope).unwrap_or(WINDOW_OBJECTS);
     let cid = realm_id(scope, &args);
     let found = crate::dom::realm(scope, cid).window_named(doc, &name, kind);
     rv.set(crate::dom::nodes_value(scope, cid, &found));
@@ -514,13 +517,13 @@ impl RealmArena {
         if name.is_empty() {
             return Vec::new();
         }
-        if kind == 1 {
+        if kind == WINDOW_IDS {
             return self.elements_by_id(doc, name);
         }
         let mut out = Vec::new();
         each_element(self, doc, |id, n| {
             let named = |tags: &[&str]| n.ns == ns!(html) && tags.contains(&&*n.local_name) && n.plain_attr_is("name", name);
-            let takes = if kind == 0 {
+            let takes = if kind == WINDOW_NAVIGABLES {
                 n.ns == ns!(html) && (&*n.local_name == "iframe" || &*n.local_name == "frame") && self.target_name_is(id, n, name)
             } else {
                 named(&["embed", "form", "img", "object"]) || n.plain_attr_is("id", name)

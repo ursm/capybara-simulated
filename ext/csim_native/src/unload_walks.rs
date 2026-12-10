@@ -104,15 +104,20 @@ pub(crate) enum Teardown {
     // The page's or a window's, which the host navigates or closes: its documents unloaded, their realms the host's.
     Host,
 }
+// …by the number the bindings ask it with (dom-nodes.js).
+const TEARDOWN_NAVIGATED: u32 = 0;
+const TEARDOWN_WINDOW_KEPT: u32 = 1;
+const TEARDOWN_DESTROYED: u32 = 2;
+const TEARDOWN_DESTROYED_UNLOADED: u32 = 3;
+const TEARDOWN_HOST: u32 = 4;
 impl Teardown {
-    // By the bindings' number (`TEARDOWN_*`, dom-nodes.js).
     fn of(code: u32) -> Option<Self> {
         Some(match code {
-            0 => Self::Navigated,
-            1 => Self::WindowKept,
-            2 => Self::Destroyed { unloaded: false },
-            3 => Self::Destroyed { unloaded: true },
-            4 => Self::Host,
+            TEARDOWN_NAVIGATED => Self::Navigated,
+            TEARDOWN_WINDOW_KEPT => Self::WindowKept,
+            TEARDOWN_DESTROYED => Self::Destroyed { unloaded: false },
+            TEARDOWN_DESTROYED_UNLOADED => Self::Destroyed { unloaded: true },
+            TEARDOWN_HOST => Self::Host,
             _ => return None,
         })
     }

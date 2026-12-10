@@ -116,11 +116,13 @@ fn detached_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set_bool(handle(scope, args.get(0)).is_some_and(|h| h.detached.get()));
 }
 
-// __dom.offscreenCanvasTransferRefusal(state, hasContext) -> why it cannot be transferred, its transfer steps': 1 detached
-// already (a "DataCloneError"), 2 with a context (an "InvalidStateError"); 0 for neither.
+// __dom.offscreenCanvasTransferRefusal(state, hasContext) -> why it cannot be transferred, its transfer steps':
+// `TRANSFER_DETACHED` already (a "DataCloneError"), `TRANSFER_HAS_CONTEXT` (an "InvalidStateError"); 0 for neither.
+const TRANSFER_DETACHED: u32 = 1;
+const TRANSFER_HAS_CONTEXT: u32 = 2;
 fn transfer_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let detached = handle(scope, args.get(0)).is_some_and(|h| h.detached.get());
-    rv.set_uint32(if detached { 1 } else { u32::from(args.get(1).is_true()) * 2 });
+    rv.set_uint32(if detached { TRANSFER_DETACHED } else if args.get(1).is_true() { TRANSFER_HAS_CONTEXT } else { 0 });
 }
 
 // __dom.offscreenCanvasDetach(state): detached by its transfer — of no size from now on.

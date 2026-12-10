@@ -23,6 +23,7 @@ static BRAND: u8 = 0;
 
 const START: usize = 0;
 const END: usize = 1;
+const BOTH: usize = 2;
 
 pub(crate) struct RangeHandle {
     // The range's entry (`Ranges::entries`), or none until a boundary is set; and the queue of the isolate's ranges.
@@ -306,15 +307,17 @@ fn entry_points(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value
 }
 
 // __dom.rangePointError(nid, offset) -> what a boundary point (`nid`, `offset`) may not be (range_contents.rs
-// `point_error`): 0 none, 1 a doctype's, 2 past its node's length.
+// `point_error`): 0 none, `POINT_DOCTYPE` a doctype's, `POINT_PAST_LENGTH` past its node's length.
+const POINT_DOCTYPE: u32 = 1;
+const POINT_PAST_LENGTH: u32 = 2;
 fn range_point_error(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(nid) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
     let cid = realm_id(scope, &args);
     let code = match crate::range_contents::point_error(crate::dom::realm(scope, cid), nid, offset) {
         None => 0,
-        Some(crate::range_contents::PointError::Doctype) => 1,
-        Some(crate::range_contents::PointError::PastLength) => 2,
+        Some(crate::range_contents::PointError::Doctype) => POINT_DOCTYPE,
+        Some(crate::range_contents::PointError::PastLength) => POINT_PAST_LENGTH,
     };
     rv.set_uint32(code);
 }
@@ -342,7 +345,7 @@ fn range_set_point(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         (START, Some(o)) => o == std::cmp::Ordering::Greater,
         (_, Some(o)) => o == std::cmp::Ordering::Less,
     };
-    set_range(scope, &args, if collapse { 2 } else { which });
+    set_range(scope, &args, if collapse { BOTH } else { which });
 }
 // `range_set`, with `which` decided.
 fn set_range(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, which: usize) {
@@ -366,12 +369,12 @@ fn place(scope: &mut v8::PinScope<'_, '_>, ptr: &v8::cppgc::UnsafePtr<RangeHandl
         }
     };
     for w in [START, END] {
-        if which == w || which == 2 {
+        if which == w || which == BOTH {
             r.place(id, w, point);
         }
     }
     for w in [START, END] {
-        if which == w || which == 2 {
+        if which == w || which == BOTH {
             set_point(scope, h, w, node);
         }
     }
@@ -755,11 +758,11 @@ fn set_point(scope: &mut v8::PinScope<'_, '_>, h: &RangeHandle, which: usize, no
     unsafe { (*h.containers[which].get()).reset(scope, Some(node)) }
 }
 
-// __dom.rangeSet(range, which, node, nid, offset) — the range's start (`which` 0), end (1) or both (2) is (`node`,
-// `offset`), `nid` the node's slot.
+// __dom.rangeSet(range, which, node, nid, offset) — the range's start (`which` `START`), end (`END`) or both (`BOTH`) is
+// (`node`, `offset`), `nid` the node's slot.
 fn range_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let which = args.get(1).uint32_value(scope).unwrap_or(0) as usize;
-    set_range(scope, &args, which.min(2));
+    set_range(scope, &args, which.min(BOTH));
 }
 
 // A TypeError thrown for `this` that is no Range.
