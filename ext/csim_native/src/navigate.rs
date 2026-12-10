@@ -38,7 +38,7 @@ use crate::navigation_commit::{Commit, Handling, Step};
 use crate::navigation_fetch::{blob_load, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
 use crate::referrer::http_origin;
 use crate::response_headers::ResponseFields;
-use crate::session_history::{Data, SessionHistory};
+use crate::session_history::{Data, Initiator, SessionHistory};
 
 // The navigable a navigation is of.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -62,17 +62,6 @@ impl Kind {
             Kind::Frame | Kind::Container => "nested",
         }
     }
-}
-
-// The document that initiates a navigation — or is its client, the navigable's own of a traversal no document began — as
-// the host reads it (browser.rb `navigation_source`): the URL its site and origin are of (an about:blank one's creator's),
-// whether its origin is opaque, whether it has a cross-site ancestor, and its service worker client's id.
-#[derive(Default)]
-struct Initiator {
-    url: String,
-    opaque: bool,
-    cross_site_ancestor: bool,
-    client_id: Option<String>,
 }
 
 // Where a navigation stands (`Machine::advance`).
@@ -229,16 +218,7 @@ impl Machine {
             None => None,
         };
         let body = Option::<RString>::try_convert(get("body")?)?.map(crate::fetch_rules::ruby_bytes);
-        let document = |key: &str| -> Result<Option<Initiator>, Error> {
-            let Some(h) = Option::<RHash>::try_convert(get(key)?)? else { return Ok(None) };
-            let field = |key: &str| h.aref::<_, Value>(ruby.to_symbol(key));
-            Ok(Some(Initiator {
-                url: Option::<String>::try_convert(field("url")?)?.unwrap_or_default(),
-                opaque: field("opaque")?.to_bool(),
-                cross_site_ancestor: field("cross_site_ancestor")?.to_bool(),
-                client_id: Option::<String>::try_convert(field("client_id")?)?,
-            }))
-        };
+        let document = |key: &str| Initiator::from_ruby(ruby, Option::<RHash>::try_convert(get(key)?)?);
         let content_type = text("content_type")?;
         let initiator = document("initiator")?;
         let client = document("client")?;

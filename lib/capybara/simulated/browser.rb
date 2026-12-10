@@ -598,25 +598,14 @@ module Capybara
       # Address-bar navigation: no Referer, and relative paths resolve
       # against the host root (not the current page's directory).
       # `initiator:` is the document that caused this top-level navigation (the
-      # one whose script planned another window's: Browser#navigation_initiator) —
+      # one whose script planned another window's: Browser#navigation_initiator, session_history.rs `Initiator`) —
       # its site the navigation's Sec-Fetch-Site and its cookies' SameSite gate
       # measure from. A plain
       # driver-initiated visit has none (address-bar semantics, site 'none').
       # (…`user_activated` its source snapshot's transient activation: true for one no document began — the address bar's,
       # HTML's source snapshot params of no source document — and a window's opener's as it opened it otherwise; `replace`
-      # its history handling "replace", another window's `location.replace()`'s; `origin_null` whether the initiator's
-      # origin is opaque)
-      def visit(
-        url,
-        referer: nil,
-        referrer_policy: nil,
-        initiator: nil,
-        origin_null: false,
-        initiator_cross_site_ancestor: false,
-        client_id: nil,
-        user_activated: initiator.nil?,
-        replace: false
-      )
+      # its history handling "replace", another window's `location.replace()`'s)
+      def visit(url, referer: nil, referrer_policy: nil, initiator: nil, user_activated: initiator.nil?, replace: false)
         # Explicitly nil for a driver-initiated visit (address-bar semantics, site
         # 'none') — page-initiated internal callers reach `navigate` directly and
         # inherit its `page_url` default.
@@ -627,14 +616,11 @@ module Capybara
 
         navigate(
           url,
-          referer:                       referer,
-          referrer_policy:               referrer_policy,
-          initiator:                     initiator,
-          origin_null:                   origin_null,
-          initiator_cross_site_ancestor: initiator_cross_site_ancestor,
-          client_id:                     client_id,
-          user_activated:                user_activated,
-          history_handling:              replace ? 'replace' : 'push'
+          referer:          referer,
+          referrer_policy:  referrer_policy,
+          initiator:        initiator,
+          user_activated:   user_activated,
+          history_handling: replace ? 'replace' : 'push'
         )
         # The native state of what earlier pages left unreachable freed, as a settle frees it (see the pump there): a
         # suite that only visits and reads never settles. A page's own FinalizationRegistry callbacks run here too, as a
@@ -2607,7 +2593,7 @@ module Capybara
         return unless id
 
         entry    = @session_history.entry(id)
-        made     = by_user ? {initiator: nil} : {initiator: realm_creator_url(0), **initiating_document(0)}
+        made     = by_user ? {initiator: nil} : {initiator: navigation_source(0), source_policy: policy_container(0)}
         # (…referred as the entry's document's request was, HTML's document state — its request referrer, the one Fetch
         # determined, "no-referrer" the empty string, under the policy it was first sent under: navigation_commit.rs
         # `Commit::sent` — a reload's too, HTML "create navigation params by fetching" (Firefox 159; Chrome 157 sends the
@@ -3602,21 +3588,18 @@ module Capybara
       end
 
       # A top-level navigation's POST of `body` (`navigate`'s: `navigate_top_level`): its origin the initiating
-      # document's — 'null' where that is opaque (`origin_null`), none where the initiator is unknown — or, re-posted from
-      # its session history entry (`replayed`), the one it was first sent with: navigate.rs `request`.
+      # document's — 'null' where that is opaque — none where the initiator is unknown — or, re-posted from its session
+      # history entry (`replayed`), the one it was first sent with: navigate.rs `request`.
       def navigate_post(
         url,
         body,
         content_type,
+        initiator:,
         history_handling: 'push',
         traversal: nil,
         replayed: nil,
         referer: page_url,
         referrer_policy: nil,
-        initiator: page_url,
-        origin_null: false,
-        initiator_cross_site_ancestor: false,
-        client_id: nil,
         source_policy: nil,
         user_activated: false
       )
@@ -3624,17 +3607,14 @@ module Capybara
           url,
           body,
           content_type,
-          referer:                       referer,
-          referrer_policy:               referrer_policy,
-          history_handling:              history_handling,
-          traversal:                     traversal,
-          replayed:                      replayed,
-          initiator:                     initiator,
-          origin_null:                   origin_null,
-          initiator_cross_site_ancestor: initiator_cross_site_ancestor,
-          client_id:                     client_id,
-          source_policy:                 source_policy,
-          user_activated:                user_activated
+          referer:          referer,
+          referrer_policy:  referrer_policy,
+          history_handling: history_handling,
+          traversal:        traversal,
+          replayed:         replayed,
+          initiator:        initiator,
+          source_policy:    source_policy,
+          user_activated:   user_activated
         )
       end
 
@@ -8257,13 +8237,10 @@ module Capybara
         planned = @session_history.take_planned or return false
         url     = planned[:url]
         made    = {
-          referer:                       planned[:referrer],
-          referrer_policy:               planned[:policy],
-          initiator:                     planned[:initiator],
-          origin_null:                   planned[:origin_null],
-          user_activated:                planned[:activated],
-          initiator_cross_site_ancestor: planned[:initiator_cross_site_ancestor],
-          client_id:                     planned[:client_id]
+          referer:         planned[:referrer],
+          referrer_policy: planned[:policy],
+          initiator:       planned[:initiator],
+          user_activated:  planned[:activated]
         }
         if (blob = planned[:blob])
           fail_blob_document(url) unless @driver.respond_to?(:load_blob_document) && @driver.load_blob_document(self, url, *blob)
@@ -11323,17 +11300,10 @@ module Capybara
         ancestors = client[:realm] ? @runtime.realm_direct_call(0, 'ancestorDocuments', client[:realm].to_i, true) || [] : []
         client.merge(ancestors: ancestors, realm: nil)
       end
-      # The document of realm `realm` (0 the page) as a request's initiator: the URL whose site Sec-Fetch-Site compares and
-      # whose origin an Origin header carries.
-      def realm_creator_url(realm) = request_client(realm)[0]
-      # …all a navigation of another window it begins carries of it, as its plan takes it (Driver#navigate_window,
-      # session_history.rs `Initiator`): its URL and whether its origin is opaque, read at once — the page's for a realm
-      # gone since (`initiating_realm`).
-      def navigation_initiator(realm)
-        realm = initiating_realm(realm)
-        url, _policy, opaque, _realm, _source, cross_site_ancestor = request_client(realm)
-        {initiator: url, origin_null: opaque == true, initiator_cross_site_ancestor: cross_site_ancestor == true, client_id: sw_client_id(realm)}
-      end
+      # The document of realm `realm` (0 the page) as the initiator of a navigation of another window it begins, as its plan takes it (Driver#navigate_window,
+      # session_history.rs `Initiator`), read at once — the page's for a realm gone since, whose script began the navigation
+      # as the source snapshot names it: another window's plan is never left an address bar's, of no initiator.
+      def navigation_initiator(realm) = navigation_source(realm) || navigation_source(0)
       def frame_realm_url(realm_id)
         return @runtime.loading_frame_realm_url(realm_id) unless @runtime.frame_realm_alive?(realm_id)
 
@@ -11476,8 +11446,8 @@ module Capybara
 
         policy   = Native.link_noreferrer(spec['rel'].to_s) ? 'no-referrer' : nil
         handling = spec['replace'] == true ? 'replace' : 'push'
-        # (…a POST's Origin the form document's, `null` where that is opaque: `initiating_document`)
-        initiating = initiating_document(realm_id)
+        # (…a POST's Origin the form document's, `null` where that is opaque: `navigation_source`)
+        initiating = {initiator: navigation_source(0), source_policy: policy_container(0)}
         return navigate(url, referrer_policy: policy, history_handling: handling, user_activated: activated, **initiating) unless post
 
         navigate_post(url, *post, referrer_policy: policy, history_handling: handling, user_activated: activated, **initiating)
@@ -11905,38 +11875,29 @@ module Capybara
       # …by the document of realm `realm`, its Referer `initiator` ([url, policy]): a GET, or a POST of `post` ([body,
       # content type]).
       # (…the navigation's initiator, whose site `Sec-Fetch-Site` compares and whose origin a POST's Origin carries, that
-      # document's — one of an opaque origin, a sandboxed frame's, cross-site to every URL: `initiating_document`)
+      # document's — one of an opaque origin, a sandboxed frame's, cross-site to every URL; the page's, that one gone since:
+      # `navigation_initiator`)
       # (…`ongoing` the number of the navigation it is, where its plan began it: `navigate_top_level` — and `container` the
       # policy container of its source as the plan snapshotted it, navigation_plan.rs `Location::container`: that
       # document's now otherwise)
       def navigate_top_from(realm, initiator, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil)
         source, policy = initiator
-        site           = realm_creator_url(realm)
-        initiating     = initiating_document(realm)
-        initiating[:source_policy] = container if container
+        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm), source_policy: container || policy_container(realm)}
         from_document(realm) do
           handling = replace ? 'replace' : 'push'
           if post
-            navigate_post(url, *post, referer: source, referrer_policy: policy, initiator: site, history_handling: handling, user_activated: user_activated, **initiating)
+            navigate_post(url, *post, history_handling: handling, user_activated: user_activated, **initiating)
           else
-            navigate(url, referer: source, referrer_policy: policy, initiator: site, history_handling: handling, blob: blob, user_activated: user_activated, ongoing: ongoing, **initiating)
+            navigate(url, history_handling: handling, blob: blob, user_activated: user_activated, ongoing: ongoing, **initiating)
           end
         end
       end
-      # What a navigation the document of realm `realm` initiates carries of its origin (navigation_fetch.rs): whether it
-      # is opaque (a sandboxed document's: its Origin `null`, of no site — cross-site to every URL, for Fetch Metadata and
-      # cookies alike) and whether it has a cross-site ancestor (Fetch "determine the same-site mode" step 4, of the
-      # request's client) — none for a realm gone since, as `navigation_source` has no URL of it.
-      private def initiating_document(realm)
-        realm = realm.to_i
-        return {} unless realm.zero? || @runtime.frame_realm_present?(realm)
-
-        _url, _policy, opaque, _realm, _source, cross_site_ancestor = request_client(realm)
-        {origin_null: opaque == true, initiator_cross_site_ancestor: cross_site_ancestor == true, client_id: sw_client_id(realm), source_policy: policy_container(realm)}
-      end
-      # The document of realm `realm` (0 the page) as the initiator of a navigation (navigate.rs `Initiator`), read at once:
-      # the URL its site and origin are of — an about:blank one's creator's — whether that origin is opaque, whether it has a
-      # cross-site ancestor, and its service worker client — none for a realm gone since.
+      # The document of realm `realm` (0 the page) as the initiator of a navigation — or its client, the navigable's own of
+      # a traversal no document began (navigate.rs, session_history.rs `Initiator`), read at once: the URL its site and
+      # origin are of — an about:blank one's creator's — whether that origin is opaque (a sandboxed document's: its Origin
+      # `null`, of no site, cross-site to every URL, for Fetch Metadata and cookies alike), whether it has a cross-site
+      # ancestor (Fetch "determine the same-site mode" step 4, of the request's client), and its service worker client —
+      # none for a realm gone since.
       private def navigation_source(realm)
         realm = realm.to_i
         return unless realm.zero? || @runtime.frame_realm_present?(realm)
@@ -11947,13 +11908,6 @@ module Capybara
       # The document a navigation replaces, `[its client id, its origin]`: `event.replacesClientId`, HTML's "replaces client id",
       # for a request of its origin alone (w3c/ServiceWorker#1679 asks for that check, open: Chrome and Firefox expose none).
       private def sw_replaced_document(realm) = [sw_client_id(realm), document_origin(realm)]
-      # …realm `realm` where its document is still there — loaded or loading — else the page's, whose script began the
-      # navigation as the source snapshot names it: another window's plan is never left an address bar's, of no
-      # initiator (`navigation_initiator`).
-      private def initiating_realm(realm)
-        realm = realm.to_i
-        realm.zero? || @runtime.frame_realm_present?(realm) ? realm : 0
-      end
 
       # What the container `handle` in realm `parent` gives the document it is to hold at `url` (`frameSeed`) — its
       # origin `doc_origin` where the caller decides it (an error document's, a new opaque one: 'null'). (…the sandboxing
@@ -11976,7 +11930,8 @@ module Capybara
       # it began does not take back: HTML resolves the URL's blob URL entry as it parses it)
       # (…`user_activated` its source snapshot's transient activation — the address bar's always: `visit` — which its
       # request carries across its redirects: Fetch's `Sec-Fetch-User`)
-      # (…`origin_null` and `initiator_cross_site_ancestor` the initiating document's: `initiating_document`)
+      # (…`initiator` the initiating document as it is now — `navigation_source` — none for one no document began: the
+      # user's; `source_policy` its policy container as its source snapshot took it)
       # (…`history_handling` how it is of the page's session history: 'push' an entry after the current one, 'replace' one
       # in its place, 'reload' and 'traverse' a replay — `traversal` a traversal's `[step, entry]`, the step it goes to and
       # the entry it makes the document of again: navigation_commit.rs `Handling` — `replayed` the entry a replay makes the
@@ -11984,15 +11939,12 @@ module Capybara
       # keeps, navigate.rs `request`)
       def navigate(
         url,
+        initiator:,
         referer: page_url,
         referrer_policy: nil,
         history_handling: 'push',
         traversal: nil,
         replayed: nil,
-        initiator: page_url,
-        origin_null: false,
-        initiator_cross_site_ancestor: false,
-        client_id: nil,
         source_policy: nil,
         blob: nil,
         user_activated: false,
@@ -12002,19 +11954,16 @@ module Capybara
           url,
           nil,
           nil,
-          referer:                       referer,
-          referrer_policy:               referrer_policy,
-          history_handling:              history_handling,
-          traversal:                     traversal,
-          replayed:                      replayed,
-          initiator:                     initiator,
-          origin_null:                   origin_null,
-          initiator_cross_site_ancestor: initiator_cross_site_ancestor,
-          client_id:                     client_id,
-          source_policy:                 source_policy,
-          blob:                          blob,
-          user_activated:                user_activated,
-          ongoing:                       ongoing
+          referer:          referer,
+          referrer_policy:  referrer_policy,
+          history_handling: history_handling,
+          traversal:        traversal,
+          replayed:         replayed,
+          initiator:        initiator,
+          source_policy:    source_policy,
+          blob:             blob,
+          user_activated:   user_activated,
+          ongoing:          ongoing
         )
       end
       # The history handlings that replay the entry the page's session history is at, which makes no entry.
@@ -12043,9 +11992,6 @@ module Capybara
         referrer_policy:,
         history_handling:,
         initiator:,
-        origin_null:,
-        initiator_cross_site_ancestor:,
-        client_id:,
         user_activated:,
         source_policy: nil,
         traversal: nil,
@@ -12069,7 +12015,7 @@ module Capybara
           by_user:        initiator.nil?,
           traversable:    @session_history.id,
           begun:          ongoing,
-          initiator:      initiator && {url: initiator, opaque: origin_null, cross_site_ancestor: initiator_cross_site_ancestor, client_id: client_id},
+          initiator:      initiator,
           referrer:       referer && [referer, (referrer_policy || main_document_referrer_policy).to_s],
           source_policy:  source_policy,
           activated:      user_activated,
@@ -12140,7 +12086,8 @@ module Capybara
         # request's, under the initiator's policy — the initiator's, though the window be at its initial about:blank still
         # (that one made with the window, its creator's: `open_initial_document`).
         when 'about_blank'
-          base = initiator == page_url ? {base_realm: 0} : {about_base: initiator.to_s}
+          about = initiator&.fetch(:url)
+          base  = about == page_url ? {base_realm: 0} : {about_base: about.to_s}
           self.page_url = url
           record_response(*ABOUT_BLANK_RESPONSE)
           boot_response_into_ctx('', coop: payload, initiator: source_policy_container(fetch), about_origin: type, replay: fetch.replays?, **base)

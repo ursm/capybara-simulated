@@ -494,38 +494,43 @@ struct Planned {
     activated: bool,
     referrer: Option<String>,
     policy: Option<String>,
-    initiator: Initiator,
+    initiator: Option<Initiator>,
     resource: Resource,
 }
-// …the document that began it — the frame whose script did, not its window's page — as Browser#navigation_initiator
-// describes it: its URL (an about:blank one's creator's), whose site `Sec-Fetch-Site` and its cookies measure from
-// (none where not known), whether its origin is opaque (a sandboxed one's: its `Origin: null`, of no site, cross-site
-// to every URL), and whether it has a cross-site ancestor (HTML's, Fetch's "determine the same-site mode" step 4 reads).
+// The document that initiates a navigation — the frame whose script did, not its window's page — or is its client, the
+// navigable's own of a traversal no document began, as the host reads it (browser.rb `navigation_source`): the URL its
+// site and origin are of (an about:blank one's creator's), whose site `Sec-Fetch-Site` and its cookies measure from,
+// whether its origin is opaque (a sandboxed one's: its `Origin: null`, of no site, cross-site to every URL), whether it
+// has a cross-site ancestor (HTML's, Fetch's "determine the same-site mode" step 4 reads), and its service worker
+// client's id. One shape wherever the host hands one over: a planned navigation's (`Planned`), a navigation's
+// (navigate.rs).
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Initiator {
-    url: Option<String>,
-    opaque: bool,
-    cross_site_ancestor: bool,
-    client_id: Option<String>,
+pub(crate) struct Initiator {
+    pub(crate) url: String,
+    pub(crate) opaque: bool,
+    pub(crate) cross_site_ancestor: bool,
+    pub(crate) client_id: Option<String>,
 }
 impl Initiator {
-    // …of `{initiator:, origin_null:, initiator_cross_site_ancestor:, client_id:}`, none for nil.
-    fn from_ruby(ruby: &magnus::Ruby, hash: Option<RHash>) -> Result<Self, magnus::Error> {
-        let Some(hash) = hash else { return Ok(Initiator::default()) };
+    // …of `{url:, opaque:, cross_site_ancestor:, client_id:}`, none for nil.
+    pub(crate) fn from_ruby(ruby: &magnus::Ruby, hash: Option<RHash>) -> Result<Option<Self>, magnus::Error> {
+        let Some(hash) = hash else { return Ok(None) };
         let get = |key: &str| hash.aref::<_, magnus::Value>(ruby.to_symbol(key));
-        Ok(Initiator {
-            url: Option::<String>::try_convert(get("initiator")?)?,
-            opaque: get("origin_null")?.to_bool(),
-            cross_site_ancestor: get("initiator_cross_site_ancestor")?.to_bool(),
+        Ok(Some(Initiator {
+            url: Option::<String>::try_convert(get("url")?)?.unwrap_or_default(),
+            opaque: get("opaque")?.to_bool(),
+            cross_site_ancestor: get("cross_site_ancestor")?.to_bool(),
             client_id: Option::<String>::try_convert(get("client_id")?)?,
-        })
+        }))
     }
-    // …into `hash` by those names.
-    fn into_ruby(self, ruby: &magnus::Ruby, hash: RHash) -> Result<(), magnus::Error> {
-        hash.aset(ruby.to_symbol("initiator"), self.url)?;
-        hash.aset(ruby.to_symbol("origin_null"), self.opaque)?;
-        hash.aset(ruby.to_symbol("initiator_cross_site_ancestor"), self.cross_site_ancestor)?;
-        hash.aset(ruby.to_symbol("client_id"), self.client_id)
+    // …into a hash of those names.
+    fn into_ruby(self, ruby: &magnus::Ruby) -> Result<RHash, magnus::Error> {
+        let hash = ruby.hash_new();
+        hash.aset(ruby.to_symbol("url"), self.url)?;
+        hash.aset(ruby.to_symbol("opaque"), self.opaque)?;
+        hash.aset(ruby.to_symbol("cross_site_ancestor"), self.cross_site_ancestor)?;
+        hash.aset(ruby.to_symbol("client_id"), self.client_id)?;
+        Ok(hash)
     }
 }
 // …a URL fetched with a GET; a `blob:` URL's blob — its bytes and type — as the sender's Location parsed it (HTML: the
@@ -2088,8 +2093,8 @@ impl SessionHistory {
     fn take_planned(&self) -> Option<Planned> {
         asking(&mut self.lock(), |t| t.asked.planned.take())
     }
-    // #take_planned -> {url:, replace:, activated:, referrer:, policy:, initiator:, origin_null:,
-    // initiator_cross_site_ancestor:, client_id:} and one of blob: [bytes, type], post: [body, content_type] — or nil for none
+    // #take_planned -> {url:, replace:, activated:, referrer:, policy:, initiator: (`Initiator`, nil none)} and one of
+    // blob: [bytes, type], post: [body, content_type] — or nil for none
     // (`take_planned`).
     fn take_planned_for_ruby(ruby: &magnus::Ruby, rb_self: &Self) -> Result<Option<RHash>, magnus::Error> {
         let Some(p) = rb_self.take_planned() else { return Ok(None) };
@@ -2099,7 +2104,7 @@ impl SessionHistory {
         hash.aset(ruby.to_symbol("activated"), p.activated)?;
         hash.aset(ruby.to_symbol("referrer"), p.referrer)?;
         hash.aset(ruby.to_symbol("policy"), p.policy)?;
-        p.initiator.into_ruby(ruby, hash)?;
+        hash.aset(ruby.to_symbol("initiator"), p.initiator.map(|i| i.into_ruby(ruby)).transpose()?)?;
         match p.resource {
             Resource::Get => {}
             Resource::Blob(bytes, kind) => hash.aset(ruby.to_symbol("blob"), (ruby.str_from_slice(&bytes), kind))?,
@@ -2628,7 +2633,7 @@ mod tests {
             activated: false,
             referrer: None,
             policy: None,
-            initiator: Initiator::default(),
+            initiator: None,
             resource,
         };
         let popup = SessionHistory::new();
