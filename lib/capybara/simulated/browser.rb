@@ -10443,8 +10443,8 @@ module Capybara
       # …and one let go unread (Rack: a body that responds to `close` is closed once its caller is done with it).
       def close_rack_body(body) = (body.close if body.respond_to?(:close))
 
-      # A response body with its content codings undone (content_coding.rs: gzip, deflate, br, stacked last first; one no
-      # browser takes left as it came) — nil where it fails to decode, which its fetch takes as a network error.
+      # A response body with its content codings undone (content_coding.rs: gzip, deflate, br, zstd, stacked last first;
+      # one no browser takes left as it came) — nil where it fails to decode, which its fetch takes as a network error.
       def decode_content_encoding(body, headers)
         coding = headers.find {|k, _| k.to_s.downcase == 'content-encoding' }&.last
         return body if coding.nil? || body.nil? || body.empty?

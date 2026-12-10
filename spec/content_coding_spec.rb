@@ -5,18 +5,23 @@ require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 
 # A response's content codings are undone before any consumer reads its body (Fetch "handle content codings",
-# content_coding.rs): Brotli as gzip and deflate are, codings stacked in a header undone last first, one not decoded here
-# left as it came — and a body that is no stream of its coding is a network error (Chrome: br → "hello", "deflate,
-# gzip" → the text, a bad gzip body → fetch() rejects with a TypeError, an unknown coding → the raw bytes).
+# content_coding.rs): Brotli and Zstandard as gzip and deflate are, codings stacked in a header undone last first, one
+# not decoded here left as it came — and a body that is no stream of its coding is a network error (Chrome: br →
+# "hello", zstd → "hello", "deflate, gzip" → the text, a bad gzip body → fetch() rejects with a TypeError, a zstd frame
+# followed by bytes that begin none too — Firefox alike — an unknown coding → the raw bytes).
 RSpec.describe 'content codings' do
   let(:app) {
     # (…"hello" as the reference Brotli encoder writes it)
     brotli_hello = [0x0b, 0x02, 0x80, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x03].pack('C*')
+    # (…and as Python's `compression.zstd` writes it, a frame with its checksum)
+    zstd_hello = ['28b52ffd240529000068656c6c6fa36d9f88'].pack('H*')
     lambda {|env|
       text = {'content-type' => 'text/plain'}
       html = {'content-type' => 'text/html'}
       case env['PATH_INFO']
       when '/br'    then [200, text.merge('content-encoding' => 'br'), [brotli_hello]]
+      when '/zstd'  then [200, text.merge('content-encoding' => 'zstd'), [zstd_hello]]
+      when '/zstd-trailed' then [200, text.merge('content-encoding' => 'zstd'), [zstd_hello + 'garbage!']]
       when '/stack' then [200, text.merge('content-encoding' => 'deflate, gzip'), [Zlib.gzip(Zlib.deflate('stacked'))]]
       when '/bad'   then [200, text.merge('content-encoding' => 'gzip'), ['not gzip']]
       when '/other' then [200, text.merge('content-encoding' => 'zstd-x'), ['raw']]
@@ -38,14 +43,21 @@ RSpec.describe 'content codings' do
       const done = arguments[arguments.length - 1];
       (async () => {
         const out = {};
-        for (const path of ['/br', '/stack', '/bad', '/other']) {
+        for (const path of ['/br', '/zstd', '/zstd-trailed', '/stack', '/bad', '/other']) {
           try { out[path] = await (await fetch(path)).text(); } catch (e) { out[path] = e.name; }
         }
         return out;
       })().then(done);
     JS
 
-    expect(got).to eq('/br' => 'hello', '/stack' => 'stacked', '/bad' => 'TypeError', '/other' => 'raw')
+    expect(got).to eq(
+      '/br'           => 'hello',
+      '/zstd'         => 'hello',
+      '/zstd-trailed' => 'TypeError',
+      '/stack'        => 'stacked',
+      '/bad'          => 'TypeError',
+      '/other'        => 'raw'
+    )
   end
 
   # …but a download is saved as its bytes came, whether its response declared it one or the type its decoded bytes sniff

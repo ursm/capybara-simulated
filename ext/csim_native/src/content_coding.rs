@@ -1,11 +1,14 @@
 // Fetch "handle content codings": a response's body as the network gave it, its Content-Encoding undone — what every
 // consumer reads (the header stays; Resource Timing's `encodedBodySize` is the size before). The codings decoded here
-// (`gzip` and its `x-gzip` alias, `deflate`, `br`; `identity` none) are applied in the order the header lists them, so
-// undone last first; a body of any other — `zstd` among them, which Chrome and Firefox decode too — is left as it came
-// (Fetch: "if codings are not supported, return bytes"). The spec says no more; Chrome (measured 2026-12-10) is lenient
-// past a stream's end and before it: what follows a gzip member or a Brotli stream is ignored (a second gzip member
-// too), a stream cut short gives what it decoded so far, and only bytes that are no stream of the coding fail — a
-// network error as its body is read (`ERR_CONTENT_DECODING_FAILED`: fetch() rejects).
+// (`gzip` and its `x-gzip` alias, `deflate`, `br`, `zstd`; `identity` none) are applied in the order the header lists
+// them, so undone last first; a body of any other is left as it came (Fetch: "if codings are not supported, return
+// bytes"). The spec says no more; Chrome (measured 2026-12-10) is lenient past a stream's end and before it: what
+// follows a gzip member or a Brotli stream is ignored (a second gzip member too), a stream cut short gives what it
+// decoded so far, and only bytes that are no stream of the coding fail — a network error as its body is read
+// (`ERR_CONTENT_DECODING_FAILED`: fetch() rejects). Zstandard (RFC 8878, its content coding RFC 9659) is stricter in
+// both, Chrome and Firefox alike (measured 2026-12-11): its frames one after another, skippable ones among them, decode
+// in turn, but bytes after a frame that begin none fail, as a frame's wrong checksum does, and one whose window is
+// above 8 MB (RFC 9659's limit) — while one cut short still gives what it decoded.
 
 use std::borrow::Cow;
 
@@ -43,6 +46,7 @@ enum Stage {
     Zlib(flate2::write::ZlibDecoder<Vec<u8>>),
     Deflate(flate2::write::DeflateDecoder<Vec<u8>>),
     Brotli(Box<Brotli>),
+    Zstd(Box<Zstd>),
     Ended,
 }
 #[derive(Clone, Copy)]
@@ -53,7 +57,7 @@ enum Sniffed {
 impl Decoder {
     pub(crate) fn new(header: &str) -> Self {
         let codings = codings(header);
-        if !codings.iter().all(|c| matches!(c.as_str(), "gzip" | "x-gzip" | "deflate" | "br" | "identity")) {
+        if !codings.iter().all(|c| matches!(c.as_str(), "gzip" | "x-gzip" | "deflate" | "br" | "zstd" | "identity")) {
             return Decoder { stages: Vec::new() };
         }
         let stages = codings
@@ -63,6 +67,7 @@ impl Decoder {
                 "gzip" | "x-gzip" => Some(Stage::Sniff(Sniffed::Gzip, Vec::new())),
                 "deflate" => Some(Stage::Sniff(Sniffed::Deflate, Vec::new())),
                 "br" => Some(Stage::Brotli(Box::default())),
+                "zstd" => Some(Stage::Zstd(Box::default())),
                 _ => None,
             })
             .collect();
@@ -115,6 +120,7 @@ impl Stage {
             Stage::Zlib(d) => written(d, bytes, |d| d.get_mut()),
             Stage::Deflate(d) => written(d, bytes, |d| d.get_mut()),
             Stage::Brotli(b) => b.feed(bytes),
+            Stage::Zstd(z) => return z.feed(bytes),
             Stage::Sniff(..) | Stage::Ended => return Some(Vec::new()),
         };
         let (out, ended) = out?;
@@ -130,6 +136,7 @@ impl Stage {
                 *self = Stage::Deflate(flate2::write::DeflateDecoder::new(Vec::new()));
                 self.feed(&head)
             }
+            Stage::Zstd(mut zstd) => zstd.end(),
             _ => Some(Vec::new()),
         }
     }
@@ -186,6 +193,117 @@ impl Brotli {
         }
     }
 }
+// A Zstandard stream decoded as it comes: its bytes kept until they make a frame's header, then a block — what the
+// decoder takes whole — each frame's content checked against its checksum where it has one; a skippable frame passed
+// over; None where they are no stream. At the body's end, what a frame cut short decoded, its last block made up
+// (`end`); the beginning of one, nothing.
+// (…a frame's last window of content — up to 8 MB — handed out only as the frame ends or the body does, where libzstd,
+// Chrome's and Firefox's, hands out each block as it decodes it: ruzstd keeps the window it refers back into, and lends
+// none of it out before the frame is finished. So an event stream in one long zstd frame dispatches its events late — a
+// gap, until a decoder that lends it out: libzstd itself, `zstd-safe`, is a C dependency.)
+struct Zstd {
+    decoder: ruzstd::decoding::FrameDecoder,
+    pending: Vec<u8>,
+    in_frame: bool,
+}
+impl Default for Zstd {
+    fn default() -> Self {
+        let mut decoder = ruzstd::decoding::FrameDecoder::new();
+        decoder.set_max_window_size(ZSTD_MAX_WINDOW);
+        Zstd { decoder, pending: Vec::new(), in_frame: false }
+    }
+}
+// (…RFC 9659 §3: "the window size … MUST be limited to 8 MB" — larger refused, as Chrome and Firefox refuse it)
+const ZSTD_MAX_WINDOW: u64 = 8 << 20;
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+impl Zstd {
+    fn feed(&mut self, input: &[u8]) -> Option<Vec<u8>> {
+        self.pending.extend_from_slice(input);
+        let mut out = Vec::new();
+        loop {
+            if !self.in_frame {
+                match self.next()? {
+                    Next::Awaited => break,
+                    Next::Skippable(len) => {
+                        self.pending.drain(..len);
+                    }
+                    Next::Frame(header) => {
+                        self.decoder.reset(&self.pending[..header]).ok()?;
+                        self.pending.drain(..header);
+                        self.in_frame = true;
+                    }
+                }
+                continue;
+            }
+            let mut buf = [0u8; 32 * 1024];
+            let (read, written) = self.decoder.decode_from_to(&self.pending, &mut buf).ok()?;
+            // (…a frame whose last block is decoded and whose checksum has not all come answers it read four bytes it
+            // has not: ruzstd's `decode_from_to`, which then read none)
+            if read > self.pending.len() {
+                break;
+            }
+            self.pending.drain(..read);
+            out.extend_from_slice(&buf[..written]);
+            if self.decoder.is_finished() && self.decoder.can_collect() == 0 {
+                if let Some(sum) = self.decoder.get_checksum_from_data() {
+                    if self.decoder.get_calculated_checksum() != Some(sum) {
+                        return None;
+                    }
+                }
+                self.in_frame = false;
+            } else if read == 0 && written == 0 {
+                break;
+            }
+        }
+        Some(out)
+    }
+    // …and at the body's end, what the frame cut short decoded, all of it: ruzstd keeps a window's worth back until a
+    // frame is finished, so its last block is made up — an empty one, a checksum after it where it awaits one — the
+    // block it was in the middle of dropped, the checksum not checked.
+    fn end(&mut self) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        if !self.in_frame {
+            return Some(out);
+        }
+        let mut buf = [0u8; 32 * 1024];
+        let (_, written) = self.decoder.decode_from_to(&[1, 0, 0, 0, 0, 0, 0], &mut buf).ok()?;
+        out.extend_from_slice(&buf[..written]);
+        loop {
+            match std::io::Read::read(&mut self.decoder, &mut buf).ok()? {
+                0 => return Some(out),
+                n => out.extend_from_slice(&buf[..n]),
+            }
+        }
+    }
+    // What `pending` begins, between frames: a frame's header, whole, its length; a skippable frame, whole, its length;
+    // either not whole yet; None where it begins neither (bytes after a frame that are none: a failure).
+    fn next(&self) -> Option<Next> {
+        let p = &self.pending;
+        let magic = &p[..p.len().min(4)];
+        if ZSTD_MAGIC.starts_with(magic) {
+            let Some(&descriptor) = p.get(4) else { return Some(Next::Awaited) };
+            // (…its Frame_Header_Descriptor's fields: the window descriptor's byte but in a single segment, the
+            // dictionary ID's and the content size's — RFC 8878 §3.1.1.1)
+            let single_segment = descriptor & 0x20 != 0;
+            let content_size = [usize::from(single_segment), 2, 4, 8][usize::from(descriptor >> 6)];
+            let len = 5 + usize::from(!single_segment) + [0, 1, 2, 4][usize::from(descriptor & 3)] + content_size;
+            return Some(if p.len() >= len { Next::Frame(len) } else { Next::Awaited });
+        }
+        // (…a skippable frame: its magic number 0x184D2A5?, its size, its data — RFC 8878 §3.1.2)
+        if !(magic.first().is_none_or(|b| b & 0xf0 == 0x50) && [0x2a, 0x4d, 0x18].starts_with(&magic[1.min(magic.len())..])) {
+            return None;
+        }
+        let Some(size) = p.get(4..8) else { return Some(Next::Awaited) };
+        let len = 8 + u32::from_le_bytes([size[0], size[1], size[2], size[3]]) as usize;
+        Some(if p.len() >= len { Next::Skippable(len) } else { Next::Awaited })
+    }
+}
+enum Next {
+    Awaited,
+    Skippable(usize),
+    Frame(usize),
+}
+
 // (…the decoder's memory from the global allocator: brotli-decompressor's `std` allocator is behind a feature no other
 // user of the crate here turns on — wuff decodes WOFF2's Brotli the same way)
 struct Cell<T>(Box<[T]>);
@@ -281,11 +399,54 @@ mod tests {
     #[test]
     fn a_body_of_a_coding_not_decoded_is_as_it_came_and_one_that_is_no_stream_is_none() {
         assert!(matches!(decode("", b"x"), Some(Cow::Borrowed(b"x"))));
-        assert!(matches!(decode("zstd", b"x"), Some(Cow::Borrowed(b"x"))));
+        assert!(matches!(decode("compress", b"x"), Some(Cow::Borrowed(b"x"))));
         assert!(matches!(decode("gzip, compress", b"x"), Some(Cow::Borrowed(b"x"))));
         assert!(matches!(decode("gzip, ", b"x"), Some(Cow::Borrowed(b"x"))));
         assert!(decode("gzip", b"not gzip").is_none());
         assert!(decode("br", b"\xff\xff").is_none());
+    }
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+    // (…"hello world " 200 times and "hello", each a frame with its checksum: Python's `compression.zstd`)
+    fn zstd_hello_world() -> Vec<u8> {
+        hex("28b52ffd6460089d00006068656c6c6f20776f726c6420010051b95f929d79a4ad")
+    }
+    fn zstd_hello() -> Vec<u8> {
+        hex("28b52ffd240529000068656c6c6fa36d9f88")
+    }
+
+    // (…the shapes Chrome and Firefox measured: frames one after another, a skippable one passed over, one cut short what
+    // it decoded — but bytes after a frame that begin none, a wrong checksum, or a window above 8 MB a failure)
+    #[test]
+    fn zstd_frames_decode_in_turn_and_what_is_no_frame_fails() {
+        let text = b"hello world ".repeat(200);
+        assert_eq!(decode("zstd", &zstd_hello_world()).unwrap().as_ref(), &text[..]);
+        assert_eq!(decode("zstd", &[zstd_hello(), zstd_hello()].concat()).unwrap().as_ref(), b"hellohello");
+        let skippable = [&hex("502a4d1804000000")[..], b"abcd", &zstd_hello()].concat();
+        assert_eq!(decode("zstd", &skippable).unwrap().as_ref(), b"hello");
+        assert_eq!(decode("gzip, zstd", &[zstd_hello(), zstd_hello()].concat().as_slice()[..0]).unwrap().as_ref(), b"");
+        let hello = zstd_hello();
+        assert!(decode("zstd", &hello[..hello.len() / 2]).unwrap().is_empty());
+        assert_eq!(decode("zstd", &hello[..hello.len() - 2]).unwrap().as_ref(), b"hello");
+        // (…the whole of a last block that decodes to more than one read takes, its checksum cut short)
+        let many = hex("28b52ffd0468a500006068656c6c6f20776f726c64200100b1d4cf4b1233b771ae");
+        assert_eq!(decode("zstd", &many).unwrap().as_ref(), &b"hello world ".repeat(10000)[..]);
+        assert_eq!(decode("zstd", &many[..many.len() - 2]).unwrap().as_ref(), &b"hello world ".repeat(10000)[..]);
+        // (…and of one cut short in a block, the blocks before it: a window's worth of them as well)
+        let blocks = hex("28b52ffd0468a400006068656c6c6f20776f726c64200100f1ffcf4b12440000000100fdffcf0b104500000001003d7e39000264482c27");
+        let text = b"hello world ".repeat(30000);
+        assert_eq!(decode("zstd", &blocks).unwrap().as_ref(), &text[..]);
+        assert_eq!(decode("zstd", &blocks[..blocks.len() - 8]).unwrap().as_ref(), &text[..2 << 17]);
+        assert_eq!(decode("zstd", &[&hello[..], &ZSTD_MAGIC[..2]].concat()).unwrap().as_ref(), b"hello");
+        assert!(decode("zstd", &[&hello[..], b"garbage!"].concat()).is_none());
+        assert!(decode("zstd", &[&hello[..], b"g"].concat()).is_none());
+        let mut wrong = hello.clone();
+        *wrong.last_mut().unwrap() ^= 0xff;
+        assert!(decode("zstd", &wrong).is_none());
+        assert!(decode("zstd", &hex("28b52ffda000000001")).is_none());
+        assert!(decode("zstd", b"plain text").is_none());
     }
 
     // (…a body decoded as it comes gives, chunk by chunk, what it gives whole — each chunk's output as far as it decodes)
@@ -293,12 +454,15 @@ mod tests {
     fn a_body_decoded_as_it_comes_gives_what_it_gives_whole() {
         let text: Vec<u8> = (0..4000u32).flat_map(|i| format!("data: {i}\n\n").into_bytes()).collect();
         let br = [0x0b, 0x02, 0x80, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x03];
-        let cases: [(&str, Vec<u8>, &[u8]); 5] = [
+        let hello_world = b"hello world ".repeat(200);
+        let cases: [(&str, Vec<u8>, &[u8]); 7] = [
             ("gzip", gzip(&text), &text),
             ("deflate", deflate(&text, true), &text),
             ("deflate", deflate(&text, false), &text),
             ("deflate, gzip", gzip(&deflate(&text, true)), &text),
             ("br", [&br[..], b"xx"].concat(), b"hello"),
+            ("zstd", [zstd_hello_world(), hex("502a4d1801000000"), b"x".to_vec(), zstd_hello()].concat(), &[&hello_world[..], b"hello"].concat()),
+            ("zstd, gzip", gzip(&zstd_hello_world()), &hello_world),
         ];
         for (header, body, want) in cases {
             for size in [1, 7, 4096] {
