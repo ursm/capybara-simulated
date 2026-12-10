@@ -55218,16 +55218,6 @@ html/dom/idlharness.https.html:
 - 'TrackEvent interface: new TrackEvent("addtrack", {track:document.createElement("track").track})
   must inherit property "track" with the proper type'
 - TrackEvent must be primary interface of new TrackEvent("addtrack", {track:document.createElement("track").track})
-- UserActivation interface object length
-- UserActivation interface object name
-- 'UserActivation interface: attribute hasBeenActive'
-- 'UserActivation interface: attribute isActive'
-- 'UserActivation interface: existence and properties of interface object'
-- 'UserActivation interface: existence and properties of interface prototype object'
-- 'UserActivation interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'UserActivation interface: existence and properties of interface prototype object''s
-  @@unscopables property'
 - VideoTrack interface object length
 - VideoTrack interface object name
 - 'VideoTrack interface: attribute id'
