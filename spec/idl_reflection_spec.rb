@@ -403,4 +403,29 @@ RSpec.describe 'WebIDL reflection behaviour' do
       expect(len).to eq(1)
     end
   end
+
+  # The legacy colours reflect the body element's attributes only where it is a `body`: a `frameset` one reads '' and is
+  # not written (HTML §16.3.4; Firefox: ["", "red"], Chrome reads "red"); `dir` reflects the html element's, and a
+  # document whose element is none reads '' and is not written (§3.2.3).
+  describe 'Document legacy reflections' do
+    it 'reflects no frameset colours, and no dir of a document element that is no html element' do
+      expect(session.evaluate_script(<<~JS)).to eq(['', 'red', 'blue', '', false, ''])
+        (() => {
+          const d = document.implementation.createHTMLDocument('');
+          const body = d.body, frameset = d.createElement('frameset');
+          d.documentElement.replaceChild(frameset, body);
+          frameset.setAttribute('text', 'red');
+          const read = d.fgColor;
+          d.fgColor = 'blue';
+          d.documentElement.replaceChild(body, frameset);
+          d.fgColor = 'blue';
+          const svg = document.implementation.createDocument('http://www.w3.org/2000/svg', 'svg');
+          svg.dir = 'rtl';
+          const written = svg.documentElement.hasAttribute('dir');
+          svg.documentElement.setAttribute('dir', 'ltr');
+          return [read, frameset.getAttribute('text'), body.getAttribute('text'), svg.dir, written, svg.dir];
+        })()
+      JS
+    end
+  end
 end
