@@ -128,6 +128,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "selectionRemoveRange", selection_remove_range, context_id);
     crate::dom::register(scope, ns, "selectionContains", selection_contains, context_id);
     crate::dom::register(scope, ns, "selectionComposed", selection_composed, context_id);
+    crate::dom::register(scope, ns, "scheduleSelectionChange", schedule_selection_change, context_id);
 }
 
 // What a member reads (`selectionGet`), by the code the bindings name it with.
@@ -145,8 +146,12 @@ const RANGE: u32 = 8;
 const COUNTED_RANGE: u32 = 9;
 // …the focus, [node, offset], wherever it is (`modify` moves it), or null…
 const FOCUS: u32 = 10;
-// …and the range where it is in the document, a shadow tree in it included — what an edit acts on — or null.
+// …the range where it is in the document, a shadow tree in it included — what an edit acts on — or null…
 const CONNECTED_RANGE: u32 = 11;
+// …and its stringifier: the selected text of a text control its document has focused, the slice of its relevant value
+// its own selection selects — which Chrome and Firefox report here, though it is no range of the document's (an email
+// field's unsanitized " foo@bar ", a number field's raw digits) — or else the range's text (`ranges::text_between`).
+const TEXT: u32 = 12;
 
 // What a change came to: nothing (a point out of the document, or a range a selection that has one does not take),
 // a change — a `selectionchange` owed — or an error the bindings throw: there is no selection (InvalidStateError), the
@@ -244,6 +249,10 @@ fn selection_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
                 _ => "backward",
             };
             rv.set(v8::String::new(scope, name).expect("a short string").into());
+        }
+        TEXT => {
+            let text = selection_text(realm(scope, cid), sel.document.get(), s.as_ref().map(|s| (s.start, s.end)));
+            rv.set(crate::dom::utf16_value(scope, &text));
         }
         CONNECTED_RANGE => match s.filter(|s| in_document(realm(scope, cid), sel, s.start.0)).and_then(|_| sel.range(scope)) {
             Some(range) => rv.set(range.into()),
@@ -527,4 +536,40 @@ fn selection_composed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let start_offset = v8::Integer::new_from_unsigned(scope, start.1);
     let end_offset = v8::Integer::new_from_unsigned(scope, end.1);
     rv.set(v8::Array::new_with_elements(scope, &[start_node, start_offset.into(), end_node, end_offset.into()]).into());
+}
+
+// The text a selection of document `doc` stringifies to (`TEXT`), its range's points `range`.
+fn selection_text(arena: &mut RealmArena, doc: Option<NodeId>, range: Option<((NodeId, u32), (NodeId, u32))>) -> Vec<u16> {
+    let realm = doc.and_then(|d| arena.get(d)).filter(|d| d.kind == crate::dom::NodeKind::Document).map(|d| d.realm);
+    let focus = realm.and_then(|r| arena.realm_state(r)).and_then(|st| st.focus);
+    if let Some(control) = focus.filter(|&f| arena.get(f).is_some_and(|n| n.is_html_named("textarea") || n.is_html_named("input"))) {
+        let (sel, has) = arena.text_selection(control);
+        if has && sel.end > sel.start {
+            let value = arena.get(control).map(|n| arena.relevant_value(n)).unwrap_or_default();
+            let at = |i: u32| (i as usize).min(value.len());
+            return value[at(sel.start)..at(sel.end)].to_vec();
+        }
+    }
+    range.map(|(start, end)| crate::ranges::text_between(arena, start, end)).unwrap_or_default()
+}
+
+// __dom.scheduleSelectionChange(target, firing) — Selection API "schedule a selectionchange event" at a document or a
+// text control: where it has none scheduled already, its flag set and a task queued on the calling realm's event loop
+// that fires it (the bindings' `fireSelectionChange`, the user interaction task source); `firing`, that task running:
+// the flag cleared before it fires.
+fn schedule_selection_change(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(target) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
+    let cid = realm_id(scope, &args);
+    let scheduled = &mut crate::dom::dom(scope).arena.selection_change_scheduled;
+    if args.get(1).is_true() {
+        scheduled.remove(&(cid, target));
+        return;
+    }
+    if !scheduled.insert((cid, target)) {
+        return;
+    }
+    let queued = crate::dom::host_step(scope, "fireSelectionChange").and_then(|fire| crate::timers::queue_task_at(scope, cid, fire, &[args.get(0)]));
+    if queued.is_none() {
+        crate::dom::dom(scope).arena.selection_change_scheduled.remove(&(cid, target));
+    }
 }

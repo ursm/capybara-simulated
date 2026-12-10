@@ -553,7 +553,13 @@ fn following(arena: &RealmArena, id: NodeId, skip_children: bool) -> Option<Node
 fn range_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
     let cid = realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
+    let out = text_between(crate::dom::realm(scope, cid), (s.node, s.offset), (e.node, e.offset));
+    let value = crate::dom::utf16_value(scope, &out);
+    rv.set(value);
+}
+// …of the range from `start` to `end`.
+pub(crate) fn text_between(arena: &RealmArena, start: (NodeId, u32), end: (NodeId, u32)) -> Vec<u16> {
+    let (s, e) = (Boundary { node: start.0, offset: start.1 }, Boundary { node: end.0, offset: end.1 });
     let text = |id: NodeId| arena.get(id).filter(|n| n.kind == crate::dom::NodeKind::Text).map(|n| &n.data[..]);
     let slice = |d: &[u16], from: u32, to: u32| d[(from as usize).min(d.len())..(to as usize).min(d.len()).max((from as usize).min(d.len()))].to_vec();
     let mut out: Vec<u16> = Vec::new();
@@ -590,8 +596,7 @@ fn range_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             out.extend(slice(d, 0, e.offset));
         }
     }
-    let value = crate::dom::utf16_value(scope, &out);
-    rv.set(value);
+    out
 }
 
 // What the range from `s` to `e` selects, as CSSOM View's range rects take it — in tree order, each element it contains

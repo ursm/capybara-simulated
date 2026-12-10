@@ -1094,6 +1094,10 @@ pub(crate) struct RealmArena {
     // The selects whose `<selectedcontent>` waits for an update at the agent's next microtask, whichever realm's they are
     // (selected_content.rs).
     pub(crate) pending_selected_content: Vec<NodeId>,
+    // The documents and text controls with a `selectionchange` scheduled and not yet fired — each one's "has scheduled
+    // selectionchange event" — by the realm whose event loop has the task that fires it (selection.rs
+    // `scheduleSelectionChange`): one whose realm went, and the task with it, is scheduled afresh in another.
+    pub(crate) selection_change_scheduled: std::collections::HashSet<(i32, NodeId)>,
     // The custom element reactions: each element's reaction queue, and the agent's reactions stack (ce_reactions.rs).
     pub(crate) ce_reactions: crate::ce_reactions::Reactions,
     // Moves with every write to the arena (a node made or freed, any `get_mut`): what a memo of it keys on.
@@ -1820,6 +1824,10 @@ impl RealmArena {
         }
         if !self.link_timings.is_empty() {
             self.link_timings.remove(&id);
+        }
+        // (…and a `selectionchange` scheduled at it, whose task went with its realm)
+        if !self.selection_change_scheduled.is_empty() {
+            self.selection_change_scheduled.retain(|&(_, n)| n != id);
         }
         // (…and the elements set as its references, and its internal content attribute map)
         self.forget_all_explicit_elements(id);
