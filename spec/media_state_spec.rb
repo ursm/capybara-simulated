@@ -75,6 +75,60 @@ RSpec.describe 'Media element state' do
     expect(s.evaluate_script('[negative.currentTime, positive.currentTime, positive.networkState, events.join()]')).to eq([2, 3, 1, 'loadedmetadata,seeked,loadeddata'])
   end
 
+  # A seek past the end of the resource takes the position to its end, one before its start to 0 (HTML §4.8.11.8 "seek"
+  # steps 8-9); at the end the element has ended playback — `ended` true, but not with a `loop` attribute — and a task
+  # after the seek's fires `timeupdate` and `ended`. Chrome: [1, true, "seeking,timeupdate,seeked,timeupdate,ended"],
+  # false with `loop`, [0, false] after the seek to -5.
+  it 'ends playback where a seek takes the position to the end of the resource' do
+    video = File.binread(File.expand_path('fixtures/media/full.mp4', __dir__))
+    app = lambda {|env|
+      next [200, {'content-type' => 'video/mp4'}, [video]] if env['PATH_INFO'] == '/m.mp4'
+
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+    }
+    s = simulated_session(app).tap {|session| session.visit '/' }
+    s.execute_script(<<~'JS')
+      window.v = document.createElement('video');
+      v.src = 'm.mp4';
+    JS
+    expect(s.evaluate_script('[v.readyState, v.duration, v.ended]')).to eq([4, 1, false])
+    s.execute_script(<<~'JS')
+      window.events = [];
+      for (const t of ['seeking', 'seeked', 'timeupdate', 'ended', 'pause']) v.addEventListener(t, () => events.push(t));
+      v.currentTime = 1e9;
+    JS
+    expect(s.evaluate_script('[v.currentTime, v.ended, events.join()]')).to eq([1, true, 'seeking,timeupdate,seeked,timeupdate,ended'])
+    expect(s.evaluate_script('(v.loop = true, v.ended)')).to be(false)
+    s.execute_script('v.loop = false; v.currentTime = -5')
+    expect(s.evaluate_script('[v.currentTime, v.ended]')).to eq([0, false])
+  end
+
+  # play() on an element that has ended playback seeks to the start first (HTML §4.8.11.8 "internal play steps" step 2):
+  # its `seeking` queued as the seek begins, before the play steps' `play` / `playing`, its `timeupdate` and `seeked` after.
+  it 'plays an element that has ended playback from the start' do
+    video = File.binread(File.expand_path('fixtures/media/full.mp4', __dir__))
+    app = lambda {|env|
+      next [200, {'content-type' => 'video/mp4'}, [video]] if env['PATH_INFO'] == '/m.mp4'
+
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+    }
+    s = simulated_session(app).tap {|session| session.visit '/' }
+    s.execute_script(<<~'JS')
+      window.v = document.createElement('video');
+      v.muted = true;
+      v.src = 'm.mp4';
+    JS
+    expect(s.evaluate_script('v.readyState')).to eq(4)
+    s.execute_script('v.currentTime = 1e9')
+    expect(s.evaluate_script('v.ended')).to be(true)
+    s.execute_script(<<~'JS')
+      window.events = [];
+      for (const t of ['seeking', 'seeked', 'timeupdate', 'play', 'playing']) v.addEventListener(t, () => events.push(t));
+      v.play();
+    JS
+    expect(s.evaluate_script('[v.ended, v.paused, events.slice(0, 5).join()]')).to eq([false, false, 'seeking,play,playing,timeupdate,seeked'])
+  end
+
   # The parser's media element, its `src` set as it is made — no attribute change steps run there — invokes its resource
   # selection as it is created: a resource that cannot be fetched fails it (MEDIA_ERR_SRC_NOT_SUPPORTED,
   # NETWORK_NO_SOURCE); one of no `src` stays EMPTY.

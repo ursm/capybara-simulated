@@ -116,6 +116,16 @@ impl Media {
     fn current_time(&self) -> f64 {
         if self.ready == HAVE_NOTHING && self.default_start != 0.0 { self.default_start } else { self.current_time }
     }
+    // Whether it has ended playback with its direction of playback forwards (HTML §4.8.11.8) — what `ended` reads: its
+    // metadata there, its position the end of the resource, its playback rate not negative, and no `loop` attribute
+    // (`looping`).
+    fn ended(&self, looping: bool) -> bool {
+        self.ready >= HAVE_METADATA && self.current_time == self.duration && self.rate >= 0.0 && !looping
+    }
+}
+// Whether the element `id` has a `loop` attribute.
+fn looping(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| n.plain_attr("loop").is_some())
 }
 
 impl RealmArena {
@@ -259,6 +269,7 @@ const VIDEO_WIDTH: u32 = 10;
 const VIDEO_HEIGHT: u32 = 11;
 const CURRENT_SRC: u32 = 12;
 const ERROR: u32 = 13;
+const ENDED: u32 = 14;
 
 fn element(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<NodeId> {
     crate::node_handle::nid_of(scope, value)
@@ -288,6 +299,10 @@ fn media_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         VIDEO_WIDTH => rv.set_uint32(m.video_size[0]),
         VIDEO_HEIGHT => rv.set_uint32(m.video_size[1]),
         ERROR => rv.set_uint32(if m.error == 0 { 0 } else { m.failures }),
+        ENDED => {
+            let looping = looping(&crate::dom::dom(scope).arena, id);
+            rv.set_bool(crate::dom::dom(scope).arena.media(id).ended(looping));
+        }
         _ => {}
     }
 }
@@ -330,8 +345,9 @@ fn media_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             m.default_start = number + 0.0;
             &[]
         }
+        // (…the new position no later than the end of the resource and no earlier than its start: the seek's steps 8-9)
         CURRENT_TIME => {
-            m.current_time = number + 0.0;
+            m.current_time = number.min(m.duration).max(0.0) + 0.0;
             &["seeking", "timeupdate", "seeked"]
         }
         _ => &[],
@@ -346,6 +362,27 @@ fn media_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
     if !owed.is_empty() {
         queue_events(scope, id, owed);
+    }
+    if which == CURRENT_TIME && !owed.is_empty() {
+        reached_end(scope, id);
+    }
+}
+// HTML §4.8.11.8: the current playback position reaching the end of the resource, the direction of playback forwards —
+// as a seek takes it there, nothing else moving it here — a task queued that fires `timeupdate`, pauses an element
+// playing (its `pause`, its pending play promises rejected with an AbortError) and fires `ended`. (An element with a
+// `loop` attribute has not ended playback: its seek back to the start is left out, as Chrome leaves it for a paused
+// one.)
+fn reached_end(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
+    let arena = &mut crate::dom::dom(scope).arena;
+    let looping = looping(arena, id);
+    let m = arena.media_mut(id);
+    if !m.ended(looping) {
+        return;
+    }
+    if std::mem::take(&mut m.playing) {
+        queue_events(scope, id, &["timeupdate", "pause", ABORT_PLAY, "ended"]);
+    } else {
+        queue_events(scope, id, &["timeupdate", "ended"]);
     }
 }
 
@@ -618,9 +655,9 @@ fn allowed_to_play(arena: &RealmArena, id: NodeId) -> bool {
 // __dom.mediaPlay(media, host) -> HTML's play() (§4.8.11.8), `PLAYED` or what rejects it: an element not allowed to play
 // (`allowed_to_play`), one whose resource is not supported (its error MEDIA_ERR_SRC_NOT_SUPPORTED, every error this model
 // has); else the internal play steps — an element whose network state is EMPTY invoking its resource selection
-// algorithm, a paused element unpaused, its `play` then — with no data to play from (up to HAVE_CURRENT_DATA) —
-// `waiting`, or `playing`, queued; one playing already, none — and the fetch `preload` put off, which playing triggers,
-// made.
+// algorithm, one that has ended playback sought back to the start, a paused element unpaused, its `play` then — with no
+// data to play from (up to HAVE_CURRENT_DATA) — `waiting`, or `playing`, queued; one playing already, none — and the
+// fetch `preload` put off, which playing triggers, made.
 fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return rv.set_uint32(NOT_SUPPORTED) };
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return rv.set_uint32(NOT_SUPPORTED) };
@@ -636,13 +673,27 @@ fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     invoke_selection(scope, cid, id, host);
     // (…its promise pending, the bindings', until the element is playing — `RESOLVE`, "notify about playing" — or is
     // paused or loaded again first)
+    // (…an element that has ended playback, forwards, sought back to the start of the resource first — its `seeking` queued
+    // before the play steps' events, its `timeupdate` and `seeked`, the seek's steps past its stable state, after them)
+    let looped = looping(&crate::dom::dom(scope).arena, id);
     let m = crate::dom::dom(scope).arena.media_mut(id);
+    let rewound = m.ended(looped);
+    if rewound {
+        m.current_time = 0.0;
+    }
     let has_data = m.ready > HAVE_CURRENT_DATA;
+    let mut events: Vec<&str> = if rewound { vec!["seeking"] } else { vec![] };
     if !m.playing {
         m.playing = true;
-        queue_events(scope, id, if has_data { &["play", "playing", RESOLVE] } else { &["play", "waiting"] });
+        events.extend(if has_data { &["play", "playing", RESOLVE][..] } else { &["play", "waiting"][..] });
     } else if has_data {
-        queue_events(scope, id, &[RESOLVE]);
+        events.push(RESOLVE);
+    }
+    if rewound {
+        events.extend(["timeupdate", "seeked"]);
+    }
+    if !events.is_empty() {
+        queue_events(scope, id, &events);
     }
     let m = crate::dom::dom(scope).arena.media_mut(id);
     m.play_requested = true;
