@@ -5,6 +5,7 @@ require 'digest'
 require 'erb'
 require 'json'
 require_relative 'support/session_teardown'
+require_relative 'support/poll_until'
 
 # A module script's response is checked against its integrity metadata — its element's `integrity`, an import's the
 # import map's (HTML "resolve a module integrity metadata") — one that does not match no module, a network error: its
@@ -54,5 +55,50 @@ RSpec.describe 'module script integrity' do
     HTML
     expect(title_of(format(blob, SRI_MODULE_BAD))).to eq('te')
     expect(title_of(format(blob, SRI_MODULE_GOOD))).to eq('tm')
+  end
+
+  # …and one a service worker answers as the network's (Fetch "main fetch" checks whatever response it came to, a
+  # worker's too: Chrome and Firefox fire `error`)
+  it 'checks a module a service worker answers against its integrity' do
+    worker = <<~JS
+      self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+      self.addEventListener('fetch', (e) => {
+        if (new URL(e.request.url).pathname === '/scope/m.js') {
+          e.respondWith(new Response(#{SRI_MODULE_BODY.to_json}, {headers: {'content-type': 'text/javascript'}}));
+        }
+      });
+    JS
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [worker]]
+      when '/scope/page.html' then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><title>t</title>']]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>main']]
+      end
+    })
+    session.visit '/'
+    session.execute_script(<<~JS)
+      navigator.serviceWorker.register('/sw.js', {scope: '/scope/'}).then(async (reg) => {
+        const w = reg.installing || reg.waiting || reg.active;
+        await new Promise((res) => { if (w.state === 'activated') return res(); w.addEventListener('statechange', () => { if (w.state === 'activated') res(); }); });
+        const frame = document.body.appendChild(document.createElement('iframe'));
+        frame.src = '/scope/page.html';
+        frame.onload = async () => {
+          const doc = frame.contentDocument;
+          for (const integrity of ['#{SRI_MODULE_BAD}', '#{SRI_MODULE_GOOD}']) {
+            await new Promise((res) => {
+              const s = doc.createElement('script');
+              s.type = 'module';
+              s.integrity = integrity;
+              s.src = '/scope/m.js?' + integrity.length + doc.title.length;
+              s.onload = res;
+              s.onerror = () => { doc.title += 'e'; res(); };
+              doc.head.append(s);
+            });
+          }
+          window.got = doc.title;
+        };
+      });
+    JS
+    expect(poll_until { session.evaluate_script('window.got') }).to eq('tem')
   end
 end

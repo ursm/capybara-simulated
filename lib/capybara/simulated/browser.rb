@@ -8636,6 +8636,10 @@ module Capybara
           return nil if answer['blocked']
 
           note_module_fetch(url, answer: answer, times: result[:times], kind: mod[:rt_kind])
+          # (…its integrity metadata the worker's answer's to match too, as the network's: Fetch's main fetch checks
+          # whatever response it came to — Chrome and Firefox)
+          return nil if integrity_refuses?(answer['body_bytes'] || answer['body'], mod[:integrity])
+
           source, content_type = answer['body'], answer['contentType']
           base = answer['url'].to_s.empty? ? url : answer['url'].to_s
         else
