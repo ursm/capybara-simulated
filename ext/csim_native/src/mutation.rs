@@ -314,14 +314,13 @@ fn change_children(
         realm(scope, cid).parser_form_owners_removed(r);
         removing_steps(scope, steps, r, parent)?;
     }
-    // (…the select the removal asked for a reset, where any, and the options it changed — the bindings tell them)
-    if let Some((select, changed)) = realm(scope, cid).ask_for_reset(parent, &removed, false) {
-        let select = node_value(scope, Some(select));
-        if crate::dom::factory_threw(scope) {
-            return None;
-        }
-        let changed = nodes_value(scope, cid, &changed);
-        step(scope, steps, STEP_REMOVED_FROM, &[select, changed])?;
+    // (…the select the removal asked for a reset, where any, and the options it changed — the bindings tell them — its
+    // `<selectedcontent>` following at the next microtask: it shows the removed option's content until then,
+    // selectedcontent-insertion-removal)
+    if let Some(reconciled) = realm(scope, cid).ask_for_reset(parent, &removed, false, true) {
+        let mut answer = Vec::new();
+        crate::selected_content::reconciled_value(scope, cid, &reconciled, &mut answer)?;
+        step(scope, steps, STEP_REMOVED_FROM, &answer)?;
     }
     if adopt_all {
         let parent_object = node_value(scope, Some(parent));

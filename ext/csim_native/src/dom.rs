@@ -1091,6 +1091,9 @@ pub(crate) struct RealmArena {
     pub(crate) task_keys: crate::timers::TaskKeys,
     // …and the agent's event loop, which runs them — its clock, the order its tasks were queued in (timers.rs).
     pub(crate) event_loop: crate::timers::EventLoop,
+    // The selects whose `<selectedcontent>` waits for an update at the agent's next microtask, whichever realm's they are
+    // (selected_content.rs).
+    pub(crate) pending_selected_content: Vec<NodeId>,
     // The custom element reactions: each element's reaction queue, and the agent's reactions stack (ce_reactions.rs).
     pub(crate) ce_reactions: crate::ce_reactions::Reactions,
     // Moves with every write to the arena (a node made or freed, any `get_mut`): what a memo of it keys on.
@@ -1316,8 +1319,6 @@ pub(crate) struct RealmState {
     pub(crate) close_watchers: crate::close_watchers::Manager,
     // Its ResizeObservers that observe anything, and their observations (resize_observers.rs).
     pub(crate) resize_observers: crate::resize_observers::ResizeObservers,
-    // The selects whose `<selectedcontent>` waits for an update at the end of the task (selected_content.rs).
-    pub(crate) pending_selected_content: Vec<NodeId>,
     // …and its IntersectionObservers that observe anything, and their registrations (intersection_observers.rs).
     pub(crate) intersection_observers: crate::intersection_observers::IntersectionObservers,
     // The faces its families resolve to, which its walks and its style engine's font metrics read (`SharedFaces`).

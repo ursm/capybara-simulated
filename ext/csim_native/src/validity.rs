@@ -754,8 +754,9 @@ impl RealmArena {
     // were) in runs the selectedness setting algorithm — a just-inserted selected option winning over the incumbent: the
     // last of the select's list of options an inserted node holds (or is), each of those initialised from its
     // `selected` attribute first.
-    // The select, and the options whose selectedness changed; None where no select is affected.
-    pub(crate) fn ask_for_reset(&mut self, parent: NodeId, nodes: &[NodeId], inserted: bool) -> Option<(NodeId, Vec<NodeId>)> {
+    // The select, the options whose selectedness changed and how its `<selectedcontent>` follows — now, or (`defer`) at the
+    // next microtask (selected_content.rs `content_follows`); None where no select is affected.
+    pub(crate) fn ask_for_reset(&mut self, parent: NodeId, nodes: &[NodeId], inserted: bool, defer: bool) -> Option<crate::selected_content::Reconciled> {
         if !self.affects_selectedness(parent, nodes) {
             return None;
         }
@@ -778,7 +779,8 @@ impl RealmArena {
             if inserted && self.get(option).is_some_and(|n| n.is_html_named("option")) && self.option_select(option) == Some(select) {
                 changed.extend(self.initialise_options(option));
                 if !self.option_insertion_runs_selectedness(select, option) {
-                    return Some((select, changed));
+                    let content = crate::selected_content::content_follows(self, select, defer);
+                    return Some(crate::selected_content::Reconciled { select, changed, content });
                 }
             }
         }
@@ -811,7 +813,8 @@ impl RealmArena {
                 changed.push(o);
             }
         }
-        Some((select, changed))
+        let content = crate::selected_content::content_follows(self, select, defer);
+        Some(crate::selected_content::Reconciled { select, changed, content })
     }
     // Options' new states written; the options whose selectedness they changed.
     pub(crate) fn apply_option_states(&mut self, states: Vec<(NodeId, u32)>) -> Vec<NodeId> {
@@ -948,7 +951,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "isListBox", is_list_box, context_id);
     crate::dom::register(scope, ns, "isSubmitButton", is_submit_button, context_id);
     crate::dom::register(scope, ns, "buttonType", button_type, context_id);
-    crate::dom::register(scope, ns, "selectedness", selectedness, context_id);
     crate::dom::register(scope, ns, "optionConnecting", option_connecting, context_id);
     crate::dom::register(scope, ns, "askForReset", ask_for_reset, context_id);
     crate::dom::register(scope, ns, "optionSelect", option_select, context_id);
@@ -1286,18 +1288,6 @@ fn arrow_default(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     picked_value(scope, cid, Some(target), &changed, rv);
 }
 
-// __dom.selectedness(selectNid, justNid) -> the options whose selectedness the selectedness setting algorithm changed
-// (`selectedness`, its states written), as `nodes_value` answers.
-fn selectedness(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let just = crate::dom::nid_arg(scope, &args, 1);
-    let arena = crate::dom::realm(scope, cid);
-    let states = arena.selectedness(select, just);
-    let changed = arena.apply_option_states(states);
-    rv.set(crate::dom::nodes_value(scope, cid, &changed));
-}
-
 // `option_connecting`'s answer: the select's selectedness setting algorithm runs now; it reconciles per option.
 const OPTION_RUN: u32 = 1;
 const OPTION_PER_OPTION: u32 = 1 << 1;
@@ -1331,25 +1321,21 @@ fn element_ancestor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     rv.set(crate::dom::node_value(scope, found));
 }
 
-// __dom.askForReset(parentNid, [nid, …], inserted) -> [select, options] (`ask_for_reset`): the select the nodes'
-// insertion into the parent (or removal from it) asked for a reset, and the options whose selectedness that changed, as
-// `nodes_value` answers them — nothing where no select is affected.
+// __dom.askForReset(parentNid, [nid, …], inserted, defer) -> [select, options, content] (`ask_for_reset`): the select the
+// nodes' insertion into the parent (or removal from it) asked for a reset, the options whose selectedness that changed,
+// as `nodes_value` answers them, and how its `<selectedcontent>` follows — nothing where no select is affected (nor past
+// a node factory that threw: its exception is what the op ends with).
 fn ask_for_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope, &args);
     let Some(parent) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let nodes = crate::dom::nids_arg(scope, args.get(1));
     let inserted = args.get(2).is_true();
-    let Some((select, changed)) = crate::dom::realm(scope, cid).ask_for_reset(parent, &nodes, inserted) else { return };
-    // (…none past a node factory that threw: its exception is what the op ends with)
-    let select = crate::dom::node_value(scope, Some(select));
-    if crate::dom::factory_threw(scope) {
-        return;
+    let defer = args.get(3).is_true();
+    let Some(reconciled) = crate::dom::realm(scope, cid).ask_for_reset(parent, &nodes, inserted, defer) else { return };
+    let mut out = Vec::new();
+    if crate::selected_content::reconciled_value(scope, cid, &reconciled, &mut out).is_some() {
+        rv.set(v8::Array::new_with_elements(scope, &out).into());
     }
-    let changed = crate::dom::nodes_value(scope, cid, &changed);
-    if crate::dom::factory_threw(scope) {
-        return;
-    }
-    rv.set(v8::Array::new_with_elements(scope, &[select, changed]).into());
 }
 
 // __dom.initialiseOptions(nid) -> the options — of a select, or an option itself — whose selectedness their
