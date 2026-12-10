@@ -402,6 +402,11 @@ mod tests {
         assert_eq!(response_filter("default", 200, "no-cors", "https://b.test/x", o), "opaque");
         assert_eq!(response_filter("default", 302, "no-cors", "https://b.test/x", o), "");
         assert_eq!(response_filter("basic", 200, "no-cors", "https://b.test/x", o), "");
+        let names: Vec<Vec<u8>> = ["Content-Type", "Set-Cookie", "X-Own", "set-cookie2"].iter().map(|n| n.as_bytes().to_vec()).collect();
+        assert_eq!(kept_headers("basic", &names, None, false), [0, 2]);
+        assert_eq!(kept_headers("cors", &names, Some("x-own, set-cookie"), false), [0, 2]);
+        assert_eq!(kept_headers("cors", &names, Some("*"), true), [0]);
+        assert_eq!(kept_headers("opaque", &names, Some("*"), false), Vec::<usize>::new());
     }
 
     #[test]
@@ -588,7 +593,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "swSoftUpdateLater", soft_update_later_op, context_id);
     crate::dom::register(scope, ns, "swSoftUpdateDue", soft_update_due_op, context_id);
     crate::dom::register(scope, ns, "swResponseFilter", response_filter_op, context_id);
-    crate::dom::register(scope, ns, "swExposedHeaders", exposed_headers_op, context_id);
+    crate::dom::register(scope, ns, "swFilterAnswer", filter_answer_op, context_id);
 }
 
 // __dom.swGlobalInit(registration, scope, updateViaCache, importsJson): the calling realm a service worker's, spawned with
@@ -738,7 +743,19 @@ fn response_filter(kind: &str, status: i32, mode: &str, url: &str, origin: &str)
     }
     if mode == "no-cors" { "opaque" } else { "cors" }
 }
-// __dom.swResponseFilter(type, status, mode, url) -> `response_filter`, the client's origin the calling worker's.
+// The headers a filtered response of `filter` keeps, of those named `names` (their indices): a "basic" one's all but the
+// forbidden response-header names; a "cors" one's those the CORS-safelisted response-header names and its
+// `Access-Control-Expose-Headers` (`expose`; its `*` not for a `credentialed` request) expose, none forbidden
+// (`cors::exposed`); an "opaque" one's none (Fetch "basic filtered response", "CORS filtered response", "opaque filtered
+// response").
+fn kept_headers(filter: &str, names: &[Vec<u8>], expose: Option<&str>, credentialed: bool) -> Vec<usize> {
+    match filter {
+        "basic" => (0..names.len()).filter(|&i| !crate::fetch_rules::forbidden_response_header(&names[i].to_ascii_lowercase())).collect(),
+        "cors" => crate::cors::exposed(names.iter().map(Vec::as_slice), expose, credentialed),
+        _ => Vec::new(),
+    }
+}
+// __dom.swResponseFilter(type, status, mode, url, origin) -> `response_filter`, `origin` the client's.
 fn response_filter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let kind = args.get(0).to_rust_string_lossy(scope);
     let status = args.get(1).int32_value(scope).unwrap_or(0);
@@ -747,14 +764,62 @@ fn response_filter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         rv.set(s.into());
     }
 }
-// __dom.swExposedHeaders(names, expose, credentialed) -> those of a CORS-filtered response's headers it exposes (`cors::exposed`).
-fn exposed_headers_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(0)) else { return };
-    let names: Vec<v8::Local<'_, v8::Value>> = (0..list.length()).filter_map(|i| list.get_index(scope, i)).collect();
+// __dom.swFilterAnswer(wire, filter, credentialed): a handler's answer — `wire`, the wire form of a Response
+// (response-wire.js) — the filtered response of `filter` (`response_filter`; '' none) a request, `credentialed` or not, is
+// handed over, in place: its `type` the filter's and its headers those it keeps (`kept_headers`); an opaque one's status,
+// headers, body and URL none, its status, Content-Type and bytes riding apart (`render_*`) as an opaque network
+// response's do, for what renders it.
+fn filter_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(wire) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
+    let filter = args.get(1).to_rust_string_lossy(scope);
+    let filter = filter.as_str();
+    if !matches!(filter, "basic" | "cors" | "opaque") {
+        return;
+    }
+    let set = |scope: &mut v8::PinScope<'_, '_>, key: &str, value: v8::Local<'_, v8::Value>| {
+        if let Some(k) = v8::String::new(scope, key) {
+            wire.set(scope, k.into(), value);
+        }
+    };
+    let filter_name = v8::String::new(scope, filter).map(Into::into).unwrap_or_else(|| v8::undefined(scope).into());
+    set(scope, "type", filter_name);
+    let headers = crate::dom::member(scope, wire, "headers").and_then(|h| v8::Local::<v8::Object>::try_from(h).ok());
+    let names: Vec<v8::Local<'_, v8::Value>> = match headers.and_then(|h| h.get_own_property_names(scope, Default::default())) {
+        Some(list) => (0..list.length()).filter_map(|i| list.get_index(scope, i)).collect(),
+        None => Vec::new(),
+    };
     let bytes: Vec<Vec<u8>> = names.iter().map(|n| n.to_rust_string_lossy(scope).into_bytes()).collect();
-    let expose = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
-    let shown = crate::cors::exposed(bytes.iter().map(Vec::as_slice), expose.as_deref(), args.get(2).boolean_value(scope));
-    let items: Vec<v8::Local<'_, v8::Value>> = shown.into_iter().map(|i| names[i]).collect();
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    let header = |scope: &mut v8::PinScope<'_, '_>, name: &[u8]| {
+        let i = bytes.iter().position(|b| b.eq_ignore_ascii_case(name))?;
+        headers.and_then(|h| h.get(scope, names[i])).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope))
+    };
+    if filter == "opaque" {
+        let content_type = header(scope, b"content-type");
+        for (from, to) in [("status", "render_status"), ("body_b64", "render_b64")] {
+            let value = crate::dom::member(scope, wire, from).unwrap_or_else(|| v8::undefined(scope).into());
+            set(scope, to, value);
+        }
+        let content_type = match content_type.and_then(|c| v8::String::new(scope, &c)) {
+            Some(c) => c.into(),
+            None => v8::undefined(scope).into(),
+        };
+        set(scope, "render_ct", content_type);
+        let empty: v8::Local<'_, v8::Value> = v8::String::empty(scope).into();
+        for key in ["body_b64", "statusText", "url"] {
+            set(scope, key, empty);
+        }
+        let (yes, zero) = (v8::Boolean::new(scope, true).into(), v8::Integer::new(scope, 0).into());
+        set(scope, "body_null", yes);
+        set(scope, "status", zero);
+    }
+    let expose = header(scope, b"access-control-expose-headers");
+    let kept = kept_headers(filter, &bytes, expose.as_deref(), args.get(2).boolean_value(scope));
+    let shown = v8::Object::new(scope);
+    for i in kept {
+        if let Some(value) = headers.and_then(|h| h.get(scope, names[i])) {
+            shown.set(scope, names[i], value);
+        }
+    }
+    set(scope, "headers", shown.into());
 }
 
