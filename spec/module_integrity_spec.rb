@@ -2,6 +2,8 @@
 
 require 'capybara/simulated'
 require 'digest'
+require 'erb'
+require 'json'
 require_relative 'support/session_teardown'
 
 # A module script's response is checked against its integrity metadata — its element's `integrity`, an import's the
@@ -32,5 +34,25 @@ RSpec.describe 'module script integrity' do
   it "checks an import against its import map's integrity" do
     map = %(<script type="importmap">{"imports": {"m": "/m.js"}, "integrity": {"/m.js": "#{SRI_MODULE_BAD}"}}</script>)
     expect(title_of(%(#{map}<script type="module" onerror="document.title += 'e'">import "m"; document.title += "i"</script>))).to eq('te')
+  end
+
+  # …a `data:` or a `blob:` URL's as the network's (Fetch "main fetch" checks a scheme fetch's response too: Chrome and
+  # Firefox fire `error` for either, csim-bench net44 `sri.html`)
+  it "checks a data: or a blob: URL's module against its integrity" do
+    data = "data:text/javascript,#{ERB::Util.url_encode(SRI_MODULE_BODY)}"
+    expect(title_of(%(<script type="module" integrity="#{SRI_MODULE_BAD}" src="#{data}" onerror="document.title += 'e'"></script>))).to eq('te')
+    expect(title_of(%(<script type="module" integrity="#{SRI_MODULE_GOOD}" src="#{data}" onerror="document.title += 'e'"></script>))).to eq('tm')
+    blob = <<~HTML
+      <script>
+        const s = document.createElement('script');
+        s.type = 'module';
+        s.integrity = '%s';
+        s.src = URL.createObjectURL(new Blob([#{SRI_MODULE_BODY.to_json}], {type: 'text/javascript'}));
+        s.onerror = () => { document.title += 'e'; };
+        document.head.append(s);
+      </script>
+    HTML
+    expect(title_of(format(blob, SRI_MODULE_BAD))).to eq('te')
+    expect(title_of(format(blob, SRI_MODULE_GOOD))).to eq('tm')
   end
 end

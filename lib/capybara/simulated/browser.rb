@@ -8627,6 +8627,10 @@ module Capybara
         end
         if (local = result[:local])
           source, content_type = local
+          # (…its integrity metadata a `data:` or a `blob:` URL's to match too: Fetch's main fetch checks a scheme fetch's
+          # response as it does the network's — Chrome and Firefox)
+          return nil if source && integrity_refuses?(source, mod[:integrity])
+
           base = url
         elsif (answer = result[:sw])
           return nil if answer['blocked']
@@ -8643,7 +8647,7 @@ module Capybara
           # (…its entry filed whatever came in, a 404's too: Chrome and Firefox)
           note_module_fetch(url, meta: meta, times: times, kind: mod[:rt_kind])
           return nil unless source
-          return nil if !mod[:integrity].to_s.empty? && Native.integrity_refuses((raw || source).b, mod[:integrity].to_s)
+          return nil if integrity_refuses?(raw || source, mod[:integrity])
 
           content_type = meta&.dig('headers', 'content-type')
           base = meta&.[]('url').to_s.empty? ? url : meta['url']
@@ -8656,6 +8660,9 @@ module Capybara
         note_module_source_map(url, source)
         {source: source, base: base}
       end
+      # …whether integrity metadata `integrity` refuses a response of body `body` (SRI "do bytes match metadataList?"):
+      # none refuses none.
+      private def integrity_refuses?(body, integrity) = !integrity.to_s.empty? && Native.integrity_refuses(body.b, integrity.to_s)
       # …and a font's download (CSS Font Loading "load()", font_files.rs): made now — a slot as a script's, its server's
       # sleeps counted in it — and taken as it lands, the face's file `{path, meta, ok}` (`web_font_fetch`); answered at
       # once, no slot, where the font cache has the file (another visit fetched it) or this session found none there.
