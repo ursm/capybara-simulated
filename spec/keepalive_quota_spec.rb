@@ -1,0 +1,55 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/poll_until'
+
+# The keepalive quota — 64 KiB of request bodies in flight, its client's fetch group's — is Fetch "HTTP-network-or-cache
+# fetch"'s: a keepalive request that reaches the network is refused past it (a network error, fetch() rejecting with a
+# TypeError), a service worker's fall-through hop to the network among them, while one a scheme's processor answers
+# (data:) or its service worker answers never reaches it. Chrome: `data:` answers; Firefox refuses it.
+RSpec.describe 'the keepalive quota' do
+  include PollUntil
+
+  let(:app) {
+    worker = <<~JS
+      self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+      self.addEventListener('fetch', (e) => { if (e.request.url.endsWith('/answered')) e.respondWith(new Response('sw')); });
+    JS
+    lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [worker]]
+      when '/sink', '/scope/sink' then [200, {'content-type' => 'text/plain'}, ['network']]
+      else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
+      end
+    }
+  }
+
+  it "refuses a request that reaches the network past it, a service worker's fall-through too, and no other" do
+    session = simulated_session(app)
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.got = null;
+      const big = 'x'.repeat(70000);
+      const send = (W, url, body) => W.fetch(url, { method: 'POST', body, keepalive: true }).then((r) => r.text(), (e) => e.name);
+      navigator.serviceWorker.register('/sw.js', { scope: '/scope/' }).then(async (reg) => {
+        const w = reg.installing || reg.waiting || reg.active;
+        await new Promise((res) => { if (w.state === 'activated') return res(); w.addEventListener('statechange', () => { if (w.state === 'activated') res(); }); });
+        const frame = document.body.appendChild(document.createElement('iframe'));
+        frame.src = '/scope/page.html';
+        frame.onload = async () => {
+          const W = frame.contentWindow;
+          window.got = [
+            await send(window, '/sink', big),
+            await send(window, '/sink', 'small'),
+            await send(window, 'data:,d', big),
+            await send(W, '/scope/answered', big),
+            await send(W, '/scope/sink', big),
+            await send(W, '/scope/sink', 'small')
+          ];
+        };
+      });
+    JS
+    expect(poll_until { session.evaluate_script('window.got') }).to eq(%w[TypeError network d sw TypeError network])
+  end
+end
