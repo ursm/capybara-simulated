@@ -20,9 +20,18 @@ const URL_SRC: i32 = 0;
 const URL_HISTORY: i32 = 1;
 const URL_RELOAD: i32 = 2;
 
-// The documents a navigation carries (`__dom.frameContent`), by slot (frame-nav.js `FC_*`): a scripted navigation's
-// response, the one loaded last, a blob: URL's a `location` navigation took.
+// The documents a navigation carries (`__dom.frameContent`), by slot (frame-nav.js `FC_*`): a `javascript:` URL's
+// document (`CONTENT_NAV`), the one loaded last (`CONTENT_LOADED`), a blob: URL's a `location` navigation took before the
+// page could revoke it (`CONTENT_PENDING_BLOB`).
+const CONTENT_NAV: usize = 0;
+const CONTENT_LOADED: usize = 1;
+const CONTENT_PENDING_BLOB: usize = 2;
 const CONTENT_SLOTS: usize = 3;
+
+// A URL without its fragment: what makes two URLs the same document's.
+fn unfragmented(url: &[u16]) -> &[u16] {
+    url.iter().position(|&c| c == u16::from(b'#')).map_or(url, |at| &url[..at])
+}
 
 // A document as bytes: its URL, its body, its content type.
 #[derive(Clone)]
@@ -434,8 +443,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "frameContent", frame_content, context_id);
     crate::dom::register(scope, ns, "setFrameContent", set_frame_content, context_id);
     crate::dom::register(scope, ns, "frameContentHeld", frame_content_held, context_id);
-    crate::dom::register(scope, ns, "frameContentUrl", frame_content_url, context_id);
-    crate::dom::register(scope, ns, "copyFrameContent", copy_frame_content, context_id);
+    crate::dom::register(scope, ns, "frameBlobLoaded", frame_blob_loaded, context_id);
     crate::dom::register(scope, ns, "processFrameSrc", process_frame_src, context_id);
     crate::dom::register(scope, ns, "takeFrameSandbox", take_frame_sandbox, context_id);
     crate::dom::register(scope, ns, "releaseFrameSandbox", release_frame_sandbox, context_id);
@@ -559,32 +567,32 @@ fn process_frame_src(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set_bool(process_src(crate::dom::realm(scope, cid), container));
 }
 
-// __dom.frameContentUrl(containerNid, slot) -> the URL of the document the navigation carries in `slot`, or null.
-fn frame_content_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_null() };
-    let slot = args.get(1).uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    let cid = realm_id(scope, &args);
-    let url = crate::dom::realm(scope, cid).frame_navigations.0.get(&container).and_then(|nav| nav.contents.get(slot)?.as_ref()).map(|c| c.url.clone());
-    match url {
-        Some(url) => rv.set(utf16_value(scope, &url)),
-        None => rv.set_null(),
-    }
-}
-
-// __dom.copyFrameContent(containerNid, from, to, take) — the document the navigation carries in `from` carried in `to`
-// too (none there where `from` holds none), its bytes copied where they lie; taken (`take`): carried in `from` no more.
-fn copy_frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// What the document a navigation of the container's navigable to `url` loads of a blob: URL is (`frameBlobLoaded`): the
+// snapshot its `location` navigation took (`BLOB_SNAPPED`), the document a reload of it loaded last (`BLOB_KEPT`), or
+// neither, the blob the URL names now its bindings' to resolve (`BLOB_RESOLVE`).
+const BLOB_RESOLVE: u32 = 0;
+const BLOB_SNAPPED: u32 = 1;
+const BLOB_KEPT: u32 = 2;
+// __dom.frameBlobLoaded(containerNid, url, reload, take) -> BLOB_*: the document the navigation loaded last
+// (`CONTENT_LOADED`) the snapshot of `url` it carries — moved out of `CONTENT_PENDING_BLOB` where `take`, else left there
+// for the navigation to load — or, for a reload of the same document, kept; else none, for the bindings to set.
+fn frame_blob_loaded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_uint32(BLOB_RESOLVE);
     let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let from = args.get(1).uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    let to = args.get(2).uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    let take = args.get(3).is_true();
-    if from >= CONTENT_SLOTS || to >= CONTENT_SLOTS || from == to {
-        return;
-    }
+    let url = utf16_arg(scope, args.get(1));
+    let (reload, take) = (args.get(2).is_true(), args.get(3).is_true());
     let cid = realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
-    let Some(nav) = arena.frame_navigations.0.get_mut(&container) else { return };
-    nav.contents[to] = if take { nav.contents[from].take() } else { nav.contents[from].clone() };
+    let Some(nav) = crate::dom::realm(scope, cid).frame_navigations.0.get_mut(&container) else { return };
+    let answer = if nav.contents[CONTENT_PENDING_BLOB].as_ref().is_some_and(|c| c.url == url) {
+        nav.contents[CONTENT_LOADED] = if take { nav.contents[CONTENT_PENDING_BLOB].take() } else { nav.contents[CONTENT_PENDING_BLOB].clone() };
+        BLOB_SNAPPED
+    } else if reload && nav.contents[CONTENT_LOADED].as_ref().is_some_and(|c| unfragmented(&c.url) == unfragmented(&url)) {
+        BLOB_KEPT
+    } else {
+        nav.contents[CONTENT_LOADED] = None;
+        BLOB_RESOLVE
+    };
+    rv.set_uint32(answer);
 }
 
 // __dom.frameContentHeld(containerNid, slot) -> whether the navigation carries a document in `slot` (its bytes copied
@@ -1043,7 +1051,6 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     // (…the response carried where it lies already — a javascript: URL's result — kept; a reload's the bytes of the document
     // it loaded last — a blob: URL's, revoked since — where that is the one it reloads, its fragment aside, and none where it
     // went on to another since: that one's URL loaded again)
-    let unfragmented = |url: &[u16]| url.iter().position(|&c| c == u16::from(b'#')).map_or(url, |at| &url[..at]).to_vec();
     if is_reload && nav_from == CONTENT_LOADED as i32 {
         let (kept, reload) = (nav.contents[CONTENT_LOADED].as_ref().map(|c| unfragmented(&c.url)), nav.reload.as_deref().map(unfragmented));
         if kept.is_some() && reload.is_some() && kept != reload {
@@ -1581,11 +1588,6 @@ fn set_frame_nav_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         _ => {}
     }
 }
-
-// The slot a `javascript:` URL's document is carried in (frame-nav.js `FC_NAV`), and the one the document loaded last
-// is (`FC_LOADED`).
-const CONTENT_NAV: usize = 0;
-const CONTENT_LOADED: usize = 1;
 
 // What a frame's document is loaded from (frame_response.rs `frame_response`): the document a navigation carries, its
 // `srcdoc`, no URL (the initial about:blank), or a URL of a scheme — about:, data:, javascript:, blob:, or one fetched.
