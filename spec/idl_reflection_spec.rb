@@ -331,6 +331,14 @@ RSpec.describe 'WebIDL reflection behaviour' do
       JS
       expect(rejected).to start_with('rejected:')
     end
+
+    # Beacon "sendBeacon" step 3: a URL whose scheme is not HTTP(S) is a TypeError, as a parse failure is (Chrome and
+    # Firefox alike).
+    it 'sendBeacon throws for a URL of no HTTP(S) scheme' do
+      expect(session.evaluate_script(<<~JS)).to eq(%w[TypeError TypeError TypeError])
+        ['ftp://x/', 'data:,x', 'http://['].map((url) => { try { navigator.sendBeacon(url); return 'sent'; } catch (e) { return e.name; } })
+      JS
+    end
   end
 
   describe 'HTMLInputElement reflection' do
