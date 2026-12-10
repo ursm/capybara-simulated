@@ -60,6 +60,12 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // the interface from anything else in the one step (Node's tree accessors: the engine's, from the node's handle).
 // `descriptors`: an interface whose every attribute is the CSS descriptor (or property) its name spells dashed
 // (`marginTop` and `margin-top` alike), answered by `impl.get_descriptor(self, name)` / `impl.set_descriptor(self, name, v)`.
+// `classOnly`: `install`, and an interface with no constructor whose class the binding makes too — no object a script or
+// the platform constructs (Illegal constructor, always), chained to the class of the interface it inherits
+// (`define<Name>(Parent, impl)`, a root one's `define<Name>(impl)`) — whose objects the hand-written code makes another
+// way (a worker's global, the window's Location behind its Proxy, a Range the engine wraps), the test that tells them
+// apart that code's to register. `define<Name>` answers the class, or, where its install answers what it defines on an
+// object (`installAnswers`: a [Global] interface's members, [LegacyUnforgeable] ones), `{ iface, members }`.
 // `engine`, with `shell`: the slot of the object's that holds its engine — an object whose methods ARE the interface's
 // steps, `get_x()` / `set_x(v)` an attribute's and an operation's (an overload's) its name, called with the converted
 // arguments alone and no implementation between: the binding's `this` check reads the engine.
@@ -85,8 +91,8 @@ const INTERFACES = [
   ['dom', 'NodeFilter'],
   ['dom', 'NodeIterator'],
   ['dom', 'TreeWalker'],
-  ['dom', 'Node', { install: true, selfChecked: ['nodeType', 'parentNode', 'parentElement', 'firstChild', 'lastChild', 'previousSibling', 'nextSibling', 'textContent'] }],
-  ['dom', 'CharacterData', { install: true }],
+  ['dom', 'Node', { classOnly: true, selfChecked: ['nodeType', 'parentNode', 'parentElement', 'firstChild', 'lastChild', 'previousSibling', 'nextSibling', 'textContent'] }],
+  ['dom', 'CharacterData', { classOnly: true }],
   ['dom', 'Text', { install: true, omit: { GeometryUtils: 'getBoxQuads / convert*FromNode (cssom-view) are not implemented' } }],
   ['dom', 'Comment', { install: true }],
   ['dom', 'CDATASection', { install: true }],
@@ -596,7 +602,7 @@ const INTERFACES = [
   ['IndexedDB', 'IDBCursor', { shell: true, platform: 1, slots: ['source', 'direction', 'request', { key: 'keyValue', primaryKey: 'primaryKeyValue' }] }],
   ['IndexedDB', 'IDBCursorWithValue', { shell: true, platform: 1 }],
   ['html', 'DOMStringList'],
-  ['html', 'Location', { install: true, crossOrigin: { href: 'set', replace: 'method' } }],
+  ['html', 'Location', { classOnly: true, crossOrigin: { href: 'set', replace: 'method' } }],
   ['html', 'History', { shell: true, platform: 0 }],
   ['css-font-loading', 'FontFaceSetLoadEvent', { event: {} }],
   ['gamepad', 'GamepadEvent', { event: {} }],
@@ -736,11 +742,11 @@ const INTERFACES = [
   ['dom', 'XPathResult', { shell: true, platform: 2, slots: [{ resultType: 'type' }] }],
   ['dom', 'XPathExpression', { shell: true, platform: 1 }],
   ['dom', 'XPathEvaluator', { shell: true }],
-  ['dom', 'AbstractRange', { install: true }],
+  ['dom', 'AbstractRange', { classOnly: true }],
   ['dom', 'StaticRange', { shell: true }],
   ['dom', 'Range', { install: true }],
   ['selection-api', 'Selection', { shell: true, platform: 1 }],
-  ['cssom', 'CSSStyleDeclaration', { install: true }],
+  ['cssom', 'CSSStyleDeclaration', { classOnly: true }],
   ['cssom', 'CSSStyleProperties', { install: true }],
   ['cssom', 'CSSPageDescriptors', { install: true, descriptors: true }],
   ['css-fonts-5', 'CSSFontFaceDescriptors', { install: true, descriptors: true }],
@@ -799,15 +805,15 @@ const INTERFACES = [
   ['dom', 'AbortSignal', { shell: true, platform: 1 }],
   ['dom', 'ShadowRoot', { install: true, omitMembers: { setHTML: 'the Sanitizer API is not implemented' } }],
   ['html', 'WorkerGlobalScope', {
-    install: true,
+    classOnly: true,
     omit: {
       fetch: 'fetch: the Fetch polyfill converts its own arguments',
       'scheduling-apis': 'scheduler: the Prioritized Task Scheduling API is not implemented',
       'trusted-types': 'trustedTypes: Trusted Types are not implemented'
     }
   }],
-  ['html', 'DedicatedWorkerGlobalScope', { install: true, omit: { 'webrtc-encoded-transform': 'onrtctransform: WebRTC encoded transforms are not implemented' } }],
-  ['html', 'SharedWorkerGlobalScope', { install: true }],
+  ['html', 'DedicatedWorkerGlobalScope', { classOnly: true, omit: { 'webrtc-encoded-transform': 'onrtctransform: WebRTC encoded transforms are not implemented' } }],
+  ['html', 'SharedWorkerGlobalScope', { classOnly: true }],
   ['html', 'Navigator', {
     shell: true, platform: 0,
     omit: {
@@ -856,7 +862,7 @@ const INTERFACES = [
     }
   }],
   ['service-workers', 'ServiceWorkerGlobalScope', {
-    install: true,
+    classOnly: true,
     omit: {
       'background-fetch': 'onbackgroundfetch*: Background Fetch is not implemented',
       'background-sync': 'onsync: Background Sync is not implemented',
@@ -1578,7 +1584,7 @@ function listSecureContext(def, memberList, addedSecure) {
 
 // The options the table gives an interface ({} for one it does not list).
 // (…a shell an `install` too, for all that reads one)
-for (const [, , options] of INTERFACES) if (options?.shell) options.install = true;
+for (const [, , options] of INTERFACES) if (options?.shell || options?.classOnly) options.install = true;
 
 // What a `new X(PLATFORM, …)` of the sources passes a shell, past what its `platform` says `init` takes, would be dropped.
 function checkPlatformConstructions(dir) {
@@ -2079,7 +2085,9 @@ function generateInterface(def, options = {}) {
     if (setlike) setlike.declared = memberList.filter((o) => o.type === 'operation' && ['add', 'delete', 'clear'].includes(o.name)).map((o) => o.name);
     if (maplike) maplike.declared = memberList.filter((o) => o.type === 'operation' && ['set', 'delete', 'clear'].includes(o.name)).map((o) => o.name);
     const installed = installInterface(def, { shell: options.shell, body, statics, unforgeables, checks, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties: globalNamedProperties(def) });
+    const returns = installAnswers(def, unforgeables);
     const made = options.shell ? `${installed}\n${shellClass(def, constructors, legacy !== null)}`
+      : options.classOnly ? `${installed}\n${onlyClass(def, constructors, returns)}`
       : isElementInterface(def) ? `${installed}\n${elementClass(def, constructors)}`
       : installed;
     return legacy ? `${legacy}\n${made}` : made;
@@ -2186,10 +2194,14 @@ function generateNamespace(def, options) {
 // The event handler IDL attributes each installed interface has, by its name — the elements' the engine's table of
 // event handler content attributes is made from (`rustSource`).
 const EVENT_HANDLERS_OF = new Map();
+// Whether an interface's `install<Name>` answers what it defines on an object: a [Global] interface's members, to define
+// on its global, or its [LegacyUnforgeable] members, to define on each object.
+function isGlobal(def) { return (def.extAttrs || []).some((e) => e.name === 'Global'); }
+function installAnswers(def, unforgeables) { return isGlobal(def) || unforgeables.length > 0; }
 function installInterface(def, { shell, body, statics, unforgeables, checks, unscopables, constructors, constants, handlers, pairIterator, setlike, maplike, preamble, indexed, valueIterator, namedProperties }) {
   const name = def.name;
   EVENT_HANDLERS_OF.set(name, handlers);
-  const global = (def.extAttrs || []).some((e) => e.name === 'Global');
+  const global = isGlobal(def);
   const holder = global ? 'members' : 'iface.prototype';
   const length = constructors.length ? Math.min(...constructors.map((m) => m.arguments.filter((a) => !a.optional && !a.variadic).length)) : 0;
   const lines = [];
@@ -2285,6 +2297,20 @@ function elementClass(def, constructors) {
     `  inheritInterface(${name}, Parent);`,
     `  install${name}(${name}, impl);`,
     `  return ${name};`,
+    `}`
+  ].join('\n');
+}
+
+// A `classOnly` interface's class: one no object is constructed of, its objects the hand-written code's (see `classOnly`).
+function onlyClass(def, constructors, returns) {
+  const name = def.name;
+  if (constructors.length) throw new Error(`${name}: a classOnly interface with a constructor is not generated yet`);
+  const install = `install${name}(${name}, impl)`;
+  return [
+    `export function define${name}(${def.inheritance ? 'Parent, ' : ''}impl) {`,
+    `  const ${name} = ({ ${name}: class extends Object { constructor() { throw new TypeError("Failed to construct '${name}': Illegal constructor"); } } }).${name};`,
+    def.inheritance ? `  inheritInterface(${name}, Parent);` : `  rootInterface(${name});`,
+    ...(returns ? [`  return { iface: ${name}, members: ${install} };`] : [`  ${install};`, `  return ${name};`]),
     `}`
   ].join('\n');
 }
