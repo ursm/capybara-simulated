@@ -194,6 +194,43 @@ RSpec.describe 'the virtual clock’s Date', engine_global: true do
     expect(worker - page).to be_between(-50, 50)
   end
 
+  # …and a service worker's — one its registration's job makes, between the page's tasks — as its page's, made before the
+  # page's first timer and after it has run its clock 5 s on: its `Date` the page's, its time origin the page's moved
+  # clock's.
+  it "reads the host's moved clock in a service worker as the page does" do
+    frozen = Time.now + 86_400
+    allow(Time).to receive(:now).and_return(frozen)
+    sw = <<~JS
+      self.addEventListener('message', (e) => e.source.postMessage([Date.now(), performance.timeOrigin]));
+    JS
+    s = simulated_session(lambda {|env|
+      return [200, {'content-type' => 'text/javascript'}, [sw]] if env['PATH_INFO'] == '/sw.js'
+
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>p']]
+    })
+    s.visit '/'
+    ask = lambda {|scope|
+      s.execute_script(<<~JS)
+        window.got = null;
+        navigator.serviceWorker.onmessage = (e) => { got = [e.data, Date.now(), performance.timeOrigin]; };
+        navigator.serviceWorker.register('/sw.js', { scope: '#{scope}' }).then((r) => {
+          const w = r.installing || r.waiting || r.active;
+          w.postMessage(1);
+        });
+      JS
+      poll_until(timeout: 20) { s.evaluate_script('got') }
+    }
+    worker, page, origin = ask.call('/a/')
+    expect(worker[0] - page).to be_between(-1000, 1000)
+    expect(worker[1] / 1000.0 - frozen.to_f).to be_between(-5, 5)
+    expect(origin / 1000.0 - frozen.to_f).to be_between(-5, 5)
+    s.execute_script('window.r = null; setTimeout(() => { r = 1; }, 5000)')
+    poll_until(timeout: 20) { s.evaluate_script('r') }
+    worker, page, = ask.call('/b/')
+    expect(worker[0] - page).to be_between(-1000, 1000)
+    expect(worker[1] / 1000.0 - frozen.to_f).to be_between(4, 10)
+  end
+
   # …the page's time origin and the host's offset taken from one read of the real clock: a slow rebuild of its realm (the
   # work between them, tens of ms under load) sets its `Date` behind the host's clock no more.
   it "reads the host's moved clock however long its realm took to rebuild" do

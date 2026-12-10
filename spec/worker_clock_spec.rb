@@ -382,6 +382,28 @@ RSpec.describe 'Worker clock', engine_global: true do
     expect(r).to be_between(3000, 3100)
   end
 
+  # …and across a new isolate — a refused context reset's cold rebuild, its event loop's clock begun again at 0, the one
+  # way the window's clock goes back: a worker of the next page reads the page's `Date` and the host's travelled clock,
+  # and waits a timer out on the new clock.
+  it "follows the window's clock across a new isolate" do
+    later = Time.now + 86_400 * 400
+    allow(Time).to receive(:now).and_return(later)
+    session = visit_page("onmessage = () => setTimeout(() => postMessage(['late', Date.now()]), 1000); postMessage('ready');")
+    session.execute_script('window.r = null; setTimeout(() => { r = 1; }, 5000)')
+    poll_until(timeout: 20) { session.evaluate_script('r') }
+    allow_any_instance_of(Capybara::Simulated::V8Runtime::Ctx).to receive(:reset).and_raise(RuntimeError, 'refused')
+    expect { session.visit('/again') }.to output(/falling back to cold rebuild/).to_stderr
+    poll_until { session.evaluate_script('window.log.length') >= 1 }
+    session.execute_script("window.posted = [performance.now(), Date.now()]; w.postMessage('go')")
+    poll_until(timeout: 20) { session.evaluate_script('window.log.length') >= 2 }
+    (late, date), at = session.evaluate_script('window.log[1]')
+    posted, page = session.evaluate_script('window.posted')
+    expect(late).to eq('late')
+    expect(at - posted).to be_between(1000, 1300)
+    expect(date - page).to be_between(1000, 1500)
+    expect(date / 1000.0 - later.to_f).to be_between(-5, 5)
+  end
+
   # A worker's `Date` is its window's host clock's: a test's `travel_to` moves it as it moves the page's, and its time
   # origin with it.
   it "reads the host's travelled clock" do
