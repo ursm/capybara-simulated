@@ -7,7 +7,8 @@
 // So the built bundle is read here, after esbuild: every top-level statement runs as the bundle
 // loads, and it — through every function it reaches — must neither write a module-level variable
 // whose initialiser runs LATER (the write is wiped: `X = …`, `X.y = …`, `X[k] = …`, `X.push(…)` …)
-// nor call a function held in one (it is still `undefined`). esbuild turns every top-level
+// nor call a function held in one (it is still `undefined`), nor install a binding with a member read off one (a
+// `get_x: f` that stays undefined). esbuild turns every top-level
 // `let` / `const` into `var`, so neither shows up as an error at run time.
 //
 // Line-based on esbuild's IIFE output, where a top-level statement starts at two spaces of indent.
@@ -94,6 +95,16 @@ for (let i = 0; i < lines.length; i++) {
                    `initialised later, at line ${at + 1}`);
     }
   }
+  // (…and a value it READS as it runs: a member of the record a binding is installed with, `name: value` or `...value`,
+  // holding a variable still `undefined` — the member then undefined for good)
+  for (const line of stmt) {
+    const read = new RegExp(`^    (?:[\\w$]+:\\s*|\\.\\.\\.)(${IDENT}),?\\s*$`).exec(line);
+    const at = read && declaredAt.get(read[1]);
+    if (at !== undefined && at !== null && at > i) {
+      problems.add(`${file}:${i + 1}: this runs as the bundle loads and reads \`${read[1]}\`, whose initialiser at line ` +
+                   `${at + 1} runs later: it reads undefined`);
+    }
+  }
   const texts = [['the statement itself', defines ? [stmt[0]] : stmt]];
   for (const fn of reached) texts.push([`\`${fn}\``, bodies.get(fn)]);
   for (const [where, body] of texts) {
@@ -115,4 +126,4 @@ if (problems.size) {
   console.error('\nRegister the hook when it is first needed, or from a function the runtime calls after the bundle has loaded.');
   process.exit(1);
 }
-console.log(`${file}: nothing written or called at load before its initialiser runs`);
+console.log(`${file}: nothing written, called or read at load before its initialiser runs`);
