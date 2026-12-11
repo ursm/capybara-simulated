@@ -4938,7 +4938,7 @@ module Capybara
         # worker's its registration's, `site`)
         site ||= parent_worker ? @worker_host.worker_partition(parent_worker) : blob_partition_site(realm_id.to_i)
         # A SharedWorker connects to the shared worker of its constructor URL and name in its storage key where one runs —
-        # HTML "SharedWorker constructor" (worker_host.rs `shared_connect`) — no worker of its own spawned: its realm one
+        # HTML "SharedWorker constructor" (worker_host.rs `shared_worker`) — no worker of its own spawned: its realm one
         # more of the worker's owners, its port posted to it as a connection (workers.js). One of another type or credentials
         # mode fails the constructor's worker: an `error` event, no connection (Chrome 156 and Firefox 159 alike); and so
         # does one whose secure context is not as the caller's (HTML, "If workerIsSecureContext is not callerIsSecureContext").
@@ -5841,7 +5841,7 @@ module Capybara
       def worker_activation_out(sw) = @worker_host.activation_out(sw)
 
       # A fetch event the worker `handle` holds as it takes it, until it answers (its response's head, for a stream) or the
-      # request gives up on it, by the registry (`fetch_event`): an event pending, which holds a successor at Try Activate and
+      # request gives up on it, by the registry (`fetch_event_for_ruby`): an event pending, which holds a successor at Try Activate and
       # the registration at Try Clear — a handler's own `unregister()` still answers its request — their wakeup where one waits.
       private def sw_fetch_event_begun(handle, realm, fid) = Native.sw_fetch_event(@sw_partition, handle, realm, fid, true)
       private def sw_fetch_event_over(handle, realm, fid)
@@ -6607,7 +6607,7 @@ module Capybara
         landed       = client_realm_url(landed_realm)
         # A document of another origin than the worker's — an opaque one a sandbox makes too — is reported as "no client":
         # the spec resolves navigate() with null rather than handing back a client this worker has no business seeing
-        # (sw_registry.rs `client_nav_visible`).
+        # (sw_registry.rs `client_nav_visible_for_ruby`).
         origin = document_origin(landed_realm)
         return sw_navigate_reply(handle, nav_id, '', '', nil) unless Native.sw_client_nav_visible(@sw_partition, handle.to_i, origin == 'null' ? nil : origin)
 
@@ -9461,8 +9461,8 @@ module Capybara
         # its registration's told it first), then — once the host's Activate step does ('sw_activate': Try Activate let it,
         # the outgoing worker no longer holding clients or it skipped waiting) — `activate`, each fired where the engine
         # says it is the one its isolate waits for (sw_registry.rs `Own`), its outcome the marker the host's step waits on
-        # as its `waitUntil` promises settle (`event_settled`) — one parked on a client message (extendable-event-
-        # waituntil's SYN/ACK, fetch-waits-for-activate's 'ACTIVATE') settles from a later inbox dispatch:
+        # as its `waitUntil` promises settle (sw_registry.rs `own_settled_for_ruby`) — one parked on a client message
+        # (extendable-event-waituntil's SYN/ACK, fetch-waits-for-activate's 'ACTIVATE') settles from a later inbox dispatch:
         #   {phase:'install', ok:} — ok:false (a rejected waitUntil) fails the version: the
         #     client marks it redundant and never activates it (Install "installFailed").
         #   {phase:'activated'} — a rejected activate waitUntil still activates (the spec ignores activate failure for
