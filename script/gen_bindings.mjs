@@ -47,7 +47,9 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // it for a script's construction, with its IDL constructor's arguments converted: `shellClass`. `platform: N`: the platform's own
 // construction takes N arguments (`new X(PLATFORM, …)`, by position), which `impl.init(slots, …)` is handed; without it the platform
 // makes none but its slots, with no `init`. `impl` is checked against it as the bridge loads (webidl.js `checkPlatformSteps`), and
-// each `new X(PLATFORM, …)` of the sources as this generates (`checkPlatformConstructions`). `slots`: the attributes whose getter reads a slot of the object's and no more, needing no
+// each `new X(PLATFORM, …)` of the sources as this generates (`checkPlatformConstructions`). `record`, with `shell`: its slots a
+// record `impl.record()` makes, empty — of a class of the implementation's, whose getters read what it holds of the engine
+// (a Request's of its request) — rather than one of no members. `slots`: the attributes whose getter reads a slot of the object's and no more, needing no
 // implementation — a slot of the attribute's name, or, in an object among them, of the name it gives it: a setter, where it
 // has one, stays the implementation's. `event`: an event interface, whose class the binding makes too (`eventInterface`:
 // `define<Name>(Parent, impl)`), its attributes slots of its state that its init fills — but what `event` says otherwise.
@@ -742,10 +744,11 @@ const INTERFACES = [
   ['xhr', 'XMLHttpRequest', { shell: true, slots: ['upload'], omit: { 'trust-token-api': 'setPrivateToken: Private State Tokens are not implemented (a WICG proposal)' } }],
   ['fetch', 'Request', {
     slots: ['method', 'url', 'headers', 'destination', 'referrer', 'referrerPolicy', 'mode', 'credentials', 'cache', 'redirect', 'integrity', 'keepalive', 'isReloadNavigation', 'isHistoryNavigation', 'signal'],
-    install: true,
+    shell: true,
+    record: true,
     omit: { 'local-network-access': 'targetAddressSpace: Local Network Access is not implemented (a WICG proposal)' }
   }],
-  ['fetch', 'Response', { install: true, slots: ['type', 'url', 'redirected', 'status', 'ok', 'statusText', 'headers'] }],
+  ['fetch', 'Response', { shell: true, record: true, slots: ['type', 'url', 'redirected', 'status', 'ok', 'statusText', 'headers'] }],
   ['encoding', 'TextEncoder', { shell: true }],
   ['encoding', 'TextDecoder', { shell: true, slots: ['fatal', 'ignoreBOM'] }],
   ['encoding', 'TextDecoderStream', { shell: true, slots: ['fatal', 'ignoreBOM'] }],
@@ -2422,17 +2425,17 @@ function shellClass(def, constructors, legacy = false) {
   // (…the interfaces it inherits that are shells too, the topmost first: the record stamped by that one's brand)
   const chain = [];
   for (let d = def; d && interfaceOptions(d.name).shell; d = definitions.get(d.inheritance)) chain.unshift(d.name);
-  const { platform } = interfaceOptions(name);
+  const { platform, record } = interfaceOptions(name);
   const platformArguments = ['slots', ...Array.from({ length: platform ?? 0 }, (_, i) => `arguments[${i + 1}]`)].join(', ');
   const lines = [`export function define${name}(${def.inheritance ? 'Parent, ' : ''}impl) {`];
-  lines.push(`  checkPlatformSteps('${name}', impl, ${platform});`);
+  lines.push(`  checkPlatformSteps('${name}', impl, ${platform}${record ? ', true' : ''});`);
   lines.push(`  registerInterface('${name}', (o) => slotsOf(o, '${name}') !== undefined);`);
   for (const c of checks) lines.push(`  const IS_${c} = interfaceCheck('${c}');`);
   if (legacy) lines.push(`  const legacyObject = legacy${name}(impl);`);
   // (…its object made after its arguments are converted: webidl.js `createObject`; `slots.owner` what it answers, a Proxy
   // of it where its `init` made one)
   // (…a legacy platform object made of it, its slots' owner then, before its `init` sees them)
-  const made = [`      const slots = makeSlots(createObject(new.target), '${chain[0]}');`];
+  const made = [`      const slots = makeSlots(createObject(new.target), '${chain[0]}'${record ? ', impl.record()' : ''});`];
   for (const n of chain.slice(1)) made.push(`      slots.${n} = true;`);
   if (legacy) made.push(`      legacyObject(slots.owner);`);
   lines.push(`  const ${name} = ({ ${name}: class extends Object {`);
