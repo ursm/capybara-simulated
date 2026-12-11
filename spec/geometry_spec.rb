@@ -38,6 +38,18 @@ RSpec.describe 'geometry interfaces' do
     expect(got).to eq(['[object DOMRectList]', 1, 30, false])
   end
 
+  # A returned DOMRectList is its rects, read off the list as it was made — and `document.all` its elements — whatever a
+  # page made of their prototypes' `length`.
+  it "marshals a returned DOMRectList and document.all by their items, whatever a page's length getter says" do
+    s = session
+    s.execute_script(<<~JS)
+      Object.defineProperty(DOMRectList.prototype, 'length', {get: () => 0});
+      Object.defineProperty(HTMLAllCollection.prototype, 'length', {get: () => 0});
+    JS
+    expect(s.evaluate_script("document.getElementById('d').getClientRects()").map {|r| r['width'] }).to eq([30])
+    expect(s.evaluate_script('document.all').map(&:tag_name)).to eq(%w[html head meta body div])
+  end
+
   it 'marshals a returned DOMRect through its toJSON, nested in an array or an object too' do
     got = session.evaluate_script("(function () { var r = document.getElementById('d').getBoundingClientRect(); return [r, {rect: r}]; })()")
     expect(got[0].values_at('width', 'height', 'right')).to eq([30, 20, 30])
