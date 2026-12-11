@@ -256,7 +256,7 @@ later would move it by the driver's own script time too; and a worker's
 wall clock, so a service worker that outlives a page reads as far ahead of the
 next one as the last page's virtual time ran ahead of real time — every
 message's time is on the agent's `Date` scale, converted at each end
-(`agentShift`, agent_clock.rs); one going back with the page's ran its
+(`agent_shift_of`, agent_clock.rs); one going back with the page's ran its
 `performance.now()` back too. A navigation
 into the scope of a worker still activating waits for it as Handle Fetch
 says — in place, as long as the worker is at work, the host's event loop
