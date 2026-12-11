@@ -209,13 +209,9 @@ const STEP_SOURCE_INSERTED: u32 = 4;
 const CHANGE_CONNECTED: u32 = 1;
 const CHANGE_REFUSED: u32 = 1 << 1;
 const CHANGE_ASKS_RESET: u32 = 1 << 2;
-// …and whether it inserted or removed a `<picture>`'s `<source>`: a relevant mutation of each of its images, whose
-// source is selected again (HTML "update the image data").
+// …and whether a change of a `<picture>`'s `<source>`s left images owed "update the image data", which the bindings take
+// (image_requests.rs `takePictureImages`).
 const CHANGE_PICTURE_SOURCES: u32 = 1 << 3;
-fn picture_sources(arena: &RealmArena, parent: NodeId, added: &[NodeId], removed: &[NodeId]) -> bool {
-    arena.get(parent).is_some_and(|p| p.is_html_named("picture"))
-        && added.iter().chain(removed).any(|&n| arena.get(n).is_some_and(|d| d.is_html_named("source")))
-}
 
 // What `removing` names: no child (an insertion), every child (replace all), or the one.
 #[derive(Clone, Copy)]
@@ -357,11 +353,15 @@ fn change_children(
     }
     let arena = realm(scope, cid);
     let asks = arena.affects_selectedness(parent, added);
-    let sources = picture_sources(arena, parent, added, &removed);
+    // (…a `<source>` inserted, and the sibling after one removed: where the images it is or was a previous sibling of begin)
+    let source = |n: NodeId| arena.get(n).is_some_and(|d| d.is_html_named("source"));
+    let inserted = added.iter().copied().find(|&n| source(n));
+    let after_removed = siblings.and_then(|(_, next)| next).filter(|_| removed.first().is_some_and(|&r| source(r)));
+    arena.owe_picture_images(parent, &[inserted, after_removed]);
     let flags = (if connected { CHANGE_CONNECTED } else { 0 })
         | (if refused { CHANGE_REFUSED } else { 0 })
         | (if asks { CHANGE_ASKS_RESET } else { 0 })
-        | (if sources { CHANGE_PICTURE_SOURCES } else { 0 });
+        | (if arena.picture_images_owed.is_empty() { 0 } else { CHANGE_PICTURE_SOURCES });
     crate::dom::dom(scope).arena.change_flags.set(flags);
     Some(Ok(removed))
 }
@@ -425,10 +425,9 @@ pub(crate) fn changes_value<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, chan
         }
         let arena = realm(scope, cid);
         let asks = arena.affects_selectedness(*parent, added);
-        let sources = picture_sources(arena, *parent, added, removed);
         let flags = (if *connected { CHANGE_CONNECTED } else { 0 })
             | (if asks { CHANGE_ASKS_RESET } else { 0 })
-            | (if sources { CHANGE_PICTURE_SOURCES } else { 0 });
+            | (if arena.picture_images_owed.is_empty() { 0 } else { CHANGE_PICTURE_SOURCES });
         out.push(v8::Integer::new_from_unsigned(scope, flags).into());
     }
     out

@@ -258,6 +258,31 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "imagesHoldLoad", hold_load, context_id);
     crate::dom::register(scope, ns, "imageFetchLand", fetch_land, context_id);
     crate::dom::register(scope, ns, "imageLazyResume", lazy_resume, context_id);
+    crate::dom::register(scope, ns, "takePictureImages", take_picture_images, context_id);
+}
+
+impl RealmArena {
+    // A change of `picture`'s `<source>`s — one inserted, one removed, one's `srcset`, `sizes`, `media` or `type` set,
+    // changed or removed — is a relevant mutation of each `<img>` child it was or is a previous sibling of (HTML "update
+    // the image data"; Firefox — Chrome updates every one): each from the earliest of `from` on — the source inserted or
+    // changed, the sibling after one removed — owed its update, in tree order.
+    pub(crate) fn owe_picture_images(&mut self, picture: NodeId, from: &[Option<NodeId>]) {
+        let Some(p) = self.get(picture).filter(|p| p.is_html_named("picture")) else { return };
+        let Some(start) = p.children.iter().position(|c| from.contains(&Some(*c))) else { return };
+        let images: Vec<NodeId> = p.children[start..].iter().copied().filter(|&c| self.get(c).is_some_and(|n| n.is_html_named("img"))).collect();
+        for img in images {
+            if !self.picture_images_owed.contains(&img) {
+                self.picture_images_owed.push(img);
+            }
+        }
+    }
+}
+// __dom.takePictureImages() -> the `<img>`s owed "update the image data" by a change of their `<picture>`'s `<source>`s
+// (`owe_picture_images`), taken.
+fn take_picture_images(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope, &args);
+    let owed = std::mem::take(&mut crate::dom::dom(scope).arena.picture_images_owed);
+    rv.set(crate::dom::nodes_value(scope, cid, &owed));
 }
 
 fn element(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<NodeId> {

@@ -1047,6 +1047,9 @@ pub(crate) struct RealmArena {
     pub(crate) sheet_renewals: u32,
     // The `<style>` elements owed a `load` since their sheets were made (sheet_owners.rs `renew_sheet`).
     pub(crate) style_loads_owed: Vec<NodeId>,
+    // The `<img>`s owed "update the image data" by a change of their `<picture>`'s `<source>`s (image_requests.rs
+    // `owe_picture_images`).
+    pub(crate) picture_images_owed: Vec<NodeId>,
     // …how many wrote a tree's edges — a node linked or unlinked, anywhere, by whichever realm's code: what the bindings'
     // collections of a parent's children key on (`edgeGen`)…
     pub(crate) edge_gen: SharedWord,

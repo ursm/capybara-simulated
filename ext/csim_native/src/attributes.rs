@@ -321,7 +321,7 @@ const STEP_BACKUP: u32 = 1 << 18; // a reaction enqueued: the backup element que
 const STEP_REMOVED: u32 = 1 << 19; // the attribute removed: its Attr node detached
 const STEP_POPOVER: u32 = 1 << 20; // a `popover` changed: a showing popover of another state now hidden
 const STEP_LINK_RESOURCE: u32 = 1 << 21; // a `<link>`'s resource may be another: fetched again, its `load` fired
-const STEP_PICTURE_SOURCE: u32 = 1 << 22; // …its candidates or what selects it: its images' data updated too
+const STEP_PICTURE_SOURCE: u32 = 1 << 22; // …its candidates or what selects it: its images after it owed their data's update
 const STEP_PLUGIN: u32 = 1 << 23; // an `<embed>`'s `src` / `type`, an `<object>`'s `data` / `type`: its processing runs
 
 // __dom.attrWrite(element, how, a, b, c, d) -> `[steps, key, oldValue, localName]` of the change made (`how`, above):
@@ -425,6 +425,11 @@ fn attr_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         0
     };
     arena.note_shown_changed(1 + images);
+    if steps & STEP_PICTURE_SOURCE != 0 {
+        if let Some(picture) = arena.parent_of(id) {
+            arena.owe_picture_images(picture, &[Some(id)]);
+        }
+    }
     if caller != cid {
         realm(scope, caller).note_state_changed();
     }

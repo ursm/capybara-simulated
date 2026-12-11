@@ -53,4 +53,29 @@ RSpec.describe 'image source selection' do
     s.execute_script("i.before(Object.assign(document.createElement('source'), {srcset: '/i.png?two'}))")
     expect(poll_until { (v = src.call) == 'two' ? v : nil }).to eq('two')
   end
+
+  # …a relevant mutation of the images it is or was a previous sibling of, and of none before it (HTML "update the image
+  # data"; Firefox, csim-bench misc52 `pic` — Chrome updates them all).
+  it "updates only the images of a picture after the source that changed" do
+    png = File.binread(Dir.glob('spec/wpt/resource-timing/resources/blue.png').first)
+    doc = '<!DOCTYPE html><picture><img id=i1 src="/i.png?a"><img id=i2 src="/i.png?c"></picture>'
+    fetched = []
+    app = lambda do |env|
+      next [200, {'content-type' => 'text/html'}, [doc]] unless env['PATH_INFO'] == '/i.png'
+
+      fetched << env['QUERY_STRING']
+      [200, {'content-type' => 'image/png'}, [png]]
+    end
+    s = simulated_session(app)
+    s.visit 'http://www.example.com/'
+    src = -> { poll_until { (u = s.evaluate_script('i2.currentSrc')).empty? ? nil : u.split('?').last } }
+    expect(src.call).to eq('c')
+    s.execute_script("window.s = Object.assign(document.createElement('source'), {srcset: '/i.png?b'}); i2.before(s)")
+    expect(poll_until { (v = src.call) == 'b' ? v : nil }).to eq('b')
+    s.execute_script("s.media = '(max-width: 1px)'")
+    expect(poll_until { (v = src.call) == 'c' ? v : nil }).to eq('c')
+    s.execute_script('s.remove(); i1.after(s); s.removeAttribute("media"); s.srcset = "/i.png?d"')
+    expect(poll_until { (v = src.call) == 'd' ? v : nil }).to eq('d')
+    expect(fetched.count('a')).to eq(1)
+  end
 end
