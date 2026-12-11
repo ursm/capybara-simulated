@@ -4911,7 +4911,7 @@ module Capybara
       # (…`secure` whether the context that creates it is a secure context, which a dedicated or shared one is as its owner is
       # — HTML "is a secure context", of its owner set[0] — and a service worker always)
       def worker_spawn(url, shared: false, service: false, creator_key: nil, realm_id: 0, controller_handle: 0, sw_scope: nil, sw_registration: 0, script_type: nil, update_via_cache: nil, name: '', cluster_key: nil, credentials: nil,
-                       sw_body: nil, sw_imports: nil, sw_policy: nil, site: nil, isolated: false, secure: true, origin: nil)
+                       sw_body: nil, sw_imports: nil, sw_policy: nil, site: nil, isolated: false, secure: true, origin: nil, site_for_cookies: nil)
         # A NEGATIVE realm_id is the worker-parent convention (a NESTED worker — `new
         # Worker` inside a worker isolate tags -(its own handle)): the spawn runs on the
         # PARENT WORKER's thread, so record the creator, route the child's messages back
@@ -5013,13 +5013,14 @@ module Capybara
         record = {handle: handle, host: @worker_host, thread: nil, inbox: inbox, rt: nil, rt_lock: Mutex.new}
         # What its requests and its realm carry, as it was made — the engine's (worker_records.rs `Identity`): its storage
         # partition its owner document's (a nested worker's its parent's: blob_rules.rs `partition_site`); a dedicated or
-        # shared worker's site for cookies its owner document's — HTML's worker settings — which its fetches, on its own
-        # thread, are judged by (a nested worker's its parent's, an opaque origin's none: a sandboxed frame's); its
+        # shared worker's site for cookies its owner document's — HTML's worker settings, its constructor's to tell,
+        # `site_for_cookies` — which its fetches, on its own thread, are judged by (a nested worker's its parent's, an
+        # opaque origin's none: a sandboxed frame's); its
         # creator's origin key and agent cluster key; whether it is cross-origin isolated and a secure context.
         cookie_site =
           if service || Native.opaque_origin_key?(creator_key.to_s) then nil
           elsif parent_worker then @worker_host.worker_site_for_cookies(parent_worker)&.first
-          else site_for_cookies(realm_id)
+          else site_for_cookies
           end
         creator_client = parent_worker ? @worker_host.worker_client_id(parent_worker.to_i) : @worker_host.client_id(realm_id.to_i)
         uvc            = service ? update_via_cache || sw_scope_update_via_cache(sw_scope, site) : nil
@@ -12423,10 +12424,6 @@ module Capybara
         mode, credentials, policy, opaque = Native.subresource_plan_fields(plan.to_i)
         [mode == 'cors', credentials, pinned_client(client_for(realm, policy, referrer: referrer.to_s.empty? ? nil : referrer, opaque: opaque))]
       end
-      # A document's site for cookies (RFC 6265bis "site for cookies"): its top-level document's site where every ancestor
-      # of it is of that site, else none (nil) — an about:blank / srcdoc one inheriting its creator's: the engine's
-      # (referrer.rs `site_for_cookies`).
-      private def site_for_cookies(realm_id) = @runtime.realm_direct_call(0, 'siteForCookies', realm_id.to_i)
 
       # A navigation's hop sent over the network — its request to `url` by method `method`, of `body` (nil none) and
       # `content_type` — carrying the headers its navigation gives it (navigation_fetch.rs `hop`: its Fetch

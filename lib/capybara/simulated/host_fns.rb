@@ -114,7 +114,8 @@ module Capybara
             isolated:          r['isolated'] == true,
             origin:            r['origin'],
             credentials:       r['credentials'],
-            secure:            r['secure'] == true
+            secure:            r['secure'] == true,
+            site_for_cookies:  r['siteForCookies']
           )
         },
         # A register(), update() or unregister(), scheduled as a job at its scope (see sw_schedule_job), and the job run, the
