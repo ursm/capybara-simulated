@@ -67,6 +67,18 @@ RSpec.describe "the platform's functions" do
     JS
   end
 
+  # (…ECMA-402 ChainDateTimeFormat: called without `new` on an object that inherits its prototype, it initializes that
+  # object and answers it — the legacy constructor behaviour V8 keeps, whatever time zone the driver stands it in with)
+  it 'answers the object Intl.DateTimeFormat is called on without new' do
+    session.visit '/'
+    expect(read(<<~JS)).to be(true)
+      (() => {
+        const o = Object.create(Intl.DateTimeFormat.prototype);
+        return Intl.DateTimeFormat.call(o) === o;
+      })()
+    JS
+  end
+
   it 'read as native code, a page\'s own as it wrote them' do
     session.visit '/'
     got = read(<<~JS)
