@@ -446,6 +446,24 @@ impl WireReply {
     pub(crate) fn redirected(&self) -> bool {
         self.0.get("redirected") == Some(&Json::Bool(true))
     }
+    // Its header `name` (lowercase), its fields combined, as its header list has them where it carries one, else its
+    // combined headers; None for none.
+    pub(crate) fn header(&self, name: &str) -> Option<String> {
+        match (self.0.get("header_list"), self.0.get("headers")) {
+            (Some(Json::Array(list)), _) => {
+                let fields: Vec<&str> = list
+                    .iter()
+                    .filter_map(|pair| match pair.as_array().map(Vec::as_slice) {
+                        Some([Json::String(n), Json::String(value)]) if n.eq_ignore_ascii_case(name) => Some(value.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                (!fields.is_empty()).then(|| fields.join(", "))
+            }
+            (_, Some(Json::Object(headers))) => headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).and_then(|(_, v)| v.as_str()).map(str::to_owned),
+            _ => None,
+        }
+    }
     // Its distinct Location fields, as its header list has them field by field where a redirect's carries one
     // (`header_list`), else of its combined headers.
     pub(crate) fn locations(&self) -> Vec<Vec<u8>> {

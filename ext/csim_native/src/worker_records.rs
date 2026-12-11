@@ -201,8 +201,10 @@ impl Record {
 // What a worker's requests and its realm carry, as it was made (HTML's worker environment settings): its storage
 // partition (its owner document's top-level site; a nested worker's its parent's; a service worker's its registration's),
 // its site for cookies (a dedicated or shared worker's, its owner document's — none, `null`, of an opaque origin's; a
-// service worker's not kept: its script's URL's), its creator's origin key and agent cluster key, and whether it is
-// cross-origin isolated and a secure context. Kept apart from the record, past its leaving the registry: a request its
+// service worker's not kept: its script's URL's), its creator's origin key and agent cluster key, whether it is
+// cross-origin isolated and a secure context, its referrer policy (its global's policy container's: HTML "initialize a
+// worker global scope's policy container" — its script's response's, a blob: script's its creator's) and its creator's,
+// which its module graph is fetched under where a module names none. Kept apart from the record, past its leaving the registry: a request its
 // thread — or a thread its thread spawned, a keepalive fetch's — still has in flight is the worker's all the same, until
 // the session's reset.
 #[derive(Clone, Debug, Default)]
@@ -213,6 +215,8 @@ struct Identity {
     cluster_key: Option<String>,
     isolated: bool,
     secure: bool,
+    referrer_policy: &'static str,
+    creator_policy: &'static str,
 }
 
 #[derive(Default)]
@@ -316,20 +320,44 @@ impl WorkerHost {
         drop(records);
         self.stirred.notify_all();
     }
-    // #worker_identity(handle, partition, keeps_site, site_for_cookies, creator_key, cluster_key, group, isolated, secure) —
-    // what its requests and its realm carry, as it was made (`Identity`): `keeps_site` false for a worker that keeps no site
-    // for cookies of its own (a service worker), `site_for_cookies` nil for an opaque one's; its agent cluster (HTML
-    // "obtain a dedicated/shared worker agent") a dedicated worker's its creator's, `cluster_key`, a shared or service
-    // worker's one of its own in the browsing context group `group` (its record made first: `#worker_new`).
+    // #worker_identity(handle, partition, keeps_site, site_for_cookies, creator_key, cluster_key, group, isolated, secure,
+    // referrer_policy) — what its requests and its realm carry, as it was made (`Identity`): `keeps_site` false for a
+    // worker that keeps no site for cookies of its own (a service worker), `site_for_cookies` nil for an opaque one's; its
+    // agent cluster (HTML "obtain a dedicated/shared worker agent") a dedicated worker's its creator's, `cluster_key`, a
+    // shared or service worker's one of its own in the browsing context group `group` (its record made first:
+    // `#worker_new`); `referrer_policy` its creator's, which a blob: script's worker keeps (its policy container a clone
+    // of its creator's) and the response of any other's replaces (`worker_script_policy`).
     #[allow(clippy::too_many_arguments)]
-    fn worker_identity(&self, handle: i64, partition: String, keeps_site: bool, site_for_cookies: Option<String>, creator_key: Option<String>, cluster_key: Option<String>, group: String, isolated: bool, secure: bool) {
+    fn worker_identity(&self, handle: i64, partition: String, keeps_site: bool, site_for_cookies: Option<String>, creator_key: Option<String>, cluster_key: Option<String>, group: String, isolated: bool, secure: bool, referrer_policy: String) {
         let mut records = self.records();
         let cluster_key = match records.map.get(&handle).map(|r| r.kind) {
             Some(Kind::Shared | Kind::Service) => Some(format!("{group}|worker:{handle}")),
             _ => cluster_key,
         };
-        let identity = Identity { partition, site_for_cookies: keeps_site.then_some(site_for_cookies), creator_key, cluster_key, isolated, secure };
+        let referrer_policy = crate::url_ops::known_policy(&referrer_policy);
+        let identity = Identity { partition, site_for_cookies: keeps_site.then_some(site_for_cookies), creator_key, cluster_key, isolated, secure, referrer_policy, creator_policy: referrer_policy };
         records.identities.insert(handle, identity);
+    }
+    // #worker_script_policy(handle, policy) — its script came of a response that sets referrer policy `policy` ('' none):
+    // its policy container is made of that response (a data: script's too, which sets none).
+    fn worker_script_policy(&self, handle: i64, policy: String) {
+        if let Some(i) = self.records().identities.get_mut(&handle) {
+            i.referrer_policy = crate::url_ops::known_policy(&policy);
+        }
+    }
+    // #worker_referrer_policy(handle) -> its policy container's referrer policy, '' for none — what its requests are made
+    // under where they name none, a nested worker's script's among them.
+    fn worker_referrer_policy(&self, handle: i64) -> &'static str {
+        self.identity(handle, "", |i| i.referrer_policy)
+    }
+    // #worker_module_policy(handle) -> the referrer policy its module graph's imports are fetched under: its script's
+    // response's where it names one, else its creator's — the graph's fetch client is its creator's environment (HTML
+    // "run a worker": "fetch a module worker script graph" given the outside settings; "fetch a single module script" a
+    // module response's `Referrer-Policy` for its descendants). (A module that names one of its own below it not told
+    // apart: its graph's own. And a service worker's creator policy is its script's response's: the Update job's client,
+    // whose policy its graph's fetch would fall back to, is not kept — a soft update has none, the default.)
+    fn worker_module_policy(&self, handle: i64) -> &'static str {
+        self.identity(handle, "", |i| if i.referrer_policy.is_empty() { i.creator_policy } else { i.referrer_policy })
     }
     fn identity<R>(&self, handle: i64, none: R, f: impl FnOnce(&Identity) -> R) -> R {
         self.records().identities.get(&handle).map_or(none, f)
@@ -949,7 +977,10 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_unmade", method!(WorkerHost::worker_unmade, 1))?;
     class.define_method("workers_clear", method!(WorkerHost::workers_clear, 0))?;
     class.define_method("worker_kind", method!(WorkerHost::worker_kind, 1))?;
-    class.define_method("worker_identity", method!(WorkerHost::worker_identity, 9))?;
+    class.define_method("worker_identity", method!(WorkerHost::worker_identity, 10))?;
+    class.define_method("worker_script_policy", method!(WorkerHost::worker_script_policy, 2))?;
+    class.define_method("worker_referrer_policy", method!(WorkerHost::worker_referrer_policy, 1))?;
+    class.define_method("worker_module_policy", method!(WorkerHost::worker_module_policy, 1))?;
     class.define_method("worker_origin_key", method!(WorkerHost::worker_origin_key, 2))?;
     class.define_method("worker_client_origin", method!(WorkerHost::worker_client_origin, 2))?;
     class.define_method("worker_request_client", method!(WorkerHost::worker_request_client, 1))?;
@@ -1210,11 +1241,11 @@ mod tests {
     #[test]
     fn a_worker_s_identity_outlives_its_record_until_the_reset() {
         let host = host_with("dedicated");
-        host.worker_identity(1, "https://a.test".into(), true, None, Some("https://a.test".into()), None, String::new(), false, true);
+        host.worker_identity(1, "https://a.test".into(), true, None, Some("https://a.test".into()), None, String::new(), false, true, String::new());
         host.worker_drop(1);
         assert_eq!(host.worker_partition(1).as_deref(), Some("https://a.test"));
         assert_eq!(host.worker_site_for_cookies(1), Some((None,)));
-        host.worker_identity(2, String::new(), false, Some("x".into()), None, None, String::new(), false, true);
+        host.worker_identity(2, String::new(), false, Some("x".into()), None, None, String::new(), false, true, String::new());
         assert_eq!(host.worker_site_for_cookies(2), None);
         host.workers_clear();
         assert_eq!(host.worker_partition(1), None);

@@ -94,7 +94,7 @@ impl Client {
     fn of(arena: &mut RealmArena, cid: i32) -> Client {
         let realm = arena.enter(cid);
         let (url, origin) = (realm.location.href().to_owned(), realm.location.origin().to_owned());
-        let policy = realm.realm_document(cid).map_or("", |doc| realm.document_referrer_policy(doc));
+        let policy = realm.container_referrer_policy(cid);
         let referrer = crate::referrer::client_referrer_source(arena, cid);
         let ancestors = crate::referrer::request_ancestors(arena, cid);
         Client { realm: cid, url, origin, policy, referrer, ancestors }

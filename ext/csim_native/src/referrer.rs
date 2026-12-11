@@ -200,7 +200,7 @@ struct Document {
 fn document(arena: &mut RealmArena, r: i32) -> Document {
     let realm = if arena.enter_known(r).is_some() { r } else { 0 };
     let arena = arena.enter(realm);
-    let policy = arena.realm_document(realm).map_or("", |doc| arena.document_referrer_policy(doc));
+    let policy = arena.container_referrer_policy(realm);
     Document { realm, url: arena.location.href().to_owned(), opaque: arena.location.origin() == "null", policy }
 }
 // The realm of the document a frame realm `r`'s container was in (navigables.rs `parent_realm`) — the page's for none: a

@@ -7,8 +7,9 @@
 // next hop's to match again (worker-interception-redirect Case #3), until one lets a hop through: from then on none sees
 // the chain (Service Workers "Handle Fetch": the request's service-workers mode `none`; Cases #1/#2), the network
 // follows the rest of it. And what the worker is made of it: its URL the response's, its controller the last service
-// worker that got a fetch event (the spec's "final service worker"), and whether its creator files a Resource Timing
-// entry for it. The host keeps the transport, the service workers' round trips and the script it starts the worker with;
+// worker that got a fetch event (the spec's "final service worker"), the referrer policy its response's
+// `Referrer-Policy` sets its global's policy container to (HTML "run a worker": a policy container made of the response),
+// and whether its creator files a Resource Timing entry for it. The host keeps the transport, the service workers' round trips and the script it starts the worker with;
 // it asks this as each hop begins (`begin_hop`) and of what answered it (`worker_reply`, or `network`).
 
 use std::cell::RefCell;
@@ -24,6 +25,8 @@ struct Hops {
     answered_by: Option<u32>,
     // Whether the network answered the script.
     from_network: bool,
+    // The referrer policy the response that answered it sets, '' for none.
+    policy: &'static str,
 }
 
 #[magnus::wrap(class = "Capybara::Simulated::Native::WorkerScriptFetch", free_immediately)]
@@ -82,6 +85,7 @@ impl WorkerScriptFetch {
                 },
                 answered_by: None,
                 from_network: false,
+                policy: "",
             }),
         }
     }
@@ -114,17 +118,25 @@ impl WorkerScriptFetch {
             return Ok(Some((Step::Fail.name(), None)));
         }
         let step = rb_self.step(reply.number("status").unwrap_or(200), &reply.locations(), Some(reply.text("url").to_owned()));
+        rb_self.st.borrow_mut().policy = reply.header("referrer-policy").as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
         let body = (step == Step::Script).then(|| ruby.str_from_slice(&reply.bytes("body_b64").unwrap_or_default()));
         Ok(Some((step.name(), body)))
     }
 
-    // #network(status, url) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the fetch —
-    // the response of `status` at `url` it came to, its redirects followed (a same-origin one's alone: the request's mode
-    // fails one to another origin), a redirect status where it had no Location to follow.
-    fn network(&self, status: u32, url: String) -> &'static str {
+    // #network(status, url, policy) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the
+    // fetch — the response of `status` at `url` it came to, its redirects followed (a same-origin one's alone: the
+    // request's mode fails one to another origin), a redirect status where it had no Location to follow — `policy` its
+    // `Referrer-Policy` header's value (nil none).
+    fn network(&self, status: u32, url: String, policy: Option<String>) -> &'static str {
         let step = self.step(status, &[], Some(url));
-        self.st.borrow_mut().from_network = step == Step::Script;
+        let mut st = self.st.borrow_mut();
+        st.from_network = step == Step::Script;
+        st.policy = policy.as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
         step.name()
+    }
+    // #referrer_policy -> the referrer policy the response that answered it sets, '' for none.
+    fn referrer_policy(&self) -> &'static str {
+        self.st.borrow().policy
     }
 
     fn step(&self, status: u32, locations: &[Vec<u8>], url: Option<String>) -> Step {
@@ -181,7 +193,8 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_singleton_method("new", function!(WorkerScriptFetch::new, 3))?;
     class.define_method("begin_hop", method!(WorkerScriptFetch::begin_hop, 0))?;
     class.define_method("worker_reply", method!(WorkerScriptFetch::worker_reply, 2))?;
-    class.define_method("network", method!(WorkerScriptFetch::network, 2))?;
+    class.define_method("network", method!(WorkerScriptFetch::network, 3))?;
+    class.define_method("referrer_policy", method!(WorkerScriptFetch::referrer_policy, 0))?;
     class.define_method("target", method!(WorkerScriptFetch::target, 0))?;
     class.define_method("redirected?", method!(WorkerScriptFetch::redirected, 0))?;
     class.define_method("redirects", method!(WorkerScriptFetch::redirects, 0))?;
@@ -210,20 +223,23 @@ mod tests {
         assert!(f.redirected());
         assert!(!f.timed());
         // (…the network's answer, its own redirects followed, the script's URL the one it came to)
-        assert_eq!(f.network(200, "http://a.test/last.js".to_owned()), "script");
+        // (…its `Referrer-Policy` fields combined, the last it knows the one set)
+        assert_eq!(f.network(200, "http://a.test/last.js".to_owned(), Some("no-referrer, bogus".to_owned())), "script");
         assert_eq!(f.target(), "http://a.test/last.js");
+        assert_eq!(f.referrer_policy(), "no-referrer");
         assert_eq!(f.controller(), Some(3));
         assert!(f.timed());
         // (…a shared worker's no entry of its creator's, an HTTP error's none)
         let shared = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), true);
         shared.begin_hop();
-        assert_eq!(shared.network(200, "http://a.test/w.js".to_owned()), "script");
+        assert_eq!(shared.network(200, "http://a.test/w.js".to_owned(), None), "script");
         assert!(!shared.timed());
         let missing = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
         missing.begin_hop();
-        assert_eq!(missing.network(404, "http://a.test/w.js".to_owned()), "not_ok");
+        assert_eq!(missing.network(404, "http://a.test/w.js".to_owned(), None), "not_ok");
         assert!(!missing.timed());
         assert_eq!(missing.controller(), None);
+        assert_eq!(missing.referrer_policy(), "");
     }
 
     #[test]

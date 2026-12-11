@@ -300,8 +300,10 @@ impl ServiceWorkerUpdate {
     }
     // #outcome -> what the job does with it (`job_fetched`): `{'error' => class}` — 'network', 'redirect' (TypeErrors), 'mime',
     // 'scope' (SecurityErrors), which update() rejects with — or `{'changed' => false}`, or `{'changed' => true, 'body' => the
-    // main script's bytes, 'imports' => the new version's script resource map}`, nil where nothing is in it; `'checked'`
-    // whether that was an update check of the network's.
+    // main script's bytes, 'imports' => the new version's script resource map, 'referrer_policy' => the one its response's
+    // `Referrer-Policy` sets the worker's policy container to ('' none: "Run Service Worker", a policy container made of
+    // the script resource's response)}`, nil where nothing is in it; `'checked'` whether that was an update check of the
+    // network's.
     fn outcome(ruby: &magnus::Ruby, rb_self: &Self) -> Result<magnus::RHash, magnus::Error> {
         let progress = rb_self.progress.borrow();
         let out = ruby.hash_new();
@@ -314,6 +316,9 @@ impl ServiceWorkerUpdate {
         if progress.changed {
             let script = progress.script.as_ref();
             out.aset("body", ruby.str_from_slice(script.map_or(&[][..], |s| &s.body)))?;
+            // (…its `Referrer-Policy` fields combined, as a header's value is: the last policy of them it knows)
+            let fields: Vec<&str> = script.map_or(Vec::new(), |s| s.headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("referrer-policy")).map(|(_, v)| v.as_str()).collect());
+            out.aset("referrer_policy", crate::url_ops::policy_of_header(&fields.join(",")).unwrap_or(""))?;
             let imports = ruby.hash_new();
             for (url, response) in &progress.imports {
                 imports.aset(url.as_str(), response.map_entry(ruby)?)?;

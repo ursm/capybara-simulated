@@ -2,8 +2,8 @@
 // (a navigation's reserved one — its environment's id, told again for each document a reused realm holds, the page's —
 // or a dedicated or shared worker's), the session whose service-worker registry holds it as a client (sw_registry.rs:
 // none for a realm no client — an opaque origin's, a discarded one's), the window key of a window `window.open` made — the
-// realm of its first document, which the documents it navigates to keep — and a worker's handle, its agent's owner token
-// and whether it is a module worker. Kept in the realm's state (`RealmState::identity`), for its context's lifetime.
+// realm of its first document, which the documents it navigates to keep — and a worker's handle, its agent's owner token,
+// whether it is a module worker and its policy container's referrer policy. Kept in the realm's state (`RealmState::identity`), for its context's lifetime.
 
 #[derive(Default)]
 pub(crate) struct RealmIdentity {
@@ -16,6 +16,9 @@ pub(crate) struct RealmIdentity {
     // (…a worker's storage partition — its owner document's top-level site, the host's to say: blob_rules.rs
     // `partition_site` — which no realm of its isolate shows)
     partition: Option<String>,
+    // (…a worker's referrer policy — its global's policy container's, which no document of it holds: '' for none —
+    // worker_records.rs `worker_referrer_policy`)
+    referrer_policy: &'static str,
 }
 impl RealmIdentity {
     // (…the registry's client it is — its session's partition and its id — none for a realm no client)
@@ -33,6 +36,10 @@ impl RealmIdentity {
     // (…a worker's handle, 0 for a window's realm)
     pub(crate) fn worker_handle(&self) -> u32 {
         self.worker_handle
+    }
+    // (…a worker's referrer policy, '' for none)
+    pub(crate) fn referrer_policy(&self) -> &'static str {
+        self.referrer_policy
     }
     // (…whether it is a window `window.open` made, the host's window key its)
     pub(crate) fn is_window(&self) -> bool {
@@ -53,8 +60,8 @@ fn of<T>(scope: &mut v8::PinScope<'_, '_>, cid: i32, f: impl FnOnce(&RealmIdenti
     crate::dom::realm(scope, cid).realm_state(cid).map(|s| f(&s.identity))
 }
 
-// __dom.realmIdentify(field, value): the host's telling of the calling realm's `field` — 'clientId', 'partition'
-// (strings), 'windowKey', 'workerHandle', 'agentOwner', 'swPartition' (numbers: 0 for none), 'moduleWorker' (true).
+// __dom.realmIdentify(field, value): the host's telling of the calling realm's `field` — 'clientId', 'partition',
+// 'referrerPolicy' (strings: a policy that is none, none), 'windowKey', 'workerHandle', 'agentOwner', 'swPartition' (numbers: 0 for none), 'moduleWorker' (true).
 fn identify_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let field = args.get(0).to_rust_string_lossy(scope);
     let value = args.get(1);
@@ -70,6 +77,7 @@ fn identify_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         "swPartition" => identity.sw_partition = number as u64,
         "moduleWorker" => identity.module_worker = flag,
         "partition" => identity.partition = Some(text),
+        "referrerPolicy" => identity.referrer_policy = crate::url_ops::known_policy(&text),
         _ => {}
     }
 }

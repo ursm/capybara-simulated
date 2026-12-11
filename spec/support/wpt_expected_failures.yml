@@ -53223,14 +53223,6 @@ fetch/api/policies/csp-blocked-worker.html:
 - Fetch is blocked by CSP, got a TypeError
 fetch/api/policies/csp-blocked.html:
 - Fetch is blocked by CSP, got a TypeError
-fetch/api/policies/referrer-origin-service-worker.https.html:
-- Cross-origin referrer is overridden by client origin
-- Request's referrer is origin
-fetch/api/policies/referrer-origin-when-cross-origin-service-worker.https.html:
-- Request's referrer is origin
-fetch/api/policies/referrer-origin-worker.html:
-- Cross-origin referrer is overridden by client origin
-- Request's referrer is origin
 fetch/api/redirect/redirect-keepalive.https.any.js:
 - "[keepalive][iframe][load] mixed content redirect"
 fetch/api/redirect/redirect-origin.any.js:
@@ -57208,8 +57200,6 @@ service-workers/service-worker/referrer-policy-header.https.html:
   (origin) should only have origin.
 - Referrer for a main resource redirected with referrer-policy (origin) should only
   have origin.
-- Referrer for fetch requests initiated from a service worker with referrer-policy
-  (origin) should only have origin.
 service-workers/service-worker/registration-script-module.https.html:
 - Registering invalid chunked encoding script with flush
 service-workers/service-worker/registration-script.https.html:

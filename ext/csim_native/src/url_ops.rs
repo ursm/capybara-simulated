@@ -295,6 +295,14 @@ impl crate::dom::RealmArena {
     pub(crate) fn document_referrer_policy(&self, doc: crate::dom::NodeId) -> &'static str {
         self.referrer_policies.get(&doc).copied().unwrap_or("")
     }
+    // …and the referrer policy of realm `r`'s policy container: its document's, or — a worker's global, of no document —
+    // the one its script's response set (realm_identity.rs: HTML "run a worker"); '' for none.
+    pub(crate) fn container_referrer_policy(&self, r: i32) -> &'static str {
+        match self.realm_document(r) {
+            Some(doc) => self.document_referrer_policy(doc),
+            None => self.realm_state(r).map_or("", |s| s.identity.referrer_policy()),
+        }
+    }
     // A style sheet at `location` made of a response whose `Referrer-Policy` header is `header` (None: no such header):
     // the sheet's referrer policy, which the requests it is responsible for — its `@import`s', its images', its fonts' —
     // are made under (Referrer Policy §7 "Integration with CSS": a sheet processes the header and stores a policy as a
@@ -309,6 +317,10 @@ impl crate::dom::RealmArena {
     pub(crate) fn sheet_referrer_policy(&self, location: &str) -> Option<&'static str> {
         self.sheet_policies.get(location).copied()
     }
+}
+// A referrer policy as it is named, '' for one that is none.
+pub(crate) fn known_policy(policy: &str) -> &'static str {
+    POLICIES.iter().copied().find(|&p| !p.is_empty() && p == policy).unwrap_or("")
 }
 // Fetch "parse a referrer policy from a `Referrer-Policy` header": the last of its comma-separated tokens that is a
 // policy — matched as it is, case and all (`No-Referrer` none: a token "is a referrer policy" as the string it is,
@@ -361,9 +373,9 @@ fn inherit_referrer_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Functi
 }
 // …`policy` ('' none, or no policy: the default's) the referrer policy `doc` begins with.
 pub(crate) fn inherit_referrer_policy(arena: &mut crate::dom::RealmArena, doc: crate::dom::NodeId, policy: &str) {
-    match POLICIES.iter().find(|&&p| !p.is_empty() && p == policy) {
-        Some(&p) => arena.referrer_policies.insert(doc, p),
-        None => arena.referrer_policies.remove(&doc),
+    match known_policy(policy) {
+        "" => arena.referrer_policies.remove(&doc),
+        p => arena.referrer_policies.insert(doc, p),
     };
 }
 // __dom.noteRequestPolicy(nid): `note_request_policy`.
