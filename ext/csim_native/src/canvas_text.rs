@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::canvas_state::{handle, CanvasStateHandle, ALIGNS, KERNINGS};
-use crate::font::Caps;
+use crate::font::{Caps, Synthesis};
 use crate::text::{line, Baseline, Placement};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
@@ -39,7 +39,8 @@ impl Setting {
     }
     // The state's — the canvas element's direction where `direction: inherit` takes it, the root's font size where a
     // letter or word spacing is in `rem` (canvas_state.rs `inherited_rtl`, `root_font_size`), each a style read asked
-    // only then — drawn with `face`, setting the capitals of its `fontVariantCaps`, else of its font's `small-caps`.
+    // only then — drawn with `face`, setting the capitals of its `fontVariantCaps`, else of its font's `small-caps`, and
+    // drawing the bold and the slant its face lacks.
     fn of(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, face: i32, canvas: v8::Local<'_, v8::Value>) -> Setting {
         let (inherits, rem) = {
             let s = h.state();
@@ -65,8 +66,10 @@ impl Setting {
             0 if s.font.small_caps => Caps::SmallCaps,
             k => Caps::ALL.get(usize::from(k)).copied().unwrap_or_default(),
         };
+        // (…as a page's text draws them, by its style's own angle — a canvas `font` has no `font-synthesis`)
+        let synthesis = Synthesis { bold: s.font.weight >= 600.0, skew: s.font.slope.to_radians().tan() };
         Setting {
-            face: crate::font::register_caps(face, caps),
+            face: crate::font::register_setting(face, caps, synthesis),
             size: s.font.px,
             kerning: KERNINGS[s.kerning as usize] != "none",
             rtl,

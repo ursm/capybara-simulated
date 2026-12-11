@@ -204,7 +204,7 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
                 None => crate::system_fonts::stack(family, bucket),
             };
             let h = path.map_or(-1, |p| crate::font::register_path(&p));
-            own.as_ref().map_or(h, |&(k, _)| crate::font::register_scaled(h, faces[k].size_adjust))
+            own.as_ref().map_or(h, |&(k, _)| faces[k].set(h))
         }
     };
     let resolved = (handle, overrides);
@@ -240,7 +240,8 @@ fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: 
             members.push(crate::font::StackMember { ranges, handle: -1, vertical: None, wanted });
             continue;
         };
-        let h = crate::font::register_scaled(crate::font::register_path(path), face.map_or(1.0, |f| f.size_adjust));
+        let h = crate::font::register_path(path);
+        let h = face.map_or(h, |f| f.set(h));
         if h < 0 {
             return -1;
         }

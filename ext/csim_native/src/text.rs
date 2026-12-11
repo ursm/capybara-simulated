@@ -15,6 +15,7 @@ use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::canvas_path::Ring;
+use crate::font::Synthesis;
 
 // A face text is shaped and drawn in: its file's bytes, the index of the face in them (a collection — a `.ttc` — holds
 // several), and its shaping tables, parsed once. Read once per process (`face`).
@@ -73,12 +74,14 @@ fn fallback(pattern: String) -> Option<Arc<Face>> {
 }
 
 // A run of the line in one face at one size: its text, the face, its size as a multiple of the font's (its face's
-// `size-adjust`, and a synthesized small capital's 0.7), and the features its capitals turn on.
+// `size-adjust`, and a synthesized small capital's 0.7), the features its capitals turn on, and the bold and slant it
+// synthesizes.
 struct Run {
     text: String,
     face: Arc<Face>,
     size: f64,
     features: &'static [[u8; 4]],
+    synthesis: Synthesis,
 }
 
 // A synthesized small capital: a letter set as its capital at this fraction of the font size (Chrome's; Firefox's is
@@ -86,17 +89,17 @@ struct Run {
 pub(crate) const SMALL_CAPS_SIZE: f64 = 0.7;
 
 // How a face sets a `font-variant-caps` (CSS Fonts 4 §6.6): the features it turns on — on every character, or on the
-// capitals a `unicase` without `unic` sets as small capitals (`Synth::UpperAsSmall`) — and which letters it synthesizes
+// capitals a `unicase` without `unic` sets as small capitals (`CapsSynth::UpperAsSmall`) — and which letters it synthesizes
 // where the face has no glyphs for them.
 struct CapsPlan {
     features: &'static [[u8; 4]],
-    synth: Synth,
+    synth: CapsSynth,
 }
 // The letters a face sets as capitals of their own (`SMALL_CAPS_SIZE`) for want of the glyphs: none, the lowercase
 // (`small-caps`), every cased one (`all-small-caps`), the uppercase (a `unicase` of a face with no `smcp` either) — or the
 // uppercase set as their lowercase's small capitals, the face's `smcp` (a `unicase` of a face with no `unic`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) enum Synth {
+pub(crate) enum CapsSynth {
     #[default]
     None,
     Lower,
@@ -104,16 +107,16 @@ pub(crate) enum Synth {
     Upper,
     UpperAsSmall,
 }
-impl Synth {
+impl CapsSynth {
     // Whether `c` is set as its capital at `SMALL_CAPS_SIZE`. A caseless character never is: "it must not attempt to
     // simulate alternates for codepoints which are considered caseless" (Firefox; Chrome scales a digit and a space
     // under `all-small-caps` and `unicase`).
     pub(crate) fn scales(self, c: char) -> bool {
         match self {
-            Synth::Lower => lower(c),
-            Synth::Cased => lower(c) || upper(c),
-            Synth::Upper => upper(c),
-            Synth::None | Synth::UpperAsSmall => false,
+            CapsSynth::Lower => lower(c),
+            CapsSynth::Cased => lower(c) || upper(c),
+            CapsSynth::Upper => upper(c),
+            CapsSynth::None | CapsSynth::UpperAsSmall => false,
         }
     }
 }
@@ -139,28 +142,28 @@ fn caps_plan(face: &Face, caps: crate::font::Caps) -> CapsPlan {
     use crate::font::Caps;
     let plan = |features: &'static [[u8; 4]], synth| CapsPlan { features, synth };
     match caps {
-        Caps::Normal => plan(&[], Synth::None),
-        Caps::SmallCaps if face.has(b"smcp") => plan(&SMCP, Synth::None),
-        Caps::SmallCaps => plan(&[], Synth::Lower),
-        Caps::AllSmallCaps if face.has(b"smcp") && face.has(b"c2sc") => plan(&C2SC_SMCP, Synth::None),
-        Caps::AllSmallCaps => plan(&[], Synth::Cased),
-        Caps::PetiteCaps if face.has(b"pcap") => plan(&PCAP, Synth::None),
+        Caps::Normal => plan(&[], CapsSynth::None),
+        Caps::SmallCaps if face.has(b"smcp") => plan(&SMCP, CapsSynth::None),
+        Caps::SmallCaps => plan(&[], CapsSynth::Lower),
+        Caps::AllSmallCaps if face.has(b"smcp") && face.has(b"c2sc") => plan(&C2SC_SMCP, CapsSynth::None),
+        Caps::AllSmallCaps => plan(&[], CapsSynth::Cased),
+        Caps::PetiteCaps if face.has(b"pcap") => plan(&PCAP, CapsSynth::None),
         Caps::PetiteCaps => caps_plan(face, Caps::SmallCaps),
-        Caps::AllPetiteCaps if face.has(b"pcap") && face.has(b"c2pc") => plan(&C2PC_PCAP, Synth::None),
+        Caps::AllPetiteCaps if face.has(b"pcap") && face.has(b"c2pc") => plan(&C2PC_PCAP, CapsSynth::None),
         Caps::AllPetiteCaps => caps_plan(face, Caps::AllSmallCaps),
-        Caps::Unicase if face.has(b"unic") => plan(&UNIC, Synth::None),
-        Caps::Unicase if face.has(b"smcp") => plan(&SMCP, Synth::UpperAsSmall),
-        Caps::Unicase => plan(&[], Synth::Upper),
-        Caps::TitlingCaps if face.has(b"titl") => plan(&TITL, Synth::None),
-        Caps::TitlingCaps => plan(&[], Synth::None),
+        Caps::Unicase if face.has(b"unic") => plan(&UNIC, CapsSynth::None),
+        Caps::Unicase if face.has(b"smcp") => plan(&SMCP, CapsSynth::UpperAsSmall),
+        Caps::Unicase => plan(&[], CapsSynth::Upper),
+        Caps::TitlingCaps if face.has(b"titl") => plan(&TITL, CapsSynth::None),
+        Caps::TitlingCaps => plan(&[], CapsSynth::None),
     }
 }
 // How the plan sets `c`: the text it shapes it as — its capital, or a capital's lowercase — the fraction of the size it
 // is set at, and the features it turns on for it.
 fn set_as(plan: &CapsPlan, c: char) -> (String, f64, &'static [[u8; 4]]) {
     match plan.synth {
-        Synth::UpperAsSmall if upper(c) => (c.to_lowercase().collect(), 1.0, plan.features),
-        Synth::UpperAsSmall => (c.to_string(), 1.0, &[]),
+        CapsSynth::UpperAsSmall if upper(c) => (c.to_lowercase().collect(), 1.0, plan.features),
+        CapsSynth::UpperAsSmall => (c.to_string(), 1.0, &[]),
         synth if lower(c) && synth.scales(c) => (c.to_uppercase().collect(), SMALL_CAPS_SIZE, plan.features),
         synth if synth.scales(c) => (c.to_string(), SMALL_CAPS_SIZE, plan.features),
         _ => (c.to_string(), 1.0, plan.features),
@@ -170,7 +173,7 @@ fn set_as(plan: &CapsPlan, c: char) -> (String, f64, &'static [[u8; 4]]) {
 // The capitals `caps` of the face fontconfig named (`font::face_name`), as layout measures them (font.rs
 // `register_caps`): what it synthesizes, and each printable ASCII character's advance in ems as the face sets it — its
 // substituted glyph's, or its capital's at `SMALL_CAPS_SIZE` — None where it maps none. None for a face not read.
-pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<(Synth, [Option<f64>; 128])> {
+pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<(CapsSynth, [Option<f64>; 128])> {
     let face = face(name)?;
     let plan = caps_plan(&face, caps);
     let font = face.font();
@@ -194,11 +197,11 @@ pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<(Synt
 }
 
 // The line's own face: the one `handle` (font.rs) names, or — where its `@font-face`s split by `unicode-range` — the
-// member a character's code point picks; and its `size-adjust`.
-fn face_of_handle(handle: i32, c: char) -> Option<(Arc<Face>, f64)> {
+// member a character's code point picks; its `size-adjust`, and the bold and slant it synthesizes.
+fn face_of_handle(handle: i32, c: char) -> Option<(Arc<Face>, f64, Synthesis)> {
     let handle = crate::font::with_font(handle, |fm| fm.member_handle(u32::from(c)))?.unwrap_or(handle);
-    let (name, scale, _) = crate::font::with_font(handle, |fm| fm.source())?;
-    Some((face(&name)?, scale))
+    let ((name, scale, _), synthesis) = crate::font::with_font(handle, |fm| (fm.source(), fm.synthesis()))?;
+    Some((face(&name)?, scale, synthesis))
 }
 
 // The line split into runs by the face each character is set in: the line's own (`face_of_handle`), else — for a
@@ -212,7 +215,7 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
     let mut plan: Option<(Arc<Face>, CapsPlan)> = None;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        let Some((own, scale)) = face_of_handle(handle, c) else { continue };
+        let Some((own, scale, synthesis)) = face_of_handle(handle, c) else { continue };
         // (…a variation selector after a character asks for its emoji presentation — VS16, the colour emoji face — or
         // its text one, VS15, as Chrome picks the face by it; the selector itself goes with the character)
         let next = chars.peek().copied();
@@ -238,8 +241,8 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
             chars.next();
         }
         match out.last_mut() {
-            Some(run) if Arc::ptr_eq(&run.face, &face) && run.size == size && run.features == features => run.text.push_str(&set),
-            _ => out.push(Run { text: set, face, size, features }),
+            Some(run) if Arc::ptr_eq(&run.face, &face) && run.size == size && run.features == features && run.synthesis == synthesis => run.text.push_str(&set),
+            _ => out.push(Run { text: set, face, size, features, synthesis }),
         }
     }
     out
@@ -259,13 +262,14 @@ fn gsub_features(font: &FontRef) -> Vec<[u8; 4]> {
 }
 
 // A glyph placed on the line: its face, its id, and where its origin lies (px, the pen's x and the baseline's y-up
-// offset), at the scale its face's units are drawn at.
+// offset), at the scale its face's units are drawn at, with the bold and slant its run synthesizes.
 struct Placed {
     face: Arc<Face>,
     glyph: u32,
     x: f64,
     y: f64,
     scale: f64,
+    synthesis: Synthesis,
 }
 
 // The line shaped: its glyphs placed, and its advance (px). `size` is the font size in px, before a face's
@@ -300,7 +304,7 @@ fn shape(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool) -> (Vec<P
         let features: Vec<Feature> = (!kerning).then(|| Feature::new(Tag::new(b"kern"), 0, ..)).into_iter().chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
         let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
         for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
-            placed.push(Placed { face: run.face.clone(), glyph: info.glyph_id, x: pen + f64::from(pos.x_offset) * scale, y: f64::from(pos.y_offset) * scale, scale });
+            placed.push(Placed { face: run.face.clone(), glyph: info.glyph_id, x: pen + f64::from(pos.x_offset) * scale, y: f64::from(pos.y_offset) * scale, scale, synthesis: run.synthesis });
             pen += f64::from(pos.x_advance) * scale;
         }
     }
@@ -399,9 +403,10 @@ fn sprite(font: &FontRef, g: &Placed, upem: f64) -> Option<Sprite> {
     Some(Sprite { left: g.x + f64::from(glyph.inner_bearing_x) * k, top: top - g.y, width: w, height: h, image: alpha })
 }
 
-// The line's glyph outlines, as rings in px (y down from the baseline, x from the pen's start), its bitmap glyphs, and
-// its ink box's left and right edges: each glyph's own rounded out to whole pixels from its origin, as Skia bounds a
-// glyph (Chrome's actualBoundingBoxLeft / Right, measured) — None for a line with no ink.
+// The line's glyph outlines, as rings in px (y down from the baseline, x from the pen's start) — a synthesized slant's
+// sheared about the baseline, a synthesized bold's stroked as well (`embolden`) — its bitmap glyphs, and its ink box's
+// left and right edges: each glyph's own rounded out to whole pixels from its origin, as Skia bounds a glyph (Chrome's
+// actualBoundingBoxLeft / Right, measured) — None for a line with no ink.
 fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
     let mut pen = Rings { rings: Vec::new(), cur: Vec::new(), at: (0.0, 0.0), origin: (0.0, 0.0) };
     let mut sprites = Vec::new();
@@ -422,6 +427,16 @@ fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
         if outline.draw(settings, &mut pen).is_ok() {
             pen.close();
         }
+        if g.synthesis.skew != 0.0 {
+            for p in pen.rings[first..].iter_mut().flatten() {
+                p.0 -= g.synthesis.skew * p.1;
+            }
+        }
+        if g.synthesis.bold {
+            let mut glyph = pen.rings.split_off(first);
+            embolden(&mut glyph, g.scale * upem);
+            pen.rings.extend(glyph);
+        }
         let xs = pen.rings[first..].iter().flatten().map(|p| p.0 - g.x);
         let (l, r) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, r), x| (l.min(x), r.max(x)));
         if l.is_finite() {
@@ -429,6 +444,14 @@ fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
         }
     }
     (pen.rings, sprites, edges)
+}
+
+// A glyph's outline `rings` at `size` px in a synthesized bold: Skia's fake bold, which Chrome draws — the outline
+// stroked as well as filled, by a line of 1/24 of the size at 9px and under, 1/32 at 36px and over, and between them in
+// proportion.
+fn embolden(rings: &mut Vec<Ring>, size: f64) {
+    let ratio = 1.0 / 24.0 + (1.0 / 32.0 - 1.0 / 24.0) * ((size - 9.0) / (36.0 - 9.0)).clamp(0.0, 1.0);
+    crate::canvas_path::embolden(rings, size * ratio);
 }
 
 // What measureText and fillText are told of a line.

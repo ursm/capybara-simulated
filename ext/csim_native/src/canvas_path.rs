@@ -914,6 +914,20 @@ fn line_intersect(p: (f64, f64), d1: (f64, f64), q: (f64, f64), d2: (f64, f64)) 
 }
 
 // Twice a ring's signed area: its sign is its winding.
+// A glyph's outline `rings` emboldened by a `width` line (text.rs's synthesized bold): turned, where they wind the other
+// way, to wind as a stroke's rings do — by its outer contours, which outweigh its holes — and its stroke's rings added,
+// mitered as Skia's default paint miters, so their nonzero fill is the union of the glyph and its stroke.
+pub(crate) fn embolden(rings: &mut Vec<Ring>, width: f64) {
+    if rings.iter().map(|r| signed_area(r)).sum::<f64>() < 0.0 {
+        for ring in rings.iter_mut() {
+            ring.reverse();
+        }
+    }
+    let outline = Path { ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], baked: false, subs: rings.iter().map(|r| (true, r.clone())).collect() };
+    let stroke = outline.stroke_rings(&Pen { width, cap: Cap::Butt, join: Join::Miter, miter_limit: 4.0, dash: Vec::new(), dash_offset: 0.0 });
+    rings.extend(stroke);
+}
+
 fn signed_area(ring: &[(f64, f64)]) -> f64 {
     let n = ring.len();
     (0..n).map(|i| ring[i].0 * ring[(i + 1) % n].1 - ring[(i + 1) % n].0 * ring[i].1).sum()

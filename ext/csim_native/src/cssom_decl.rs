@@ -522,8 +522,8 @@ pub(crate) struct CanvasFont {
     pub(crate) css: String,
     pub(crate) px: f64,
     pub(crate) weight: f64,
-    // 0 upright, 1 italic, 2 oblique.
-    pub(crate) slant: u8,
+    // The angle its style slopes text by, in degrees clockwise: 0 upright, an `italic` the 14 of `oblique`.
+    pub(crate) slope: f64,
     pub(crate) small_caps: bool,
     // The family stack, serialized: what a page's `font-family` resolves to a face by (font-metrics.js).
     pub(crate) family: String,
@@ -553,10 +553,10 @@ pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Opti
     use style::values::specified::length::LengthUnit;
     use style::values::specified::{FontSize, FontWeight, LengthPercentage};
     let font = font_shorthand(text)?;
-    let slant = match font.style.as_str() {
-        "normal" => 0,
-        "italic" => 1,
-        _ => 2,
+    let slope = match font.style.as_str() {
+        "normal" => 0.0,
+        "italic" | "oblique" => 14.0,
+        oblique => oblique.strip_prefix("oblique ").and_then(|a| a.strip_suffix("deg")).and_then(|a| a.parse().ok()).unwrap_or(14.0),
     };
     let small_caps = font.variant_caps == "small-caps";
     let mut parts: Vec<String> = [font.style, font.variant_caps].into_iter().filter(|p| p != "normal").collect();
@@ -632,7 +632,7 @@ pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Opti
     parts.push(format!("{}px", crate::numbers::to_js_string(px)));
     let family = font.family.iter().map(|f| f.to_css_string()).collect::<Vec<_>>().join(", ");
     parts.push(family.clone());
-    Some(CanvasFont { css: parts.join(" "), px, weight, slant, small_caps, family })
+    Some(CanvasFont { css: parts.join(" "), px, weight, slope, small_caps, family })
 }
 // A family as a name: a family name as written, a generic family's keyword.
 fn family_name(f: &style::values::computed::font::SingleFontFamily) -> String {

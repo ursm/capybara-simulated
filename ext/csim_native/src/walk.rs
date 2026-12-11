@@ -80,10 +80,11 @@ pub(crate) struct Face {
 }
 
 impl Face {
-    // The face setting the capitals `font` asks for (`font-variant-caps`): a handle of its own, its vertical metrics and
-    // its space the face's — a space is caseless, never a capital.
+    // The face setting the capitals `font` asks for (`font-variant-caps`) and drawing the bold and slant it synthesizes
+    // (`font-synthesis`): a handle of its own, its vertical metrics and its space the face's — a space is caseless, never
+    // a capital, and a synthesized bold or slant moves no glyph's advance.
     pub(crate) fn setting(self, font: &style::properties::style_structs::Font) -> Face {
-        Face { handle: crate::font::register_caps(self.handle, crate::font::Caps::of(font)), ..self }
+        Face { handle: crate::font::register_setting(self.handle, crate::font::Caps::of(font), crate::font::Synthesis::wanted(font)), ..self }
     }
 }
 

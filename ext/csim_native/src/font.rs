@@ -48,7 +48,39 @@ pub(crate) struct FontMetrics {
     // The capitals it sets (`register_caps`), and the letters it sets as capitals of its own at a fraction of the size
     // where the face has no glyphs for them — what a character outside the ASCII table is measured by.
     caps: Caps,
-    synthesized: crate::text::Synth,
+    caps_synth: crate::text::CapsSynth,
+    // The weight and the slant the face has (its OS/2's, or as an `@font-face` describes it: `register_described`), and
+    // the bold and slant it draws for want of them (`register_synthesis`).
+    weight: f64,
+    slanted: bool,
+    synthesis: Synthesis,
+}
+
+// A bold and a slant a face draws without having them (CSS Fonts 4 §5.2, `font-synthesis`): its outlines emboldened, and
+// sheared by `skew` — the tangent of the oblique angle, positive leaning right.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Synthesis {
+    pub(crate) bold: bool,
+    pub(crate) skew: f64,
+}
+impl Synthesis {
+    // What a computed style asks a face to synthesize, where it lacks it: a bold at a `font-weight` of 600 or more, and
+    // the slant of its `font-style` — an `italic` sloped by the 14° of `oblique`, as Chrome and Firefox slope one — each
+    // as `font-synthesis-weight` / `-style` allow it.
+    pub(crate) fn wanted(font: &style::properties::style_structs::Font) -> Synthesis {
+        use style::values::computed::font::{FontStyle, FontSynthesis, FontSynthesisStyle};
+        let italic = font.font_style == FontStyle::ITALIC;
+        let degrees = if italic { f32::from(FontStyle::DEFAULT_OBLIQUE_DEGREES) } else { font.font_style.oblique_degrees() };
+        let slants = match font.font_synthesis_style {
+            FontSynthesisStyle::Auto => true,
+            FontSynthesisStyle::None => false,
+            FontSynthesisStyle::ObliqueOnly => !italic,
+        };
+        Synthesis {
+            bold: font.font_weight.value() >= 600.0 && font.font_synthesis_weight == FontSynthesis::Auto,
+            skew: if slants && font.font_style != FontStyle::NORMAL { f64::from(degrees).to_radians().tan() } else { 0.0 },
+        }
+    }
 }
 
 // `font-variant-caps` (CSS Fonts 4 §6.6), in its grammar's order.
@@ -229,6 +261,10 @@ impl FontMetrics {
         let cap_height = os2.as_ref().and_then(|os2| os2.s_cap_height()).map_or(0.0, |c| f64::from(c) / upem);
         let ideographic = charmap.map('\u{6C34}').and_then(|gid| gm.advance_width(gid)).filter(|&a| a > 0.0).map(|a| f64::from(a) / upem);
         let letters = (b'A'..=b'Z').chain(b'a'..=b'z').any(|c| ascii[c as usize].is_some());
+        // (…its weight class, and whether OS/2 or `head` calls it italic or oblique — fsSelection's bits 0 and 9, macStyle's
+        // bit 1)
+        let weight = font.os2().ok().map_or(400.0, |os2| f64::from(os2.us_weight_class()));
+        let slanted = font.os2().ok().is_some_and(|os2| os2.fs_selection().bits() & 0x201 != 0) || font.head().ok().is_some_and(|head| head.mac_style().bits() & 0x2 != 0);
         Some(FontMetrics {
             ascii,
             avg: total / count as f64,
@@ -241,7 +277,10 @@ impl FontMetrics {
             letters,
             path: "".into(),
             caps: Caps::Normal,
-            synthesized: crate::text::Synth::None,
+            caps_synth: crate::text::CapsSynth::None,
+            weight,
+            slanted,
+            synthesis: Synthesis::default(),
         })
     }
 
@@ -424,7 +463,7 @@ fn unit_of(cp: u32, prev: i64, fm: &FontMetrics) -> f64 {
             return 1.0;
         }
         // (…a letter the face sets as a capital of its own, at the fraction of the size its capitals are)
-        let synthesized = char::from_u32(cp).is_some_and(|c| fm.synthesized.scales(c));
+        let synthesized = char::from_u32(cp).is_some_and(|c| fm.caps_synth.scales(c));
         return fm.avg * if synthesized { crate::text::SMALL_CAPS_SIZE } else { 1.0 };
     }
     1.0
@@ -448,6 +487,8 @@ fn joined(cp: u32, prev: i64) -> bool {
 thread_local! {
     static FONTS: RefCell<Vec<Option<FontMetrics>>> = const { RefCell::new(Vec::new()) };
     static FONT_IDX: RefCell<HashMap<String, i32>> = RefCell::new(HashMap::new());
+    // …and the faces setting capitals and synthesis, by the face and what was asked of it (`register_setting`).
+    static SETTINGS: RefCell<HashMap<(i32, Caps, bool, u64), i32>> = RefCell::new(HashMap::new());
     // The faces of a split a character asked for that no one has asked to load yet (`StackMember::wanted`).
     static WANTED: RefCell<Vec<(Wanted, bool)>> = const { RefCell::new(Vec::new()) };
     // Whether what is measured is a probe of the layout's own (`probing`), which asks for no face.
@@ -627,8 +668,64 @@ pub(crate) fn register_caps(handle: i32, caps: Caps) -> i32 {
     let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
     let split = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_caps(m.handle, caps), ..m.clone() }).collect());
     // (…a face the shaper cannot read keeps its own advances, as it draws its own glyphs)
-    let (synthesized, ascii) = crate::text::caps_advances(&fm.path, caps).map_or((fm.synthesized, fm.ascii), |(synthesized, advances)| (synthesized, advances.map(|a| a.map(|a| a * fm.scale))));
-    keep(key, Some(FontMetrics { ascii, split, caps, synthesized, ..fm }))
+    let (caps_synth, ascii) = crate::text::caps_advances(&fm.path, caps).map_or((fm.caps_synth, fm.ascii), |(synth, advances)| (synth, advances.map(|a| a.map(|a| a * fm.scale))));
+    keep(key, Some(FontMetrics { ascii, split, caps, caps_synth, ..fm }))
+}
+
+// The face `handle` as an `@font-face` describes it (`font-weight`'s range up to `weight`, `font-style` slanted or not),
+// which is what its synthesis is decided by (`register_synthesis`), whatever its file says. Its own handle, shared per
+// (face, description); the face's own where they agree.
+pub(crate) fn register_described(handle: i32, weight: f64, slanted: bool) -> i32 {
+    let Some((own_weight, own_slanted)) = with_font(handle, |fm| (fm.weight, fm.slanted)) else { return handle };
+    if own_weight == weight && own_slanted == slanted {
+        return handle;
+    }
+    let key = format!("d:{handle}:{:016x}:{slanted}", weight.to_bits());
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let described = with_font(handle, |fm| FontMetrics { weight, slanted, ..fm.clone() });
+    keep(key, described)
+}
+
+// The face `handle` drawing the bold and the slant a style asks for (`Synthesis::wanted`) where it has none of its own
+// (CSS Fonts 4 §5.2: "user agents may synthesize bold faces for families that lack bold faces", an oblique "by
+// artificially sloping the glyphs of the regular face"): a face of a weight under 600 drawn bold, an upright one
+// sloped — measured as it was, as Chrome sets them. A split's every member decides for itself. Its own handle, shared
+// per (face, what is wanted) — a split's members are what tells two asks apart that the face itself answers alike —
+// the face's own where it synthesizes nothing.
+pub(crate) fn register_synthesis(handle: i32, wanted: Synthesis) -> i32 {
+    if wanted == Synthesis::default() || handle < 0 {
+        return handle;
+    }
+    let key = format!("y:{handle}:{}:{:016x}", wanted.bold, wanted.skew.to_bits());
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
+    let split: Option<Vec<StackMember>> = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_synthesis(m.handle, wanted), ..m.clone() }).collect());
+    let synthesis = Synthesis { bold: wanted.bold && fm.weight < 600.0, skew: if fm.slanted { 0.0 } else { wanted.skew } };
+    if synthesis == fm.synthesis && split == fm.split {
+        FONT_IDX.with(|m| m.borrow_mut().insert(key, handle));
+        return handle;
+    }
+    keep(key, Some(FontMetrics { split, synthesis, ..fm }))
+}
+
+// The face `handle` setting the capitals `caps` (`register_caps`) and drawing what it lacks of `wanted`
+// (`register_synthesis`): what a walk asks for every run it measures and a painter for every piece it draws, so kept
+// by those inputs — an answer had before builds no key and clones no metrics.
+pub(crate) fn register_setting(handle: i32, caps: Caps, wanted: Synthesis) -> i32 {
+    if handle < 0 || (caps == Caps::Normal && wanted == Synthesis::default()) {
+        return handle;
+    }
+    let key = (handle, caps, wanted.bold, wanted.skew.to_bits());
+    if let Some(h) = SETTINGS.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let h = register_synthesis(register_caps(handle, caps), wanted);
+    SETTINGS.with(|m| m.borrow_mut().insert(key, h));
+    h
 }
 
 // `metrics` registered under `key` — none kept as -1 — and its handle.
@@ -653,6 +750,10 @@ impl FontMetrics {
     // …and the capitals it sets (`register_caps`).
     pub(crate) fn caps(&self) -> Caps {
         self.caps
+    }
+    // …and the bold and slant it synthesizes (`register_synthesis`).
+    pub(crate) fn synthesis(&self) -> Synthesis {
+        self.synthesis
     }
 }
 

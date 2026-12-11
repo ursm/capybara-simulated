@@ -94,6 +94,12 @@ impl FaceRecord {
     fn of(family: String) -> FaceRecord {
         FaceRecord { family, sources: Vec::new(), weight: (400.0, 400.0), stretch: (100.0, 100.0), slanted: false, ranges: None, size_adjust: 1.0, overrides: [None; 3], file: None, referrer: None, usable_for: f64::INFINITY }
     }
+    // Its file's face (font.rs `handle`) as the rule sets it: at its `size-adjust`, and of the weight and the slant its
+    // descriptors give it — the most of its weight range — which decide what is synthesized for it, as Chrome and Firefox
+    // decide a web font's.
+    pub(crate) fn set(&self, handle: i32) -> i32 {
+        crate::font::register_described(crate::font::register_scaled(handle, self.size_adjust), self.weight.1, self.slanted)
+    }
     // How far it is from what a style asks for (CSS Fonts 4 §5.2): the nearest stretch first, then the same slant, then
     // the nearest weight.
     fn distance(&self, stretch: f64, weight: f64, slanted: bool) -> Distance {

@@ -137,7 +137,7 @@ pub(crate) struct Font {
     pub(crate) css: String,
     pub(crate) px: f64,
     pub(crate) weight: f64,
-    pub(crate) slant: u8,
+    pub(crate) slope: f64,
     pub(crate) small_caps: bool,
     pub(crate) family: String,
 }
@@ -247,8 +247,8 @@ impl Default for State {
 
 fn default_font() -> Font {
     match crate::cssom_decl::canvas_font("10px sans-serif", || unreachable!("an absolute size asks no bases")) {
-        Some(f) => Font { css: f.css, px: f.px, weight: f.weight, slant: f.slant, small_caps: f.small_caps, family: f.family },
-        None => Font { css: "10px sans-serif".into(), px: 10.0, weight: 400.0, slant: 0, small_caps: false, family: "sans-serif".into() },
+        Some(f) => Font { css: f.css, px: f.px, weight: f.weight, slope: f.slope, small_caps: f.small_caps, family: f.family },
+        None => Font { css: "10px sans-serif".into(), px: 10.0, weight: 400.0, slope: 0.0, small_caps: false, family: "sans-serif".into() },
     }
 }
 
@@ -837,7 +837,7 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
                 root: font_base(scope, canvas, true),
             });
             if let Some(f) = parsed {
-                h.state.borrow_mut().font = Font { css: f.css, px: f.px, weight: f.weight, slant: f.slant, small_caps: f.small_caps, family: f.family };
+                h.state.borrow_mut().font = Font { css: f.css, px: f.px, weight: f.weight, slope: f.slope, small_caps: f.small_caps, family: f.family };
             }
         }
         LETTER_SPACING | WORD_SPACING => {
@@ -990,7 +990,7 @@ fn canvas_font_face(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         (s.font.clone(), STRETCH_PERCENTS[s.stretch as usize])
     };
     let cid = crate::dom::realm_id(scope, &args);
-    rv.set_int32(crate::font_resolve::handle(scope, cid, &font.family, crate::font_faces::Bucket::of(font.weight, font.slant != 0, stretch)));
+    rv.set_int32(crate::font_resolve::handle(scope, cid, &font.family, crate::font_faces::Bucket::of(font.weight, font.slope != 0.0, stretch)));
 }
 
 #[cfg(test)]
