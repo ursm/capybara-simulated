@@ -2949,14 +2949,15 @@ module Capybara
         # a frame's, whose container's `load` a wait is for, a pop-up's, whose `w.onload` its opener's is (`imagesHoldLoad`).
         # (…a worker's work under way, not a message posted to one that may never answer: a worker that only listens kept every
         # failing matcher waiting out its wait)
-        return true if worker_drive_pending? || event_source_pending? || hijack_fetch_pending? || keepalive_pending? || window_message_pending? || window_tasks_takeable? ||
+        return true if worker_drive_pending? || event_source_pending? || hijack_fetch_answered? || keepalive_pending? || window_message_pending? || window_tasks_takeable? ||
                        websocket_pending?
         return true if image_fetches_pending? && @runtime.call('imagesHoldLoad') == true
         # …and a worker whose own timers are still to fire counts as the page's own do: it runs on its own thread and
         # clock, and what it posts when they fire is what a wait is for — `setTimeout(() => postMessage('w2'), 300)`
         # arrived after the wait had given up, because nothing on THIS page was pending. Under the same idle gate, so a
-        # worker's forever `setInterval` (a heartbeat) cannot make every negative matcher wait out its whole timeout.
-        if @timers_active || worker_timers_pending? || background_steps_pending?
+        # worker's forever `setInterval` (a heartbeat) cannot make every negative matcher wait out its whole timeout — nor a
+        # long poll held open (a MessageBus subscription, which answers only when something is published).
+        if @timers_active || worker_timers_pending? || background_steps_pending? || hijack_fetch_held?
           # (…the document's of the window it addresses: the page's, or a window's `in_window` — a matcher in one waits on
           # none of the other's redraws)
           gen  = @runtime.settle_gen(@top_realm_id)
@@ -4780,7 +4781,7 @@ module Capybara
             hijacked = true
             @hijack_fetch_threads[id] = Thread.new do
               Thread.current.report_on_exception = false
-              run_hijacked_pipe_read(id, read_io, @hijack_fetch_queue)
+              run_hijacked_pipe_read(id, read_io, @hijack_fetch_queue, request['method'].to_s.casecmp?('HEAD'))
             end
             write_io
           }
@@ -4810,13 +4811,17 @@ module Capybara
         nil
       end
 
-      def hijack_fetch_pending? = !@hijack_fetch_threads.empty? || !@hijack_fetch_queue.empty?
+      def hijack_fetch_pending? = hijack_fetch_held? || hijack_fetch_answered?
+      # …a hijacked response read but not yet delivered, and a hijacked connection still open: a long poll held until
+      # something to say comes, which may be never (`polling?` waits on one only under its idle gate).
+      def hijack_fetch_answered? = !@hijack_fetch_queue.empty?
+      def hijack_fetch_held? = !@hijack_fetch_threads.empty?
 
       # Each hijacked response, as `rack_fetch` would have answered it — its Set-Cookie stored (by the request's cookie
       # context), its body shaped as any response's (response_wire.rs: text, or bytes beside it) — or a network error (nil)
       # where reading it failed: delivered to the realm whose XHR made it, a frame's included; none to a realm gone.
       def deliver_hijacked_fetches
-        return 0 if @hijack_fetch_threads.empty? && @hijack_fetch_queue.empty?
+        return 0 unless hijack_fetch_answered?
         raw = drain_queue(@hijack_fetch_queue)
         return 0 if raw.empty?
         by_realm = Hash.new {|h, k| h[k] = [] }
@@ -4855,8 +4860,11 @@ module Capybara
       # request option.
       HIJACK_PIPE_MAX_WAIT_S = 30
 
-      private def run_hijacked_pipe_read(id, read_io, queue)
-        buf = String.new
+      # (…`head_request` whether it answers a HEAD request, whose response has no body: http1.rs `framing`)
+      private def run_hijacked_pipe_read(id, read_io, queue, head_request)
+        buf      = String.new
+        ended    = false
+        response = nil
         deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + HIJACK_PIPE_MAX_WAIT_S
         loop do
           remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -4866,14 +4874,21 @@ module Capybara
           begin
             buf << read_io.read_nonblock(8192)
           rescue EOFError, Errno::EPIPE, Errno::ECONNRESET
+            ended = true
             break
           rescue IO::WaitReadable
             next
           end
+          # (…a response whole as what was written so far stands — a connection the middleware keeps open after it, as
+          # HTTP/1.1's persistent ones are, answered then, not as it closes or is given up on)
+          next if IO.select([read_io], nil, nil, 0)
+          break if (response = Native.http1_response(buf, false, head_request))
         end
-        # (…a connection that ended before its response's head is a network error, none made up for it)
-        response = Native.http1_response(buf)
-        queue << (response ? {'handle' => id, **response} : {'handle' => id, 'error' => 'the connection closed with no response'})
+        # (…a connection that ended, or was given up on, before its response was whole is a network error, none made up
+        # for it: http1.rs `whole_body`)
+        response ||= Native.http1_response(buf, ended, head_request)
+        error      = ended ? 'the connection closed before its response was whole' : "no whole response in #{HIJACK_PIPE_MAX_WAIT_S} s"
+        queue << (response ? {'handle' => id, **response} : {'handle' => id, 'error' => error})
       rescue StandardError => e
         queue << {'handle' => id, 'error' => "#{e.class}: #{e.message}"}
       ensure

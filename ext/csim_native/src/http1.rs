@@ -155,16 +155,80 @@ fn head_for_ruby(ruby: &Ruby, bytes: RString) -> Result<Option<(u16, RHash, bool
     Ok(Some((head.status, fields, chunked(&head))))
 }
 
-// Native.http1_response(bytes) -> {'status', 'status_text', 'headers', 'body'} of the whole response `bytes` holds,
-// nil where it holds no head: its headers each name lowercased and its value UTF-8 text, a repeated one's values
+// How a response's body ends (RFC 9112 §6.3): at its head — a HEAD request's response, a 1xx, 204 or 304 (rule 1) —
+// at its last chunk, where the final transfer coding is chunked (rule 3), at its Content-Length (rule 5), or at the
+// connection's close: a transfer coding not ending in chunked (rule 3), neither field (rule 7). A Content-Length whose
+// values are not one and the same number is no length at all (rule 5: an unrecoverable error).
+#[derive(Debug, PartialEq)]
+enum Framing {
+    Chunked,
+    Length(usize),
+    Close,
+    Invalid,
+}
+fn framing(head: &Head<'_>, head_request: bool) -> Framing {
+    if head_request || matches!(head.status, 100..=199 | 204 | 304) {
+        return Framing::Length(0);
+    }
+    fn field<'h>(head: &'h Head<'_>, wanted: &'static [u8]) -> impl Iterator<Item = &'h [u8]> {
+        head.fields.iter().filter(move |(name, _)| name.eq_ignore_ascii_case(wanted)).flat_map(|(_, value)| value.split(|&b| b == b',')).map(<[u8]>::trim_ascii)
+    }
+    if let Some(last) = field(head, b"transfer-encoding").filter(|c| !c.is_empty()).last() {
+        return if last.eq_ignore_ascii_case(b"chunked") { Framing::Chunked } else { Framing::Close };
+    }
+    let mut lengths = field(head, b"content-length");
+    let Some(first) = lengths.next() else { return Framing::Close };
+    let length = std::str::from_utf8(first).ok().filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())).and_then(|v| v.parse().ok());
+    match length {
+        Some(length) if lengths.all(|v| v == first) => Framing::Length(length),
+        _ => Framing::Invalid,
+    }
+}
+
+// Where the final response begins in `bytes`: past each interim (1xx) response before it but a 101's, which a client
+// reads on to the response after it (RFC 9110 §15.2) — none while one has not ended.
+fn final_response(bytes: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        let rest = &bytes[at..];
+        match head(rest) {
+            Some(h) if (100..200).contains(&h.status) && h.status != 101 => at += head_end(rest)?,
+            _ => return Some(at),
+        }
+    }
+}
+
+// The body of a response framed so, `after` its head — none until it is all there: a chunked one's chunks undone up to the
+// last chunk, a length's that many bytes, and otherwise what came before the connection `ended`; none ever of an invalid
+// length.
+fn whole_body(framing: &Framing, after: &[u8], ended: bool) -> Option<Vec<u8>> {
+    match framing {
+        Framing::Chunked => {
+            let mut chunks = Chunks::default();
+            let body = chunks.feed(after);
+            chunks.done().then_some(body)
+        }
+        Framing::Length(length) => after.get(..*length).map(<[u8]>::to_vec),
+        Framing::Close => ended.then(|| after.to_vec()),
+        Framing::Invalid => None,
+    }
+}
+
+// Native.http1_response(bytes, ended, head_request) -> {'status', 'status_text', 'headers', 'body'} of the whole response
+// `bytes` holds — to a HEAD request where `head_request` — as a connection brought them up to its end (`ended`) or until
+// it was given up on: nil where they hold no head, or not all of its body (`whole_body`): a response cut short is a
+// network error, not a shorter one. Its headers each name lowercased and its value UTF-8 text, a repeated one's values
 // combined — Set-Cookie's a line each, as the cookie store reads them, any other's with `, ` (Fetch's "combine") — its
 // body's bytes, a chunked one's chunks undone and its Transfer-Encoding gone.
-fn response_for_ruby(ruby: &Ruby, bytes: RString) -> Result<Option<RHash>, Error> {
+fn response_for_ruby(ruby: &Ruby, bytes: RString, ended: bool, head_request: bool) -> Result<Option<RHash>, Error> {
     // SAFETY: read at once, before anything could run Ruby code that moves or frees it.
     let bytes = unsafe { bytes.as_slice() }.to_vec();
-    let Some(head) = head(&bytes) else { return Ok(None) };
-    let body = head_end(&bytes).map_or(&[][..], |at| &bytes[at..]);
-    let chunked = chunked(&head);
+    let Some(at) = final_response(&bytes) else { return Ok(None) };
+    let bytes = &bytes[at..];
+    let Some(head) = head(bytes) else { return Ok(None) };
+    let framing = framing(&head, head_request);
+    let Some(body) = head_end(bytes).and_then(|at| whole_body(&framing, &bytes[at..], ended)) else { return Ok(None) };
+    let chunked = framing == Framing::Chunked;
     let mut fields: Vec<(String, String)> = Vec::new();
     for (name, value) in &head.fields {
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
@@ -184,7 +248,6 @@ fn response_for_ruby(ruby: &Ruby, bytes: RString) -> Result<Option<RHash>, Error
     for (name, value) in fields {
         headers.aset(name, value)?;
     }
-    let body = if chunked { Chunks::default().feed(body) } else { body.to_vec() };
     let out = ruby.hash_new();
     out.aset("status", head.status)?;
     out.aset("status_text", head.reason.map(|r| ruby.str_from_slice(r)))?;
@@ -219,7 +282,7 @@ impl Http1Chunks {
 pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> {
     use magnus::{function, method, Module, Object};
     native.define_module_function("http1_head", function!(head_for_ruby, 1))?;
-    native.define_module_function("http1_response", function!(response_for_ruby, 1))?;
+    native.define_module_function("http1_response", function!(response_for_ruby, 3))?;
     let class = native.define_class("Http1Chunks", ruby.class_object())?;
     class.define_singleton_method("new", function!(Http1Chunks::new, 0))?;
     class.define_method("feed", method!(Http1Chunks::feed, 1))?;
@@ -259,6 +322,37 @@ mod tests {
         assert_eq!(c.feed(b"3\r\nmore\r\n"), b"");
         let mut whole = Chunks::default();
         assert_eq!(whole.feed(b"2\r\n[]\r\na\r\n0123456789\r\n0\r\n\r\n"), b"[]0123456789");
+    }
+
+    #[test]
+    fn a_body_is_whole_by_its_chunks_its_length_or_the_connection_end() {
+        let whole = |bytes: &'static [u8], ended, head_request| whole_body(&framing(&head(bytes).unwrap(), head_request), &bytes[head_end(bytes).unwrap()..], ended);
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabcd", false, false), Some(b"abc".to_vec()));
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc", true, false), None);
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n", true, false), None);
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", false, false), Some(b"abc".to_vec()));
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\n\r\nabc", false, false), None);
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\n\r\nabc", true, false), Some(b"abc".to_vec()));
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nContent-Length: 2, 2\r\n\r\nab", false, false), Some(b"ab".to_vec()));
+        // (…an invalid length a network error, however the connection ended)
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nContent-Length: 2, 3\r\n\r\nab", true, false), None);
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\nab", true, false), None);
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999999\r\n\r\nab", true, false), None);
+        // (…a HEAD request's response, a 1xx, 204 or 304 ends at its head, whatever its Content-Length)
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n", false, true), Some(Vec::new()));
+        assert_eq!(whole(b"HTTP/1.1 204 No Content\r\nContent-Length: 10\r\n\r\n", false, false), Some(Vec::new()));
+        assert_eq!(whole(b"HTTP/1.1 304 Not Modified\r\nContent-Length: 10\r\n\r\n", false, false), Some(Vec::new()));
+        // (…a transfer coding not ending in chunked read to the connection's close, its Content-Length aside)
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\nContent-Length: 1\r\n\r\nabc", false, false), None);
+        assert_eq!(whole(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n1\r\na\r\n0\r\n\r\n", false, false), Some(b"a".to_vec()));
+    }
+
+    #[test]
+    fn interim_responses_come_before_the_final_one() {
+        let bytes = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 200 OK\r\n\r\nok";
+        assert_eq!(head(&bytes[final_response(bytes).unwrap()..]).unwrap().status, 200);
+        assert_eq!(final_response(b"HTTP/1.1 100 Continue\r\n"), None);
+        assert_eq!(final_response(b"HTTP/1.1 101 Switching Protocols\r\n\r\nrest"), Some(0));
     }
 
     #[test]
