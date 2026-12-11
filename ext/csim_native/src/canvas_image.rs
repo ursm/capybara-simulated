@@ -58,7 +58,8 @@ fn canvas(size: [f64; 2], clean: bool, drawn: bool, offscreen: bool) -> Judged {
 
 // A source as the bindings classified it (`kind`), resolved once: its object where it is no node — an ImageBitmap's
 // state, an OffscreenCanvas's — its node where it is one, and a canvas's context's state, none for a canvas with no
-// context.
+// context: a `<canvas>`'s the one it records (canvas_state.rs `context_of`), an OffscreenCanvas's the one its bindings
+// hand.
 pub(crate) struct ImageSource<'s, 'h> {
     kind: u32,
     object: v8::Local<'s, v8::Value>,
@@ -68,7 +69,11 @@ pub(crate) struct ImageSource<'s, 'h> {
 impl<'s> ImageSource<'s, '_> {
     fn of(scope: &mut v8::PinScope<'_, '_>, kind: u32, source: v8::Local<'s, v8::Value>, context: v8::Local<'_, v8::Value>) -> Self {
         let node = if matches!(kind, CANVAS | IMAGE | VIDEO) { nid_of(scope, source) } else { None };
-        let context = if matches!(kind, CANVAS | OFFSCREEN) { crate::canvas_state::handle(scope, context) } else { None };
+        let context = match (kind, node) {
+            (CANVAS, Some(canvas)) => crate::canvas_state::context_of(scope, canvas),
+            (OFFSCREEN, _) => crate::canvas_state::handle(scope, context),
+            _ => None,
+        };
         ImageSource { kind, object: source, node, context }
     }
 }

@@ -420,9 +420,9 @@ fn bitmap_size([w, h]: [f64; 2]) -> [usize; 2] {
     if w * h * 4.0 > crate::canvas_image::MAX_IMAGE_BYTES as f64 { [0, 0] } else { [w as usize, h as usize] }
 }
 
-// The constructor a context's state object is made with (`new __dom.CanvasStateBase(settings, width, height)`, a
-// converted CanvasRenderingContext2DSettings and its canvas's size): branded, a wrapper of a fresh handle in the default
-// state.
+// The constructor a context's state object is made with (`new __dom.CanvasStateBase(settings, width, height, canvas)`, a
+// converted CanvasRenderingContext2DSettings, its canvas's size and its canvas): branded, a wrapper of a fresh handle in
+// the default state — a `<canvas>`'s recorded as its context (`context_of`).
 fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     if args.new_target().is_undefined() {
         return;
@@ -448,6 +448,18 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         let ptr = v8::cppgc::make_garbage_collected(heap, handle);
         v8::Object::wrap::<TAG, CanvasStateHandle>(scope, obj, &ptr);
     }
+    if let Some(canvas) = crate::node_handle::nid_of(scope, args.get(3)) {
+        let context = v8::Weak::new(scope, obj);
+        crate::dom::dom(scope).arena.canvas_contexts.insert(canvas, context);
+    }
+}
+
+// The state of the 2D context of the `<canvas>` `canvas`, none where it has none — what drawing it as an image reads
+// (canvas_image.rs), the bindings' context and the painter's alike.
+pub(crate) fn context_of<'h>(scope: &mut v8::PinScope<'_, '_>, canvas: NodeId) -> Option<&'h CanvasStateHandle> {
+    let context = crate::dom::dom(scope).arena.canvas_contexts.get(&canvas)?.clone();
+    let context = context.to_local(scope)?;
+    handle(scope, context.into())
 }
 
 // The handle `value` wraps, or None for anything that is no canvas state's object (the brand first: `unwrap` reads
