@@ -1,9 +1,9 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
-# FileReader as the File API reads: no loadend for a read a handler of load replaced by another, progress events of the
-# bytes read of the blob's, readAsText's encoding the label's — else the blob type's charset, else UTF-8 — a BOM
-# overriding it; and the request bodies an object merely claiming a class is none of.
+# FileReader as the File API reads: loadend in the task of its load or error, none for a read a handler of load replaced
+# by another, progress events of the bytes read of the blob's, readAsText's encoding the label's — else the blob type's
+# charset, else UTF-8 — a BOM overriding it; and the request bodies an object merely claiming a class is none of.
 RSpec.describe 'FileReader' do
   let(:app) {
     lambda do |env|
@@ -46,5 +46,19 @@ RSpec.describe 'FileReader' do
       ['a', 'あ', "�"],
       ['text/plain|[object ArrayBuffer]', 'text/plain|[object']
     ])
+  end
+
+  # (Chrome and Firefox alike: a timer a load handler sets runs after its loadend, which the read operation's last task
+  # fires)
+  it 'fires loadend in the task that fires load' do
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], log = [], r = new FileReader();
+      r.onload = () => { log.push('load'); setTimeout(() => log.push('timer')); Promise.resolve().then(() => log.push('micro')); };
+      r.onloadend = () => log.push('loadend');
+      r.readAsText(new Blob(['x']));
+      setTimeout(() => done(log), 50);
+    JS
+    expect(got).to eq(%w[load micro loadend timer])
   end
 end
