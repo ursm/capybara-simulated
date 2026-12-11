@@ -25,9 +25,9 @@ use std::time::{Duration, Instant};
 
 // What is owed the host, by kind — `owe` / `release` take one of these.
 pub(crate) const BROADCAST: usize = 0;
-const MESSAGE: usize = 1;
-const FETCH: usize = 2;
-const POSTED: usize = 3;
+pub(crate) const MESSAGE: usize = 1;
+pub(crate) const FETCH: usize = 2;
+pub(crate) const POSTED: usize = 3;
 const BOOTING: usize = 4;
 const BUSY: usize = 5;
 const OWED_KINDS: usize = 6;
@@ -157,7 +157,7 @@ impl WorkerHost {
     }
     // #release(kind, n) — `n` of `kind` answered: never below none, a reply that answers nothing counted (an `__error`
     // postback) letting go of nothing.
-    fn release(&self, kind: usize, n: usize) {
+    pub(crate) fn release(&self, kind: usize, n: usize) {
         if let Some(count) = self.owed.get(kind) {
             // (…`fetch_update`, which every toolchain the gem builds on has: its newer name `try_update` is recent)
             #[allow(deprecated)]
@@ -270,6 +270,16 @@ impl WorkerHost {
         if let Some(open) = self.lock().streams.get_mut(&handle) {
             open.remove(&(realm, fetch_id));
         }
+    }
+    // #stream_framed(kind, handle, realm, fetch_id) — …a frame of `kind` of it about to be delivered: its head opens the
+    // stream, its last frame (`fr_close`, `fr_error`) closes it.
+    fn stream_framed(&self, kind: magnus::Symbol, handle: i64, realm: i64, fetch_id: i64) -> Result<(), magnus::Error> {
+        match kind.name()?.as_ref() {
+            "fr_start" => self.stream_opened(handle, realm, fetch_id),
+            "fr_close" | "fr_error" => self.stream_closed(handle, realm, fetch_id),
+            _ => {}
+        }
+        Ok(())
     }
     // #stream_worker(realm, fetch_id) -> the worker streaming the response to that fetch, nil for none.
     fn stream_worker(&self, realm: i64, fetch_id: i64) -> Option<i64> {
@@ -439,8 +449,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("shared_worker", method!(WorkerHost::shared_worker, 9))?;
     class.define_method("shared_forget", method!(WorkerHost::shared_forget, 1))?;
     class.define_method("workers_doomed", method!(WorkerHost::workers_doomed, 2))?;
-    class.define_method("stream_opened", method!(WorkerHost::stream_opened, 3))?;
-    class.define_method("stream_closed", method!(WorkerHost::stream_closed, 3))?;
+    class.define_method("stream_framed", method!(WorkerHost::stream_framed, 4))?;
     class.define_method("stream_worker", method!(WorkerHost::stream_worker, 2))?;
     class.define_method("streams_gone", method!(WorkerHost::streams_gone, 1))?;
     class.define_method("race_leg", method!(WorkerHost::race_leg, 4))?;

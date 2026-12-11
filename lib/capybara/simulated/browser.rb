@@ -578,10 +578,10 @@ module Capybara
       # + sw-client.js). `fr_start` builds a ReadableStream-backed Response; `fr_chunk` enqueues;
       # `fr_close` / `fr_error` close / error the body stream.
       STREAM_FRAME_FNS = {
-        'fr_start' => 'swFetchStreamStart',
-        'fr_chunk' => 'swFetchStreamChunk',
-        'fr_close' => 'swFetchStreamClose',
-        'fr_error' => 'swFetchStreamError'
+        fr_start: 'swFetchStreamStart',
+        fr_chunk: 'swFetchStreamChunk',
+        fr_close: 'swFetchStreamClose',
+        fr_error: 'swFetchStreamError'
       }.freeze
       private_constant :WORKER_POLL_INTERVAL, :WORKER_ROUND_TRIP_BUDGET, :WORKER_START_MS, :WORKER_TERMINATE_GRACE, :WORKER_GVL_YIELD, :WORKER_QUIESCE_MAX_ROUNDS, :STREAM_FRAME_FNS
 
@@ -3010,7 +3010,7 @@ module Capybara
         note_url_changes
         begin
           # (…what a service worker changed of its clients' control held for the window's step, which this advance is —
-          # one of no step at all, the page with no timer, too: `hold_controller_changes`)
+          # one of no step at all, the page with no timer, too: `apply_controller_changes`)
           apply_controller_changes
           now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
           # Kept wall-anchored ONLY for `timer_wait_elapsed?` / FIND_PRE_TICK_MIN_S
@@ -6111,7 +6111,7 @@ module Capybara
       def step_sw_activation
         taking_window_tasks do
           next 0 if deliver_worker_messages.positive?
-          # (…a claim or a phase held for the window's step taken by one: `hold_controller_changes`)
+          # (…a claim or a phase held for the window's step taken by one: `apply_controller_changes`)
           if controller_changes_held?
             @runtime.run_loop_step(0)
             next 0
@@ -7510,155 +7510,109 @@ module Capybara
         tell_held_realms
         run_sw_job_events
         return 0 if @workers.empty? && @worker_host.outbox_empty?
-        # The drain by kind, in the order a delivery takes them, each kind's in the order posted (worker_delivery.rs
-        # `delivery_plan`): a worker-originated BroadcastChannel post ('broadcast') is fanned out on the main thread and
-        # is NOT a reply; a 'bcack' acknowledges a broadcast the worker just delivered → release one broadcast-pending;
-        # what no group names ('message' / '__error' / '__scripterror' / '__timing') its owner's, a postMessage reply but
-        # a script fetch's timing. A port or client message carries whether a claim was posted before it.
-        # (…the outbox the engine's, taken as a drain in that order: worker_delivery.rs `outbox_take` — a message to a
-        # navigation's reserved client held there until it settles: `sw_client_settled`)
-        plan = @worker_host.outbox_take(@sw_partition)
-        return 0 if plan.empty?
 
-        group = plan.to_h
-        group.default = [].freeze
-        of = ->(name) { group[name].map(&:first) }
-        broadcasts, port_ends, sw_navs, claims, sw_phases, sw_reaps, skip_waits, try_acts, fetch_resps, stream_frames, swacks, acks, msgs =
-          %w[broadcast port_end client_navigate claim phase reaped skip_waiting try_activate fetch_response stream_frame swack bcack message].map(&of)
-        broadcasts.each {|e| broadcast_from_worker(e[:handle], e[:name], e[:data], e[:origin]) }
-        # A worker taking a MessagePort channel's end, or giving one up — in the order it did — BEFORE
-        # the message events below, so a port message carried in the same drain can already route.
-        port_ends.each do |e|
-          case e[:kind]
-          when 'port_here'      then port_end_here(e[:end], [:worker, e[:handle]])
-          when 'port_gone'      then port_end_gone(e[:end], e[:held], [:worker, e[:handle]])
-          when 'port_closed'    then port_end_closed(e[:end])
-          when 'port_redeliver' then port_redeliver(e[:end], e[:data])
+        # A drain of the outbox, as the commands the engine makes of it, in the order a delivery takes them
+        # (worker_delivery.rs `outbox_take`): what changes routing, then what changes a client's control (its claims and
+        # phases held there for the window's next step), the lifecycle's wakeups, and then what reaches script. A message
+        # to a navigation's reserved client is held there until it settles (`sw_client_settled`).
+        taken, commands = @worker_host.outbox_take(@sw_partition)
+        held_before = false
+        commands.each do |verb, e, first|
+          case verb
+          # A worker-originated BroadcastChannel post, fanned out on the main thread (no reply: its 'bcack' acknowledges
+          # one the worker delivered).
+          when :broadcast then broadcast_from_worker(e[:handle], e[:name], e[:data], e[:origin])
+          # A worker taking a MessagePort channel's end, or giving one up — in the order it did — before the messages, so a
+          # port message carried in the same drain can already route.
+          when :port_here      then port_end_here(e[:end], [:worker, e[:handle]])
+          when :port_gone      then port_end_gone(e[:end], e[:held], [:worker, e[:handle]])
+          when :port_closed    then port_end_closed(e[:end])
+          when :port_redeliver then port_redeliver(e[:end], e[:data])
+          # `WindowClient.navigate()` — only QUEUED here (see consume_pending_sw_client_nav): the worker posted what comes
+          # after it first, and a navigation discards the realm they address; queued, the realm rebuild stays out of the
+          # `@ticking` guard.
+          when :sw_client_navigate
+            next if Native.sw_queue_client_nav(@sw_partition, e[:handle].to_i, e[:client].to_s, e[:url].to_s, e[:nav_id].to_i)
+
+            sw_navigate_reply(e[:handle], e[:nav_id], '', '', 'the client is not a navigable browsing context')
+          # What a job a worker scheduled makes the host do, and a service worker's script-evaluation outcome, which makes it
+          # its registration's installing worker — before an install-phase `skipWaiting()` in the same drain is taken
+          # (skip-waiting "both active and waiting" hang).
+          when :run_jobs then run_sw_job_events
+          # What changes a client's control — the drain's claims and lifecycle phases — held for the window's next step, in
+          # the order the workers made them, after the jobs ran (which may have taken what was held); its phases no claim
+          # orders applied at once where nothing is held (`apply_controller_changes` below). And what is held now, which a
+          # port or client message below waits on.
+          when :hold
+            held_before = controller_changes_held?
+            apply_sw_phases(@worker_host.changes_hold(e, first))
+          # A reaped SERVICE worker (posted by reap_worker, possibly from a worker thread): the activation-parking state it
+          # can no longer satisfy, and the jobs waiting on it (sw_registry.rs `job_worker_gone_for_ruby`).
+          when :sw_reaped
+            h = e[:handle].to_i
+            Native.sw_forget_activating(@sw_partition, h)
+            retry_deferred_navigations
+            sw_run(Native.sw_job_worker_gone(@sw_partition, h))
+          # `skipWaiting()` — Try Activate again for the worker (the flag is host state, recorded before this marker was
+          # even queued — sw_registry.rs `may_activate` reads it).
+          when :sw_skip_waiting then sw_resume_step(e[:handle].to_i, 'try_activate')
+          # A worker's extended-lifetime work drained to 0 — a successor parked in `waiting` may now activate (the
+          # waitUntil half of Try Activate; the controllee half fires from unregister_client) — and a deferred
+          # unregister's clear, which it may have held, tried first, as at a client's unload (unregister_client).
+          when :try_activate
+            try_clear_uninstalls
+            sw_try_activate
+          # A worker's port → the other end of its channel: a realm's, a worker's, or none yet (held for it — a client
+          # decodes a transferred port in a client message after it). One posted after a claim is causally after it, as a
+          # client message is: the claim taken effect first (claim-shared-worker-fetch's 'PASS', posted on a port once
+          # `clients.claim()` resolved).
+          when :port_msg
+            apply_controller_changes if controller_changes_held? && (held_before || first)
+            port_post(e[:end], e[:data])
+          # A service worker → client message, to the realm of the client it names (`e[:handle]` the sending worker, so
+          # its `source` is exact): a controlled IFRAME's, not the top window's (postmessage-to-client); a client gone,
+          # or an id naming nothing we know, dropped, as a real browser discards a message to a gone client. One posted
+          # after a claim is causally after it — `clients.claim()` sets each client's active worker before its promise
+          # resolves — the claim taken effect first.
+          when :sw_client_msg
+            apply_controller_changes if controller_changes_held? && (held_before || first)
+            @runtime.run_due_by(e[:at]) if e[:at]
+            sw_client_message_route(e)
+          # A worker's thread ended: its port ends closed, after what it posted on them (port_channels.rs `forget_worker`).
+          when :ports_forget then Native.port_forget_worker(@session_partition, @window_number, e[:handle].to_i)
+          # A controlled fetch's respondWith result → the pending fetch of the realm that issued it (fetch ids are
+          # per-realm); a NEGATIVE realm id names a WORKER client (-worker handle, realmHooks.swInterceptFetch), whose
+          # response rides its inbox; a realm of another window's by the session's number for it (`sw_realm_key`).
+          when :fetch_response
+            browser, realm = sw_window_realm(e[:realm_id])
+            browser&.sw_fetch_answered(realm, 'swControllerFetchResponse', e[:fetch_id], [e[:resp], e[:spent].to_f, e[:took].to_f], {kind: 'sw_fetch_response', resp: e[:resp], spent: e[:spent].to_f, took: e[:took].to_f})
+          # A streaming respondWith frame, in emission order (per fetch: start → chunk* → close/error), so the client
+          # reassembles the body stream; the span from its head to its terminal frame kept open, so worker_terminate can
+          # error a body its worker died mid-stream — before it is delivered, which runs the page: what it does at the
+          # head, an abort, finds it open.
+          when :fr_start, :fr_chunk, :fr_close, :fr_error
+            @worker_host.stream_framed(verb, e[:handle].to_i, e[:realm_id].to_i, e[:fetch_id].to_i)
+            browser, realm = sw_window_realm(e[:realm_id])
+            browser&.sw_fetch_answered(realm, STREAM_FRAME_FNS[verb], e[:fetch_id], [e[:payload], e[:spent].to_f, e[:took].to_f], nil)
+          # What the answers let go of. A reply to a broadcast or a message refreshes the message-wait budget
+          # (drain_pending_message_reply), so the next reply in a sequence waits afresh instead of inheriting a spent
+          # deadline — here, at the single delivery point, whichever drain path delivered it (hold_for_sw_fetch's too).
+          when :released then @clock_holds.reset(ClockHolds::MESSAGE) if @worker_host.drain_released(*e)
+          # A NESTED worker's messages: its Worker object lives in the PARENT worker's isolate, so they ride the parent's
+          # inbox — taken at the time they were posted at, as a window's post to a worker is: the parent asked, the
+          # window's step waiting on it (`worker_post_to_worker`), not as late as its next poll of real time (rvmod
+          # `p_wrelT`).
+          when :to_parent
+            inbox = @workers.dig(e, :inbox) or next
+            inbox.push({kind: 'nested_worker_msgs', events: first})
+            @worker_host.worker_asked(e)
+          # The rest go to the main realm, which fans out to frame realms; each fires from its OWN task, its checkpoint
+          # before the next (HTML: the message event is fired from a queued task) — workers.js `deliverWorkerEvent`, the
+          # batch handed over at once.
+          when :to_owner then @runtime.call('deliverWorkerMessages', e)
           end
         end
-        # `WindowClient.navigate()` — only QUEUED here (see consume_pending_sw_client_nav). It must not run
-        # before the sw_msgs / claims / fetch_resps below: the worker emitted those FIRST, and a
-        # navigation discards the realm they address. Queuing preserves the worker's own ordering
-        # and keeps the realm rebuild out of the `@ticking` guard.
-        sw_navs.each do |e|
-          next if Native.sw_queue_client_nav(@sw_partition, e[:handle].to_i, e[:client].to_s, e[:url].to_s, e[:nav_id].to_i)
-
-          sw_navigate_reply(e[:handle], e[:nav_id], '', '', 'the client is not a navigable browsing context')
-        end
-        # What a job a worker scheduled makes the host do (`sw_schedule_job`) — one its worker made while evaluating queues
-        # behind that worker's own Register job, so it acts on the registration the job leaves there — and a service worker's
-        # script-evaluation outcome, which settles the Register / Update job waiting on it (sw_job_evaluated) and makes the
-        # worker its registration's installing worker. Delivered BEFORE skip_waits: a worker's install-phase skipWaiting()
-        # can land in the same drain batch, and its lifecycle must have begun to take it
-        # (skip-waiting "both active and waiting" hang).
-        run_sw_job_events
-        # What changes a client's control — a claim, a lifecycle phase — held for the window's next step, in the order the
-        # workers made them (`hold_controller_changes`) — but for a message to a client posted after one, below.
-        held_before = controller_changes_held?
-        hold_controller_changes(claims, sw_phases)
-        # A reaped SERVICE worker (posted by reap_worker, possibly from a worker thread):
-        # main-thread cleanup of the activation-parking state it can no longer satisfy, and of
-        # the jobs waiting on it (sw_registry.rs `job_worker_gone_for_ruby`).
-        sw_reaps.each do |e|
-          h = e[:handle].to_i
-          Native.sw_forget_activating(@sw_partition, h)
-          retry_deferred_navigations
-          sw_run(Native.sw_job_worker_gone(@sw_partition, h))
-        end
-        # `skipWaiting()` — Try Activate again for the worker (the flag is host state, recorded before
-        # this marker was even queued — sw_registry.rs `may_activate` reads it).
-        skip_waits.each {|e| sw_resume_step(e[:handle].to_i, 'try_activate') }
-        # A worker's extended-lifetime work drained to 0 — a successor parked in
-        # `waiting` may now activate (the waitUntil half of "try activate"; the
-        # controllee half fires from unregister_client).
-        # The drained work may have been the last hold on a deferred unregister's clear — cleared
-        # first, as at a client's unload (unregister_client).
-        try_clear_uninstalls if try_acts.any?
-        sw_try_activate if try_acts.any?
-        # A worker's port → the other end of its channel: a realm's, a worker's, or none yet (held for it —
-        # a client decodes a transferred port in the sw_client_msg processed just below). (…one posted after a claim held is
-        # causally after it, as a client message below is: the claim taken effect first — claim-shared-worker-fetch's
-        # 'PASS', posted on a port once `clients.claim()` resolved)
-        group['port_message'].each do |e, after_claim|
-          apply_controller_changes if controller_changes_held? && (held_before || after_claim)
-          port_post(e[:end], e[:data])
-        end
-        # A service worker → client message: deliver to the realm of the client it names, by the
-        # registry's owner of its id (a document gone is no client: the message dropped).
-        # A `client.postMessage` to a controlled IFRAME must reach THAT frame's navigator.service-
-        # Worker, not the top window (postmessage-to-client). `e[:handle]` is the SENDING worker, so
-        # the client's message `source` is exact. A message to a DISCARDED frame realm is dropped
-        # (matching a real browser — a message to a gone client is discarded, not misrouted to top).
-        # (…an id naming nothing we know dropped: a real browser discards a message to a gone client, and delivering it
-        # to a main realm would MISROUTE it)
-        group['client_message'].each do |e, after_claim|
-          # (…one posted after a claim held — an earlier drain's, or this one's before it in the outbox — is causally after
-          # it: `clients.claim()` sets each client's active worker before its promise resolves, so a message sent after
-          # `await self.clients.claim()` finds its client controlled; the claim taken effect first)
-          apply_controller_changes if controller_changes_held? && (held_before || after_claim)
-          @runtime.run_due_by(e[:at]) if e[:at]
-          sw_client_message_route(e)
-        end
-        # A worker's thread ended: its port ends closed, after what it posted on them (port_channels.rs `forget_worker`).
-        group['ports_forgotten'].each {|e, _| Native.port_forget_worker(@session_partition, @window_number, e[:handle].to_i) }
-        # A controlled fetch's respondWith result → resolve the pending client fetch in the
-        # realm that issued it (fetch ids are per-realm, so realm_id disambiguates collisions).
-        # A NEGATIVE realm_id names a WORKER client (-worker handle, realmHooks.swInterceptFetch):
-        # its pendingFetch map lives in that worker's isolate, so the response rides its inbox.
-        # (…a realm of another window's by the session's number for it: `sw_realm_key`)
-        fetch_resps.each do |e|
-          browser, realm = sw_window_realm(e[:realm_id])
-          browser&.sw_fetch_answered(realm, 'swControllerFetchResponse', e[:fetch_id], [e[:resp], e[:spent].to_f, e[:took].to_f], {kind: 'sw_fetch_response', resp: e[:resp], spent: e[:spent].to_f, took: e[:took].to_f})
-        end
-        # Streaming respondWith frames — deliver IN EMISSION ORDER (per fetch id: start → chunk* →
-        # close/error) so the client reassembles the body ReadableStream correctly. The request's
-        # fetch owed was counted at fetch time and is released on the terminal frame.
-        stream_frames.each do |e|
-          fn = STREAM_FRAME_FNS[e[:kind]]
-          # Track a stream's open span (head → terminal) per emitting worker, so worker_terminate
-          # can release + error a body its worker died mid-stream.
-          # (…open from its head to its terminal frame, the chunks between keeping it open; before it is delivered, which runs
-          # the page: what it does at the head, an abort, finds it open)
-          case e[:kind]
-          when 'fr_start'             then @worker_host.stream_opened(e[:handle].to_i, e[:realm_id].to_i, e[:fetch_id].to_i)
-          when 'fr_close', 'fr_error' then @worker_host.stream_closed(e[:handle].to_i, e[:realm_id].to_i, e[:fetch_id].to_i)
-          end
-          browser, realm = sw_window_realm(e[:realm_id])
-          browser&.sw_fetch_answered(realm, fn, e[:fetch_id], [e[:payload], e[:spent].to_f, e[:took].to_f], nil) if fn
-        end
-        stream_terminals = stream_frames.count {|e| e[:kind] == 'fr_close' || e[:kind] == 'fr_error' }
-        @worker_host.release(WorkerHost::FETCH, fetch_resps.size + stream_terminals)
-        @worker_host.release(WorkerHost::BROADCAST, acks.size)
-        @worker_host.release(WorkerHost::MESSAGE, swacks.size)
-        # A delivered swack/bcack refreshes the message-wait budget (drain_pending_message_reply), so
-        # the next reply in a sequence waits afresh instead of inheriting a spent deadline. Done here,
-        # at the single delivery point, so it fires no matter which drain path delivered the reply —
-        # including hold_for_sw_fetch's outbox drain when a fetch co-pends (which would otherwise
-        # strand an expired deadline and re-starve the next transferable reply under load).
-        @clock_holds.reset(ClockHolds::MESSAGE) if acks.size.positive? || swacks.size.positive?
-        # `__error` postbacks don't correspond to a prior post, so bottom out at zero; a script fetch's `__timing` is none
-        # at all.
-        replies = msgs.reject {|e| e[:kind] == '__timing' }
-        @worker_host.release(WorkerHost::POSTED, replies.size)
-        # Mirror the release onto the answering worker's own tally, so what `reap_worker` hands
-        # back when it dies is exactly what it still owes.
-        @worker_host.worker_posts_answered(replies.map {|e| e[:handle].to_i }) unless replies.empty?
-        # A NESTED worker's messages (its Worker object lives in the PARENT worker's
-        # isolate, not any realm) route through the parent's inbox; the rest go to the
-        # main realm, which fans out to frame realms.
-        parent = ->(e) { e[:parent_worker] || @worker_host.worker_parent(e[:handle].to_i) }
-        nested, direct = msgs.partition(&parent)
-        # (…taken at the time they were posted at, as a window's post to a worker is: the parent asked, the window's step
-        # waiting on it — `worker_post_to_worker` — not as late as the window's next poll of real time, rvmod `p_wrelT`)
-        nested.group_by(&parent).each do |pw, evs|
-          inbox = @workers.dig(pw, :inbox) or next
-          inbox.push({kind: 'nested_worker_msgs', events: evs})
-          @worker_host.worker_asked(pw.to_i)
-        end
-        # Each worker→parent message fires from its OWN task, its checkpoint before the next (HTML: the message event is
-        # fired from a queued task) — the delivery's own, workers.js `deliverWorkerEvent`, the batch handed over at once.
-        @runtime.call('deliverWorkerMessages', direct) unless direct.empty?
-        plan.sum {|_, picks| picks.size }
+        taken
       end
 
       # Window-first: what a service worker changes of its clients' control — its `clients.claim()`, a lifecycle phase (the
@@ -7677,16 +7631,9 @@ module Capybara
       # and the claim takes effect before that message is delivered (deliver_worker_messages).
       # The phases ride with the claims, in order, so a claim is in place before the 'activated' after it is observable
       # (the activation.https flake); a phase with no claim held before it is applied at once, as nothing of the window's
-      # orders it.
-      # (…held by the engine, which says what is applied at once: worker_delivery.rs `changes_hold`)
-      private def hold_controller_changes(claims, phases)
-        now = @worker_host.changes_hold(
-          claims.map {|e| e[:handle].to_i },
-          phases.map {|e| [e[:handle].to_i, e[:phase].to_s, !e.key?(:ok) || e[:ok] == true] }
-        )
-        apply_sw_phases(now)
-      end
-      # …applied, in the order they were held. (…a held one is work pending (`worker_drive_pending?`), which a settle
+      # orders it. (…held by the engine as it takes a drain, which says what is applied at once: worker_delivery.rs
+      # `changes_hold`)
+      # The held ones, applied in the order they were held. (…a held one is work pending (`worker_drive_pending?`), which a settle
       # steps for)
       def apply_controller_changes
         held = @worker_host.changes_take

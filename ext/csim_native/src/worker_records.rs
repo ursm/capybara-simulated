@@ -404,7 +404,7 @@ impl WorkerHost {
         self.with(handle, None, |r| Some(r.kind.name()))
     }
     // #worker_parent(handle) -> the worker that made it, nil for none.
-    fn worker_parent(&self, handle: i64) -> Option<i64> {
+    pub(crate) fn worker_parent(&self, handle: i64) -> Option<i64> {
         self.with(handle, None, |r| r.parent)
     }
     // Each worker's handle, whether it is a service worker or a shared one, its realm and the worker that made it: what
@@ -894,7 +894,7 @@ impl WorkerHost {
     fn worker_posted(&self, handle: i64) {
         self.with(handle, (), |r| r.in_flight += 1);
     }
-    fn worker_posts_answered(&self, handles: Vec<i64>) {
+    pub(crate) fn worker_posts_answered(&self, handles: Vec<i64>) {
         let mut records = self.records();
         for handle in handles {
             if let Some(r) = records.map.get_mut(&handle) {

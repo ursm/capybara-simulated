@@ -495,7 +495,7 @@ module Capybara
       # window's — `max_ms` reached all the same, its iteration budget shared, and the steps' answers folded: what fired,
       # in all, whether any dirtied, the last's frame and settle gen; one that `yield_on_gen` ended on a change the last)
       # (…what the service workers changed of their clients' control applied at each of its boundaries, before its tasks
-      # run: Browser#hold_controller_changes)
+      # run: Browser#apply_controller_changes, worker_delivery.rs `changes_hold`)
       # (…and a step over early at a task that asked a worker something — a fetch its service worker handles, timers.js
       # `askedWorker` — the worker run to that time, `run_workers_due`, before the window goes on from there)
       def run_loop_step(max_ms, max_iter = 10_000, yield_on_gen: false)

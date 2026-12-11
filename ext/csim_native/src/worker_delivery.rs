@@ -19,35 +19,124 @@ use std::time::{Duration, Instant};
 
 use magnus::{prelude::*, r_hash::ForEach, RArray, RHash, RString, Symbol, Value};
 
-use crate::worker_host::WorkerHost;
+use crate::worker_host::{WorkerHost, BROADCAST, FETCH, MESSAGE, POSTED};
 
-// The groups a delivery takes, in its order, and the kinds of each. A kind no group names is a message to a worker's owner
-// (`message`, `__error`, `__scripterror`, `__timing`), the last group; `sw_job_event` is the job queue's, taken before
-// (none here).
-const GROUPS: &[(&str, &[&str])] = &[
-    ("broadcast", &["broadcast"]),
-    ("port_end", &["port_here", "port_gone", "port_closed", "port_redeliver"]),
-    ("client_navigate", &["sw_client_navigate"]),
-    ("claim", &["sw_claim"]),
-    ("phase", &["sw_phase"]),
-    ("reaped", &["sw_reaped"]),
-    ("skip_waiting", &["sw_skip_waiting"]),
-    ("try_activate", &["sw_try_activate"]),
-    ("port_message", &["port_msg"]),
-    ("client_message", &["sw_client_msg"]),
-    ("ports_forgotten", &["ports_forget"]),
-    ("fetch_response", &["fetch_response"]),
-    ("stream_frame", &["fr_start", "fr_chunk", "fr_close", "fr_error"]),
-    ("swack", &["swack"]),
-    ("bcack", &["bcack"]),
+// A delivery's stages, in its order: the posts of some kinds (each kind's in the order posted, its own command), or a
+// command of the host's made of the drain. What changes routing comes first — a port's end taken or given up, so a port
+// message in the same drain routes; a client navigation only queued — then what changes a client's control and the
+// lifecycle's wakeups, and then what reaches script: port and client messages, fetch answers, stream frames, the replies
+// that let go of what was owed, and the messages to the workers' owners.
+enum Stage {
+    Posts(&'static [&'static str]),
+    // the jobs the workers left, run (browser.rb `run_sw_job_events`): one a worker made while evaluating queues behind
+    // its own Register job, and its script's outcome makes it its registration's installing worker — before a
+    // `skipWaiting()` of its install phase in the same drain is taken
+    RunJobs,
+    // the claims and phases, held for the window's next step (`changes_hold`) — the phases applied at once where nothing
+    // is held — as the host reaches them: after the jobs run, which may have taken what was held; and what is held then
+    // is what a port or client message after them waits on
+    Hold,
+    // Try Activate, once however many asked
+    TryActivate,
+    // what the answers delivered let go of
+    Released,
+    // the messages to the workers' owners: a nested worker's to its parent worker, the rest to the window
+    Owner,
+}
+const STAGES: &[Stage] = &[
+    Stage::Posts(&["broadcast"]),
+    Stage::Posts(&["port_here", "port_gone", "port_closed", "port_redeliver"]),
+    Stage::Posts(&["sw_client_navigate"]),
+    Stage::RunJobs,
+    Stage::Hold,
+    Stage::Posts(&["sw_reaped"]),
+    Stage::Posts(&["sw_skip_waiting"]),
+    Stage::TryActivate,
+    Stage::Posts(&[PORT_MESSAGE]),
+    Stage::Posts(&[CLIENT_MESSAGE]),
+    Stage::Posts(&["ports_forget"]),
+    Stage::Posts(&[FETCH_RESPONSE]),
+    Stage::Posts(&["fr_start", "fr_chunk", "fr_close", "fr_error"]),
+    Stage::Released,
+    Stage::Owner,
 ];
-const OWNER: &str = "message";
+const PORT_MESSAGE: &str = "port_msg";
+const FETCH_RESPONSE: &str = "fetch_response";
+const STREAM_ENDS: [&str; 2] = ["fr_close", "fr_error"];
+const CLAIM: &str = "sw_claim";
+const PHASE: &str = "sw_phase";
+const TRY_ACTIVATE: &str = "sw_try_activate";
+// (…a reply that lets go of a message to a service worker, of a broadcast)
+const SWACK: &str = "swack";
+const BCACK: &str = "bcack";
+// (…a post that only wakes the window, whose job queue the host took before)
 const SKIPPED: &str = "sw_job_event";
-// The groups a claim comes causally before where it was posted first.
-const AFTER_CLAIMS: [&str; 2] = ["port_message", "client_message"];
+// (…a worker's script fetch's timing, a message to its owner that answers none of the owner's posts)
+const TIMING: &str = "__timing";
 
-fn group_of(kind: &str) -> &'static str {
-    GROUPS.iter().find(|(_, kinds)| kinds.contains(&kind)).map_or(OWNER, |(group, _)| group)
+// What a delivery does, a step of its plan: a post — by its index in the drain — delivered as the command its kind
+// names, and for a port or client message whether the controller changes held take effect before it; or one of the
+// host's.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Step {
+    Post(usize, bool),
+    RunJobs,
+    // the claims and the phases, by index (none: what is held sampled all the same)
+    Hold(Vec<usize>, Vec<usize>),
+    TryActivate,
+    // the fetches answered (a fetch response, a stream's last frame), the broadcasts and service-worker messages
+    // acknowledged, and the owners' messages that are replies, by index
+    Released(usize, usize, usize, Vec<usize>),
+    Owner(Vec<usize>),
+}
+
+// The plan of a delivery of a drain whose kinds are `kinds` (in the order posted). A port or client message comes
+// causally AFTER a claim posted before it in the drain, or held from an earlier one (the host's to tell as it reaches the
+// drain's `Hold`): `clients.claim()` sets each client's active worker before its promise resolves, so a message sent after
+// `await clients.claim()` finds its client controlled — the claims take effect before it is delivered.
+pub(crate) fn delivery_plan(kinds: &[String]) -> Vec<Step> {
+    let first_claim = kinds.iter().position(|k| k == CLAIM);
+    let of = |names: &[&str]| kinds.iter().enumerate().filter(|(_, k)| names.contains(&k.as_str())).map(|(i, _)| i).collect::<Vec<_>>();
+    let count = |names: &[&str]| kinds.iter().filter(|k| names.contains(&k.as_str())).count();
+    let commands = |k: &str| STAGES.iter().any(|stage| matches!(stage, Stage::Posts(names) if names.contains(&k)));
+    let owners: Vec<usize> = kinds.iter().enumerate().filter(|(_, k)| !commands(k) && ![CLAIM, PHASE, TRY_ACTIVATE, SWACK, BCACK, SKIPPED].contains(&k.as_str())).map(|(i, _)| i).collect();
+    if owners.is_empty() && kinds.iter().all(|k| k == SKIPPED) {
+        return Vec::new();
+    }
+    let mut plan = Vec::new();
+    for stage in STAGES {
+        match stage {
+            Stage::Posts(names) => {
+                let after_claims = names.contains(&PORT_MESSAGE) || names.contains(&CLIENT_MESSAGE);
+                plan.extend(of(names).into_iter().map(|i| Step::Post(i, after_claims && first_claim.is_some_and(|c| i > c))));
+            }
+            Stage::RunJobs => plan.push(Step::RunJobs),
+            Stage::Hold => {
+                let (claims, phases) = (of(&[CLAIM]), of(&[PHASE]));
+                if !(claims.is_empty() && phases.is_empty() && count(&[PORT_MESSAGE, CLIENT_MESSAGE]) == 0) {
+                    plan.push(Step::Hold(claims, phases));
+                }
+            }
+            Stage::TryActivate => {
+                if count(&[TRY_ACTIVATE]) > 0 {
+                    plan.push(Step::TryActivate);
+                }
+            }
+            Stage::Released => {
+                let replies: Vec<usize> = owners.iter().copied().filter(|&i| kinds[i] != TIMING).collect();
+                let (fetches, broadcasts, messages) = (count(&[FETCH_RESPONSE]) + count(&STREAM_ENDS), count(&[BCACK]), count(&[SWACK]));
+                if fetches + broadcasts + messages > 0 || !replies.is_empty() {
+                    plan.push(Step::Released(fetches, broadcasts, messages, replies));
+                }
+            }
+            Stage::Owner => {
+                if !owners.is_empty() {
+                    plan.push(Step::Owner(owners.clone()));
+                }
+            }
+        }
+    }
+    plan
 }
 
 // ── The outbox ──
@@ -130,18 +219,30 @@ impl Datum {
             }
         }
     }
+    // …its field `name`, nil for none.
+    fn field(&self, name: &str) -> Option<&Datum> {
+        let Datum::Map(pairs) = self else { return None };
+        pairs.iter().find(|(k, _)| matches!(k, Datum::Sym(s) if s == name)).map(|(_, v)| v)
+    }
+    // …as an integer (0 for none: a handle's is never that).
+    fn int(&self, name: &str) -> i64 {
+        match self.field(name) {
+            Some(Datum::Int(i)) => *i,
+            Some(Datum::Str(bytes, _)) => std::str::from_utf8(bytes).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0),
+            _ => 0,
+        }
+    }
     // A posted hash's `:kind`, as a string.
     fn kind(&self) -> String {
         self.text("kind")
     }
     // …its field `name`, as a string ('' for none).
     fn text(&self, name: &str) -> String {
-        let Datum::Map(pairs) = self else { return String::new() };
-        pairs.iter().find(|(k, _)| *k == Datum::Sym(name.into())).map_or_else(String::new, |(_, v)| match v {
-            Datum::Str(bytes, _) => String::from_utf8_lossy(bytes).into_owned(),
-            Datum::Sym(s) => s.clone(),
+        match self.field(name) {
+            Some(Datum::Str(bytes, _)) => String::from_utf8_lossy(bytes).into_owned(),
+            Some(Datum::Sym(s)) => s.clone(),
             _ => String::new(),
-        })
+        }
     }
 }
 
@@ -157,6 +258,7 @@ pub(crate) struct Outbox {
 // The kind of a service worker's message to a client, and its field naming the client.
 const CLIENT_MESSAGE: &str = "sw_client_msg";
 const CLIENT: &str = "client";
+const HANDLE: &str = "handle";
 
 // How many posts there are, and whether any controller change is held — read with no lock by the window's checks every
 // step (`outbox_empty?`, `changes_held?`), written under their locks.
@@ -229,10 +331,25 @@ impl WorkerHost {
         });
         posted.unwrap_or_else(|| !self.outbox_empty())
     }
-    // #outbox_take(partition) -> a drain of what is posted, in the order a delivery takes it (`delivery_plan`): `[group,
-    // [[post, after_claim], …]]` for each group it has — nothing posted, none. A message to a reserved client of service
-    // worker partition `partition` (sw_registry.rs) is held for it instead (`held_for_clients`).
-    fn outbox_take(ruby: &magnus::Ruby, rb_self: &Self, partition: u64) -> RArray {
+    // #outbox_take(partition) -> `[taken, commands]`: how many posts a drain of the outbox took, and what the window's host
+    // does with them, in order (`delivery_plan`) — each `[verb, …]`:
+    //
+    // - `[kind, post, after_claim]` a post, delivered as its kind says; `after_claim` — a port or client message — whether
+    //   a claim of the drain came before it, so the controller changes held take effect before it, as they do where any
+    //   was held as the host reached `:hold`
+    // - `[:run_jobs]` the jobs the workers left, run
+    // - `[:hold, claims, phases]` the drain's claims (workers) and lifecycle phases (`[worker, phase, ok]` each), held
+    //   for the window's next step where the host has any held then — after the jobs ran — or the drain has a claim, else
+    //   its phases taken effect at once (`changes_hold`)
+    // - `[:try_activate]` Try Activate
+    // - `[:released, [fetches, broadcasts, messages, repliers]]` what the answers delivered let go of
+    //   (`drain_released`)
+    // - `[:to_parent, worker, posts]` a nested worker's messages to its parent worker, whose Worker objects they are
+    // - `[:to_owner, posts]` the rest of the messages to the workers' owners, the window's
+    //
+    // A message to a reserved client of service worker partition `partition` (sw_registry.rs) is held for it instead
+    // (`held_for_clients`).
+    fn outbox_take(ruby: &magnus::Ruby, rb_self: &Self, partition: u64) -> (usize, RArray) {
         let posted: Vec<(String, Datum)> = {
             let mut outbox = rb_self.outbox();
             rb_self.counts.posts.store(0, std::sync::atomic::Ordering::Release);
@@ -252,38 +369,73 @@ impl WorkerHost {
         if !held.is_empty() {
             rb_self.outbox().held_for_clients.extend(held);
         }
-        let plan = delivery_plan(drained.iter().map(|(kind, _)| kind.clone()).collect());
-        let groups = ruby.ary_new_capa(plan.len());
-        for (group, picks) in plan {
-            let events = ruby.ary_new_capa(picks.len());
-            for (i, after_claim) in picks {
-                let _ = events.push((drained[i].1.write(ruby), after_claim));
-            }
-            let _ = groups.push((group, events));
+        let kinds: Vec<String> = drained.iter().map(|(kind, _)| kind.clone()).collect();
+        let taken = kinds.iter().filter(|k| *k != SKIPPED).count();
+        let plan = delivery_plan(&kinds);
+        let commands = ruby.ary_new_capa(plan.len());
+        let post = |i: usize| drained[i].1.write(ruby);
+        let verb = |name: &str| ruby.to_symbol(name).as_value();
+        for step in plan {
+            let _ = match step {
+                Step::Post(i, first) => commands.push((verb(&drained[i].0), post(i), first)),
+                Step::RunJobs => commands.push((verb("run_jobs"),)),
+                Step::Hold(claims, phases) => {
+                    let claims: Claims = claims.into_iter().map(|i| drained[i].1.int(HANDLE) as u32).collect();
+                    let phases: Phases = phases
+                        .into_iter()
+                        .map(|i| {
+                            let p = &drained[i].1;
+                            (p.int(HANDLE) as u32, p.text("phase"), !matches!(p.field("ok"), Some(d) if *d != Datum::Bool(true)))
+                        })
+                        .collect();
+                    commands.push((verb("hold"), claims, phases))
+                }
+                Step::TryActivate => commands.push((verb("try_activate"),)),
+                Step::Released(fetches, broadcasts, messages, replies) => {
+                    let repliers: Vec<i64> = replies.into_iter().map(|i| drained[i].1.int(HANDLE)).collect();
+                    commands.push((verb("released"), (fetches, broadcasts, messages, repliers)))
+                }
+                Step::Owner(owners) => {
+                    // (…by parent, in the order each first posted, each one's in the order posted)
+                    let mut nested: Vec<(i64, Vec<usize>)> = Vec::new();
+                    let mut direct = Vec::new();
+                    for i in owners {
+                        let p = &drained[i].1;
+                        let parent = Some(p.int("parent_worker")).filter(|&w| w != 0).or_else(|| rb_self.worker_parent(p.int(HANDLE)));
+                        match parent {
+                            Some(w) => match nested.iter_mut().find(|(n, _)| *n == w) {
+                                Some((_, posts)) => posts.push(i),
+                                None => nested.push((w, vec![i])),
+                            },
+                            None => direct.push(i),
+                        }
+                    }
+                    for (w, posts) in nested {
+                        let _ = commands.push((verb("to_parent"), w, ruby.ary_from_iter(posts.into_iter().map(post))));
+                    }
+                    if direct.is_empty() {
+                        continue;
+                    }
+                    commands.push((verb("to_owner"), ruby.ary_from_iter(direct.into_iter().map(post))))
+                }
+            };
         }
-        groups
+        (taken, commands)
     }
-}
-
-// WorkerHost.delivery_plan(kinds) -> `[group, [[index, after_claim], …]]` for each group a drain of the outbox whose kinds
-// are `kinds` (in the order posted) has, in the order a delivery takes them: each one's events by their index in the
-// drain, and — a port or client message — whether a claim was posted before it in the drain.
-pub(crate) fn delivery_plan(kinds: Vec<String>) -> Vec<(&'static str, Vec<(usize, bool)>)> {
-    let first_claim = kinds.iter().position(|k| k == "sw_claim");
-    let order = GROUPS.iter().map(|(group, _)| *group).chain(std::iter::once(OWNER));
-    let mut plan: Vec<(&'static str, Vec<(usize, bool)>)> = order.map(|g| (g, Vec::new())).collect();
-    for (i, kind) in kinds.iter().enumerate() {
-        if kind == SKIPPED {
-            continue;
+    // #drain_released(fetches, broadcasts, messages, repliers) -> whether a reply to a broadcast or a message to a service
+    // worker was among them: what the answers of a drain let go of (`outbox_take`'s `:released`) — `fetches` fetches,
+    // `broadcasts` broadcasts and `messages` messages, and a message posted to each of `repliers`, its worker's own tally
+    // too, so what a worker hands back when it dies (`reap_worker`) is exactly what it still owes.
+    fn drain_released(&self, fetches: usize, broadcasts: usize, messages: usize, repliers: Vec<i64>) -> bool {
+        self.release(FETCH, fetches);
+        self.release(BROADCAST, broadcasts);
+        self.release(MESSAGE, messages);
+        self.release(POSTED, repliers.len());
+        if !repliers.is_empty() {
+            self.worker_posts_answered(repliers);
         }
-        let group = group_of(kind);
-        let after_claim = AFTER_CLAIMS.contains(&group) && first_claim.is_some_and(|c| i > c);
-        if let Some((_, events)) = plan.iter_mut().find(|(g, _)| *g == group) {
-            events.push((i, after_claim));
-        }
+        broadcasts + messages > 0
     }
-    plan.retain(|(_, events)| !events.is_empty());
-    plan
 }
 
 // A claim held — its worker — and a lifecycle phase — its worker, the phase, and its outcome.
@@ -326,8 +478,7 @@ impl WorkerHost {
 }
 
 pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
-    use magnus::{function, method, Module, Object};
-    class.define_singleton_method("delivery_plan", function!(delivery_plan, 1))?;
+    use magnus::{method, Module};
     class.define_method("changes_hold", method!(WorkerHost::changes_hold, 2))?;
     class.define_method("changes_held?", method!(WorkerHost::changes_held, 0))?;
     class.define_method("changes_take", method!(WorkerHost::changes_take, 0))?;
@@ -337,6 +488,7 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("outbox_clear", method!(WorkerHost::outbox_clear, 0))?;
     class.define_method("outbox_wait", method!(WorkerHost::outbox_wait, 1))?;
     class.define_method("outbox_take", method!(WorkerHost::outbox_take, 1))?;
+    class.define_method("drain_released", method!(WorkerHost::drain_released, 4))?;
     class.define_method("outbox_release", method!(WorkerHost::outbox_release, 1))?;
     Ok(())
 }
@@ -345,38 +497,42 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
 mod tests {
     use super::*;
 
-    fn plan(kinds: &[&str]) -> Vec<(&'static str, Vec<(usize, bool)>)> {
-        delivery_plan(kinds.iter().map(|k| (*k).to_owned()).collect())
+    fn plan(kinds: &[&str]) -> Vec<Step> {
+        delivery_plan(&kinds.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>())
     }
 
     #[test]
-    fn a_drain_is_taken_in_the_order_of_its_groups_each_in_posted_order() {
-        let p = plan(&["message", "fetch_response", "port_here", "sw_job_event", "broadcast", "fr_start", "fr_close", "__error", "bcack"]);
+    fn a_drain_is_taken_in_the_order_of_its_stages_each_in_posted_order() {
+        let p = plan(&["message", "fetch_response", "port_here", "sw_job_event", "broadcast", "fr_start", "fr_close", "__error", "bcack", "__timing"]);
         assert_eq!(
             p,
             vec![
-                ("broadcast", vec![(4, false)]),
-                ("port_end", vec![(2, false)]),
-                ("fetch_response", vec![(1, false)]),
-                ("stream_frame", vec![(5, false), (6, false)]),
-                ("bcack", vec![(8, false)]),
-                ("message", vec![(0, false), (7, false)]),
+                Step::Post(4, false),
+                Step::Post(2, false),
+                Step::RunJobs,
+                Step::Post(1, false),
+                Step::Post(5, false),
+                Step::Post(6, false),
+                // (…the fetch answered and the stream ended, the broadcast acknowledged, and the two replies — a script
+                // fetch's timing none)
+                Step::Released(2, 1, 0, vec![0, 7]),
+                Step::Owner(vec![0, 7, 9]),
             ]
         );
     }
 
     #[test]
     fn a_client_message_posted_after_a_claim_comes_after_it() {
-        let p = plan(&["sw_client_msg", "sw_claim", "sw_client_msg", "port_msg", "sw_phase"]);
-        assert_eq!(
-            p,
-            vec![
-                ("claim", vec![(1, false)]),
-                ("phase", vec![(4, false)]),
-                ("port_message", vec![(3, true)]),
-                ("client_message", vec![(0, false), (2, true)]),
-            ]
-        );
+        let p = plan(&["sw_client_msg", "sw_claim", "sw_client_msg", "port_msg", "sw_phase", "sw_try_activate", "sw_try_activate"]);
+        assert_eq!(p, vec![Step::RunJobs, Step::Hold(vec![1], vec![4]), Step::TryActivate, Step::Post(3, true), Step::Post(0, false), Step::Post(2, true)]);
+        // (…and a drain of a message alone samples what is held from an earlier one, which comes before it)
+        assert_eq!(plan(&["sw_client_msg", "swack"]), vec![Step::RunJobs, Step::Hold(vec![], vec![]), Step::Post(0, false), Step::Released(0, 0, 1, vec![])]);
+    }
+
+    #[test]
+    fn a_drain_that_only_wakes_the_window_plans_nothing() {
+        assert!(plan(&["sw_job_event"]).is_empty());
+        assert!(plan(&[]).is_empty());
     }
 
     #[test]
