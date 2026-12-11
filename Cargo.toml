@@ -12,7 +12,9 @@ resolver = "2"
 # The HTML parser is html5ever from a fork (github.com/ursm/html5ever, branch `csim`): 0.40.1, its tree builder
 # telling the sink of EVERY element it pops off the stack of open elements, as `TreeSink::pop` is documented to.
 # The AV1 decoder is rav1d from a fork (github.com/ursm/rav1d, branch `csim`): 1.1.0, its `dav1d_*` entry points
-# `extern "C-unwind"`, so a panic on a corrupt stream unwinds to av1.rs's catch_unwind instead of aborting the process.
+# `extern "C-unwind"`, so a panic on a corrupt stream unwinds to av1.rs's catch_unwind instead of aborting the process,
+# and upstream's 6c6f46378 picked onto it (a frame header left unset by a failed frame's exit, read as `None` instead of
+# panicking: spec/fixtures/media/crash.avif and crash_av1.mp4).
 [patch.crates-io]
 rav1d                = {git = "https://github.com/ursm/rav1d", branch = "csim"}
 html5ever            = {git = "https://github.com/ursm/html5ever", branch = "csim"}

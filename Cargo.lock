@@ -2001,7 +2001,7 @@ dependencies = [
 [[package]]
 name = "rav1d"
 version = "1.1.0"
-source = "git+https://github.com/ursm/rav1d?branch=csim#bfda754f58fcaf66a85569b2a092e17d093cab6a"
+source = "git+https://github.com/ursm/rav1d?branch=csim#ef117794894c035b8654b725845c745ba88c1bfe"
 dependencies = [
  "assert_matches",
  "atomig",
