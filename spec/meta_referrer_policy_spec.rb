@@ -70,6 +70,33 @@ RSpec.describe 'the meta referrer policy', :app_answers_every_host do
     expect(referers).to eq([['/a', nil], ['/r', nil], ['/next', nil], ['/a', nil], ['/pb', nil], ['/r', nil], ['/next', nil]])
   end
 
+  # A new window a frame's document opens is referred under that document's policy — the default where it sets none —
+  # not the page's: a link to `_blank`, one with `rel=opener` and a script's `open()` alike (Chrome 158 and Firefox 159,
+  # measured 2026-12-11: the frame's URL each, under a page of `no-referrer`).
+  it "refers a frame's new windows by the frame's own policy, not the page's" do
+    referers = []
+    s = simulated_session(->(env) {
+      referers << [env['QUERY_STRING'], env['HTTP_REFERER']] if env['PATH_INFO'] == '/target'
+      case env['PATH_INFO']
+      when '/' then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><iframe src="/frame"></iframe>']]
+      when '/frame'
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!DOCTYPE html><meta charset="utf-8">
+          <a id="a" href="/target?a" target="_blank">a</a><a id="b" href="/target?b" target="_blank" rel="opener">b</a>
+        HTML
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><p>t</p>']]
+      end
+    })
+    s.visit '/'
+    s.within_frame(0) do
+      s.click_link 'a'
+      s.click_link 'b'
+      s.execute_script('window.open("/target?c")')
+    end
+    s.windows.drop(1).each {|w| s.within_window(w) { s.has_css?('p') } }
+    expect(referers.sort).to eq(%w[a b c].map {|q| [q, 'http://www.example.com/frame'] })
+  end
+
   # An iframe srcdoc document refers as its container document does, under the policy it inherits from it: a link in one
   # sends the container's URL, whether it navigates the frame or the page.
   it "sends an iframe srcdoc document's container as its Referer" do

@@ -655,8 +655,6 @@ module Capybara
       def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, referrer: nil, referrer_policy: nil,
                           by_script: true, planned: false)
         opener, name, sandbox = made.values_at('opener', 'name', 'sandbox')
-        # (…the policy the opening hyperlink sets, else its document's)
-        referrer_policy = source&.main_document_referrer_policy if referrer_policy.to_s.empty?
         about_blank = url.to_s.empty? || Native.about_blank_url(url.to_s)
         # A window of its opener's browsing context group: a realm of the opener's isolate, its documents that isolate's —
         # its initial about:blank made with it (HTML "create a new auxiliary browsing context"), and the navigation it was

@@ -11133,7 +11133,6 @@ module Capybara
       end
       # The policy a navigation the page's document makes is sent under: what its `<meta name="referrer">` elements and
       # its response set, '' for none — `no-referrer` for one of an opaque origin (`request_client`).
-      def main_document_referrer_policy = request_client(0)[1]
       def capture_frame_form_state(realm_id)
         return nil unless @runtime.frame_realm_alive?(realm_id)
         @runtime.realm_call(realm_id, 'captureFormState')
