@@ -46,10 +46,12 @@ pub(crate) fn link_destination(obtains: u32, module: Option<&'static str>, prelo
 // A link's plan, `media_matches` asked of its `media` where that decides it: a disabled one obtains nothing; a style
 // sheet whose `type` names no styling language no sheet (HTML `rel=stylesheet`: "If the type attribute is present ...
 // the user agent must not fetch", Chrome and Firefox no event at all — rv-r13-probe `s4_badtype`); a
-// modulepreload or a preload whose `media` does not match obtains nothing — one that is no style sheet until a change of
-// it matches (the element's `STATE_LINK_MEDIA_SKIPPED`, which `linkMediaSkipped` reads); a preload whose `as` names
-// no preload destination nothing; one with no `href` nothing; a modulepreload whose `as` names a destination no module
-// is fails without a fetch; anything else fetches.
+// modulepreload or a preload whose `media` does not match obtains nothing — a preload until a change of it matches (the
+// element's `STATE_LINK_MEDIA_SKIPPED`, which `linkMediaSkipped` reads: HTML `rel=preload`'s "previously not obtained
+// due to the media attribute not matching the environment, is changed or removed"), a modulepreload not then either,
+// whose appropriate times name no `media` change (Firefox 162 alike; Chrome 158 fetches a lone one, and neither a style
+// sheet's — measured 2026-12-11); a preload whose `as` names no preload destination nothing; one with no `href` nothing;
+// a modulepreload whose `as` names a destination no module is fails without a fetch; anything else fetches.
 pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl FnOnce(&str) -> bool) -> Plan {
     let none = Plan { verdict: PLAN_NONE, obtains: 0, module_destination: None, preload_destination: None };
     let Some(n) = arena.get(id) else { return none };
@@ -73,8 +75,9 @@ pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl 
     let preload_destination = if preload { crate::script::preload_destination(as_value) } else { None };
     let href = n.plain_attr("href").is_some_and(|h| !h.is_empty());
     let skipped = (module || preload) && !stylesheet && !media_matched;
+    let owed = preload && !media_matched;
     if let Some(n) = arena.get_mut_quietly(id) {
-        n.state = if skipped { n.state | STATE_LINK_MEDIA_SKIPPED } else { n.state & !STATE_LINK_MEDIA_SKIPPED };
+        n.state = if owed { n.state | STATE_LINK_MEDIA_SKIPPED } else { n.state & !STATE_LINK_MEDIA_SKIPPED };
     }
     let verdict = if skipped || (preload && preload_destination.is_none()) || obtains == 0 || !href {
         PLAN_NONE

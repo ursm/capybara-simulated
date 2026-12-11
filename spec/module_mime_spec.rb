@@ -77,7 +77,9 @@ RSpec.describe 'a module script’s MIME type' do
     ])
   end
 
-  it 'fetches a modulepreload its media skipped once a change makes it match, and a stylesheet whatever its media' do
+  # HTML `rel=modulepreload`: its appropriate times name no `media` change, which obtains a preload alone (Firefox 162
+  # alike; Chrome 158 fetches a lone modulepreload then, neither a style sheet's).
+  it 'fetches no modulepreload its media skipped once a change makes it match, and a stylesheet whatever its media' do
     session = simulated_session(app)
     session.visit '/'
     session.execute_script(<<~JS)
@@ -96,10 +98,15 @@ RSpec.describe 'a module script’s MIME type' do
       const changed = link('modulepreload', '/mod.js?changed', null, 'not all', 'changed');
       const removed = link('modulepreload', '/mod.js?removed', null, 'not all', 'removed');
       link('stylesheet modulepreload', '/sheet.css', 'style', 'not all', 'both');
-      setTimeout(() => { changed.setAttribute('media', 'all'); removed.removeAttribute('media'); }, 100);
+      setTimeout(() => {
+        changed.setAttribute('media', 'all');
+        removed.removeAttribute('media');
+        // (…a barrier: one inserted after the changes, whose load comes after any they would have made)
+        setTimeout(() => link('modulepreload', '/mod.js?after', null, 'all', 'after'), 100);
+      }, 100);
     JS
-    got = poll_until { (s = session.evaluate_script('window.seen')).size == 3 && s }
-    expect(got.sort).to eq(['both load', 'changed load', 'removed load'])
+    got = poll_until { (s = session.evaluate_script('window.seen')).include?('after load') && s }
+    expect(got.sort).to eq(['after load', 'both load'])
   end
 
   it 'runs no module a service worker answers as text/plain' do
