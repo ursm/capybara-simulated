@@ -2205,7 +2205,7 @@ module Capybara
       end
 
       # PNG bytes for the current page, painted from the layout the driver already holds
-      # (js/src/paint.js). Routed through the active realm like `html`, so a screenshot taken
+      # (ext/csim_native/src/paint.rs). Routed through the active realm like `html`, so a screenshot taken
       # inside a `within_frame` block shows that frame.
       # `tick`: a page-facing screenshot advances the clock like any other read, but one taken to
       # RECORD what happened must not — a trace is an observer.

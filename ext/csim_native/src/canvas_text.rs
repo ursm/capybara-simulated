@@ -32,6 +32,12 @@ pub(crate) struct Setting {
 }
 
 impl Setting {
+    // A line set as a page's text is painted (paint.rs): in `face` at `size` px, kerned, its own capitals or small ones, in
+    // its direction, from its left edge on its alphabetic baseline, unspaced — its spacing is in the pen steps the flow
+    // placed it by.
+    pub(crate) fn painted(face: i32, size: f64, small_caps: bool, rtl: bool) -> Setting {
+        Setting { face, size, kerning: true, small_caps, rtl, align: 0.0, baseline: Baseline::Alphabetic, letter: 0.0, word: 0.0 }
+    }
     // The state's — the canvas element's direction where `direction: inherit` takes it, the root's font size where a
     // letter or word spacing is in `rem` (canvas_state.rs `inherited_rtl`, `root_font_size`), each a style read asked
     // only then — drawn with `face`.

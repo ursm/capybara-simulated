@@ -86,6 +86,15 @@ pub(crate) struct Color {
 }
 
 impl Color {
+    // A computed colour as a canvas keeps it: its sRGB bytes, and a Color 4 one's serialization.
+    pub(crate) fn of(color: style::color::AbsoluteColor) -> Color {
+        use style_traits::ToCss;
+        let srgb = color.to_color_space(style::color::ColorSpace::Srgb);
+        let [r, g, b, _] = *srgb.raw_components();
+        let byte = |c: f32| (f64::from(c).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let css = (!color.is_legacy_syntax()).then(|| color.to_css_string());
+        Color { rgb: [byte(r), byte(g), byte(b)], a: f64::from(color.alpha).clamp(0.0, 1.0), css }
+    }
     const fn opaque_black() -> Color {
         Color { rgb: [0, 0, 0], a: 1.0, css: None }
     }
@@ -144,6 +153,9 @@ struct Settings {
 }
 
 impl Settings {
+    // CanvasRenderingContext2DSettings' defaults: an opaque-capable sRGB bitmap of bytes — what a context made with no
+    // dictionary has, and the painter's surface (`surface`).
+    const DEFAULT: Settings = Settings { alpha: true, color_space: 0, color_type: 0, desynchronized: false, will_read_frequently: false };
     // The converted dictionary's members, each keyword one of its enum's.
     fn of(scope: &mut v8::PinScope<'_, '_>, dictionary: v8::Local<'_, v8::Value>) -> Settings {
         let object = v8::Local::<v8::Object>::try_from(dictionary).ok();
@@ -255,7 +267,7 @@ pub(crate) struct CanvasStateHandle {
     saved: UnsafeCell<v8::TracedReference<v8::Object>>,
     // The canvas's bitmap (a Uint8ClampedArray of its width × height RGBA pixels, in its colour space), the context's
     // own — none until something is drawn, and none again once the canvas is reset or resized — which every draw writes
-    // and every read of the canvas as a source reads (`canvasBitmap`). On V8's heap, so the collector counts it.
+    // and every read of the canvas as a source reads (`readable_bitmap`). On V8's heap, so the collector counts it.
     bitmap: UnsafeCell<v8::TracedReference<v8::Object>>,
     // Its size, which HTML's "set bitmap dimensions" sets as the canvas is resized (`canvasResize`): no area where no
     // bitmap of the canvas's size can be allocated (as a browser, which draws nothing into one) — a size an
@@ -316,8 +328,9 @@ impl CanvasStateHandle {
         // SAFETY: the main thread reads the reference; nothing else writes it meanwhile.
         unsafe { (*self.bitmap.get()).get(scope) }.map_or_else(|| v8::undefined(scope).into(), Into::into)
     }
-    // …for what takes its pixels whole (`canvasBitmap`): undefined for transparent black, whoever asks has that to itself;
-    // a bitmap with its alpha `false` "starts off as opaque black instead of transparent black", made here as it is asked for.
+    // …for what takes its pixels whole (a draw of the canvas as an image, a screenshot): undefined for transparent black,
+    // whoever asks has that to itself; a bitmap with its alpha `false` "starts off as opaque black instead of transparent
+    // black", made here as it is asked for.
     pub(crate) fn readable_bitmap<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
         if self.settings.alpha {
             return self.bitmap(scope);
@@ -364,8 +377,19 @@ impl CanvasStateHandle {
             made
         })
     }
+    // The CTM set to `m`, as `setTransform` does: kept where a number of it is not finite.
+    pub(crate) fn set_matrix(&self, m: [f64; 6]) {
+        if m.iter().all(|v| v.is_finite()) {
+            self.state.borrow_mut().m = m;
+        }
+    }
+    // The fill style set to a colour, as `fillStyle` does: its gradient or pattern, where it had one, let go of.
+    pub(crate) fn set_fill(&self, scope: &mut v8::PinScope<'_, '_>, color: Color) {
+        self.state.borrow_mut().fill = color;
+        self.set_object(scope, FILL, None);
+    }
     // "Push a copy of the current drawing state onto the drawing state stack."
-    fn save(&self, scope: &mut v8::PinScope<'_, '_>) {
+    pub(crate) fn save(&self, scope: &mut v8::PinScope<'_, '_>) {
         let objects = [0, 1, 2].map(|slot| self.object(scope, slot));
         // (…none kept for a state with no paint object and no clip, as most are)
         let any = objects.iter().any(Option::is_some);
@@ -381,7 +405,7 @@ impl CanvasStateHandle {
         self.stack.borrow_mut().push((self.state.borrow().clone(), any));
     }
     // "Pop the top entry in the drawing state stack, and reset the drawing state it describes" — none: nothing.
-    fn restore(&self, scope: &mut v8::PinScope<'_, '_>) {
+    pub(crate) fn restore(&self, scope: &mut v8::PinScope<'_, '_>) {
         let Some((state, any)) = self.stack.borrow_mut().pop() else { return };
         *self.state.borrow_mut() = state;
         if !any {
@@ -428,11 +452,21 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         return;
     }
     let obj = args.this();
+    let size = [1, 2].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
+    let settings = Settings::of(scope, args.get(0));
+    wrap(scope, obj, settings, size);
+    if let Some(canvas) = crate::node_handle::nid_of(scope, args.get(3)) {
+        let context = v8::Weak::new(scope, obj);
+        crate::dom::dom(scope).arena.canvas_contexts.insert(canvas, context);
+    }
+}
+// …an object of the template's branded and made the wrapper of a fresh handle of `settings` in the default state, over a
+// bitmap of `size`.
+fn wrap(scope: &mut v8::PinScope<'_, '_>, obj: v8::Local<'_, v8::Object>, settings: Settings, size: [f64; 2]) {
     let brand = v8::External::new(scope, std::ptr::addr_of!(BRAND) as *mut std::ffi::c_void);
     obj.set_internal_field(0, brand.into());
-    let size = [1, 2].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
     let handle = CanvasStateHandle {
-        settings: Settings::of(scope, args.get(0)),
+        settings,
         size: Cell::new(bitmap_size(size)),
         state: RefCell::new(State::default()),
         refs: [(); 3].map(|_| UnsafeCell::new(v8::TracedReference::empty())),
@@ -448,15 +482,20 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         let ptr = v8::cppgc::make_garbage_collected(heap, handle);
         v8::Object::wrap::<TAG, CanvasStateHandle>(scope, obj, &ptr);
     }
-    if let Some(canvas) = crate::node_handle::nid_of(scope, args.get(3)) {
-        let context = v8::Weak::new(scope, obj);
-        crate::dom::dom(scope).arena.canvas_contexts.insert(canvas, context);
-    }
+}
+
+// The painter's surface (paint.rs): a state of the default settings over a bitmap of `width` × `height`, of no canvas —
+// its object, which keeps it, and its handle; none on an isolate with no C++ heap.
+pub(crate) fn surface<'s>(scope: &mut v8::PinScope<'s, '_>, width: f64, height: f64) -> Option<(v8::Local<'s, v8::Object>, &'s CanvasStateHandle)> {
+    let obj = template(scope)?.instance_template(scope).new_instance(scope)?;
+    wrap(scope, obj, Settings::DEFAULT, [width, height]);
+    Some((obj, handle(scope, obj.into())?))
 }
 
 // The state of the 2D context of the `<canvas>` `canvas`, none where it has none — what drawing it as an image reads
 // (canvas_image.rs), the bindings' context and the painter's alike.
-pub(crate) fn context_of<'h>(scope: &mut v8::PinScope<'_, '_>, canvas: NodeId) -> Option<&'h CanvasStateHandle> {
+// (…as long as the handle scope the context's object is held in)
+pub(crate) fn context_of<'s>(scope: &mut v8::PinScope<'s, '_>, canvas: NodeId) -> Option<&'s CanvasStateHandle> {
     let context = crate::dom::dom(scope).arena.canvas_contexts.get(&canvas)?.clone();
     let context = context.to_local(scope)?;
     handle(scope, context.into())
@@ -475,26 +514,22 @@ pub(crate) fn handle_of(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v
     unsafe { v8::Object::unwrap::<TAG, CanvasStateHandle>(scope, obj) }
 }
 
-// `__dom.CanvasStateBase`: the constructor of the isolate's template, made once per isolate.
-fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Function>> {
+// `__dom.CanvasStateBase`'s template, made once per isolate — none on one with no C++ heap.
+fn template<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::FunctionTemplate>> {
     scope.get_cpp_heap()?;
-    let kept = crate::dom::dom(scope).canvas_state_template.clone();
-    let template = match kept {
-        Some(t) => v8::Local::new(scope, t),
-        None => {
-            let t = v8::FunctionTemplate::new(scope, construct);
-            t.set_class_name(v8::String::new(scope, "CanvasStateBase")?);
-            t.instance_template(scope).set_internal_field_count(1);
-            let global = v8::Global::new(scope, t);
-            crate::dom::dom(scope).canvas_state_template = Some(global);
-            t
-        }
-    };
-    template.get_function(scope)
+    if let Some(t) = crate::dom::dom(scope).canvas_state_template.clone() {
+        return Some(v8::Local::new(scope, t));
+    }
+    let t = v8::FunctionTemplate::new(scope, construct);
+    t.set_class_name(v8::String::new(scope, "CanvasStateBase")?);
+    t.instance_template(scope).set_internal_field_count(1);
+    let global = v8::Global::new(scope, t);
+    crate::dom::dom(scope).canvas_state_template = Some(global);
+    Some(t)
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "CanvasStateBase")) {
+    if let (Some(base), Some(name)) = (template(scope).and_then(|t| t.get_function(scope)), v8::String::new(scope, "CanvasStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
     crate::dom::register(scope, ns, "canvasColorSpace", canvas_color_space, context_id);
@@ -506,19 +541,10 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "canvasLineDash", canvas_line_dash, context_id);
     crate::dom::register(scope, ns, "canvasFontFace", canvas_font_face, context_id);
     crate::dom::register(scope, ns, "canvasOriginClean", canvas_origin_clean, context_id);
-    crate::dom::register(scope, ns, "canvasBitmap", canvas_bitmap, context_id);
     crate::dom::register(scope, ns, "canvasTakeBitmap", canvas_take_bitmap, context_id);
     crate::dom::register(scope, ns, "canvasResize", canvas_resize, context_id);
 }
 
-// __dom.canvasBitmap(state) -> the context's bitmap, or null where it has none (nothing drawn since it was made, reset or
-// resized: transparent black).
-fn canvas_bitmap(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(h) = handle_of(scope, args.get(0)) else { return rv.set_null() };
-    // SAFETY: the handle lives while its object, the argument, does.
-    let bitmap = unsafe { &*(h.as_ref() as *const CanvasStateHandle) }.readable_bitmap(scope);
-    if bitmap.is_undefined() { rv.set_null() } else { rv.set(bitmap) }
-}
 // __dom.canvasTakeBitmap(state) -> the context's bitmap, which it has none of from now on (`transferToImageBitmap`), or
 // null where it had none: in its encoded colour space, as an ImageBitmap keeps no linear values.
 fn canvas_take_bitmap(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -754,15 +780,9 @@ pub(crate) fn root_font_size(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local
 // A colour of `text` as a canvas style takes it (style.rs `parse_color`), `currentColor` resolving to `current`; None
 // for no colour.
 pub(crate) fn parse_color(scope: &mut v8::PinScope<'_, '_>, cid: i32, text: &str, current: &str) -> Option<Color> {
-    use style_traits::ToCss;
     let d = crate::dom::dom(scope);
     let arena = d.arena.enter(cid);
-    let color = crate::style::parse_color(d.styles.get(&cid), arena, text, current)?;
-    let srgb = color.to_color_space(style::color::ColorSpace::Srgb);
-    let [r, g, b, _] = *srgb.raw_components();
-    let byte = |c: f32| (f64::from(c).clamp(0.0, 1.0) * 255.0).round() as u8;
-    let css = (!color.is_legacy_syntax()).then(|| color.to_css_string());
-    Some(Color { rgb: [byte(r), byte(g), byte(b)], a: f64::from(color.alpha).clamp(0.0, 1.0), css })
+    crate::style::parse_color(d.styles.get(&cid), arena, text, current).map(Color::of)
 }
 
 // __dom.canvasSet(state, attribute, value, canvas) — the attribute set, where its setter takes the value (converted as

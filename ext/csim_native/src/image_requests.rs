@@ -253,7 +253,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "imageFetchesStop", fetches_stop, context_id);
     crate::dom::register(scope, ns, "imageInfo", info, context_id);
     crate::dom::register(scope, ns, "imageUrl", url, context_id);
-    crate::dom::register(scope, ns, "imageBitmap", bitmap_op, context_id);
     crate::dom::register(scope, ns, "imageLazyPending", lazy_pending, context_id);
     crate::dom::register(scope, ns, "imageFetchRealm", fetch_realm, context_id);
     crate::dom::register(scope, ns, "imagesHoldLoad", hold_load, context_id);
@@ -845,14 +844,6 @@ pub(crate) fn source_pixels<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) ->
         None => v8::null(scope).into(),
     };
     Some((b.srgb.view(scope), p3, b.display_p3))
-}
-// __dom.imageBitmap(img) -> [pixels, pixelsP3 | null, displayP3] — views on the current request's decoded bitmap — or
-// null where it has none.
-fn bitmap_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = element(scope, args.get(0)) else { return rv.set_null() };
-    let Some((srgb, p3, display_p3)) = source_pixels(scope, id) else { return rv.set_null() };
-    let items = [srgb, p3, v8::Boolean::new(scope, display_p3).into()];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // __dom.imageUrl(img) -> the current request's current URL ('' for none): what `currentSrc` reads.
 fn url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

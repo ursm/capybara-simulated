@@ -1072,7 +1072,7 @@ module Capybara
       def invalid_element_errors = [Capybara::Simulated::StaleElement, Capybara::Simulated::ClickIntercepted, Capybara::Simulated::ElementNotInteractable]
       def no_such_window_error   = Capybara::WindowError
 
-      # A real raster of the laid-out page (see js/src/paint.js), not a serialization of it: the
+      # A real raster of the laid-out page (see ext/csim_native/src/paint.rs), not a serialization of it: the
       # painter reads the same boxes every geometry query reads, so a screenshot can only show
       # what the driver already believes. `full: true` paints the whole document rather than the
       # viewport.

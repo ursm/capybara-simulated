@@ -67,7 +67,7 @@ pub(crate) struct ImageSource<'s, 'h> {
     context: Option<&'h CanvasStateHandle>,
 }
 impl<'s> ImageSource<'s, '_> {
-    fn of(scope: &mut v8::PinScope<'_, '_>, kind: u32, source: v8::Local<'s, v8::Value>, context: v8::Local<'_, v8::Value>) -> Self {
+    fn of<'h>(scope: &mut v8::PinScope<'h, '_>, kind: u32, source: v8::Local<'s, v8::Value>, context: v8::Local<'_, v8::Value>) -> ImageSource<'s, 'h> {
         let node = if matches!(kind, CANVAS | IMAGE | VIDEO) { nid_of(scope, source) } else { None };
         let context = match (kind, node) {
             (CANVAS, Some(canvas)) => crate::canvas_state::context_of(scope, canvas),
@@ -75,6 +75,18 @@ impl<'s> ImageSource<'s, '_> {
             _ => None,
         };
         ImageSource { kind, object: source, node, context }
+    }
+}
+impl<'s> ImageSource<'s, 's> {
+    // An element's content as the painter draws it (paint.rs): a `<canvas>`'s, an image element's.
+    pub(crate) fn element(scope: &mut v8::PinScope<'s, '_>, el: NodeId) -> Self {
+        let canvas = dom(scope).arena.get(el).is_some_and(|n| n.is_html_named("canvas"));
+        let context = if canvas { crate::canvas_state::context_of(scope, el) } else { None };
+        ImageSource { kind: if canvas { CANVAS } else { IMAGE }, object: v8::undefined(scope).into(), node: Some(el), context }
+    }
+    // Whether this is a canvas never drawn on — of no context, or one that has drawn nothing: transparent black.
+    pub(crate) fn blank_canvas(&self, scope: &mut v8::PinScope<'_, '_>) -> bool {
+        self.kind == CANVAS && self.context.is_none_or(|c| !c.source_facts(scope).1)
     }
 }
 

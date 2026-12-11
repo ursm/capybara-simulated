@@ -1,5 +1,6 @@
-// Painting the laid-out page — what `save_screenshot` hands back — as a DISPLAY LIST the bindings replay on a 2D
-// context (paint.js): the engine decides what is drawn, where, under which clip and matrix, in which colour and font.
+// Painting the laid-out page — what `save_screenshot` hands back: a DISPLAY LIST of what is drawn, where, under which clip
+// and matrix, in which colour and font, drawn on a 2D context's state of the engine's own (canvas_state.rs `surface`) by
+// the canvas's own operations (canvas.rs, canvas_image.rs, canvas_text.rs).
 //
 // There is no second geometry here: the painter reads the SAME boxes every geometry query reads (the boxes the pass left
 // in the arena) and the same style every `getComputedStyle` reads, so a screenshot can only ever show what the driver
@@ -16,6 +17,7 @@
 
 use std::collections::HashMap;
 
+use crate::canvas_state::{CanvasStateHandle, Color};
 use crate::dom::{NodeId, RealmArena};
 use crate::numbers::to_js_string;
 use crate::style::StyleEngine;
@@ -31,48 +33,117 @@ pub(crate) struct Painted {
 }
 pub(crate) const ROW: usize = 9;
 
-// The commands a display list is made of, each its code and its operands (paint.js `replay`).
-const SAVE: f64 = 0.0;
-const RESTORE: f64 = 1.0;
-// [a, b, c, d, e, f]: the canvas's matrix set to it.
-const MATRIX: f64 = 2.0;
-// [x, y, w, h] / [x0, y0, … x3, y3]: the clip narrowed to a rectangle, to a quad.
-const CLIP_RECT: f64 = 3.0;
-const CLIP_QUAD: f64 = 4.0;
-// [colour, x, y, w, h]: a rectangle filled.
-const FILL_RECT: f64 = 5.0;
-// [node, x, y, w, h]: an element's bitmap drawn into the rectangle — where it has one.
-const IMAGE: f64 = 6.0;
-// [colour, font, rtl, text, x, y, max width (NaN: none)]: text drawn from its left edge.
-const TEXT: f64 = 7.0;
+// The commands a display list is made of.
+enum Cmd {
+    Save,
+    Restore,
+    // The canvas's matrix set to it.
+    Matrix([f64; 6]),
+    // The clip narrowed to a rectangle `[x, y, w, h]`, to a quad `[x0, y0, … x3, y3]`.
+    ClipRect([f64; 4]),
+    ClipQuad([f64; 8]),
+    // A rectangle filled in a colour (the list's `colors`).
+    FillRect(usize, [f64; 4]),
+    // An element's content drawn into the rectangle — an image's bitmap, a canvas's — where it has any.
+    Image(NodeId, [f64; 4]),
+    // Text drawn from its left edge in a colour and a font (the CSS shorthand), right to left or not, at a point,
+    // condensed to a width where one is given.
+    Text { color: usize, font: String, rtl: bool, text: String, at: [f64; 2], max: Option<f64> },
+}
 
 struct List {
-    cmds: Vec<f64>,
-    strings: Vec<String>,
-    string_at: HashMap<String, usize>,
-    nodes: Vec<NodeId>,
+    cmds: Vec<Cmd>,
+    // The colours the commands name, each parsed once.
+    colors: Vec<Color>,
+    color_at: HashMap<String, usize>,
 }
 impl List {
-    fn string(&mut self, s: &str) -> f64 {
-        if let Some(&at) = self.string_at.get(s) {
-            return at as f64;
-        }
-        self.strings.push(s.to_owned());
-        self.string_at.insert(s.to_owned(), self.strings.len() - 1);
-        (self.strings.len() - 1) as f64
-    }
-    fn push(&mut self, code: f64, operands: &[f64]) {
-        self.cmds.push(code);
-        self.cmds.extend_from_slice(operands);
-    }
     // The canvas put under `m`, an ABSOLUTE set rather than a multiply so a clip and the box it clips can each be laid
     // down under their own matrix inside one `save()`. The matrix is in VIEWPORT coordinates — the space the boxes are
     // in — so a full-page paint, which shifts the whole picture by the root's scroll, has to shift the matrix's
     // translation with it: the canvas point is `p + D`, the pixel wanted is `M(p) + D`, hence `t + D - A·D`.
     fn matrix(&mut self, m: Option<&[f64; 6]>, dx: f64, dy: f64) {
-        match m {
-            None => self.push(MATRIX, &[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
-            Some(m) => self.push(MATRIX, &[m[0], m[1], m[2], m[3], m[4] + dx - (m[0] * dx + m[2] * dy), m[5] + dy - (m[1] * dx + m[3] * dy)]),
+        self.cmds.push(Cmd::Matrix(match m {
+            None => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            Some(m) => [m[0], m[1], m[2], m[3], m[4] + dx - (m[0] * dx + m[2] * dy), m[5] + dy - (m[1] * dx + m[3] * dy)],
+        }));
+    }
+
+    // The list drawn on the surface `g`, in realm `cid`: each command by the canvas operation it is (a clip by its path,
+    // a rectangle by `fillRect`, an element's content by `drawImage` into its rectangle, a text by `fillText`), in a
+    // handle scope of its own — what a command made (a clip's mask, a source's bitmap) is garbage once it is drawn, as it
+    // was when each was an op of its own. A command that throws — a clip's mask or an image's pixels too large to
+    // allocate — is left out of the picture and the rest drawn, a screenshot showing what it can; a clip left out takes
+    // what it clips with it, up to the `restore()` that ends it, rather than draw that unclipped.
+    fn draw(&self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle, cid: i32) {
+        // (…a font parsed once, as the shorthand's setter parses it: its size absolute, as a computed one is)
+        let mut fonts: HashMap<&str, Option<crate::cssom_decl::CanvasFont>> = HashMap::new();
+        let mut depth = 0usize;
+        let mut skipping: Option<usize> = None;
+        for cmd in &self.cmds {
+            match cmd {
+                Cmd::Save => depth += 1,
+                Cmd::Restore => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if let Some(until) = skipping {
+                if !matches!(cmd, Cmd::Restore) || depth >= until {
+                    continue;
+                }
+                skipping = None;
+            }
+            v8::scope!(let s, &mut *scope);
+            v8::tc_scope!(let tc, s);
+            self.command(tc, g, cmd, cid, &mut fonts);
+            if tc.has_terminated() {
+                return;
+            }
+            if tc.has_caught() {
+                tc.reset();
+                if matches!(cmd, Cmd::ClipRect(_) | Cmd::ClipQuad(_)) {
+                    skipping = Some(depth);
+                }
+            }
+        }
+    }
+    fn command<'l>(&'l self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle, cmd: &'l Cmd, cid: i32, fonts: &mut HashMap<&'l str, Option<crate::cssom_decl::CanvasFont>>) {
+        use crate::canvas_path::{Path, FILL_NONZERO};
+        match cmd {
+            Cmd::Save => g.save(scope),
+            Cmd::Restore => g.restore(scope),
+            Cmd::Matrix(m) => g.set_matrix(*m),
+            Cmd::ClipRect(r) => {
+                let m = g.state().m;
+                crate::canvas::clip(scope, g, Some(&Path::rect(m, *r)), FILL_NONZERO);
+            }
+            Cmd::ClipQuad(q) => {
+                let m = g.state().m;
+                crate::canvas::clip(scope, g, Some(&Path::polygon(m, q)), FILL_NONZERO);
+            }
+            Cmd::FillRect(color, r) => {
+                g.set_fill(scope, self.colors[*color].clone());
+                crate::canvas::draw_rect(scope, g, crate::canvas::FILL_RECT, *r);
+            }
+            Cmd::Image(el, [x, y, w, h]) => {
+                let source = crate::canvas_image::ImageSource::element(scope, *el);
+                // (…a canvas never drawn on is transparent black: nothing to composite, and no buffer of its size made)
+                if !source.blank_canvas(scope) {
+                    crate::canvas_image::draw_image(scope, g, &source, [Some(0.0), Some(0.0), None, None, Some(*x), Some(*y), Some(*w), Some(*h)]);
+                }
+            }
+            Cmd::Text { color, font, rtl, text, at, max } => {
+                let parsed = fonts.entry(font).or_insert_with(|| crate::cssom_decl::canvas_font(font, || unreachable!("a computed font size is absolute")));
+                let Some(f) = parsed.as_ref() else { return };
+                let (family, bucket, px, small_caps) = (f.family.clone(), crate::font_faces::bucket(f.weight, f.slant != 0), f.px, f.small_caps);
+                g.set_fill(scope, self.colors[*color].clone());
+                let setting = |scope: &mut v8::PinScope<'_, '_>| {
+                    let face = crate::font_resolve::handle(scope, cid, &family, bucket);
+                    crate::canvas_text::Setting::painted(face, px, small_caps, *rtl)
+                };
+                crate::canvas_text::draw_text(scope, g, crate::canvas_state::FILL, text, *at, *max, setting);
+                // (…the `unicode-range` faces its characters asked for begun loading, as a canvas's text has them)
+                crate::font_resolve::faces_wanted(scope, cid);
+            }
         }
     }
 }
@@ -147,6 +218,17 @@ struct Painter<'a> {
 impl Painter<'_> {
     fn value(&mut self, id: NodeId, name: &str, pseudo: Option<&str>) -> Option<String> {
         self.engine.value(self.arena, id, name, pseudo, self.now)
+    }
+    // A computed colour's place in the list's colours, parsed the first time it is named — none for one that does not
+    // parse, which draws nothing.
+    fn color(&mut self, text: &str) -> Option<usize> {
+        if let Some(&at) = self.list.color_at.get(text) {
+            return Some(at);
+        }
+        let color = crate::style::parse_color(Some(&*self.engine), self.arena, text, "black").map(Color::of)?;
+        self.list.colors.push(color);
+        self.list.color_at.insert(text.to_owned(), self.list.colors.len() - 1);
+        Some(self.list.colors.len() - 1)
     }
     // A colour the canvas can take, or None for "paint nothing". `transparent` and a zero alpha are the same answer, and
     // both are the common case for a background — most boxes paint none.
@@ -239,21 +321,21 @@ impl Painter<'_> {
             return;
         }
         let (dx, dy) = (self.dx, self.dy);
-        self.list.push(SAVE, &[]);
+        self.list.cmds.push(Cmd::Save);
         for b in &boxes {
             let bm: [f64; 6] = [b[4], b[5], b[6], b[7], b[8], b[9]];
             let identity = bm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
             self.list.matrix((!identity).then_some(&bm), dx, dy);
-            self.list.push(CLIP_RECT, &[b[0] + dx, b[1] + dy, b[2], b[3]]);
+            self.list.cmds.push(Cmd::ClipRect([b[0] + dx, b[1] + dy, b[2], b[3]]));
         }
         if let Some(q) = quad {
             // (…already in viewport coordinates)
             self.list.matrix(None, dx, dy);
-            self.list.push(CLIP_QUAD, &[q[0] + dx, q[1] + dy, q[2] + dx, q[3] + dy, q[4] + dx, q[5] + dy, q[6] + dx, q[7] + dy]);
+            self.list.cmds.push(Cmd::ClipQuad([q[0] + dx, q[1] + dy, q[2] + dx, q[3] + dy, q[4] + dx, q[5] + dy, q[6] + dx, q[7] + dy]));
         }
         self.list.matrix(m.as_ref(), dx, dy);
         draw(self);
-        self.list.push(RESTORE, &[]);
+        self.list.cmds.push(Cmd::Restore);
     }
 
     // Where a box paints in the frame: its rectangle as layout placed it, and the transform the canvas draws it under —
@@ -292,27 +374,26 @@ impl Painter<'_> {
         let Some((r, m)) = self.box_frame(el) else { return };
         let (x, y) = (r[0] + self.dx, r[1] + self.dy);
         self.clipped(el, m, false, |p| {
-            if let Some(bg) = p.paint_color(el, "background-color") {
-                let c = p.list.string(&bg);
-                p.list.push(FILL_RECT, &[c, x, y, r[2], r[3]]);
+            if let Some(c) = p.paint_color(el, "background-color").and_then(|bg| p.color(&bg)) {
+                p.list.cmds.push(Cmd::FillRect(c, [x, y, r[2], r[3]]));
             }
             for side in SIDES {
-                let Some((w, color)) = p.border(el, side) else { continue };
-                let c = p.list.string(&color);
+                let Some(c) = p.border(el, side).and_then(|(w, color)| Some((w, p.color(&color)?))) else { continue };
+                let (w, c) = c;
                 let rect = match side {
                     "top" => [x, y, r[2], w],
                     "bottom" => [x, y + r[3] - w, r[2], w],
                     "left" => [x, y, w, r[3]],
                     _ => [x + r[2] - w, y, w, r[3]],
                 };
-                p.list.push(FILL_RECT, &[c, rect[0], rect[1], rect[2], rect[3]]);
+                p.list.cmds.push(Cmd::FillRect(c, rect));
             }
         });
     }
 
     // A replaced element's bitmap, which fills its CONTENT box — the border box less its own borders and padding, where
-    // layout sized it to sit. The bindings hold the bitmap (an image's decoded one, a canvas's backing store), so the
-    // command names the element and draws nothing where it has none.
+    // layout sized it to sit: an image's decoded one, a canvas's context's — the command names the element, and draws
+    // nothing where it has none.
     fn paint_bitmap(&mut self, el: NodeId) {
         if !self.visible(el, None) || self.skipped.node(self.arena, el) {
             return;
@@ -323,18 +404,16 @@ impl Painter<'_> {
             let [top, right, bottom, left] = p.content_inset(el);
             let (cw, ch) = (r[2] - left - right, r[3] - top - bottom);
             if cw > 0.0 && ch > 0.0 {
-                p.list.nodes.push(el);
-                let node = (p.list.nodes.len() - 1) as f64;
                 let [dx, dy, dw, dh] = p.object_rect(el, cw, ch);
                 // (…what overflows the content box — `cover`, `none` — clipped to it)
                 let overflows = dx < 0.0 || dy < 0.0 || dx + dw > cw || dy + dh > ch;
                 if overflows {
-                    p.list.push(SAVE, &[]);
-                    p.list.push(CLIP_RECT, &[x + left, y + top, cw, ch]);
+                    p.list.cmds.push(Cmd::Save);
+                    p.list.cmds.push(Cmd::ClipRect([x + left, y + top, cw, ch]));
                 }
-                p.list.push(IMAGE, &[node, x + left + dx, y + top + dy, dw, dh]);
+                p.list.cmds.push(Cmd::Image(el, [x + left + dx, y + top + dy, dw, dh]));
                 if overflows {
-                    p.list.push(RESTORE, &[]);
+                    p.list.cmds.push(Cmd::Restore);
                 }
             }
         });
@@ -418,9 +497,8 @@ impl Painter<'_> {
         let steps = (r[8] > 0.0).then(|| &painted.steps[r[7] as usize..r[7] as usize + 3 * r[8] as usize]);
         self.clipped(box_owner, m, true, |p| {
             let color = p.text_color(owner);
-            let color = p.list.string(&color);
+            let Some(color) = p.color(&color) else { return };
             let font = p.font(owner);
-            let font = p.list.string(&font);
             // The piece's text in visual order on its paragraph's base direction (its element's, or — `unicode-bidi:
             // plaintext` — its own first strong character's), drawn from its left edge whichever that is.
             let rtl = match p.value(owner.element, "unicode-bidi", owner.pseudo).as_deref() {
@@ -428,7 +506,6 @@ impl Painter<'_> {
                 _ => None,
             }
             .unwrap_or_else(|| p.value(owner.element, "direction", owner.pseudo).as_deref() == Some("rtl"));
-            let rtl = f64::from(u8::from(rtl));
             // A piece the flow placed a character at a time — spaced, justified, tabbed, or split across faces — is
             // drawn the same way, each glyph at the pen step native measured it by, so it lands where the box says it
             // does.
@@ -437,8 +514,7 @@ impl Painter<'_> {
                 for (k, ch) in text.chars().enumerate() {
                     let (adv, step) = (steps.get(3 * k).copied().unwrap_or(0.0), steps.get(3 * k + 1).copied().unwrap_or(0.0));
                     if adv > 0.0 && !matches!(ch, ' ' | '\u{a0}' | '\t') {
-                        let glyph = p.list.string(ch.encode_utf8(&mut [0; 4]));
-                        p.list.push(TEXT, &[color, font, rtl, glyph, pen, y, adv]);
+                        p.list.cmds.push(Cmd::Text { color, font: font.clone(), rtl, text: ch.to_string(), at: [pen, y], max: Some(adv) });
                     }
                     pen += step;
                 }
@@ -446,8 +522,7 @@ impl Painter<'_> {
             }
             // Condensed to the advance the FLOW reserved: the layout's figure is the one every geometry query reports, so
             // it wins where the canvas shapes the piece a little differently (it kerns; the flow sums advances).
-            let text = p.list.string(&text);
-            p.list.push(TEXT, &[color, font, rtl, text, x, y, if width > 0.0 { width } else { f64::NAN }]);
+            p.list.cmds.push(Cmd::Text { color, font, rtl, text, at: [x, y], max: (width > 0.0).then_some(width) });
         });
     }
 
@@ -517,8 +592,9 @@ fn transformed_bounds(m: &[f64; 6], r: [f64; 4], dx: f64, dy: f64) -> [f64; 4] {
     [min_x + dx, min_y + dy, max_x - min_x, max_y - min_y]
 }
 
-// Whether `id`'s content includes a bitmap the bindings may hold: an `<img>`, an SVG `<image>`, an `<input type=image>`,
-// a `<canvas>`.
+// Whether `id`'s content includes a bitmap it may have: an `<img>`, an SVG `<image>`, an `<input type=image>`, a
+// `<canvas>`.
+// (A <video>'s current frame — or its poster — is not painted yet: backlog. Chrome and Firefox paint it.)
 fn bitmap_element(arena: &RealmArena, id: NodeId) -> bool {
     let Some(n) = arena.get(id) else { return false };
     n.is_html_named("img")
@@ -531,15 +607,16 @@ fn bitmap_element(arena: &RealmArena, id: NodeId) -> bool {
 // `width` x `height`, shifted by (`dx`, `dy`) — a full-page paint undoes the root's own scroll.
 fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, root: Option<NodeId>, body: Option<NodeId>, frame: [f64; 4], now: f64) -> List {
     let [width, height, dx, dy] = frame;
-    let list = List { cmds: Vec::new(), strings: Vec::new(), string_at: HashMap::new(), nodes: Vec::new() };
+    let list = List { cmds: Vec::new(), colors: Vec::new(), color_at: HashMap::new() };
     let mut p = Painter { arena, engine, now, dx, dy, width, height, list, skipped: Default::default() };
     // A page with no background of its own is white, as a browser's canvas is.
     let background = root
         .and_then(|r| p.paint_color(r, "background-color"))
         .or_else(|| body.and_then(|b| p.paint_color(b, "background-color")))
         .unwrap_or_else(|| "#ffffff".to_owned());
-    let c = p.list.string(&background);
-    p.list.push(FILL_RECT, &[c, 0.0, 0.0, width, height]);
+    if let Some(c) = p.color(&background) {
+        p.list.cmds.push(Cmd::FillRect(c, [0.0, 0.0, width, height]));
+    }
 
     // The layers, in the order they paint: every laid-out box, and the CONTENT each box owns — its text pieces, and a
     // replaced element's bitmap.
@@ -601,18 +678,14 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "paintList", paint_list, context_id);
+    crate::dom::register(scope, ns, "paintPage", paint_page, context_id);
+    crate::dom::register(scope, ns, "paintTexts", paint_texts, context_id);
     crate::dom::register(scope, ns, "paintRuns", paint_runs, context_id);
 }
 
-// __dom.paintList(root, body, width, height, dx, dy) -> [commands, strings, nodes]: the display list of the page
-// whose root element is `root` (-1 for none), with the text the last pass that paints placed, which it takes
-// (`display_list`) — its commands a Float64Array, the strings and the nodes they name by index.
-fn paint_list(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    crate::dom::style_op(scope, cid, |scope| paint_list_unguarded(scope, &args, rv));
-}
-fn paint_list_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// The display list of an op's page (`display_list`): `root` its root element (-1 for none), `body` its body, the frame
+// `width` × `height` shifted by (`dx`, `dy`), with the text the last pass that paints placed, which it takes.
+fn list_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(List, [f64; 4])> {
     let cid = crate::dom::realm_id(scope, args);
     let root = crate::dom::nid_arg(scope, args, 0);
     let body = crate::dom::nid_arg(scope, args, 1);
@@ -620,17 +693,43 @@ fn paint_list_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCal
     let frame = [number(scope, 2), number(scope, 3), number(scope, 4), number(scope, 5)];
     let now = crate::dom::realm_clock(scope, args);
     let d = crate::dom::dom(scope);
-    let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
+    let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return None };
     // (…what the paint's own recording pass placed, taken: none where it laid nothing out)
     let painted = arena.painted.take().unwrap_or_default();
-    let list = display_list(arena, engine, &painted, root, body, frame, now);
-    let cmds: v8::Local<v8::Value> = crate::dom::f64_array(scope, &list.cmds).into();
-    let strings: Vec<v8::Local<v8::Value>> =
-        list.strings.iter().map(|s| v8::String::new(scope, s).map_or_else(|| v8::undefined(scope).into(), Into::into)).collect();
-    let strings: v8::Local<v8::Value> = v8::Array::new_with_elements(scope, &strings).into();
-    let nodes: Vec<v8::Local<v8::Value>> = list.nodes.iter().map(|&n| crate::dom::node_value(scope, Some(n))).collect();
-    let nodes: v8::Local<v8::Value> = v8::Array::new_with_elements(scope, &nodes).into();
-    rv.set(v8::Array::new_with_elements(scope, &[cmds, strings, nodes]).into());
+    Some((display_list(arena, engine, &painted, root, body, frame, now), frame))
+}
+
+// __dom.paintPage(root, body, width, height, dx, dy) -> the page painted (`list_of`): the bitmap of a surface of the
+// frame's size the list is drawn on, a Uint8ClampedArray of its RGBA pixels.
+fn paint_page(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope, &args);
+    crate::dom::style_op(scope, cid, |scope| paint_page_unguarded(scope, &args, rv));
+}
+fn paint_page_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope, args);
+    let Some((list, [width, height, _, _])) = list_of(scope, args) else { return };
+    let Some((_surface, g)) = crate::canvas_state::surface(scope, width, height) else { return };
+    list.draw(scope, g, cid);
+    let pixels = g.readable_bitmap(scope);
+    if pixels.is_undefined() { rv.set_null() } else { rv.set(pixels) }
+}
+
+// __dom.paintTexts(root, body, width, height, dx, dy) -> `[text, rtl, …]`: the texts the page's paint draws, in the order
+// it draws them, each with whether it is drawn right to left — for the specs that ask which way a piece was told to go.
+fn paint_texts(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope, &args);
+    crate::dom::style_op(scope, cid, |scope| paint_texts_unguarded(scope, &args, rv));
+}
+fn paint_texts_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some((list, _)) = list_of(scope, args) else { return };
+    let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
+    for cmd in &list.cmds {
+        if let Cmd::Text { text, rtl, .. } = cmd {
+            items.push(v8::String::new(scope, text).map_or_else(|| v8::undefined(scope).into(), Into::into));
+            items.push(v8::Boolean::new(scope, *rtl).into());
+        }
+    }
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // __dom.paintRuns() -> [rows, texts]: the text pieces the last pass that paints placed (`Painted`), taken — for the specs

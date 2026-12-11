@@ -5,7 +5,7 @@ require_relative 'support/raster'
 require_relative 'support/session_teardown'
 require_relative 'support/engine_global'
 
-# `save_screenshot` rasters the laid-out page (js/src/paint.js) rather than serializing it. There
+# `save_screenshot` rasters the laid-out page (ext/csim_native/src/paint.rs) rather than serializing it. There
 # is no second geometry: the painter reads the same boxes every geometry query reads, so these
 # assert that what the driver BELIEVES about a box is what lands in the pixels.
 RSpec.describe 'save_screenshot', engine_global: true do

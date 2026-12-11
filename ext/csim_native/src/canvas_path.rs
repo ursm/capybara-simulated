@@ -678,6 +678,10 @@ impl Path {
     pub(crate) fn rect(ctm: Matrix, [x, y, w, h]: [f64; 4]) -> Path {
         Path { ctm, baked: false, subs: vec![(true, vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)])] }
     }
+    // …a user-space quad's, `[x0, y0, … x3, y3]`: its corners, closed.
+    pub(crate) fn polygon(ctm: Matrix, quad: &[f64; 8]) -> Path {
+        Path { ctm, baked: false, subs: vec![(true, quad.chunks_exact(2).map(|p| (p[0], p[1])).collect())] }
+    }
 
     // The rings its fill or its stroke covers, as `how` says (`FILL_NONZERO` …) under the state `s`'s pen, and whether
     // they fill even-odd.
