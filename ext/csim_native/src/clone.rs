@@ -232,6 +232,8 @@ struct Serializer<'h> {
     shared: Option<&'h Shared>,
     modules: ModuleRule<'h>,
     object_prototype: Option<v8::Local<'h, v8::Value>>,
+    // (…the value written, where this writes the value — whose object V8 refuses is found again in it)
+    root: Option<v8::Local<'h, v8::Value>>,
 }
 
 impl Serializer<'_> {
@@ -262,7 +264,21 @@ enum ModuleRule<'h> {
 }
 
 impl v8::ValueSerializerImpl for Serializer<'_> {
+    // (…V8's own refusal, of an object it writes nothing of unasked — a callable, a Proxy, a global — whose words name
+    // it as V8 does: a platform object among them — a legacy platform object, a WindowProxy, a style declaration, each a
+    // Proxy — refused by the bindings instead, the object found again (`RefusalWalk`), in the words Chrome and Firefox
+    // have, "DOMRectList object could not be cloned."; a page's function or Proxy in V8's, as Chrome has them)
     fn throw_data_clone_error<'s>(&self, scope: &mut v8::PinScope<'s, '_>, message: v8::Local<'s, v8::String>) {
+        if let Some(root) = self.root {
+            let mut walk = RefusalWalk { seen: HashMap::new(), left: REFUSAL_WALK_BUDGET, platform: self.platform };
+            let root = v8::Local::new(scope, root);
+            if let Found::Refused(object) = walk.find(scope, root) {
+                // (…the bindings' refusal of it, pending)
+                if Step::named("cloneRefused").call(scope, &[object.into()]).is_none() {
+                    return;
+                }
+            }
+        }
         throw_refusal(scope, message);
     }
 
@@ -358,6 +374,119 @@ impl v8::ValueSerializerImpl for Serializer<'_> {
             }
         }
         Some(true)
+    }
+}
+
+// The object V8 refused as it wrote a value — the first, in the order V8 writes the value's, that V8 writes nothing of
+// (ValueSerializer::WriteJSReceiver: a callable, a Proxy) — found again by reading what V8 read: an object's own
+// enumerable string-keyed data properties, an array's elements, a Map's and a Set's entries. Only on the way to a
+// refusal, which costs no clone that succeeds. What V8 would have read by running a page's code — an accessor, a
+// Proxy's trap, an Error's members — is not run again: the walk gives up there (`Unknown`), as on a detached
+// ArrayBuffer or a Symbol, V8's own refusals of other words, and past `REFUSAL_WALK_BUDGET` objects.
+enum Found<'s> {
+    Refused(v8::Local<'s, v8::Object>),
+    Clean,
+    Unknown,
+}
+const REFUSAL_WALK_BUDGET: usize = 100_000;
+struct RefusalWalk<'p> {
+    seen: HashMap<i32, Vec<v8::Global<v8::Object>>>,
+    left: usize,
+    platform: &'p RefCell<Platform>,
+}
+
+impl RefusalWalk<'_> {
+    // (…depth first, in V8's order, on a stack of its own: V8's serializer may be deep in its own recursion already)
+    fn find<'s>(&mut self, scope: &mut v8::PinScope<'s, '_>, root: v8::Local<'s, v8::Value>) -> Found<'s> {
+        let mut pending = vec![root];
+        while let Some(value) = pending.pop() {
+            let at = pending.len();
+            match self.visit(scope, value, &mut pending) {
+                Found::Clean => pending[at..].reverse(),
+                found => return found,
+            }
+        }
+        Found::Clean
+    }
+
+    // One value: refused, given up on, or clean as far as it goes — its members pushed to `pending` in V8's order.
+    fn visit<'s>(&mut self, scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>, pending: &mut Vec<v8::Local<'s, v8::Value>>) -> Found<'s> {
+        if value.is_symbol() {
+            return Found::Unknown;
+        }
+        let Ok(object) = v8::Local::<v8::Object>::try_from(value) else { return Found::Clean };
+        if self.left == 0 {
+            return Found::Unknown;
+        }
+        self.left -= 1;
+        let same = self.seen.entry(object.get_identity_hash().get()).or_default();
+        if same.iter().any(|seen| v8::Local::new(scope, seen) == object) {
+            return Found::Clean;
+        }
+        same.push(v8::Global::new(scope, object));
+        // (…a global — a realm's own, which a page names as `window` or `self` — is as exotic as a Proxy to V8)
+        if object.is_proxy() || object.is_function() || object.get_creation_context(scope).is_some_and(|c| c.global(scope) == object) {
+            return Found::Refused(object);
+        }
+        // (…and objects V8 has no tag for — a promise, a weak collection, an iterator, an arguments object — refused in
+        // its own words, as Chrome has them)
+        if value.is_module_namespace_object()
+            || value.is_native_error()
+            || value.is_promise()
+            || value.is_weak_map()
+            || value.is_weak_set()
+            || value.is_generator_object()
+            || value.is_map_iterator()
+            || value.is_set_iterator()
+            || value.is_arguments_object()
+        {
+            return Found::Unknown;
+        }
+        if let Ok(buffer) = v8::Local::<v8::ArrayBuffer>::try_from(value) {
+            return if buffer.was_detached() { Found::Unknown } else { Found::Clean };
+        }
+        if value.is_array_buffer_view()
+            || value.is_shared_array_buffer()
+            || value.is_date()
+            || value.is_reg_exp()
+            || value.is_number_object()
+            || value.is_string_object()
+            || value.is_boolean_object()
+            || value.is_big_int_object()
+            || value.is_wasm_module_object()
+            || self.platform.borrow_mut().place_of(scope, object).is_some()
+        {
+            return Found::Clean;
+        }
+        let entries = if let Ok(map) = v8::Local::<v8::Map>::try_from(value) {
+            Some(map.as_array(scope))
+        } else if let Ok(set) = v8::Local::<v8::Set>::try_from(value) {
+            Some(set.as_array(scope))
+        } else {
+            None
+        };
+        if let Some(entries) = entries {
+            for i in 0..entries.length() {
+                let Some(entry) = entries.get_index(scope, i) else { return Found::Unknown };
+                pending.push(entry);
+            }
+            return Found::Clean;
+        }
+        let args = v8::GetPropertyNamesArgsBuilder::new().key_conversion(v8::KeyConversionMode::ConvertToString).build();
+        let Some(keys) = object.get_own_property_names(scope, args) else { return Found::Unknown };
+        let Some(value_key) = v8::String::new(scope, "value") else { return Found::Unknown };
+        for i in 0..keys.length() {
+            let Some(key) = keys.get_index(scope, i).and_then(|k| v8::Local::<v8::Name>::try_from(k).ok()) else { return Found::Unknown };
+            let Some(descriptor) = object.get_own_property_descriptor(scope, key).and_then(|d| v8::Local::<v8::Object>::try_from(d).ok()) else {
+                return Found::Unknown;
+            };
+            if descriptor.has_own_property(scope, value_key.into()) != Some(true) {
+                return Found::Unknown;
+            }
+            let Some(member) = descriptor.get(scope, value_key.into()) else { return Found::Unknown };
+            pending.push(member);
+        }
+        Found::Clean
     }
 }
 
@@ -479,7 +608,7 @@ fn write(
     // in a `[data, named]`, written once what it names is placed)
     let out = v8::ValueSerializer::new(
         scope,
-        Box::new(Serializer { describe: &describe, out: None, asked: RefCell::new(None), listed, platform: &platform, data: true, shared, modules: ModuleRule::Refuse, object_prototype }),
+        Box::new(Serializer { describe: &describe, out: None, asked: RefCell::new(None), listed, platform: &platform, data: true, shared, modules: ModuleRule::Refuse, object_prototype, root: None }),
     );
     out.write_header();
     for &(place, buffer) in buffers {
@@ -487,7 +616,7 @@ fn write(
     }
     let serializer = v8::ValueSerializer::new(
         scope,
-        Box::new(Serializer { describe: &describe, out: Some(&out), asked: RefCell::new(None), listed, platform: &platform, data: false, shared, modules, object_prototype }),
+        Box::new(Serializer { describe: &describe, out: Some(&out), asked: RefCell::new(None), listed, platform: &platform, data: false, shared, modules, object_prototype, root: Some(value) }),
     );
     serializer.write_header();
     for &(place, buffer) in buffers {

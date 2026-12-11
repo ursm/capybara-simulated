@@ -440,6 +440,49 @@ RSpec.describe 'Structured clone of platform objects' do
     expect([got, refused]).to eq([[100_000, 10], "Failed to execute 'structuredClone' on 'WorkerGlobalScope': () => 1 could not be cloned."])
   end
 
+  # A platform object no [Serializable] interface's that V8 refuses unasked — a legacy platform object, a window, a style
+  # declaration: Proxies to V8 — refused in the words Chrome and Firefox have ("DOMRectList object could not be cloned."),
+  # where V8's own named it by a class of the bindings' (`#<DOMRectList2>`); a page's own function or Proxy in V8's, as
+  # Chrome has them.
+  it 'refuses a legacy platform object by its interface' do
+    session.visit '/'
+    out = session.evaluate_script(<<~JS)
+      (() => {
+        const refusal = (f) => { try { f(); return 'cloned'; } catch (e) { return e.message; } };
+        const values = {
+          rects:   document.body.getClientRects(),
+          nested:  {a: [1, new Map([[1, document.all]])]},
+          window:  window,
+          frame:   frames[0],
+          style:   document.body.style,
+          list:    document.querySelectorAll('p'),
+          fn:      function f() {},
+          proxy:   new Proxy({}, {}),
+          // (…a page's Proxy refused by V8 without a trap run, a revoked one's too — "null", as Chrome 158 has it; an object V8
+          // has no tag for named in its words, though a platform object comes after it)
+          trap:    new Proxy({}, {getOwnPropertyDescriptor() { window.trapped = true; throw 1; }}),
+          revoked: (() => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; })(),
+          promise: {p: Promise.resolve(), w: window}
+        };
+        return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, [refusal(() => postMessage(v, '*')), refusal(() => frames[0].postMessage(v, '*'))]]));
+      })()
+    JS
+    expect(out.transform_values(&:uniq)).to eq(
+      'rects'   => ['DOMRectList object could not be cloned.'],
+      'nested'  => ['HTMLAllCollection object could not be cloned.'],
+      'window'  => ['#<Window> could not be cloned.'],
+      'frame'   => ['[object Window] could not be cloned.'],
+      'style'   => ['CSSStyleProperties object could not be cloned.'],
+      'list'    => ['NodeList object could not be cloned.'],
+      'fn'      => ['function f() {} could not be cloned.'],
+      'proxy'   => ['#<Object> could not be cloned.'],
+      'trap'    => ['#<Object> could not be cloned.'],
+      'revoked' => ['null could not be cloned.'],
+      'promise' => ['#<Promise> could not be cloned.']
+    )
+    expect(session.evaluate_script('window.trapped')).to be_nil
+  end
+
   # The WebAssembly JS API's serialization steps: a WebAssembly.Module shares its compiled module — the same module
   # read back, in any realm of the agent — but serialized for storage (an IndexedDB record) it is a DataCloneError.
   it 'shares a WebAssembly.Module, and refuses one for storage' do
