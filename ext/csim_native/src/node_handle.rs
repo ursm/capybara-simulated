@@ -543,6 +543,7 @@ pub(crate) fn install_listeners(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<
     crate::dom::register(scope, ns, "nodeData", node_data, context_id);
     crate::dom::register(scope, ns, "liveValue", live_value, context_id);
     crate::dom::register(scope, ns, "setLiveValue", set_live_value, context_id);
+    crate::dom::register(scope, ns, "checkedness", checkedness, context_id);
     crate::dom::register(scope, ns, "nodeDocument", node_document, context_id);
     crate::dom::register(scope, ns, "elementTagName", element_tag_name, context_id);
     crate::dom::register(scope, ns, "setNodeDocument", set_node_document, context_id);
@@ -724,6 +725,15 @@ fn live_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     // SAFETY: as above.
     unsafe { (*h.data.get()).reset(scope, Some(s)) };
     rv.set(s.into());
+}
+// `__dom.checkedness(input)` -> an input's checkedness: its own once dirty, the `checked` attribute until then
+// (element_state.rs `checkedness`).
+fn checkedness(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(ptr) = handle_of(scope, args.get(0)) else { return rv.set_bool(false) };
+    // SAFETY: the handle lives while its object, an argument, does; the main thread writes the reference.
+    let id = unsafe { ptr.as_ref() }.nid.get();
+    let arena = &crate::dom::dom(scope).arena;
+    rv.set_bool(id.and_then(|id| arena.get(id)).is_some_and(|n| arena.checkedness(n)));
 }
 // `__dom.setLiveValue(control, value)` -> whether it changed: the live value becomes `value` (a string; undefined back
 // to the default), the string held as given.
