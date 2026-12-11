@@ -54534,12 +54534,6 @@ html/dom/elements/global-attributes/dir-shadow-39.html:
 - "== html/dom/elements/global-attributes/dir-shadow-39-ref.html"
 html/dom/elements/global-attributes/dir_auto-isolate.html:
 - "== html/dom/elements/global-attributes/dir_auto-isolate-ref.html"
-html/dom/elements/global-attributes/dir_auto-pre-N-between-Rs.html:
-- "== html/dom/elements/global-attributes/dir_auto-pre-N-between-Rs-ref.html"
-html/dom/elements/global-attributes/dir_auto-textarea-N-between-Rs.html:
-- "== html/dom/elements/global-attributes/dir_auto-textarea-N-between-Rs-ref.html"
-html/dom/elements/global-attributes/dir_auto-textarea-script-N-between-Rs.html:
-- "== html/dom/elements/global-attributes/dir_auto-textarea-script-N-between-Rs-ref.html"
 html/dom/elements/global-attributes/the-lang-attribute-003.html:
 - The browser will recognize a language declared in the HTTP header, when there is
   no internal language declaration.

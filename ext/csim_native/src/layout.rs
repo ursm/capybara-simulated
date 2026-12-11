@@ -252,9 +252,14 @@ pub(crate) struct Input {
     // because it never runs a table sideways. KNOWN GAP: Chrome reverses the columns down a vertical table's
     // inline axis instead.
     pub(crate) rtl: u8,
-    // A text block's line alignment, PHYSICAL (the walk's `align_code` folds `start` / `end` through rtl):
-    // 0 left, 1 right, 2 center, 3 justify. It moves a line's content (`line_layout`).
+    // A text block's line alignment, PHYSICAL (the walk's `line_align` folds `start` / `end` through rtl):
+    // 0 left, 1 right, 2 center, 3 justify — or, in a block whose paragraphs find their own direction
+    // (`plaintext`), LOGICAL where it is `start` / `end`: 4 start, 5 end. It moves a line's content (`line_layout`).
     pub(crate) text_align: u8,
+    // `unicode-bidi: plaintext` on a text block (CSS Writing Modes 3 §2.4.2): each bidi paragraph of its lines — up to
+    // a forced break — takes the direction of its first strong character (`paragraph_rtl`), not the block's, and its
+    // lines start, align and indent from that side.
+    pub(crate) plaintext: bool,
     // A block's OWN `white-space` mode — a text block's, and a block container's too, whose
     // intrinsic measure PINS min to max under 1 / 2 (`content_intrinsic`): 0 normal, 1 nowrap, 2 pre, 3 pre-wrap, 4 pre-line,
     // 5 break-spaces. The three orthogonal behaviours it names — COLLAPSE whitespace (0/1/4) vs PRESERVE it
@@ -552,11 +557,11 @@ impl<T: BitEq, const N: usize> BitEq for [T; N] {
 impl Run {
     // Bit for bit, the NaNs a run carries included (`walk_reuse` holds a pass's runs against the last pass's).
     pub(crate) fn same(&self, o: &Run) -> bool {
-        let Run { kind, font, size, ls, ws, line_height, asc, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain } = self;
+        let Run { kind, font, size, ls, ws, line_height, asc, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated } = self;
         kind.bit_eq(&o.kind) && font.bit_eq(&o.font) && size.bit_eq(&o.size) && ls.bit_eq(&o.ls) && ws.bit_eq(&o.ws)
             && line_height.bit_eq(&o.line_height) && asc.bit_eq(&o.asc) && metric.bit_eq(&o.metric)
             && ws_mode.bit_eq(&o.ws_mode) && tab_px.bit_eq(&o.tab_px) && tab_min.bit_eq(&o.tab_min)
-            && line_mode.bit_eq(&o.line_mode) && lands.bit_eq(&o.lands) && plain.bit_eq(&o.plain)
+            && line_mode.bit_eq(&o.line_mode) && lands.bit_eq(&o.lands) && plain.bit_eq(&o.plain) && isolated.bit_eq(&o.isolated)
     }
 }
 impl InlineBox {
@@ -575,7 +580,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, shrinks_to_nothing, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, shrinks_to_nothing, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -639,6 +644,7 @@ impl Input {
             && caption_side.bit_eq(&o.caption_side)
             && rtl.bit_eq(&o.rtl)
             && text_align.bit_eq(&o.text_align)
+            && plaintext.bit_eq(&o.plaintext)
             && ws_mode.bit_eq(&o.ws_mode)
             && item_auto_height.bit_eq(&o.item_auto_height)
             && grid_start.bit_eq(&o.grid_start)
@@ -834,6 +840,9 @@ pub(crate) struct Run {
     // An OPEN / CLOSE edge's width with NO percentage basis — what an INTRINSIC measure reads, where the laid-out
     // line resolves the box's edges from the inline table (`InlineBox::resolved`). 0 on every other kind.
     pub(crate) plain: f64,
+    // A TEXT run inside an inline box that isolates its content (`unicode-bidi: isolate`, `isolate-override`,
+    // `plaintext`): a neutral to the paragraph around it, whose direction it never decides (`paragraph_rtl`).
+    pub(crate) isolated: bool,
 }
 
 impl Input {
@@ -1468,7 +1477,7 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
-    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), indent, pct_h: f64::NAN };
+    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), plaintext: n.plaintext, indent, pct_h: f64::NAN };
     let Some(ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
@@ -1686,6 +1695,39 @@ fn measure_word(run: &Run, word: &[u16]) -> Option<f64> {
     measure_at(run, word, 0.0)
 }
 
+// The direction of the bidi paragraph starting at character `at` of run `ri` (UAX #9 P2–P3): right-to-left where its
+// first strong character is R or AL, left-to-right where it is L — the characters an isolate holds skipped, whether an
+// isolating inline box's (`Run::isolated`) or one its text opens itself, an atomic inline a neutral — up to the forced
+// break that ends it: a `<br>`, or a newline its run's `white-space` keeps. None where it has none.
+fn paragraph_rtl(runs: &[Run], run_texts: &[RunText], ri: usize, at: usize) -> Option<bool> {
+    use unicode_bidi::BidiClass::{FSI, L, LRI, PDI, R, RLI, AL};
+    let mut depth = 0usize;
+    for (k, run) in runs.iter().enumerate().skip(ri) {
+        match run.kind {
+            RUN_BR => return None,
+            RUN_TEXT if !run.isolated => {
+                let Some(text) = &run_texts[k] else { continue };
+                let from = if k == ri { at.min(text.len()) } else { 0 };
+                let keeps_newlines = matches!(run.ws_mode, 2..=5);
+                for c in char::decode_utf16(text[from..].iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)) {
+                    if c == '\n' && keeps_newlines {
+                        return None;
+                    }
+                    match unicode_bidi::bidi_class(c) {
+                        LRI | RLI | FSI => depth += 1,
+                        PDI => depth = depth.saturating_sub(1),
+                        L if depth == 0 => return Some(false),
+                        R | AL if depth == 0 => return Some(true),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn is_ws_u16(u: u16) -> bool {
     matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C)
 }
@@ -1731,6 +1773,8 @@ struct LineStyle {
     ws_mode: u8,
     align:   u8,
     rtl:     bool,
+    // (…whether its paragraphs find their own direction: `Input::plaintext`)
+    plaintext: bool,
     indent:  (f64, bool, bool, bool), // `text-indent`: px, hanging, each-line, first-line-spent (Input::indent_px)
     // The block's content height where definite (NaN where not): what a relative inline box's — or an out-of-flow
     // marker's — vertical percentage offset resolves against.
@@ -1771,7 +1815,15 @@ fn line_layout(
     top: f64,
     style: LineStyle,
 ) -> Option<LineLayout> {
-    let LineStyle {ws_mode, align, rtl, indent, pct_h} = style;
+    let LineStyle {ws_mode, align, rtl, plaintext, indent, pct_h} = style;
+    // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
+    // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
+    // block's `direction`: Chrome and Firefox), set again at every forced break (`break_line!`). Its lines start, align
+    // and indent from that side, and an out-of-flow marker on one takes its static position there — the box laid out
+    // in the containing block's direction from that pen, so an rtl block's box ENDS at an ltr paragraph's (Firefox;
+    // Chrome starts it there); a Cell for the reason `indent_now` is one.
+    let paragraph_dir = |ri: usize, at: usize| if plaintext { paragraph_rtl(runs, run_texts, ri, at).unwrap_or(false) } else { rtl };
+    let line_rtl = std::cell::Cell::new(paragraph_dir(0, 0));
     // (A Cell for the same reason `indent_now` is one: the band closures read the context the float arm writes.)
     let floats = std::cell::RefCell::new(floats);
     // The three orthogonal `white-space` behaviours (see Input::ws_mode), as ONE closed table rather than
@@ -1836,7 +1888,7 @@ fn line_layout(
         }
     };
     let band_w = |t: f64| raw_band_w(t) - indent_now.get();
-    let band_l = |t: f64| raw_band_l(t) + if rtl { 0.0 } else { indent_now.get() };
+    let band_l = |t: f64| raw_band_l(t) + if line_rtl.get() { 0.0 } else { indent_now.get() };
     // A line has closed: the next one takes the indent only under `each-line`, and only after a FORCED break.
     let next_line_indent = |forced: bool| {
         let takes = if indent_each_line && forced { !indent_hanging } else { indent_hanging };
@@ -2213,6 +2265,13 @@ fn line_layout(
             let dx = if !line_placed {
                 0.0
             } else {
+                // (…`start` / `end` resolved against the paragraph's direction where its block keeps them logical)
+                let rtl = line_rtl.get();
+                let align = match align {
+                    4 => if rtl { 1 } else { 0 },
+                    5 => if rtl { 0 } else { 1 },
+                    a => a,
+                };
                 match align {
                     1 => if rtl { free } else { free.max(0.0) },
                     2 => if rtl { (free / 2.0).min(free) } else { (free / 2.0).max(0.0) },
@@ -2376,7 +2435,7 @@ fn line_layout(
                     // in the wider band it landed in. Only the offset along the line survives the drop.
                     let base = band_l(total) + if was == line_no { at } else { 0.0 };
                     let edges: f64 = open.iter().take(depth).filter(|o| !o.placed).map(|o| o.w).sum();
-                    if rtl {
+                    if line_rtl.get() {
                         // …an rtl corner included. Its x is the container's edge and never was the cursor's,
                         // but its y IS the static position — which for a marker that waited is the line the
                         // inline's edge landed on, the relative offset dropped with it, exactly as in ltr.
@@ -2445,9 +2504,11 @@ fn line_layout(
             }
         }};
     }
+    // …a forced one, the next paragraph starting at character `$at` of run `$ri`.
     macro_rules! break_line {
-        () => {{
+        ($ri:expr, $at:expr) => {{
             close_line!(false, true);
+            line_rtl.set(paragraph_dir($ri, $at));
             line_x = 0.0;
             hang = 0.0;
             hang_pre = 0.0;
@@ -2555,7 +2616,7 @@ fn line_layout(
                     frags.push(f);
                     line_empties.push(frags.len() - 1);
                 }
-                break_line!(); // an empty line's box is the bare strut
+                break_line!(ri + 1, 0); // an empty line's box is the bare strut
                 // …and a `<br clear>` moves the flow past the floats it names before the next line opens
                 // (HTML's pre-CSS float break, `clearance_y`). The side arrives resolved on the run — 1 left,
                 // 2 right, 3 both — because `clear: inline-start` is a question about the containing block's
@@ -2829,7 +2890,7 @@ fn line_layout(
                                         // the flow met it — as at a `<br>`.)
                                         place_pending_space!();
                                         flush_each_open_edge!();   // …DIRECT, as at a `<br>`
-                                        break_line!(); // newline → forced break
+                                        break_line!(ri, i + 1); // newline → forced break
                                         body_started = false; // …and the next segment is a placement of its own
                                         // …and the SEGMENT it opens drops below a float as one unit, exactly
                                         // as the first did: every segment asks, not only the run's first.
@@ -2983,7 +3044,7 @@ fn line_layout(
                                 place_pending_space!();
                                 flush_each_open_edge!();   // …DIRECT, as at a `<br>`
                                 for _ in 0..nl {
-                                    break_line!();
+                                    break_line!(ri, i);
                                 }
                             }
                         }
@@ -3431,7 +3492,7 @@ fn line_layout(
                     // (`open.len()` is its own inline's depth.)
                     let pending_w = pending_space.map_or(0.0, |p| p.w);
                     pending_oofs.push((ci, rx, ry, open.len(), line_x + pending_w, line_no));
-                } else if rtl {
+                } else if line_rtl.get() {
                     oofs.push((ci, content_w + rx, total + ry));
                 } else {
                     let pending_w = pending_space.map_or(0.0, |p| p.w);
@@ -3495,7 +3556,7 @@ fn line_layout(
     // box's edge `o.w != 0.0`) never records one of those. Kept because the alternative to a wrong answer here
     // is no answer at all — and if it ever does fire, note that it is not moved by the line's alignment.
     for (ci, rx, ry, _, at, was) in pending_oofs.drain(..) {
-        let x = if rtl {
+        let x = if line_rtl.get() {
             content_w + rx
         } else {
             band_l(total) + rx + if was == line_no { at } else { 0.0 }
@@ -4564,7 +4625,7 @@ fn measure_uncached(
                 .map(|r| measure_float(r.font as usize, content_w, inputs, runs, run_texts, grids, children, boxes, failed))
                 .collect();
             let floats_before = fc.items.len();
-            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis}) {
+            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), plaintext: n.plaintext, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis}) {
                 Some(ll) => {
                     // The inline boxes' fragments, into this box's border-box frame (`place` moves them on).
                     store_frags(i, ll.frags.iter().map(|&(idx, r)| [idx as f64, n.bl + n.pl + r[0], content_top_rel + r[1], r[2], r[3]]).collect());
@@ -9211,6 +9272,7 @@ mod tests {
             caption_side: 0,
             rtl: 0,
             text_align: 0,
+            plaintext: false,
             ws_mode: 0,
             item_auto_height: false,
             height_from_outside: false,

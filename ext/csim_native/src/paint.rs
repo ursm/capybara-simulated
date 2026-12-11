@@ -496,12 +496,12 @@ impl Painter<'_> {
             let Some(color) = p.color(&color) else { return };
             let Some(font) = p.font(owner) else { return };
             // The piece's text in visual order on its paragraph's base direction (its element's, or — `unicode-bidi:
-            // plaintext` — its own first strong character's), drawn from its left edge whichever that is.
+            // plaintext` — its own first strong character's, left-to-right where it has none: UAX #9 P3), drawn from its
+            // left edge whichever that is.
             let rtl = match p.value(owner.element, "unicode-bidi", owner.pseudo).as_deref() {
-                Some("plaintext") => crate::unicode::paragraph_direction(units),
-                _ => None,
-            }
-            .unwrap_or_else(|| p.value(owner.element, "direction", owner.pseudo).as_deref() == Some("rtl"));
+                Some("plaintext") => crate::unicode::paragraph_direction(units).unwrap_or(false),
+                _ => p.value(owner.element, "direction", owner.pseudo).as_deref() == Some("rtl"),
+            };
             // A piece the flow placed a character at a time — spaced, justified, tabbed, or split across faces — is
             // drawn the same way, each glyph at the pen step native measured it by, so it lands where the box says it
             // does.

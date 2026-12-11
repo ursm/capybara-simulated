@@ -1521,6 +1521,8 @@ struct Gather<'s> {
     floats: Vec<NodeId>,
     // The `position: relative` offsets of the inline boxes the gather is inside, summed.
     rel: Option<Rel>,
+    // …and whether one of them isolates its content (`isolates`).
+    isolated: bool,
 }
 
 // A chain of relative offsets as the layout resolves it against the block laying the lines out: `x + xf × W` across, and
@@ -1559,7 +1561,8 @@ enum Pending {
     // (…with the element each part of it was written in, as `[(offset, nid)]` — the painter's colour and font — and
     // where each part came from: `Source`)
     // (…and, in a `unicode-range` split, the ascent and descent its characters' faces need: `split_vmax`)
-    Text { font: FontInfo, text: Vec<u16>, wrap: u8, ws: u8, shift: f64, vmax: Option<(f64, f64)>, owners: Vec<(u32, f64)>, sources: Vec<Source> },
+    // (…and whether an inline box around it isolates it: `Run::isolated`)
+    Text { font: FontInfo, text: Vec<u16>, wrap: u8, ws: u8, shift: f64, vmax: Option<(f64, f64)>, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
     Open { plain: f64, ws: u8, entry: usize },
     Close { plain: f64, ws: u8, entry: usize, lands: bool, own_h: f64, own_asc: f64 },
     Br { ws: u8, clear: u8, entry: usize },
@@ -2480,7 +2483,7 @@ impl<'a> Walk<'a> {
         let font = self.font_info(style, style)?;
         let (indent, bits) = indent(style)?;
         let bites = indent.px != 0.0 || indent.frac != 0.0 || indent.prog.is_some();
-        let align = align_code(style.get_inherited_text().text_align, starts_at_right(style));
+        let align = line_align(style);
         let wrap = wrap_mode(style);
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
         self.inputs[idx as usize].ws_mode = ws_mode;
@@ -2524,7 +2527,7 @@ impl<'a> Walk<'a> {
                 rec.parent = idx;
                 rec.display = DISPLAY_TEXT_BLOCK;
                 self.push_record(rec);
-                let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None };
+                let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false };
                 self.attempts += 1;
                 let gathered = self.gather(&kids, style, &font, ws_mode, wrap, 0.0, &mut g);
                 self.attempts -= 1;
@@ -2557,7 +2560,10 @@ impl<'a> Walk<'a> {
                     unspent = false;
                     r.rtl = parent.rtl;
                     r.block_axis_is_x = parent.block_axis_is_x;
+                    // (…and its paragraphs their own direction where its block's do: Chrome and Firefox right-align
+                    // a Hebrew line on either side of a block child of a `plaintext` block)
                     r.text_align = align;
+                    r.plaintext = plaintext(style);
                     r.anon_group = true;
                     self.commit(anon, g);
                 }
@@ -2868,8 +2874,8 @@ impl<'a> Walk<'a> {
         } else {
             (Vec::new(), Vec::new())
         };
-        let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, vmax, owners, sources };
-        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None };
+        let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, vmax, owners, sources, isolated: false };
+        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false };
         let strut = self.font_info(style, style)?;
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
@@ -2877,7 +2883,8 @@ impl<'a> Walk<'a> {
         r.strut_lh = strut.lh;
         r.strut_asc = strut.asc;
         r.ws_mode = ws_mode;
-        r.text_align = align_code(style.get_inherited_text().text_align, starts_at_right(style));
+        r.text_align = line_align(style);
+        r.plaintext = plaintext(style);
         r.indent_px = indent.px;
         r.indent_frac = indent.frac;
         r.indent_math = indent_math;
@@ -4130,8 +4137,8 @@ impl<'a> Walk<'a> {
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
         let font = self.font_info(style, style)?;
-        let align = align_code(style.get_inherited_text().text_align, starts_at_right(style));
-        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None };
+        let align = line_align(style);
+        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false };
         self.gather(kids, style, &font, ws_mode, wrap_mode(style), 0.0, &mut g)?;
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
@@ -4142,6 +4149,7 @@ impl<'a> Walk<'a> {
         rec.indent_hanging = indent_bits & 256 != 0;
         rec.indent_each_line = indent_bits & 512 != 0;
         rec.text_align = align;
+        rec.plaintext = plaintext(style);
         rec.ws_mode = ws_mode;
         // Only white space: an empty block — unless an inline box or a `<wbr>` occupies a line, where a first-line
         // indent is taken.
@@ -4165,7 +4173,7 @@ impl<'a> Walk<'a> {
         let mut table: Vec<Option<usize>> = Vec::new();
         for r in g.runs {
             let run = match r {
-                Pending::Text { font, text, wrap, ws, shift, vmax, owners, sources } => {
+                Pending::Text { font, text, wrap, ws, shift, vmax, owners, sources, isolated } => {
                     if self.painting {
                         self.paint.push(PaintMark { run: self.runs.len(), shift, content: [font.content_asc, font.content_h], owners: owners.into(), sources: sources.into(), placeholder: false });
                     }
@@ -4192,6 +4200,7 @@ impl<'a> Walk<'a> {
                         line_mode: 0,
                         lands: false,
                         plain: 0.0,
+                        isolated,
                     }
                 }
                 Pending::Open { plain, ws, entry } => {
@@ -4334,8 +4343,9 @@ impl<'a> Walk<'a> {
                     let vmax = self.split_vmax(owner, font, raw, ws_mode)?;
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
                     let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
-                    if let Some(Pending::Text { font: lf, text, wrap: lw, ws: lws, shift: ls, vmax: lv, owners, sources }) = g.runs.last_mut() {
+                    if let Some(Pending::Text { font: lf, text, wrap: lw, ws: lws, shift: ls, vmax: lv, owners, sources, isolated }) = g.runs.last_mut() {
                         let joinable = *lw == wrap
+                            && *isolated == g.isolated
                             && *ls == shift
                             && *lv == vmax
                             && *lws == ws_mode
@@ -4359,7 +4369,7 @@ impl<'a> Walk<'a> {
                     } else {
                         (Vec::new(), Vec::new())
                     };
-                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), wrap, ws: ws_mode, shift, vmax, owners, sources });
+                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), wrap, ws: ws_mode, shift, vmax, owners, sources, isolated: g.isolated });
                 }
                 NodeKind::Element => {
                     let cs = self.style(c)?;
@@ -4485,8 +4495,11 @@ impl<'a> Walk<'a> {
         };
         let kids: Vec<NodeId> = self.children(c).collect();
         let outer_rel = std::mem::replace(&mut g.rel, rel);
+        let outer_isolated = g.isolated;
+        g.isolated |= isolates(cs);
         let gathered = self.gather(&kids, cs, &cf, c_ws, c_wrap, c_shift, g);
         g.rel = outer_rel;
+        g.isolated = outer_isolated;
         gathered?;
         g.makes_line = outer || g.makes_line || edged;
         let (own_h, own_asc) = if edged && close_lands {
@@ -5007,6 +5020,7 @@ pub(crate) fn fresh_record() -> Input {
         caption_side: 0,
         rtl: 0,
         text_align: 0,
+        plaintext: false,
         ws_mode: 0,
         item_auto_height: false,
         grid_start: 0,
@@ -5155,6 +5169,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         line_mode: 0,
         lands: false,
         plain: if kind == RUN_OPEN || kind == RUN_CLOSE { plain } else { 0.0 },
+        isolated: false,
     }
 }
 // Two runs' fonts one run can hold.
@@ -5725,16 +5740,29 @@ fn indent(style: &ComputedValues) -> Result<(Spec, u32), &'static str> {
     let ti = &style.get_inherited_text().text_indent;
     Ok((spec(&ti.length)?, (if ti.hanging { 256 } else { 0 }) | (if ti.each_line { 512 } else { 0 })))
 }
-// The line alignment code: 0 left, 1 right, 2 center, 3 justify.
-fn align_code(align: TextAlign, starts_at_right: bool) -> u8 {
-    match align {
+// A block's line alignment code (`Input::text_align`): 0 left, 1 right, 2 center, 3 justify — `start` and `end` folded
+// through its direction, or, where its paragraphs find their own (`plaintext`), kept for them to: 4 start, 5 end.
+fn line_align(style: &ComputedValues) -> u8 {
+    let (start, end) = if plaintext(style) { (4, 5) } else if starts_at_right(style) { (1, 0) } else { (0, 1) };
+    match style.get_inherited_text().text_align {
+        TextAlign::Left | TextAlign::MozLeft => 0,
         TextAlign::Right | TextAlign::MozRight => 1,
         TextAlign::Center | TextAlign::MozCenter => 2,
         TextAlign::Justify => 3,
-        TextAlign::End => if starts_at_right { 0 } else { 1 },
-        TextAlign::Left | TextAlign::MozLeft => 0,
-        _ => if starts_at_right { 1 } else { 0 },
+        TextAlign::Start => start,
+        TextAlign::End => end,
     }
+}
+// Whether a block's bidi paragraphs each take the direction of their first strong character (`unicode-bidi:
+// plaintext`, CSS Writing Modes 3 §2.4.2).
+fn plaintext(style: &ComputedValues) -> bool {
+    style.get_text().unicode_bidi == style::computed_values::unicode_bidi::T::Plaintext
+}
+// Whether an inline box isolates its content from the paragraph around it (`isolate`, `isolate-override`, `plaintext`):
+// a neutral to that paragraph's direction (`Run::isolated`).
+fn isolates(style: &ComputedValues) -> bool {
+    use style::computed_values::unicode_bidi::T as UnicodeBidi;
+    matches!(style.get_text().unicode_bidi, UnicodeBidi::Isolate | UnicodeBidi::IsolateOverride | UnicodeBidi::Plaintext)
 }
 // The in-word break mode: 0 none, 1 break-all, 2 break-word, 3 anywhere, 4 break-all + break-word,
 // 5 break-all + anywhere.
