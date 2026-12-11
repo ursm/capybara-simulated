@@ -341,8 +341,8 @@ fn plan<'a>(scope: &'a mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgu
     &mut realm(scope, cid).navigation_plan
 }
 
-// __dom.planNavigation(url, target, referrerPolicy, blob): a hyperlink's navigation planned — `blob` a `blob:` URL's
-// bytes and type taken as it was followed, or undefined — where the navigable its target chooses (HTML "follow the
+// __dom.planNavigation(url, target, referrerPolicy): a hyperlink's navigation planned — a `blob:` URL's blob taken as it
+// was followed (blob_urls.rs `navigation_blob`) — where the navigable its target chooses (HTML "follow the
 // hyperlink") is its own or its tree's top, superseding what the page planned before where that is the page's own. None
 // for any other the bindings route before they plan (navigables.rs `linkRoute`): a frame's, which they navigate where
 // they reach it (dom-nodes.js `namedFrameNavigate`), another top-level traversable's, a new one — made as the link is
@@ -352,12 +352,12 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).to_rust_string_lossy(scope);
     let (url, referrer_policy) = (text(scope, 0), text(scope, 2));
     let target = crate::dom::utf16_arg(scope, args.get(1));
-    let blob = (!args.get(3).is_null_or_undefined()).then(|| v8::Global::new(scope, args.get(3)));
     let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
-    if !matches!(arena.choose_navigable(cid, &target), Choice::Current | Choice::TopLevel(_)) {
+    if !matches!(realm(scope, cid).choose_navigable(cid, &target), Choice::Current | Choice::TopLevel(_)) {
         return;
     }
+    let blob = crate::blob_urls::navigation_blob(scope, &url);
+    let arena = realm(scope, cid);
     let page = arena.is_page(cid);
     let activated = arena.transiently_activated(cid);
     // (…none of a navigable traversing: HTML "navigate" ignores it)
@@ -473,18 +473,17 @@ fn take_click_intent(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set(v8::Array::new_with_elements(scope, &[kind, a, b, c, d]).into());
 }
 
-// __dom.planLocation(url, replace, initiatorRealm, policy, activated, blob): the calling realm's document's own
+// __dom.planLocation(url, replace, initiatorRealm, policy, activated): the calling realm's document's own
 // navigation planned by its `location` (`Location`), superseding what it planned before — `initiatorRealm` the realm
 // whose script began it, undefined for the document's own, whose Referer under `policy` (a link's, '' its document's) is
-// taken now (referrer.rs `navigation_referrer`); `blob` a `blob:` URL's bytes and type, or undefined. None while a
-// traversal is planned (`traversal_planned`).
+// taken now (referrer.rs `navigation_referrer`) — and a `blob:` URL's blob as it begins (blob_urls.rs
+// `navigation_blob`). None while a traversal is planned (`traversal_planned`).
 fn plan_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let replace = args.get(1).is_true();
     let initiator = args.get(2).int32_value(scope).filter(|_| !args.get(2).is_null_or_undefined());
     let policy = args.get(3).to_rust_string_lossy(scope);
     let activated = args.get(4).is_true();
-    let blob = (!args.get(5).is_null_or_undefined()).then(|| v8::Global::new(scope, args.get(5)));
     let cid = realm_id(scope, &args);
     let initiator = initiator.map(|r| {
         let (source, policy) = crate::referrer::navigation_referrer(&mut crate::dom::dom(scope).arena, r, &policy);
@@ -495,6 +494,8 @@ fn plan_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     if arena.navigation_plan.traversal_planned() {
         return;
     }
+    let blob = crate::blob_urls::navigation_blob(scope, &url);
+    let arena = realm(scope, cid);
     arena.navigation_plan.supersede();
     let ongoing = begin_navigation_of(arena, cid, None);
     // (…its document aborted where its parser is active still: HTML "navigate", as a frame's is, frame_navigation.rs
@@ -576,22 +577,23 @@ fn plan_javascript_document(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
     plan.own.location = Some(Location { url, replace: true, initiator: None, activated: false, blob: None, ongoing, document: Some(markup), container: Default::default() });
     plan.own.planned = next_planned();
 }
-// __dom.planReload(activated, blob): the calling realm's document's reload planned, superseding what it planned before —
-// `activated` whether its window had transient activation as it began, `blob` its document's blob where that is at a
-// `blob:` URL, else undefined (`Reload`). None while a traversal is planned. (…which ends a location navigation or a
+// __dom.planReload(activated): the calling realm's document's reload planned, superseding what it planned before —
+// `activated` whether its window had transient activation as it began, and its document's blob where that is at a
+// `blob:` URL (`Reload`, blob_urls.rs `navigation_blob`). None while a traversal is planned. (…which ends a location navigation or a
 // hyperlink's before it as its history step is applied — "apply the history step" step 8.4: "Set navigable's ongoing
 // navigation to "traversal"" — but no `javascript:` URL's, which a reload never makes the ongoing navigation of: `let_go`)
 fn plan_reload(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let activated = args.get(0).is_true();
-    let blob = (!args.get(1).is_null_or_undefined()).then(|| v8::Global::new(scope, args.get(1)));
-    let plan = plan(scope, &args);
-    if plan.traversal_planned() {
+    if plan(scope, &args).traversal_planned() {
         return;
     }
+    let cid = realm_id(scope, &args);
+    let here = realm(scope, cid).location.href().to_owned();
+    let blob = crate::blob_urls::navigation_blob(scope, &here);
+    let plan = plan(scope, &args);
     plan.let_go();
     plan.own.reload = Some(Reload { activated, blob, mark: None });
     plan.own.planned = next_planned();
-    let cid = realm_id(scope, &args);
     realm(scope, cid).frame_navigations.drop_submissions_of(cid);
 }
 // __dom.takeLocation() -> [url, replace, initiatorRealm, referrerSource, referrerPolicy, activated, blob, ongoing, document,

@@ -82,6 +82,29 @@ fn find(scope: &mut v8::PinScope<'_, '_>, window: u64, key: &str, judge: Option<
     entry.map(|(bytes, ty)| Some(Found::Registered(bytes, ty)))
 }
 
+// The blob a top-level navigation to `url` begins with, where it is a `blob:` URL (HTML "navigate": the URL's blob URL
+// entry, which a revoke after it does not take back) — as the isolate's window knows it (`find`, unjudged: the
+// navigable it opens judges it, navigables.rs `new_window`) — `{bytes, type}`, the record the host takes with the plan
+// (browser.rb `host_blob`); none for another URL, a blob whose bytes cannot be read, or one neither the isolate nor the
+// registry knows (the host's to ask the window that made it: `blob_snapshot`).
+pub(crate) fn navigation_blob(scope: &mut v8::PinScope<'_, '_>, url: &str) -> Option<v8::Global<v8::Value>> {
+    if !url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:")) {
+        return None;
+    }
+    let window = dom(scope).arena.blob_window?;
+    let (bytes, ty) = match find(scope, window, &entry_key(url), None)?? {
+        Found::Stored(_, bytes, ty) => {
+            let bytes = v8::Local::new(scope, bytes);
+            (crate::blob_data::readable(scope, bytes)?, ty)
+        }
+        Found::Registered(bytes, ty) => (bytes?.to_vec(), ty),
+    };
+    let bytes = crate::blob_data::byte_array(scope, bytes);
+    let ty = v8::String::new(scope, &ty)?.into();
+    let blob = crate::dom::record(scope, &[("bytes", bytes), ("type", ty)]);
+    Some(v8::Global::new(scope, v8::Local::<v8::Value>::from(blob)))
+}
+
 // __dom.blobResolve(window, url, resolving) -> the blob the `blob:` URL `url` names (File API §8.3.4, its fragment no part
 // of it: `entry_key`) as window `window` knows it (`find`): a Blob of this isolate's store, or `[bytes, type]` of the
 // registry's; null for none; undefined where neither knows it. `resolving`: judged by the calling realm (`find`'s
@@ -102,11 +125,11 @@ fn blob_resolve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     }
 }
 
-// __dom.frameNavBlob(containerNid, url, navigatorRealm, window) -> whether the navigation of container `containerNid`'s
+// __dom.frameNavBlob(containerNid, url, navigatorRealm) -> whether the navigation of container `containerNid`'s
 // navigable to `blob:` URL `url` took its blob as it began (HTML "navigate": the URL's blob URL entry, which a revoke
 // after it does not take back; File API "obtain a blob object"), carried as its pending blob (frame_navigation.rs
-// `CONTENT_PENDING_BLOB`) — resolved by the realm whose document navigates it, `navigatorRealm`, as window `window`
-// knows it (`find`): a URL that realm may not resolve an empty document's, one that names no blob none, the navigation
+// `CONTENT_PENDING_BLOB`) — resolved by the realm whose document navigates it, `navigatorRealm`, as the isolate's
+// window knows it (`find`): a URL that realm may not resolve an empty document's, one that names no blob none, the navigation
 // then loading what such a URL loads — false, none carried, where neither the isolate nor the registry knows it (the
 // bindings ask the host: another window of the session may have made it).
 fn frame_nav_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -114,7 +137,7 @@ fn frame_nav_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let Some(container) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let url = args.get(1).to_rust_string_lossy(scope);
     let Some(navigator) = args.get(2).int32_value(scope) else { return };
-    let Some(window) = args.get(3).integer_value(scope).and_then(|w| u64::try_from(w).ok()) else { return };
+    let Some(window) = dom(scope).arena.blob_window else { return };
     let key = entry_key(&url);
     // (…a navigator whose realm is gone — a script of a document navigated away since — judges nothing)
     let site = crate::blob_registry::site_of(window, &key);

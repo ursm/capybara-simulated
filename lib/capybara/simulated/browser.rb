@@ -2149,7 +2149,7 @@ module Capybara
         url, filename, realm = download['url'].to_s, download['filename'].to_s, download['realm'].to_i
         from_document(realm) do
           if url.start_with?('blob:')
-            blob = host_blob(@runtime.call('readBlobForWindow', url))
+            blob = read_blob_for_window(url)
             save_downloaded_response(url, {'content-type' => blob[:type]}, [blob[:bytes].to_s], hint: filename) if blob
           else
             download_link(url, filename, realm: realm, link_policy: download['policy'].to_s)
@@ -8898,11 +8898,11 @@ module Capybara
         @driver.respond_to?(:blob_bytes_for) ? @driver.blob_bytes_for(url, self) : read_blob_for_window(url)
       end
 
-      # Read a blob URL's bytes + content type from THIS window's VM (its local
-      # blob store) — the Driver uses it to load a blob: document into a fresh aux
-      # window opened by this window. Returns {bytes:, type:} or nil.
+      # The blob a `blob:` URL names in THIS window's isolate — its store, whichever of its realms made it, else the
+      # window's registry (blob.js `blobForHost`) — as `{bytes:, type:}`, or nil: what the Driver loads a blob: document of
+      # into a window this one opened, a download saves, a worker's script is made of.
       def read_blob_for_window(url)
-        host_blob(@runtime.call('readBlobForWindow', url.to_s))
+        host_blob(@runtime.call('blobForHost', url.to_s))
       rescue StandardError
         nil
       end
@@ -9969,8 +9969,8 @@ module Capybara
             return data[:bytes]
           end
           # (…the isolate's store, whichever of its realms made it — `new Worker(blobURL)` from a data: iframe —
-          # else the window's registry, where a worker's isolate entered its bytes: `readBlobBytes`)
-          bytes = @runtime.call('readBlobBytes', u)
+          # else the window's registry, where a worker's isolate entered its bytes: `read_blob_for_window`)
+          bytes = read_blob_for_window(u)&.fetch(:bytes)
           return nil if bytes.nil? || bytes.empty?
           return bytes
         end
@@ -9985,7 +9985,7 @@ module Capybara
       private def decode_data_url_body(url) = Native.data_url(url)&.last || ''
 
       # A window's module script's source no network fetches — a `blob:` URL's, its blob's bytes as realm `realm` resolves
-      # the URL now (`resolveBlobForHost`: by a context of its storage key alone), a `data:` one's its own — and its
+      # the URL now (blob.js `resolveModuleBlob`: by a context of its storage key alone), a `data:` one's its own — and its
       # MIME type, the blob's type or the URL's: [bytes, type], [nil, nil] where it names none (a revoked blob, another
       # origin's), nil for a URL of another scheme.
       def local_module_source(url, realm)
