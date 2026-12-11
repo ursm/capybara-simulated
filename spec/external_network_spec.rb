@@ -1,3 +1,4 @@
+require 'socket'
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/every_host_local'
@@ -86,6 +87,48 @@ RSpec.describe 'a request of a host the app does not serve' do
         Promise.all(urls.map((u) => fetch(u, {mode: 'no-cors'}).catch(() => 0))).then(() => d(1));
       JS
       expect(fetched).to eq(['http://allowed.test/a', 'http://localhost:4020/b'])
+    end
+  end
+
+  # An allowed host's request carries the cookies the jar holds for ITS URL, as every request does (Fetch "HTTP-network
+  # fetch"), and none of the app's.
+  context 'with a server of its own allowed' do
+    let(:server) { TCPServer.new('127.0.0.1', 0) }
+    let(:port) { server.addr[1] }
+    let(:heads) { Queue.new }
+    let(:session) {
+      Capybara.register_driver(:simulated_own_server) {|a| Capybara::Simulated::Driver.new(a, external_network: ["127.0.0.1:#{port}"]) }
+      simulated_session(cookie_app, mode: :simulated_own_server)
+    }
+    let(:cookie_app) {
+      ->(_env) { [200, {'content-type' => 'text/html', 'set-cookie' => 'app=1; path=/'}, ['<!doctype html><meta charset=utf-8>']] }
+    }
+
+    before do
+      Thread.new do
+        page = '<!doctype html><meta charset=utf-8>'
+        loop do
+          client = server.accept
+          head   = client.gets("\r\n\r\n")
+          heads << head
+          cookie = head.start_with?('GET /set ') ? "Set-Cookie: own=1; Path=/\r\n" : ''
+          client.write("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n#{cookie}Content-Length: #{page.bytesize}\r\nConnection: close\r\n\r\n#{page}")
+          client.close
+        end
+      rescue StandardError
+        nil
+      end
+    end
+
+    after { server.close }
+
+    it "sends that host's cookies, not the app's" do
+      session.visit 'http://www.example.com/'
+      session.visit "http://127.0.0.1:#{port}/set"
+      session.visit "http://127.0.0.1:#{port}/check"
+      heads.pop
+      cookies = heads.pop.split("\r\n").filter_map {|line| line.split(': ', 2)[1] if line.downcase.start_with?('cookie:') }
+      expect(cookies).to eq(['own=1'])
     end
   end
 

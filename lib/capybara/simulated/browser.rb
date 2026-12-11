@@ -12797,14 +12797,15 @@ module Capybara
       # answered with no message to read, or `nil` if the network attempt
       # failed otherwise — the caller falls back to @app.call so
       # WebMock-blocked external URLs (Discourse's OAuth provider
-      # redirects) still round-trip through Rails like before. Cookies
-      # are origin-scoped: ours don't go out. No redirect-follow either
-      # — navigate / rack_fetch's loop chooses per hop.
+      # redirects) still round-trip through Rails like before. Its
+      # Cookie is the one the jar gave the request's own URL
+      # (`attach_cookies`), as every request's is. No redirect-follow
+      # either — navigate / rack_fetch's loop chooses per hop.
       def net_http_fetch(url, env, method: 'GET', body: nil)
         uri = uri_for(url)
         Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https', open_timeout: 5, read_timeout: 30) do |http|
           req = Net::HTTP.const_get(method.to_s.capitalize).new(uri.request_uri)
-          env_header_fields(env).each {|name, value| req[name] = value unless name == 'Cookie' }
+          env_header_fields(env).each {|name, value| req[name] = value }
           req['Content-Type'] = env['CONTENT_TYPE'] if env['CONTENT_TYPE']
           req.body = body if body && !body.empty?
           resp = http.request(req)
