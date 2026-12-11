@@ -6552,10 +6552,13 @@ module Capybara
       #   url   — the final URL, when the result is same-origin (the promise resolves with the client)
       #   ''    — the result is CROSS-ORIGIN, which the spec resolves with null rather than handing
       #           back a client this worker has no business seeing
-      #   error — the navigation was refused (mixed content, or a context we can't navigate), a
-      #           TypeError rejection
-      # MIXED CONTENT is checked here rather than JS-side because "is this a secure context" is the
-      # host's knowledge: an https client may not be navigated to http.
+      #   error — a context we can't navigate, a TypeError rejection
+      # A frame client's navigation to an http URL that Mixed Content blocks (navigables.rs
+      # `mixed_content_navigation`) is made of no request, the frame left at its document — Chrome 158 and Firefox 162
+      # alike — and resolves with null: HTML's navigate throws nothing for it (its fetch is a network error), so
+      # navigate(url) rejects at no step 7.4, and w3c/ServiceWorker#1500 (TPAC 2026) and PR #1867 resolve such a blocked
+      # navigation with null — Firefox 162's; Chrome rejects, as WPT client-navigate's "mixed-content iframe" asks,
+      # allowlisted (measured 2026-12-11). A top-level one's is no mixed content: both navigate it.
       # Queued, not performed here: `deliver_worker_messages` runs inside the `@ticking` guard, and
       # navigating rebuilds a realm (a top-level one rebuilds the whole context). Doing that
       # mid-drain would pull the rug from under the rest of the batch — the sw_msgs / claims /
@@ -6597,7 +6600,7 @@ module Capybara
         realm_id = @worker_host.client_realm(client_id.to_s)
         return sw_navigate_reply(handle, nav_id, '', '', 'the client is not a navigable browsing context') if realm_id.nil?
 
-        return sw_navigate_reply(handle, nav_id, '', '', 'mixed content is not allowed') if @runtime.mixed_content_navigation?(realm_id, url)
+        return sw_navigate_reply(handle, nav_id, '', '', nil) if @runtime.mixed_content_navigation?(realm_id, url)
 
         # Identify the browsing CONTEXT before navigating — a frame navigation rebuilds its realm,
         # so the realm id is not stable across it, but its navigable is (navigables.rs).

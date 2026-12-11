@@ -8,7 +8,8 @@ require_relative 'support/every_host_local'
 require_relative 'support/poll_until'
 
 # `WindowClient.navigate()` to an http URL, by Mixed Content §4.4 "Should fetching request be blocked as mixed
-# content?": blocked where the client is a frame whose settings prohibit mixed security contexts (§4.3: its own origin
+# content?": blocked — no request, the frame left at its document, the promise resolved with null (navigate(url) step
+# 7.9.1; Firefox 162, w3c/ServiceWorker#1500) — where the client is a frame whose settings prohibit mixed security contexts (§4.3: its own origin
 # potentially trustworthy, or an ancestor's — WPT client-navigate's "mixed-content iframe" is the first), never where
 # it is a top-level one — a navigation request whose target has no parent is not mixed content — nor to a URL that is
 # itself potentially trustworthy. Every host is the app's here, so that a navigation let through lands.
@@ -59,17 +60,19 @@ RSpec.describe 'WindowClient.navigate() and mixed content' do
     poll_until { session.title && reports.find {|r| !r.start_with?('landed') } }
   end
 
-  it "rejects a frame's whose own origin is potentially trustworthy, whatever its page's" do
-    expect(framed(top: 'http://localhost', frame: 'https://www.example.com', to: 'http://www.example.com/landed')).to eq('TypeError')
+  it "blocks a frame's whose own origin is potentially trustworthy, whatever its page's" do
+    expect(framed(top: 'http://localhost', frame: 'https://www.example.com', to: 'http://www.example.com/landed')).to eq('null')
     expect(reports).not_to include(a_string_starting_with('landed'))
   end
 
-  it "rejects a frame's of a loopback origin, as potentially trustworthy as an https one" do
-    expect(framed(top: 'http://127.0.0.1', frame: 'http://127.0.0.1', to: 'http://www.example.com/landed')).to eq('TypeError')
+  it "blocks a frame's of a loopback origin, as potentially trustworthy as an https one" do
+    expect(framed(top: 'http://127.0.0.1', frame: 'http://127.0.0.1', to: 'http://www.example.com/landed')).to eq('null')
+    expect(reports).not_to include(a_string_starting_with('landed'))
   end
 
-  it "rejects a frame's whose page is secure" do
-    expect(framed(top: 'https://www.example.com', frame: 'https://www.example.com', to: 'http://www.example.com/landed')).to eq('TypeError')
+  it "blocks a frame's whose page is secure" do
+    expect(framed(top: 'https://www.example.com', frame: 'https://www.example.com', to: 'http://www.example.com/landed')).to eq('null')
+    expect(reports).not_to include(a_string_starting_with('landed'))
   end
 
   it "navigates a secure frame to an http URL that is potentially trustworthy, a loopback host's" do

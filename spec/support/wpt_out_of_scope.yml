@@ -69625,6 +69625,19 @@ service-workers/cache-storage/cache-storage-buckets.https.any.js:
     Buildable in-process (a bucket dimension on the origin-partitioned cache store),
     but unratified specs default out per CLAUDE.md rule 1 (chasing an in-flux spec
     bakes in churn). Re-audit if it advances to a ratified standard."
+service-workers/service-worker/client-navigate.https.html:
+- name: Navigating to mixed-content iframe should reject with TypeError
+  reason: 'The frame is navigated nowhere (no request, its document kept: its sibling
+    subtest passes), and navigate(url) resolves with null, not a TypeError. The ED
+    rejects there only "If the algorithm steps invoked in the step labeled HandleNavigate
+    throws an exception" (step 7.4), which a Mixed Content block never reaches: HTML''s
+    navigate throws nothing for it, its fetch a network error. What it resolves with
+    the ED leaves to its 7.9.1 ("... resolve promise with null and abort these steps"),
+    read before the navigation ends; w3c/ServiceWorker#1500 (open; TPAC 2026: "Support
+    to pursue the proposed simplification") and PR #1867 (open) settle it: null for a
+    navigation blocked as mixed content, this test to be updated. Firefox 162 resolves
+    with null, Chrome 158 rejects (measured 2026-12-11): the engines disagree, and the
+    spec wins.'
 service-workers/service-worker/clients-matchall-frozen.https.html:
 - name: Test Clients.matchAll()
   reason: "[WICG] Page Lifecycle API (Client.lifecycleState, document 'freeze', test_driver.freeze;
