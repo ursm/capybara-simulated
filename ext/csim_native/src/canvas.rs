@@ -957,7 +957,7 @@ const FOCUS_RING_PAINT: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 1.0];
 
 // What `canvasRect` draws, and whether it draws at all: no rectangle with an argument that is not finite, nor a fill or a
 // clear of one with no area — a stroke's is the line it is, as long as it has a width or a height.
-const FILL_RECT: u32 = 0;
+pub(crate) const FILL_RECT: u32 = 0;
 const CLEAR_RECT: u32 = 1;
 const STROKE_RECT: u32 = 2;
 fn rect_draws(how: u32, [x, y, w, h]: [f64; 4]) -> bool {
@@ -972,14 +972,18 @@ fn rect_shape(m: Matrix, rect @ [x, y, w, h]: [f64; 4]) -> Shape<'static> {
     Shape::Rings { rings: Path::rect(m, rect).fill_rings(), even_odd: false }
 }
 
-// __dom.canvasRect(state, how, x, y, w, h): `fillRect` (`FILL_RECT`), `clearRect` (`CLEAR_RECT`: the covered pixels cleared,
-// a partly covered edge in proportion, inside the clip — whatever the fill style, `globalAlpha` or the shadow) or
-// `strokeRect` (`STROKE_RECT`: the rectangle's closed path stroked as `stroke()` would, its corners honouring `lineJoin`
-// and `miterLimit`, the stroke scaling and rotating with the CTM) — every number one already, as the binding converted it.
+// __dom.canvasRect(state, how, x, y, w, h): `draw_rect`, every number one already, as the binding converted it.
 fn canvas_rect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = crate::canvas_state::handle(scope, args.get(0)) else { return };
     let how = args.get(1).uint32_value(scope).unwrap_or(FILL_RECT);
     let rect: [f64; 4] = std::array::from_fn(|i| v8::Local::<v8::Number>::try_from(args.get(i as i32 + 2)).map_or(f64::NAN, |n| n.value()));
+    draw_rect(scope, h, how, rect);
+}
+// `fillRect` (`FILL_RECT`), `clearRect` (`CLEAR_RECT`: the covered pixels cleared, a partly covered edge in proportion,
+// inside the clip — whatever the fill style, `globalAlpha` or the shadow) or `strokeRect` (`STROKE_RECT`: the rectangle's
+// closed path stroked as `stroke()` would, its corners honouring `lineJoin` and `miterLimit`, the stroke scaling and
+// rotating with the CTM) — a page's, and the painter's backgrounds and borders (paint.rs).
+pub(crate) fn draw_rect(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, how: u32, rect: [f64; 4]) {
     if !rect_draws(how, rect) {
         return;
     }
@@ -1204,21 +1208,23 @@ fn over_black(buf: &mut [u8]) {
     }
 }
 
-// __dom.canvasClip(state, how, path, baked): the clip mask (1 inside) a path array's fill (`Path::rings`, `how` the rule,
-// `baked` as `canvasDrawPath`) makes of the context's bitmap, intersected with its clip and made its clip from then on: a
-// pixel is inside where it is at least half covered. Nothing on a bitmap of no area.
+// __dom.canvasClip(state, how, path, baked): `clip`, of a path array (`baked` as `canvasDrawPath`).
 fn canvas_clip(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = crate::canvas_state::handle(scope, args.get(0)) else { return };
+    let how = args.get(1).uint32_value(scope).unwrap_or(crate::canvas_path::FILL_NONZERO);
+    let baked = args.get(3).boolean_value(scope);
+    let path = Path::of(&crate::dom::f64_arg(args.get(2)), h.state().m, baked);
+    clip(scope, h, path.as_ref(), how);
+}
+// The clip mask (1 inside) a path's fill (`Path::rings`, `how` the rule; none: an empty one) makes of the context's
+// bitmap, intersected with its clip and made its clip from then on: a pixel is inside where it is at least half covered.
+// Nothing on a bitmap of no area.
+pub(crate) fn clip(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, path: Option<&Path>, how: u32) {
     let [cw, ch] = h.size();
     if cw == 0 || ch == 0 {
         return;
     }
-    let how = args.get(1).uint32_value(scope).unwrap_or(crate::canvas_path::FILL_NONZERO);
-    let baked = args.get(3).boolean_value(scope);
-    let (rings, even_odd) = {
-        let s = h.state();
-        Path::of(&crate::dom::f64_arg(args.get(2)), s.m, baked).map_or_else(Default::default, |path| path.rings(how, &s))
-    };
+    let (rings, even_odd) = path.map_or_else(Default::default, |path| path.rings(how, &h.state()));
     let Some(made) = crate::dom::zeroed_clamped_array(scope, cw * ch) else { return throw_oom(scope) };
     let Some(mask) = bytes_mut(made) else { return };
     let covered = Shape::Rings { rings, even_odd }.cover(cw, ch, (0.0, 0.0), &mut |px, py, cov| {

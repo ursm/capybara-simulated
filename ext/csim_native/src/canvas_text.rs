@@ -19,7 +19,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // What a line of text is set with: the face (font.rs's handle, -1 for none) at `size` px, its kerning, its small
 // capitals, its direction, the fraction of its advance `textAlign` puts left of the anchor, its baseline, and its letter
 // and word spacing in px.
-struct Setting {
+pub(crate) struct Setting {
     face: i32,
     size: f64,
     kerning: bool,
@@ -154,24 +154,38 @@ fn canvas_measure_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     rv.set(crate::dom::f64_array(scope, &members).into());
 }
 
-// __dom.canvasDrawText(state, text, x, y, maxWidth, slot, face, canvas): `fillText()` / `strokeText()`
-// on the context's bitmap (`canvasBitmap`) — `slot` the style it paints with, the fill style's or the stroke style's
-// (canvas_state.rs `FILL`, `STROKE`) — the line placed at (x, y) through the CTM by `textAlign` and `textBaseline`,
-// condensed to `maxWidth` (one given that is not above 0 drawing nothing, undefined none), spaced a character at a time
-// where letter or word spacing opens gaps a line's single mask has no room for. Nothing on a bitmap of no area.
+// __dom.canvasDrawText(state, text, x, y, maxWidth, slot, face, canvas): `draw_text`, `slot` the style it paints with, the
+// fill style's or the stroke style's (canvas_state.rs `FILL`, `STROKE`).
 fn canvas_draw_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
+    let text = args.get(1).to_rust_string_lossy(scope);
+    let [x, y] = [2, 3].map(|i| args.get(i).number_value(scope).unwrap_or(f64::NAN));
+    let max_width = (!args.get(4).is_undefined()).then(|| args.get(4).number_value(scope).unwrap_or(f64::NAN));
+    let slot = args.get(5).uint32_value(scope).unwrap_or(0) as usize;
+    draw_text(scope, h, slot, &text, [x, y], max_width, |scope| setting_args(scope, &args, h, 6));
+}
+// `fillText()` / `strokeText()` on the context's bitmap (`canvasBitmap`) with the style in `slot` — a page's, and the
+// painter's text (paint.rs) — the line placed at (x, y) through the CTM by `textAlign` and `textBaseline`, condensed to
+// `max_width` (one given that is not above 0 drawing nothing, None none), spaced a character at a time where letter or
+// word spacing opens gaps a line's single mask has no room for: set as `setting` says, asked only of a text that draws.
+// Nothing on a bitmap of no area.
+pub(crate) fn draw_text(
+    scope: &mut v8::PinScope<'_, '_>,
+    h: &CanvasStateHandle,
+    slot: usize,
+    text: &str,
+    [x, y]: [f64; 2],
+    max_width: Option<f64>,
+    setting: impl FnOnce(&mut v8::PinScope<'_, '_>) -> Setting,
+) {
     if h.size().contains(&0) {
         return;
     }
-    let text = prepared(&args.get(1).to_rust_string_lossy(scope));
-    let [x, y] = [2, 3].map(|i| args.get(i).number_value(scope).unwrap_or(f64::NAN));
-    let max_width = (!args.get(4).is_undefined()).then(|| args.get(4).number_value(scope).unwrap_or(f64::NAN));
+    let text = prepared(text);
     if text.is_empty() || !x.is_finite() || !y.is_finite() || max_width.is_some_and(|m| !(m > 0.0)) {
         return;
     }
-    let slot = args.get(5).uint32_value(scope).unwrap_or(0) as usize;
-    let s = setting_args(scope, &args, h, 6);
+    let s = setting(scope);
     if (s.letter != 0.0 || s.word != 0.0) && spaced(scope, h, slot, &s, &text, x, y, max_width) {
         return;
     }

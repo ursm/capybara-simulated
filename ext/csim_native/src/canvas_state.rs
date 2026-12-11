@@ -298,6 +298,11 @@ impl CanvasStateHandle {
     pub(crate) fn origin_clean(&self) -> bool {
         self.origin_clean.get()
     }
+    // What it says of its bitmap as an image source (canvas_image.rs): whether it is origin-clean, and whether anything was
+    // drawn into it (none: transparent black).
+    pub(crate) fn source_facts(&self, scope: &mut v8::PinScope<'_, '_>) -> (bool, bool) {
+        (self.origin_clean.get(), !self.settings.alpha || !self.bitmap(scope).is_undefined())
+    }
     // The colour space its bitmap holds, by its index in `COLOR_SPACES` (canvas.rs `Space::of_code`).
     pub(crate) fn color_space_code(&self) -> u8 {
         self.settings.color_space
@@ -456,15 +461,6 @@ pub(crate) fn handle_of(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v
     }
     // SAFETY: a branded object was made by `construct`, which wrapped a CanvasStateHandle under TAG.
     unsafe { v8::Object::unwrap::<TAG, CanvasStateHandle>(scope, obj) }
-}
-
-// What a canvas context's state `value` says of its bitmap as an image source (canvas_image.rs): whether it is
-// origin-clean, and whether anything was drawn into it (none: transparent black) — None for no context state.
-pub(crate) fn source_facts(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<(bool, bool)> {
-    let h = handle_of(scope, value)?;
-    // SAFETY: the handle lives while its object, the argument, does.
-    let h = unsafe { &*(h.as_ref() as *const CanvasStateHandle) };
-    Some((h.origin_clean.get(), !h.settings.alpha || !h.bitmap(scope).is_undefined()))
 }
 
 // `__dom.CanvasStateBase`: the constructor of the isolate's template, made once per isolate.

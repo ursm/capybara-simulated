@@ -7,7 +7,7 @@
 use crate::canvas::{bitmap_pixels, bytes_mut, bytes_read, bytes_span, convert_buffer, draw, throw_oom, unorm8, Oom, Shape, Space};
 use crate::canvas_path::Path;
 use crate::canvas_state::CanvasStateHandle;
-use crate::dom::{dom, register};
+use crate::dom::{dom, register, NodeId};
 use crate::node_handle::nid_of;
 
 // What the bindings classified the source as.
@@ -56,12 +56,28 @@ fn canvas(size: [f64; 2], clean: bool, drawn: bool, offscreen: bool) -> Judged {
     Judged { verdict: GOOD, size: size.map(|v| v as u32), tainted, blank: !drawn }
 }
 
-// A source's verdict, as the bindings classified it (`kind`): `source` an ImageBitmap's state, a `<canvas>`'s or a media /
-// image element's node, an OffscreenCanvas's state; `context` a canvas's context's state, null for one with none.
-fn judge(scope: &mut v8::PinScope<'_, '_>, kind: u32, source: v8::Local<'_, v8::Value>, context: v8::Local<'_, v8::Value>) -> Judged {
-    let (clean, drawn) = crate::canvas_state::source_facts(scope, context).unwrap_or((true, false));
-    match kind {
-        BITMAP => match crate::image_bitmaps::source_facts(scope, source) {
+// A source as the bindings classified it (`kind`), resolved once: its object where it is no node — an ImageBitmap's
+// state, an OffscreenCanvas's — its node where it is one, and a canvas's context's state, none for a canvas with no
+// context.
+pub(crate) struct ImageSource<'s, 'h> {
+    kind: u32,
+    object: v8::Local<'s, v8::Value>,
+    node: Option<NodeId>,
+    context: Option<&'h CanvasStateHandle>,
+}
+impl<'s> ImageSource<'s, '_> {
+    fn of(scope: &mut v8::PinScope<'_, '_>, kind: u32, source: v8::Local<'s, v8::Value>, context: v8::Local<'_, v8::Value>) -> Self {
+        let node = if matches!(kind, CANVAS | IMAGE | VIDEO) { nid_of(scope, source) } else { None };
+        let context = if matches!(kind, CANVAS | OFFSCREEN) { crate::canvas_state::handle(scope, context) } else { None };
+        ImageSource { kind, object: source, node, context }
+    }
+}
+
+// A source's verdict.
+fn judge(scope: &mut v8::PinScope<'_, '_>, src: &ImageSource<'_, '_>) -> Judged {
+    let (clean, drawn) = src.context.map_or((true, false), |c| c.source_facts(scope));
+    match src.kind {
+        BITMAP => match crate::image_bitmaps::source_facts(scope, src.object) {
             Some((true, _, tainted, _)) => Judged { verdict: DETACHED, ..Judged::bad(tainted) },
             Some((false, size, tainted, pixels)) if (pixels && !size.contains(&0)) || u64::from(size[0]) * u64::from(size[1]) * 4 <= MAX_IMAGE_BYTES => {
                 Judged { verdict: GOOD, size, tainted, blank: !pixels || size.contains(&0) }
@@ -70,20 +86,20 @@ fn judge(scope: &mut v8::PinScope<'_, '_>, kind: u32, source: v8::Local<'_, v8::
             None => Judged::bad(false),
         },
         CANVAS => {
-            let size = nid_of(scope, source).and_then(|id| dom(scope).arena.get(id).map(crate::reflect::canvas_size)).unwrap_or([0, 0]);
+            let size = src.node.and_then(|id| dom(scope).arena.get(id).map(crate::reflect::canvas_size)).unwrap_or([0, 0]);
             canvas(size.map(f64::from), clean, drawn, false)
         }
         OFFSCREEN => {
-            let size = crate::offscreen_canvas::handle(scope, source).map_or([0.0, 0.0], |h| h.size());
+            let size = crate::offscreen_canvas::handle(scope, src.object).map_or([0.0, 0.0], |h| h.size());
             canvas(size, clean, drawn, true)
         }
-        IMAGE => match nid_of(scope, source).map(|id| dom(scope).arena.image_source_facts(id)) {
+        IMAGE => match src.node.map(|id| dom(scope).arena.image_source_facts(id)) {
             Some((true, _, tainted, _)) => Judged { verdict: BROKEN, ..Judged::bad(tainted) },
             Some((false, size, tainted, true)) if !size.contains(&0) => Judged { verdict: GOOD, size, tainted, blank: false },
             Some((_, _, tainted, _)) => Judged::bad(tainted),
             None => Judged::bad(false),
         },
-        VIDEO => match nid_of(scope, source).map(|id| dom(scope).arena.video_source_facts(id)) {
+        VIDEO => match src.node.map(|id| dom(scope).arena.video_source_facts(id)) {
             Some((Some(size), tainted)) if !size.contains(&0) => Judged { verdict: GOOD, size, tainted, blank: false },
             Some((_, tainted)) => Judged::bad(tainted),
             None => Judged::bad(false),
@@ -96,19 +112,14 @@ fn judge(scope: &mut v8::PinScope<'_, '_>, kind: u32, source: v8::Local<'_, v8::
 // the colour space of the first (canvas_state.rs `COLOR_SPACES`).
 const SRGB: u8 = 0;
 const DISPLAY_P3: u8 = 2;
-fn views_of<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    kind: u32,
-    source: v8::Local<'_, v8::Value>,
-    context: v8::Local<'_, v8::Value>,
-) -> (v8::Local<'s, v8::Value>, v8::Local<'s, v8::Value>, u8) {
+fn views_of<'s>(scope: &mut v8::PinScope<'s, '_>, src: &ImageSource<'_, '_>) -> (v8::Local<'s, v8::Value>, v8::Local<'s, v8::Value>, u8) {
     let null: v8::Local<'s, v8::Value> = v8::null(scope).into();
     let tagged = |(pixels, wide, display_p3): (v8::Local<'s, v8::Value>, v8::Local<'s, v8::Value>, bool)| (pixels, wide, if display_p3 { DISPLAY_P3 } else { SRGB });
-    match kind {
-        BITMAP => crate::image_bitmaps::source_pixels(scope, source).map(tagged),
-        CANVAS | OFFSCREEN => crate::canvas_state::handle(scope, context).map(|c| (c.readable_bitmap(scope), null, c.color_space_code())),
-        IMAGE => nid_of(scope, source).and_then(|id| crate::image_requests::source_pixels(scope, id)).map(tagged),
-        _ => nid_of(scope, source).and_then(|id| dom(scope).arena.video_frames.get(&id).cloned()).map(|frame| (frame.view(scope), null, SRGB)),
+    match src.kind {
+        BITMAP => crate::image_bitmaps::source_pixels(scope, src.object).map(tagged),
+        CANVAS | OFFSCREEN => src.context.map(|c| (c.readable_bitmap(scope), null, c.color_space_code())),
+        IMAGE => src.node.and_then(|id| crate::image_requests::source_pixels(scope, id)).map(tagged),
+        _ => src.node.and_then(|id| dom(scope).arena.video_frames.get(&id).cloned()).map(|frame| (frame.view(scope), null, SRGB)),
     }
     .unwrap_or((null, null, SRGB))
 }
@@ -116,19 +127,12 @@ fn views_of<'s>(
 // The pixels a canvas in `target`'s colour space reads of a source judged usable, and their colour space: its own, or, for
 // a wide-profile source and a canvas of Display P3's primaries, its Display P3 rendering, whose wide colours survive —
 // transparent black, a buffer of their own, for a blank one.
-fn pixels_of<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    target: &CanvasStateHandle,
-    kind: u32,
-    source: v8::Local<'_, v8::Value>,
-    context: v8::Local<'_, v8::Value>,
-    judged: &Judged,
-) -> Result<(v8::Local<'s, v8::Value>, u8), Oom> {
+fn pixels_of<'s>(scope: &mut v8::PinScope<'s, '_>, target: &CanvasStateHandle, src: &ImageSource<'_, '_>, judged: &Judged) -> Result<(v8::Local<'s, v8::Value>, u8), Oom> {
     if judged.blank {
         let [w, h] = judged.size.map(|v| v as usize);
         return Ok((crate::dom::zeroed_clamped_array(scope, w * h * 4).ok_or(Oom)?, SRGB));
     }
-    let (pixels, wide, space) = views_of(scope, kind, source, context);
+    let (pixels, wide, space) = views_of(scope, src);
     Ok(if Space::of_code(target.color_space_code()).is_p3() && !wide.is_null() { (wide, DISPLAY_P3) } else { (pixels, space) })
 }
 
@@ -209,26 +213,33 @@ fn canvas_draw_image(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         return;
     }
     let kind = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
-    let (source, context) = (args.get(2), args.get(3));
-    let judged = judge(scope, kind, source, context);
+    let src = ImageSource::of(scope, kind, args.get(2), args.get(3));
+    rv.set_uint32(draw_image(scope, h, &src, given));
+}
+// …its steps from the usability check on, `given` finite — a page's, and the painter's replaced content (paint.rs).
+pub(crate) fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, src: &ImageSource<'_, '_>, given: [Option<f64>; 8]) -> u32 {
+    let judged = judge(scope, src);
     if judged.verdict == BAD {
-        return;
+        return GOOD;
     }
     if judged.verdict != GOOD {
-        return rv.set_uint32(judged.verdict);
+        return judged.verdict;
     }
-    let natural = if kind == IMAGE { nid_of(scope, source).map_or([0, 0], |id| dom(scope).arena.image_natural_size(id)) } else { [0, 0] };
+    let natural = if src.kind == IMAGE { src.node.map_or([0, 0], |id| dom(scope).arena.image_natural_size(id)) } else { [0, 0] };
     let rects = image_rects(given, judged.size, natural);
     if rects[2] == 0.0 || rects[3] == 0.0 {
-        return;
+        return GOOD;
     }
     let ([sx, sy, sw, sh], [dx, dy, dw, dh]) = clipped_rects(rects, judged.size);
     // (…of a source wholly off the image, or a destination of no area, nothing to paint: a whole-canvas operator leaves the
     // destination, Chrome and Firefox, and a shape of no area under a shear covers nothing)
     if sw > 0.0 && sh > 0.0 && dw > 0.0 && dh > 0.0 {
-        let (pixels, space) = match pixels_of(scope, h, kind, source, context, &judged) {
+        let (pixels, space) = match pixels_of(scope, h, src, &judged) {
             Ok(found) => found,
-            Err(Oom) => return throw_oom(scope),
+            Err(Oom) => {
+                throw_oom(scope);
+                return GOOD;
+            }
         };
         let (m, smoothing) = {
             let s = h.state();
@@ -246,6 +257,7 @@ fn canvas_draw_image(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     if judged.tainted {
         h.taint();
     }
+    GOOD
 }
 
 // Why `canvasCreatePattern` makes none, past the source's verdicts: a repetition that is no keyword's a SyntaxError.
@@ -270,13 +282,13 @@ fn copy_of<'s>(scope: &mut v8::PinScope<'s, '_>, view: v8::Local<'_, v8::Value>)
 fn canvas_create_pattern(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = crate::canvas_state::handle(scope, args.get(2)) else { return };
     let kind = args.get(3).uint32_value(scope).unwrap_or(u32::MAX);
-    let (source, context) = (args.get(4), args.get(5));
-    let judged = judge(scope, kind, source, context);
+    let src = ImageSource::of(scope, kind, args.get(4), args.get(5));
+    let judged = judge(scope, &src);
     if judged.verdict != GOOD {
         return rv.set_uint32(judged.verdict);
     }
     let Ok(repetition) = u32::try_from(args.get(6).int32_value(scope).unwrap_or(-1)) else { return rv.set_uint32(BAD_REPETITION) };
-    let Ok((pixels, space)) = pixels_of(scope, h, kind, source, context, &judged) else { return throw_oom(scope) };
+    let Ok((pixels, space)) = pixels_of(scope, h, &src, &judged) else { return throw_oom(scope) };
     let Some(tile) = copy_of(scope, pixels) else { return throw_oom(scope) };
     crate::canvas_paint::init_pattern(scope, args.get(0), args.get(1), tile, judged.size.map(f64::from), repetition, space, judged.tainted);
     rv.set_uint32(GOOD);
@@ -390,12 +402,12 @@ fn image_bitmap_of_source(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         return rv.set_uint32(refusal);
     }
     let kind = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
-    let (source, context) = (args.get(2), args.get(3));
-    let judged = judge(scope, kind, source, context);
+    let src = ImageSource::of(scope, kind, args.get(2), args.get(3));
+    let judged = judge(scope, &src);
     if judged.verdict != GOOD {
         return rv.set_uint32(judged.verdict);
     }
-    let (pixels, wide, space) = views_of(scope, kind, source, context);
+    let (pixels, wide, space) = views_of(scope, &src);
     // (…an ImageBitmap keeps no linear values: a linear canvas's encoded)
     let (space, encoded) = (Space::of_code(space), Space::of_code(space).encoded());
     let display_p3 = encoded.is_p3();
@@ -408,7 +420,7 @@ fn image_bitmap_of_source(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     if bytes_span(pixels).is_none() {
         return rv.set_uint32(BAD);
     }
-    let orientation = if kind == IMAGE && steps.flip { nid_of(scope, source).map_or(0, |id| dom(scope).arena.image_orientation(id)) } else { 0 };
+    let orientation = if kind == IMAGE && steps.flip { src.node.map_or(0, |id| dom(scope).arena.image_orientation(id)) } else { 0 };
     let p = if space != encoded {
         let mut px = bytes_read(pixels, None).unwrap_or_default().into_owned();
         convert_buffer(space, encoded, &mut px);
