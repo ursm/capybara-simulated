@@ -1462,13 +1462,8 @@ module Capybara
           return
         end
         case action['kind']
-        when 'intercepted'
-          # Nothing was dispatched — the click point is covered by an unrelated
-          # element. Retryable (invalid_element_errors): Capybara re-finds and
-          # re-clicks until the obstruction goes away, as with a real driver.
-          raise Capybara::Simulated::ClickIntercepted,
-                "element click intercepted: #{action['target']} is not clickable at point " \
-                "(#{action['x']}, #{action['y']}); other element would receive the click: #{action['other']}"
+        when 'intercepted', 'not_interactable'
+          raise_click_refusal(action)
         when 'navigate'
           # What the page planned is the page's own navigation — a frame's own link navigates within it, and a link
           # whose target chose a new window had it made as it was followed, each routed by its realm
@@ -1616,14 +1611,25 @@ module Capybara
       end
 
       # WebDriver's obscured-click refusal, shared by the click chains that don't
-      # route through `clickResolve`. Raises the retryable error so
-      # Capybara re-finds and re-clicks once the overlay is gone.
+      # route through `clickResolve`.
       private def raise_if_click_intercepted(handle, init)
         r = dom_call('clickInterceptedAt', handle, init)
-        return unless r.is_a?(Hash) && r['kind'] == 'intercepted'
-        raise Capybara::Simulated::ClickIntercepted,
-              "element click intercepted: #{r['target']} is not clickable at point " \
-              "(#{r['x']}, #{r['y']}); other element would receive the click: #{r['other']}"
+        raise_click_refusal(r) if r.is_a?(Hash)
+      end
+
+      # A click refused before anything was dispatched: its point covered by an unrelated element, or the element hidden
+      # by the boxes that clip it (WebDriver "element click intercepted" / "element not interactable"). Retryable
+      # (invalid_element_errors): Capybara re-finds and re-clicks until the overlay goes or the element shows, as with a
+      # real driver.
+      private def raise_click_refusal(r)
+        case r['kind']
+        when 'intercepted'
+          raise Capybara::Simulated::ClickIntercepted,
+                "element click intercepted: #{r['target']} is not clickable at point " \
+                "(#{r['x']}, #{r['y']}); other element would receive the click: #{r['other']}"
+        when 'not_interactable'
+          raise Capybara::Simulated::ElementNotInteractable, "element not interactable: #{r['target']} is clipped from view"
+        end
       end
 
       def right_click(handle, keys = [], **opts)

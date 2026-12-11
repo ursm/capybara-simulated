@@ -20,7 +20,8 @@ module Capybara
 
     # Raised when `set` targets a control the user cannot reach — an inert one (behind a modal dialog, under `inert`),
     # which takes no focus and so no typing (WebDriver "element not interactable": Element Send Keys refuses an element
-    # that is not keyboard-interactable). Retryable as ClickIntercepted is: the dialog may be closing.
+    # that is not keyboard-interactable), or clicks one the boxes that clip it hide all of (WebDriver Element Click's "element
+    # not interactable"). Retryable as ClickIntercepted is: the dialog may be closing, the box opening.
     class ElementNotInteractable < Capybara::ElementNotFound; end
 
     # Raised by `save_screenshot` when the page could not be rastered: it painted nothing.

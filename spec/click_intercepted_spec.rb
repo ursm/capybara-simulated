@@ -79,4 +79,37 @@ RSpec.describe 'click interception' do
     s.find('#wide').click
     expect(s.evaluate_script('window.__wide')).to eq([50, 40, 0])
   end
+
+  # A box of no size that clips what it holds hides all of it, which no scroll shows: no pointer reaches it, and the
+  # click is refused (Capybara + Selenium on Chrome 158 and Firefox 162 alike, "element not interactable") — retryably,
+  # so one the box opens for is clicked; an element of no size of its own is no such one.
+  it 'refuses a click on an element its clipping box hides all of, until the box opens' do
+    s = session(<<~HTML)
+      <div id="shut" style="overflow:hidden;width:0;height:0"><button id="btn" onclick="window.__clicked = true">go</button></div>
+      <a id="empty" href="#" onclick="window.__empty = true; return false"></a>
+    HTML
+    expect {
+      s.using_wait_time(0.3) { s.find('#btn').click }
+    }.to raise_error(Capybara::Simulated::ElementNotInteractable, /<button id="btn"> is clipped from view/)
+    expect(s.evaluate_script('window.__clicked')).to be_nil
+    s.execute_script("setTimeout(() => { shut.style.width = shut.style.height = 'auto'; }, 200)")
+    s.find('#btn').click
+    expect(s.evaluate_script('window.__clicked')).to be true
+    s.find('#empty', visible: :all).click
+    expect(s.evaluate_script('window.__empty')).to be true
+  end
+
+  # Redmine's Gantt chart: a bar positioned in a scroller, in the table column given no width and wanting none (no
+  # padding, nothing in flow) — which the table's surplus width makes wide, so the bar shows and takes the click (Capybara + Selenium on Chrome 158: Redmine's own
+  # test right-clicks it).
+  it "clicks a bar in a scroller of a table's column given no width" do
+    s = session(<<~HTML)
+      <table style="width:700px" cellpadding="0"><tr>
+        <td style="width:300px">subjects</td>
+        <td><div style="position:relative;height:60px;overflow:auto"><div id="bar" style="position:absolute;top:20px;left:36px;width:48px;height:12px" oncontextmenu="window.__menu = true; return false"></div></div></td>
+      </tr></table>
+    HTML
+    s.find('#bar').right_click
+    expect(s.evaluate_script('window.__menu')).to be true
+  end
 end

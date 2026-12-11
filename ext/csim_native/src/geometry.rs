@@ -898,14 +898,19 @@ pub(crate) fn client_rects(arena: &RealmArena, id: NodeId) -> Option<Vec<[f64; 4
 // hidden by an `overflow: hidden` ancestor is clicked in the half that shows, where the centre of the whole would
 // land on the ancestor; a first fragment scrolled half off the top would otherwise put the pointer at a negative
 // clientY, which reads as obscured and is not where a browser would click. All 0 for an element not laid out
-// (`rendered`, ignoring `visibility`).
-pub(crate) fn pointer_rect(engine: &mut crate::style::StyleEngine, arena: &RealmArena, id: NodeId, viewport: [f64; 2], now: f64) -> [f64; 4] {
+// (`rendered`, ignoring `visibility`). Its fifth answer is whether the boxes that clip it hid all of it that the viewport
+// shows, as they stand once it was scrolled into view: one fully clipped, which no pointer can reach (WebDriver Element
+// Click's "element not interactable" — Capybara + Selenium on Chrome 158 and Firefox 162 alike for a button in a
+// `width: 0; height: 0; overflow: hidden` box, measured 2026-12-11), where an element of no size of its own is not.
+pub(crate) fn pointer_rect(engine: &mut crate::style::StyleEngine, arena: &RealmArena, id: NodeId, viewport: [f64; 2], now: f64) -> [f64; 5] {
     use crate::layout::{CLIP_X, CLIP_Y};
     let laid_out = crate::rendered::rendered(engine, arena, id, true, false, None, now);
     let first = laid_out.then(|| client_rects(arena, id).and_then(|rects| rects.first().copied()).or_else(|| rendered_box(arena, id)));
     let [x, y, w, h] = first.flatten().unwrap_or([0.0; 4]);
     // (…as edges, `[left, top, right, bottom]`, each cut in turn)
     let mut seen = [x.max(0.0), y.max(0.0), (x + w).min(viewport[0]), (y + h).min(viewport[1])];
+    let area = |[left, top, right, bottom]: [f64; 4]| right > left && bottom > top;
+    let shown = area(seen);
     if w > 0.0 || h > 0.0 {
         crate::hit_test::clipping_ancestors(arena, id, |at, clip| {
             if let Some([cx, cy, cw, ch]) = (clip != 0).then(|| crate::hit_test::clip_rect(arena, at)).flatten() {
@@ -919,8 +924,9 @@ pub(crate) fn pointer_rect(engine: &mut crate::style::StyleEngine, arena: &Realm
             true
         });
     }
+    let clipped = shown && !area(seen);
     let [left, top, right, bottom] = seen;
-    [left, top, (right - left).max(0.0), (bottom - top).max(0.0)]
+    [left, top, (right - left).max(0.0), (bottom - top).max(0.0), f64::from(u8::from(clipped))]
 }
 
 // The origin of the border edge of `id`'s FIRST box, as `client_rects` would give it with no transform applied — in the
@@ -1530,12 +1536,12 @@ fn client_rects_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 }
 
 // __dom.pointerRect(nid, out): the box the driver's pointer aimed at `nid` takes its centre on (`pointer_rect`), `[x, y,
-// w, h]` written to `out`.
+// w, h, clipped]` written to `out`.
 fn pointer_rect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let viewport = crate::viewport::here(scope, &args);
     let rect = crate::rendered::with_engine(scope, &args, |engine, arena, now| pointer_rect(engine, arena, id, viewport, now));
-    crate::dom::write_f64s(args.get(1), &rect.unwrap_or([0.0; 4]));
+    crate::dom::write_f64s(args.get(1), &rect.unwrap_or([0.0; 5]));
 }
 
 // __dom.scrollOffset(nid, axis, shown) -> the scroll offset `nid` keeps in `axis` (0 x, 1 y) — or, with `shown`, the
