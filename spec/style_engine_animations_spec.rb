@@ -437,7 +437,7 @@ RSpec.describe 'style engine animations', engine_global: true do
   end
 
   # `commitStyles()` writes the animation's own place in the stack — not what animations above it show — and its fill;
-  # a pseudo-element target is an error.
+  # a pseudo-element target is an error, and an animation with no effect, or an effect with no target, writes nothing.
   it 'commits what the animation composes' do
     s = page('<div id="a"></div>')
     read = s.evaluate_script(<<~JS)
@@ -450,10 +450,15 @@ RSpec.describe 'style engine animations', engine_global: true do
         back.commitStyles();
         let threw = '';
         try { a.animate({ opacity: [0, 1] }, { duration: 1000, pseudoElement: '::before' }).commitStyles() } catch (e) { threw = e.name }
-        return [a.style.opacity, a.style.marginLeft, threw];
+        let none = 'none';
+        try {
+          new Animation().commitStyles();
+          new Animation(new KeyframeEffect(null, { opacity: [0, 1] }, 1000)).commitStyles();
+        } catch (e) { none = e.name }
+        return [a.style.opacity, a.style.marginLeft, threw, none];
       })()
     JS
-    expect(read).to eq(%w[0.2 30px NoModificationAllowedError])
+    expect(read).to eq(%w[0.2 30px NoModificationAllowedError none])
   end
 
   # An element a script animates shares no style with its siblings (stylo's sharing cache asks `has_animations`).
