@@ -579,9 +579,10 @@ fn plan_javascript_document(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
 }
 // __dom.planReload(activated): the calling realm's document's reload planned, superseding what it planned before —
 // `activated` whether its window had transient activation as it began, and its document's blob where that is at a
-// `blob:` URL (`Reload`, blob_urls.rs `navigation_blob`). None while a traversal is planned. (…which ends a location navigation or a
-// hyperlink's before it as its history step is applied — "apply the history step" step 8.4: "Set navigable's ongoing
-// navigation to "traversal"" — but no `javascript:` URL's, which a reload never makes the ongoing navigation of: `let_go`)
+// `blob:` URL (`Reload`, blob_urls.rs `navigation_blob`). None while a traversal is planned. (…which ends a location
+// navigation or a hyperlink's before it as its history step is applied — "apply the history step" step 8.4: "Set
+// navigable's ongoing navigation to "traversal"" — but no `javascript:` URL's, which a reload never makes the ongoing
+// navigation of: `let_go`)
 fn plan_reload(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let activated = args.get(0).is_true();
     if plan(scope, &args).traversal_planned() {

@@ -212,7 +212,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "frameOrigins", frame_origins_op, context_id);
     register(scope, ns, "cspSandboxing", csp_sandboxing, context_id);
     register(scope, ns, "keepsWindowFor", keeps_window_for, context_id);
-    register(scope, ns, "documentCsp", document_csp, context_id);
     register(scope, ns, "documentCommitOrder", document_commit_order, context_id);
     register(scope, ns, "pageSandbox", page_sandbox, context_id);
     register(scope, ns, "sandboxed", sandboxed_op, context_id);
@@ -445,15 +444,6 @@ fn origin_domain_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 fn document_commit_order(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let names: Vec<v8::Local<v8::Value>> = crate::document_init::COMMIT_ORDER.iter().map(|n| v8::String::new(scope, n).unwrap().into()).collect();
     rv.set(v8::Array::new_with_elements(scope, &names).into());
-}
-// __dom.documentCsp() — the calling realm's document's policy container's CSP list, as the document was made
-// (document_init.rs `documentCreate`), null for none.
-fn document_csp(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    match realm(scope, cid).location.csp.clone() {
-        Some(csp) => rv.set(v8::String::new(scope, &csp).unwrap().into()),
-        None => rv.set_null(),
-    }
 }
 // __dom.keepsWindowFor(url, csp, origin) -> whether the document a navigation of the calling realm's navigable makes at
 // `url` keeps its Window (document_init.rs `keeps_window`): its response's Content-Security-Policy `csp` (null none),

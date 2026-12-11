@@ -1082,6 +1082,8 @@ module Capybara
       # document", URL about:blank, mode "quirks", as its response is `ABOUT_BLANK_RESPONSE`)
       def init_page_realm(c)
         V8Runtime.engine_call(c, 'clockTell', @window_clock.id)
+        # (…the window's blob URL registry, which its realms' and its workers' URLs go in: Browser#blob_window)
+        V8Runtime.engine_call(c, 'setBlobWindow', @browser.blob_window)
         init_realm(c)
         # (…the keyboard's held modifiers and keys down forgotten with the page they were pressed on — a session's input
         # state begins anew with each top-level document, as `reset!` begins one: keys.rs `RELEASE`)
@@ -1833,6 +1835,8 @@ module Capybara
         # The worker's scope, of its KIND — 'dedicated', 'shared' or 'service' — and name (worker-globals.js).
         # (…cross-origin isolated as the context that made it is — a service worker by no document's headers: not)
         V8Runtime.engine_call(c, 'installWorkerScope', kind, name.to_s, isolated, secure)
+        # …its blob URLs entered in its window's registry, as the page's are (`init_page_realm`).
+        V8Runtime.engine_call(c, 'setBlobWindow', browser.blob_window)
         # …and the user agent a test set, which its navigator answers as its requests send it.
         V8Runtime.engine_call(c, 'setUserAgent', browser.default_user_agent) if browser.default_user_agent
         network_conditions(c, browser)

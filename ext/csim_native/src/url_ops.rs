@@ -19,7 +19,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "postMessageReaches", post_message_reaches_op, context_id);
     register(scope, ns, "urlencodedParse", urlencoded_parse, context_id);
     register(scope, ns, "javascriptUrlSource", javascript_url_source_op, context_id);
-    register(scope, ns, "metaReferrerPolicy", meta_referrer_policy_op, context_id);
     register(scope, ns, "metaReferrerSteps", meta_referrer_steps_op, context_id);
     register(scope, ns, "noteRequestPolicy", note_request_policy_op, context_id);
     register(scope, ns, "inheritReferrerPolicy", inherit_referrer_policy_op, context_id);
@@ -342,14 +341,6 @@ pub(crate) fn about_blank_url_for_ruby(url: String) -> bool {
 }
 pub(crate) fn policy_of_header_for_ruby(header: String) -> Option<&'static str> {
     policy_of_header(&header)
-}
-// __dom.metaReferrerPolicy(docNid) -> the policy its `<meta name="referrer">` elements have set
-// (`document_referrer_policy`), '' for none.
-fn meta_referrer_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
-    let policy = crate::dom::realm(scope, cid).document_referrer_policy(doc);
-    rv.set(v8::String::new(scope, policy).unwrap().into());
 }
 // __dom.metaReferrerSteps(nid): a connected `<meta name="referrer">`'s post-connection steps (`meta_referrer_steps`).
 fn meta_referrer_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {

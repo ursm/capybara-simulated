@@ -130,42 +130,51 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "blobRegistrySet", set_op, context_id);
     register(scope, ns, "blobRegistryMarkers", markers_op, context_id);
     register(scope, ns, "blobRegistryFill", fill_op, context_id);
+    register(scope, ns, "setBlobWindow", set_window_op, context_id);
 }
 
-fn window_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<u64> {
-    args.get(0).integer_value(scope).and_then(|w| u64::try_from(w).ok())
+// The window the calling isolate is of, whose registry its contexts' blob URLs go in (`setBlobWindow`).
+pub(crate) fn window_here(scope: &mut v8::PinScope<'_, '_>) -> Option<u64> {
+    crate::dom::dom(scope).arena.blob_window
+}
+// __dom.setBlobWindow(window): the isolate's window's registry the one of number `window` (Browser#blob_window) — a
+// page's, as its realm is made (v8_runtime.rb `init_page_realm`), before any document of it, and a worker's, its maker's
+// window's, as it is built (`build_worker`).
+fn set_window_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let window = args.get(0).is_number().then(|| args.get(0).number_value(scope)).flatten().filter(|w| *w >= 0.0).map(|w| w as u64);
+    crate::dom::dom(scope).arena.blob_window = window;
 }
 
-// __dom.blobRegistrySet(window, url, bytes, type, owner): the blob URL `url` a context of window `window` made — its
+// __dom.blobRegistrySet(url, bytes, type, owner): the blob URL `url` a context of the isolate's window made — its
 // blob's bytes (null: none, the entry only its marker), its type, the context (`w:<handle>` / `r:<id>`) and its storage
 // partition, the calling realm's (blob_rules.rs `partition_site`) — entered, taking it over from any entry it had.
 fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(window) = window_arg(scope, &args) else { return };
-    let url = args.get(1).to_rust_string_lossy(scope);
+    let Some(window) = window_here(scope) else { return };
+    let url = args.get(0).to_rust_string_lossy(scope);
     // (…a view's, which is read: blob.js `registryBytes` has a blob's read already, or left the entry its marker)
-    let bytes = (!args.get(2).is_null_or_undefined()).then(|| crate::blob_data::bytes_arg(scope, args.get(2)).unwrap_or_default().into());
-    let ty = args.get(3).to_rust_string_lossy(scope);
-    let owner = Some(args.get(4).to_rust_string_lossy(scope));
+    let bytes = (!args.get(1).is_null_or_undefined()).then(|| crate::blob_data::bytes_arg(scope, args.get(1)).unwrap_or_default().into());
+    let ty = args.get(2).to_rust_string_lossy(scope);
+    let owner = Some(args.get(3).to_rust_string_lossy(scope));
     let cid = crate::dom::realm_id(scope, &args);
     let site = Some(crate::blob_rules::partition_site(crate::dom::realm(scope, cid), cid));
     lock().entry(window).or_default().insert(url, Entry { bytes, ty, owner, site });
 }
 
-// __dom.blobRegistryMarkers(window) -> the URLs of window `window`'s registry whose entries hold no bytes: made before
+// __dom.blobRegistryMarkers() -> the URLs of the isolate's window's registry whose entries hold no bytes: made before
 // any other context could resolve them, which one now may (a worker made).
-fn markers_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(window) = window_arg(scope, &args) else { return };
+fn markers_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(window) = window_here(scope) else { return };
     let urls: Vec<String> = lock().get(&window).map(|e| e.iter().filter(|(_, e)| e.bytes.is_none()).map(|(u, _)| u.clone()).collect()).unwrap_or_default();
     let items: Vec<v8::Local<v8::Value>> = urls.iter().filter_map(|u| v8::String::new(scope, u)).map(Into::into).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.blobRegistryFill(window, url, bytes): the marker `url` names in window `window`'s registry given its blob's
-// bytes — its type and its owner as they are; nothing where it is no marker any more.
+// __dom.blobRegistryFill(url, bytes): the marker `url` names in the isolate's window's registry given its blob's bytes
+// — its type and its owner as they are; nothing where it is no marker any more.
 fn fill_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(window) = window_arg(scope, &args) else { return };
-    let url = args.get(1).to_rust_string_lossy(scope);
-    let bytes: Arc<[u8]> = crate::blob_data::bytes_arg(scope, args.get(2)).unwrap_or_default().into();
+    let Some(window) = window_here(scope) else { return };
+    let url = args.get(0).to_rust_string_lossy(scope);
+    let bytes: Arc<[u8]> = crate::blob_data::bytes_arg(scope, args.get(1)).unwrap_or_default().into();
     if let Some(entry) = lock().get_mut(&window).and_then(|e| e.get_mut(&url)).filter(|e| e.bytes.is_none()) {
         entry.bytes = Some(bytes);
     }

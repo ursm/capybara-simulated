@@ -225,7 +225,6 @@ module Capybara
         'spinServeWorkers'             => ->(b) { b.spin_serve_workers; nil },
         # …and the server's time a parser-blocking script's fetch took past its date, the event loop run on for it.
         'serverSlept'                  => ->(b, ms) { b.server_slept_ms(ms.to_f); nil },
-        'blobWindow'                   => ->(b) { b.blob_window },
         'blobUnregister'               => ->(b, url, realm) { b.blob_unregister(url, realm); nil },
         'partitionBlob'                => ->(b, url, key) { b.partition_blob(url, key) },
         'blobShared'                   => ->(b) { b.blob_shared? },

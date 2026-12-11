@@ -86,12 +86,9 @@ pub(crate) fn link_types(rel: &str) -> u32 {
 pub(crate) fn noopener(types: u32, target: &str) -> bool {
     types & (LINK_NOOPENER | LINK_NOREFERRER) != 0 || (types & LINK_OPENER == 0 && crate::navigables::target_keyword(target) == crate::navigables::TARGET_BLANK)
 }
-// …for the host: a `rel` value's, and whether it has `noreferrer` (a referrer, a Referer, none).
+// …for the host: a `rel` value's.
 pub(crate) fn noopener_for_ruby(rel: String, target: String) -> bool {
     noopener(link_types(&rel), &target)
-}
-pub(crate) fn noreferrer_for_ruby(rel: String) -> bool {
-    link_types(&rel) & LINK_NOREFERRER != 0
 }
 // __dom.linkTypes(rel) -> `link_types` of a `rel` value.
 fn link_types_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

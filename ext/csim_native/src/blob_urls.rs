@@ -54,6 +54,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "blobUrlGet", blob_url_get, context_id);
     register(scope, ns, "blobUrlDelete", blob_url_delete, context_id);
     register(scope, ns, "blobResolve", blob_resolve, context_id);
+    register(scope, ns, "navigationBlob", navigation_blob_op, context_id);
     register(scope, ns, "frameNavBlob", frame_nav_blob, context_id);
 }
 
@@ -91,28 +92,44 @@ pub(crate) fn navigation_blob(scope: &mut v8::PinScope<'_, '_>, url: &str) -> Op
     if !url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:")) {
         return None;
     }
-    let window = dom(scope).arena.blob_window?;
-    let (bytes, ty) = match find(scope, window, &entry_key(url), None)?? {
-        Found::Stored(_, bytes, ty) => {
-            let bytes = v8::Local::new(scope, bytes);
-            (crate::blob_data::readable(scope, bytes)?, ty)
-        }
-        Found::Registered(bytes, ty) => (bytes?.to_vec(), ty),
-    };
+    let window = crate::blob_registry::window_here(scope)?;
+    let found = find(scope, window, &entry_key(url), None)??;
+    let (bytes, ty) = found_bytes(scope, found)?;
     let bytes = crate::blob_data::byte_array(scope, bytes);
     let ty = v8::String::new(scope, &ty)?.into();
     let blob = crate::dom::record(scope, &[("bytes", bytes), ("type", ty)]);
     Some(v8::Global::new(scope, v8::Local::<v8::Value>::from(blob)))
 }
 
-// __dom.blobResolve(window, url, resolving) -> the blob the `blob:` URL `url` names (File API §8.3.4, its fragment no part
-// of it: `entry_key`) as window `window` knows it (`find`): a Blob of this isolate's store, or `[bytes, type]` of the
+// __dom.navigationBlob(url) -> `navigation_blob`, null for none: a hyperlink's into a new window of its own isolate,
+// which the host opens with it.
+fn navigation_blob_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let url = args.get(0).to_rust_string_lossy(scope);
+    match navigation_blob(scope, &url) {
+        Some(blob) => rv.set(v8::Local::new(scope, blob)),
+        None => rv.set_null(),
+    }
+}
+// What a blob `find` found is made of: its bytes and its type — none for a blob whose bytes cannot be read (a picked
+// file's gone from the disk) or a registry entry that is only its marker.
+fn found_bytes(scope: &mut v8::PinScope<'_, '_>, found: Found) -> Option<(Vec<u8>, String)> {
+    match found {
+        Found::Stored(_, bytes, ty) => {
+            let bytes = v8::Local::new(scope, bytes);
+            crate::blob_data::readable(scope, bytes).map(|b| (b, ty))
+        }
+        Found::Registered(bytes, ty) => Some((bytes?.to_vec(), ty)),
+    }
+}
+
+// __dom.blobResolve(url, resolving) -> the blob the `blob:` URL `url` names (File API §8.3.4, its fragment no part of it:
+// `entry_key`) as the isolate's window knows it (`find`): a Blob of this isolate's store, or `[bytes, type]` of the
 // registry's; null for none; undefined where neither knows it. `resolving`: judged by the calling realm (`find`'s
 // `judge`).
 fn blob_resolve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(window) = args.get(0).integer_value(scope).and_then(|w| u64::try_from(w).ok()) else { return rv.set_null() };
-    let key = entry_key(&args.get(1).to_rust_string_lossy(scope));
-    let judge = args.get(2).is_true().then(|| realm_id(scope, &args));
+    let Some(window) = crate::blob_registry::window_here(scope) else { return rv.set_null() };
+    let key = entry_key(&args.get(0).to_rust_string_lossy(scope));
+    let judge = args.get(1).is_true().then(|| realm_id(scope, &args));
     match find(scope, window, &key, judge) {
         Some(Some(Found::Stored(blob, ..))) => rv.set(v8::Local::new(scope, blob).into()),
         Some(Some(Found::Registered(Some(bytes), ty))) => {
@@ -129,15 +146,15 @@ fn blob_resolve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // navigable to `blob:` URL `url` took its blob as it began (HTML "navigate": the URL's blob URL entry, which a revoke
 // after it does not take back; File API "obtain a blob object"), carried as its pending blob (frame_navigation.rs
 // `CONTENT_PENDING_BLOB`) — resolved by the realm whose document navigates it, `navigatorRealm`, as the isolate's
-// window knows it (`find`): a URL that realm may not resolve an empty document's, one that names no blob none, the navigation
-// then loading what such a URL loads — false, none carried, where neither the isolate nor the registry knows it (the
-// bindings ask the host: another window of the session may have made it).
+// window knows it (`find`): a URL that realm may not resolve an empty document's, one that names no blob none, the
+// navigation then loading what such a URL loads — false, none carried, where neither the isolate nor the registry knows
+// it (the bindings ask the host: another window of the session may have made it).
 fn frame_nav_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_bool(true);
     let Some(container) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let url = args.get(1).to_rust_string_lossy(scope);
     let Some(navigator) = args.get(2).int32_value(scope) else { return };
-    let Some(window) = dom(scope).arena.blob_window else { return };
+    let Some(window) = crate::blob_registry::window_here(scope) else { return };
     let key = entry_key(&url);
     // (…a navigator whose realm is gone — a script of a document navigated away since — judges nothing)
     let site = crate::blob_registry::site_of(window, &key);
@@ -151,12 +168,7 @@ fn frame_nav_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
                 crate::frame_navigation::carry_pending_blob(scope, container, None);
                 return rv.set_bool(false);
             }
-            Some(None) => None,
-            Some(Some(Found::Stored(_, bytes, ty))) => {
-                let bytes = v8::Local::new(scope, bytes);
-                crate::blob_data::readable(scope, bytes).map(|b| (b, ty))
-            }
-            Some(Some(Found::Registered(bytes, ty))) => bytes.map(|b| (b.to_vec(), ty)),
+            Some(found) => found.and_then(|found| found_bytes(scope, found)),
         }
     } else {
         Some((Vec::new(), String::new()))

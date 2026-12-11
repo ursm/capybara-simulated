@@ -2258,14 +2258,7 @@ module Capybara
       def traversable = @session_history
       # The policy container of realm `realm`'s document (0 the page) now: what a navigation it begins snapshots — none
       # of a realm gone.
-      def policy_container(realm)
-        realm = realm.to_i
-        return nil unless realm.zero? || @runtime.frame_realm_present?(realm)
-
-        @runtime.realm_direct_call(realm, 'policyContainer')
-      rescue StandardError
-        nil
-      end
+      def policy_container(realm) = navigation_source(realm)&.fetch(:policy_container)
       # HTML "create and initialize a Document object": what the document a navigation commits at `url` is made of — the
       # engine's decision, in the isolate, where what the documents involved are of is (document_init.rs `documentInit`,
       # `params` as that reads them: what of them it reads named by their realms) — of its response's `headers` (nil none)
@@ -8444,7 +8437,7 @@ module Capybara
       private def module_worker_answer(url, integrity, result)
         handle, client_id, client_url, credentials, policy, client = result[:worker]
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        _, plan, referrer, dest = result[:network]
+        _, _, referrer, dest = result[:network]
         answer = sw_script_subresource_fetch(handle, url, client_id, referrer || client_url, dest, 'cors', credentials || 'same-origin', binary: true, integrity: integrity,
                                                                                                                                    referrer_policy: policy, client: client)
         answer && {sw: answer, times: [started, Process.clock_gettime(Process::CLOCK_MONOTONIC)]}
@@ -10071,9 +10064,6 @@ module Capybara
         cache[[eff, url]] ||= parse_url(url.to_s, eff)&.fetch(:href) || url
       end
 
-      # The policy of a document no `<meta name="referrer">` or header sets one for (Referrer Policy §3).
-      DEFAULT_REFERRER_POLICY = Native.default_referrer_policy.freeze
-
       # A request a realm's script makes the host fetch (`rackFetch(request, body)`: fetch(), an XMLHttpRequest, a
       # service worker's network fall-through), described by name (fetch_request.rs `fetchRequest`) — its client the
       # realm's own document, its frame's ancestors given — and `body` its bytes: the response, its server's sleeps
@@ -10490,7 +10480,7 @@ module Capybara
         # the document that began it, else the page's own. (…none to a fragment of its document, which its realm navigated
         # in place before it planned any: session_history.rs `navigateToFragment`; nor one a top-level traversable
         # refuses: `navigate_top_from`)
-        realm, referrer = initiator_realm ? [initiator_realm.to_i, [source, policy]] : [0, realm_referrer(0)]
+        realm, referrer = initiator_realm ? [initiator_realm.to_i, [source, policy]] : [0, nil]
         blob = host_blob(blob)
         in_top_context do
           navigate_top_from(realm, referrer, url, replace: replace, blob: blob, user_activated: activated, ongoing: ongoing&.to_i, container: container)
@@ -10684,10 +10674,10 @@ module Capybara
       # …its navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that
       # says): the document it makes replacing the one the window is at — of its last hop `hop`'s response (`document`
       # its body), of a local scheme's (a `blob:` URL's `blob`, about:blank of its initiator's origins and its referrer
-      # — document_init.rs `creator`, `window_about_blank_referrer` — none the user's) — or none, a download saved by
-      # the document of realm `source`. What the document is made of the engine's (document_init.rs, as the page's:
-      # `boot_response_into_ctx`): `made` what the navigation makes of it besides its response (navigation_commit.rs
-      # `Step::made`), to which the host adds what it names of its realms and its response.
+      # — document_init.rs `creator`: the navigation's Referer, a traversal's its entry's — none the user's) — or none,
+      # a download saved by the document of realm `source`. What the document is made of the engine's (document_init.rs,
+      # as the page's: `boot_response_into_ctx`): `made` what the navigation makes of it besides its response
+      # (navigation_commit.rs `Step::made`), to which the host adds what it names of its realms and its response.
       private def commit_window_navigation(fetch, host, (step, type, payload), hop, document, blob, made)
         realm_id, history, kind = host.realm, host.history, host.plan[:kind]
         source = host.initiator || realm_id
@@ -11122,8 +11112,8 @@ module Capybara
       # The document of realm `realm` (0 the page) as the initiator of a navigation of another window it begins, as its
       # plan takes it (Driver#navigate_window, session_history.rs `Initiator`), read at once — the page's for a realm gone
       # since, whose script began the navigation as the source snapshot names it: another window's plan is never left an
-      # address bar's, of no initiator.
-      def navigation_initiator(realm) = navigation_source(realm) || navigation_source(0)
+      # address bar's, of no initiator. Its Referer under `element_policy` where a link sets one (`navigation_source`).
+      def navigation_initiator(realm, element_policy = nil) = navigation_source(realm, element_policy) || navigation_source(0, element_policy)
       def frame_realm_url(realm_id)
         return @runtime.loading_frame_realm_url(realm_id) unless @runtime.frame_realm_alive?(realm_id)
 
@@ -11131,8 +11121,8 @@ module Capybara
       rescue StandardError
         nil
       end
-      # The policy a navigation the page's document makes is sent under: what its `<meta name="referrer">` elements and
-      # its response set, '' for none — `no-referrer` for one of an opaque origin (`request_client`).
+      # Frame realm `realm_id`'s form state, as a history entry persists it (`restore_frame_form_state`), nil for a realm
+      # gone.
       def capture_frame_form_state(realm_id)
         return nil unless @runtime.frame_realm_alive?(realm_id)
         @runtime.realm_call(realm_id, 'captureFormState')
@@ -11295,7 +11285,7 @@ module Capybara
           realm:           realm_id,
           activated:       spec['userActivated'] == true,
           referrer:        source.to_s,
-          referrer_policy: policy.to_s.empty? ? DEFAULT_REFERRER_POLICY : policy
+          referrer_policy: policy.to_s
         }
         return @driver.window_browser(@driver.open_aux_window(**window))&.realm if made['opener']
 
@@ -11668,19 +11658,19 @@ module Capybara
       # (…`user_activated` whether that document's window had transient activation as the link was followed)
       def navigate_top_from_page(url, blob: nil, policy: nil, user_activated: false)
         realm = @current_realm_id.to_i
-        navigate_top_from(realm, realm_referrer(realm, policy), url, blob: blob, user_activated: user_activated)
+        navigate_top_from(realm, nil, url, blob: blob, user_activated: user_activated, element_policy: policy)
       end
-      # …by the document of realm `realm`, its Referer `initiator` ([url, policy]): a GET, or a POST of `post` ([body,
-      # content type]).
+      # …by the document of realm `realm`, its Referer `referrer` ([url, policy]) — nil for that document's own, under
+      # `element_policy` where a link sets one (`navigation_source`) — a GET, or a POST of `post` ([body, content type]).
       # (…the navigation's initiator, whose site `Sec-Fetch-Site` compares and whose origin a POST's Origin carries, that
       # document's — one of an opaque origin, a sandboxed frame's, cross-site to every URL; the page's, that one gone since:
       # `navigation_initiator`)
       # (…`ongoing` the number of the navigation it is, where its plan began it: `navigate_top_level` — and `container` the
       # policy container of its source as the plan snapshotted it, navigation_plan.rs `Location::container`: that
       # document's now otherwise)
-      def navigate_top_from(realm, initiator, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil)
-        source, policy = initiator
-        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm), source_policy: container}
+      def navigate_top_from(realm, referrer, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil, element_policy: nil)
+        source, policy = referrer
+        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm, element_policy), source_policy: container}
         from_document(realm) do
           handling = replace ? 'replace' : 'push'
           if post
@@ -12126,7 +12116,6 @@ module Capybara
         opts['touch'] = true if @touch_input
         opts['autoplay'] = true if @autoplay
         opts['mail'] = @mailbox.id
-        opts['blobWindow'] = @blob_window
         opts['popupBlocking'] = true if @popup_blocking
         @document_handle = @runtime.call('bootContext', opts).to_i
         # Drain the app's deferred external-script (chunk) boot chain to quiescence.

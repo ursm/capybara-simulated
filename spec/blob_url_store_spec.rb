@@ -10,6 +10,22 @@ require_relative 'support/engine_global'
 RSpec.describe 'the blob URL store', engine_global: true do
   include PollUntil
 
+  # The window's registry is the isolate's from as its realm is made — before any visit: a URL the initial about:blank
+  # makes resolves there.
+  it 'resolves a URL made before any visit' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['']] })
+    read = <<~JS
+      (() => {
+        const u = URL.createObjectURL(new Blob(['pre']));
+        const x = new XMLHttpRequest();
+        x.open('GET', u, false);
+        x.send();
+        return x.responseText;
+      })()
+    JS
+    expect(s.evaluate_script(read)).to eq('pre')
+  end
+
   # A revoke removes the URL whichever realm made it — a frame's, revoked by its page (same origin) — and nothing in the
   # isolate resolves it after: not a fetch, not the driver's reads of it.
   it 'forgets a URL whichever realm revokes it' do

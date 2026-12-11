@@ -77,12 +77,6 @@ pub(crate) fn request_referrer(policy: &str, source: &str, target: &str) -> Opti
         _ => (!downgrade).then_some(full),
     }
 }
-pub(crate) fn request_referrer_for_ruby(policy: Option<String>, source: Option<String>, target: Option<String>) -> Option<String> {
-    request_referrer(policy.as_deref().unwrap_or(""), source.as_deref()?, target.as_deref().unwrap_or(""))
-}
-pub(crate) fn default_policy_for_ruby() -> &'static str {
-    DEFAULT_POLICY
-}
 pub(crate) fn referrer_url_for_ruby(url: Option<String>) -> Option<String> {
     referrer_url(url.as_deref()?)
 }
@@ -188,6 +182,7 @@ impl RedirectTaint {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "requestClient", request_client_op, context_id);
     register(scope, ns, "navigationSource", navigation_source_op, context_id);
+    register(scope, ns, "policyContainer", policy_container_op, context_id);
     register(scope, ns, "siteForCookies", site_for_cookies_op, context_id);
     register(scope, ns, "documentCookieURL", document_cookie_url_op, context_id);
     register(scope, ns, "ancestorDocuments", ancestor_documents_op, context_id);
@@ -261,8 +256,11 @@ fn creator_url(arena: &mut RealmArena, mut r: i32, mut url: String) -> String {
 pub(crate) fn navigation_referrer(arena: &mut RealmArena, r: i32, policy: &str) -> (String, String) {
     let doc = document(arena, r);
     let (source, own) = referrer_source(arena, doc.realm);
-    let policy = if doc.opaque { "no-referrer" } else if policy.is_empty() { own } else { policy };
-    (source, policy.to_owned())
+    (source, navigation_policy(&doc, own, policy).to_owned())
+}
+// …the policy of it: `no-referrer` for a document of an opaque origin, else the element's, else `own`, its document's.
+fn navigation_policy<'a>(doc: &Document, own: &'a str, element: &'a str) -> &'a str {
+    if doc.opaque { "no-referrer" } else if element.is_empty() { own } else { element }
 }
 
 // __dom.navigationSource(realm, elementPolicy) -> [url, opaque, crossSiteAncestor, referrerSource, referrerPolicy,
@@ -270,27 +268,39 @@ pub(crate) fn navigation_referrer(arena: &mut RealmArena, r: i32, policy: &str) 
 // its source snapshot params, and the initiator Sec-Fetch-Site and cookies are judged by) — the URL its site and origin
 // are of (`creator_url`), whether that origin is opaque, its "has cross-site ancestor", the Referer it sends under
 // `elementPolicy` (`navigation_referrer`: a link's or a container's policy, else its own) and its policy container
-// (`policy_container`). The host's one read of it (browser.rb `navigation_source`, navigate.rs `Source`).
+// (`policy_container`). The host's one read of it (browser.rb `navigation_source`, navigate.rs `Machine::new`).
 fn navigation_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let r = args.get(0).int32_value(scope).unwrap_or(0);
     let element_policy = args.get(1).to_rust_string_lossy(scope);
     let arena = &mut dom(scope).arena;
     let doc = document(arena, r);
-    let (source, _) = referrer_source(arena, doc.realm);
-    let url = creator_url(arena, doc.realm, source);
+    let (referrer, own) = referrer_source(arena, doc.realm);
+    let policy = navigation_policy(&doc, own, &element_policy);
+    let url = creator_url(arena, doc.realm, referrer.clone());
     let cross_site_ancestor = has_cross_site_ancestor(&document_chain(arena, doc.realm, true, known_origin_key));
-    let (referrer, policy) = navigation_referrer(arena, r, &element_policy);
-    let (own, csp) = policy_container(arena, r);
-    let container = [v8::String::new(scope, &own).unwrap().into(), csp.and_then(|c| v8::String::new(scope, &c)).map_or_else(|| v8::null(scope).into(), Into::into)];
+    let csp = arena.enter(doc.realm).location.csp.clone();
+    let container = container_value(scope, doc.policy, csp);
     let items = [
         v8::String::new(scope, &url).unwrap().into(),
         v8::Boolean::new(scope, doc.opaque).into(),
         v8::Boolean::new(scope, cross_site_ancestor).into(),
         v8::String::new(scope, &referrer).unwrap().into(),
-        v8::String::new(scope, &policy).unwrap().into(),
-        v8::Array::new_with_elements(scope, &container).into(),
+        v8::String::new(scope, policy).unwrap().into(),
+        container,
     ];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+
+// __dom.policyContainer(realm) -> [referrer policy, CSP list or null] of realm `realm`'s document (`policy_container`):
+// what a `javascript:` URL's result document of a frame keeps (bridge.entry.js `javascriptDocumentByRealm`).
+fn policy_container_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let r = args.get(0).int32_value(scope).unwrap_or(0);
+    let (policy, csp) = policy_container(&mut dom(scope).arena, r);
+    rv.set(container_value(scope, &policy, csp));
+}
+fn container_value<'s>(scope: &mut v8::PinScope<'s, '_>, policy: &str, csp: Option<String>) -> v8::Local<'s, v8::Value> {
+    let items = [v8::String::new(scope, policy).unwrap().into(), csp.and_then(|c| v8::String::new(scope, &c)).map_or_else(|| v8::null(scope).into(), Into::into)];
+    v8::Array::new_with_elements(scope, &items).into()
 }
 
 // __dom.requestClient(realm, elementPolicy, opaque) -> [url, policy, opaque, realm, source, crossSiteAncestor]: the client

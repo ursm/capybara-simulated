@@ -391,17 +391,14 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("header_map", magnus::function!(response_headers::header_map_for_ruby, 1))?;
     native.define_module_function("location_fields", magnus::function!(response_headers::location_fields_for_ruby, 1))?;
     native.define_module_function("redirect_locations", magnus::function!(response_headers::redirect_locations_for_ruby, 2))?;
-    // A request's Referer, under its referrer policy (referrer.rs).
-    native.define_module_function("request_referrer", magnus::function!(referrer::request_referrer_for_ruby, 3))?;
+    // A referrer URL, and a Referrer-Policy header's policy (referrer.rs, url_ops.rs).
     native.define_module_function("referrer_url", magnus::function!(referrer::referrer_url_for_ruby, 1))?;
-    native.define_module_function("default_referrer_policy", magnus::function!(referrer::default_policy_for_ruby, 0))?;
     native.define_module_function("referrer_policy_header", magnus::function!(url_ops::policy_of_header_for_ruby, 1))?;
     native.define_module_function("about_blank_url", magnus::function!(url_ops::about_blank_url_for_ruby, 1))?;
     native.define_module_function("plan_take_kinds", magnus::function!(navigation_plan::plan_take_kinds, 0))?;
     native.define_module_function("frame_route", magnus::function!(navigation_fetch::frame_route, 2))?;
     // Whether a response downloads, and the name it is saved under (downloads.rs).
     native.define_module_function("download_filename", magnus::function!(downloads::filename_for_ruby, 4))?;
-    native.define_module_function("link_noreferrer", magnus::function!(token_list::noreferrer_for_ruby, 1))?;
     native.define_module_function("default_accept", magnus::function!(fetch_rules::default_accept_for_ruby, 1))?;
     // The request a service worker's fetch event is made of, the host's (sw_request.rs).
     native.define_module_function("content_decoded", magnus::function!(content_coding::decoded_for_ruby, 2))?;

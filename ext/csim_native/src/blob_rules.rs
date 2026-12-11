@@ -131,11 +131,12 @@ fn slice_range_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     rv.set(crate::dom::f64_array(scope, &[from, span]).into());
 }
 // __dom.blobUrlUsable(url) -> whether the calling realm may revoke or resolve `url` (`usable`), by its document's origin.
-// (…and of the calling realm's storage partition, where window `window`'s registry knows its maker's: `same_partition`)
+// (…and of the calling realm's storage partition, where the isolate's window's registry knows its maker's:
+// `same_partition`)
 fn usable_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let cid = crate::dom::realm_id(scope, &args);
-    let window = args.get(1).integer_value(scope).and_then(|w| u64::try_from(w).ok());
+    let window = crate::blob_registry::window_here(scope);
     let key = crate::blob_urls::entry_key(&url);
     let site = window.and_then(|w| crate::blob_registry::site_of(w, &key));
     let usable = usable_by(&mut crate::dom::dom(scope).arena, cid, &key) && same_partition(crate::dom::realm(scope, cid), cid, site.as_deref());

@@ -185,23 +185,24 @@ impl Answer {
 
 impl Machine {
     // A navigation the host describes — by name: `kind` ('page', 'window', 'frame', 'container'), `url`, `body` and
-    // `content_type` (a POST's), `handling` ('push', 'replace', 'reload', 'traverse'; none a container's), `traversal` (a
-    // top-level traversal's [step, entry]), `replayed` (a reload's or a traversal's entry, which it makes the document of
-    // again), `by_user` (the user's: the driver's own, which no document initiates), `traversable` and `navigable` (the
-    // session history it is of and its navigable — 0 a top-level one), `begun` (its ongoing navigation's number, where a
-    // plan began it), `initiator` (the initiating document as it is now: browser.rb `navigation_source` — none where it is
-    // gone, or none began it — its `referrer` and `policy_container` what its source snapshot params take where the
-    // navigation names none), `referrer` ([referrer source, policy] a plan's source snapshot params took as it began:
-    // else the initiator's), `source_policy` (likewise, else the initiator's policy container), `activated` (its source snapshot's transient activation), `reload` (a
-    // container's reload), `sw` (none where no registration could answer it, else [partition, whether its navigable may be
-    // controlled at an HTTPS URL, the top-level site a frame's registration is matched in]), `defers` (whether it may be
-    // parked where a worker it waits on can't finish activating — a container's build none: the bindings park it),
-    // `client_space` (the session's prefix of reserved client ids), `client` (the navigable's own document, as
-    // `initiator`: a replay's of no initiator's client), `replaces` ([client id, origin] of the document it replaces),
-    // `leaving_origin` / `opened` (a top-level one's: navigation_commit.rs `Commit::new`), `ancestors` / `dest` (a
-    // frame's), `jar` (the cookie jar), `blob` ([type,
-    // bytes] of a `blob:` URL's blob as its navigation began) and `flushes` (whether the page's tasks run first) and `superseded` (a frame's a form superseded after its fetch began:
-    // its request made, its response discarded).
+    // `content_type` (a POST's), `handling` ('push', 'replace', 'reload', 'traverse'; none a container's), `traversal`
+    // (a top-level traversal's [step, entry]), `replayed` (a reload's or a traversal's entry, which it makes the
+    // document of again), `by_user` (the user's: the driver's own, which no document initiates), `traversable` and
+    // `navigable` (the session history it is of and its navigable — 0 a top-level one), `begun` (its ongoing
+    // navigation's number, where a plan began it), `initiator` (the initiating document as it is now: browser.rb
+    // `navigation_source` — none where it is gone, or none began it — its `referrer` and `policy_container` what its
+    // source snapshot params take where the navigation names none), `referrer` ([referrer source, policy] a plan's
+    // source snapshot params took as it began: else the initiator's), `source_policy` (likewise, else the initiator's
+    // policy container), `activated` (its source snapshot's transient activation), `reload` (a container's reload),
+    // `sw` (none where no registration could answer it, else [partition, whether its navigable may be controlled at an
+    // HTTPS URL, the top-level site a frame's registration is matched in]), `defers` (whether it may be parked where a
+    // worker it waits on can't finish activating — a container's build none: the bindings park it), `client_space` (the
+    // session's prefix of reserved client ids), `client` (the navigable's own document, as `initiator`: a replay's of
+    // no initiator's client), `replaces` ([client id, origin] of the document it replaces), `leaving_origin` / `opened`
+    // (a top-level one's: navigation_commit.rs `Commit::new`), `ancestors` / `dest` (a frame's), `jar` (the cookie
+    // jar), `blob` ([type, bytes] of a `blob:` URL's blob as its navigation began) and `flushes` (whether the page's
+    // tasks run first) and `superseded` (a frame's a form superseded after its fetch began: its request made, its
+    // response discarded).
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
         let get = |key: &str| params.aref::<_, Value>(ruby.to_symbol(key));
         let text = |key: &str| -> Result<Option<String>, Error> { Option::<String>::try_convert(get(key)?) };

@@ -728,7 +728,7 @@ module Capybara
       # (Browser#consume_pending_window_nav) — HTML's window open steps and "follow the hyperlink" both "navigate" the
       # navigable they chose, the rest of which runs in parallel: what the opener queued before it comes first, a zero
       # timer its click handler set before the new document's script (Chrome 158 and Firefox 159: rvw `L01`, `L05`,
-      # `K02`) — a `blob:` URL's of the blob its plan takes as it is made, the click's (location.js `navigationBlob`), a
+      # `K02`) — a `blob:` URL's of the blob its plan takes as it is made, the click's (blob_urls.rs `navigation_blob`), a
       # `javascript:` URL's run as the window's own task (location.js `navigateFrom`) — under the referrer policy a
       # hyperlink set, a script's `open()` its document's. Its handle returned, nil where the isolate made no realm for it.
       private def open_realm_window(host, url, name:, opener_realm:, planned:, referrer:, referrer_policy:, activated:)

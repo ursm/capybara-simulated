@@ -223,8 +223,9 @@ pub(crate) fn bytes_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v
     Some(run)
 }
 
-// …or, read by the engine for itself (a blob URL's blob a navigation takes: blob_urls.rs `resolve`), None for no blob's
-// bytes object or bytes that cannot be read — a picked file's gone from the disk — nothing thrown.
+// …or, read by the engine for itself (a blob URL's blob a navigation takes: blob_urls.rs `navigation_blob`,
+// `frameNavBlob`), None for no blob's bytes object or bytes that cannot be read — a picked file's gone from the disk —
+// nothing thrown.
 pub(crate) fn readable(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Vec<u8>> {
     handle(scope, value)?.bytes(scope).ok()
 }

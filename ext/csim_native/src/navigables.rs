@@ -2097,16 +2097,14 @@ fn new_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let members = new_window_members(scope, &window);
     rv.set(record(scope, &members).into());
 }
-// __dom.setHostWindow(mail, blobWindow, popupBlocking): what the host tells the isolate of its window as each document
-// boots — its mailbox (window_mail.rs), the number of its blob URL registry (blob_registry.rs), and whether the session
-// blocks pop-ups (the driver's `popup_blocking:`).
+// __dom.setHostWindow(mail, popupBlocking): what the host tells the isolate of its window as each document boots — its
+// mailbox (window_mail.rs) and whether the session blocks pop-ups (the driver's `popup_blocking:`); the number of its
+// blob URL registry is blob_registry.rs `setBlobWindow`.
 fn set_host_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let mail = args.get(0).number_value(scope).map_or(0, |n| n as u64);
-    let blob_window = args.get(1).number_value(scope).filter(|w| *w >= 0.0).map(|w| w as u64);
     let arena = &mut crate::dom::dom(scope).arena;
     crate::window_mail::attach(arena, mail);
-    arena.blob_window = blob_window;
-    arena.popups_allowed = !args.get(2).is_true();
+    arena.popups_allowed = !args.get(1).is_true();
 }
 // __dom.targetsOwnNavigable(target) -> whether the navigable target `target` chooses from the calling realm's
 // (`RealmArena::choose_navigable`) is its own: `_self`, a top-level one's `_top` or `_parent`, its own name.
