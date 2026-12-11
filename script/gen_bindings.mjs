@@ -643,7 +643,7 @@ const INTERFACES = [
   ['url', 'URL', { shell: true }],
   ['url', 'URLSearchParams', { shell: true }],
   ['urlpattern', 'URLPattern', { install: true }],
-  ['fetch', 'Headers', { install: true }],
+  ['fetch', 'Headers', { shell: true }],
   ['xhr', 'FormData', { shell: true }],
   ['html', 'Storage', { shell: true }],
   ['dom', 'XMLDocument', { node: true }],

@@ -188,15 +188,6 @@ impl HeaderList {
             }
         }
     }
-    // Each name this list has that `from` has too given the name `from` first gave it: a Headers made from another, its
-    // entries read through its iterator — lowercased — goes on the wire as the source would.
-    fn take_names(&mut self, from: &HeaderList) {
-        for h in &mut self.headers {
-            if let Some(i) = from.find(&h.key) {
-                h.name.clone_from(&from.headers[i].name);
-            }
-        }
-    }
     // A response's list from the network's (name, value) pairs, each a header of its own, its value VERBATIM — the HTTP
     // stack stripped each field before it combined a name's with ", ", and normalizing the combined string again would
     // cut one whose last part is empty (two empty fields combine to ", ").
@@ -452,21 +443,18 @@ fn guard_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     }
     rv.set_uint32(l.guard);
 }
-// __dom.headersCopy(from, to, how): `HeaderList::copy_from` — refilled where `how` is COPY_REFILL — or, where it is
-// COPY_NAMES, `HeaderList::take_names`.
+// __dom.headersCopy(from, to, how): `HeaderList::copy_from` — the list as it is (COPY_LIST), or refilled through the
+// guard (COPY_REFILL).
+const COPY_LIST: u32 = 0;
 const COPY_REFILL: u32 = 1;
-const COPY_NAMES: u32 = 2;
 fn copy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let how = args.get(2).uint32_value(scope).unwrap_or(0);
     let (Some(from), Some(to)) = (list(scope, args.get(0)), list(scope, args.get(1))) else { return };
     if std::ptr::eq(from, to) {
         return;
     }
-    if how == COPY_NAMES {
-        to.borrow_mut().take_names(&from.borrow());
-    } else {
-        to.borrow_mut().copy_from(&from.borrow(), how == COPY_REFILL);
-    }
+    debug_assert!(how == COPY_LIST || how == COPY_REFILL);
+    to.borrow_mut().copy_from(&from.borrow(), how == COPY_REFILL);
 }
 // __dom.headersFromNetwork(list, [name, value …], filtered): `HeaderList::from_network`.
 fn from_network_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
