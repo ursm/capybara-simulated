@@ -263,7 +263,7 @@ enum ModuleRule<'h> {
 
 impl v8::ValueSerializerImpl for Serializer<'_> {
     fn throw_data_clone_error<'s>(&self, scope: &mut v8::PinScope<'s, '_>, message: v8::Local<'s, v8::String>) {
-        throw_dom_exception(scope, message, "DataCloneError");
+        throw_refusal(scope, message);
     }
 
     fn has_custom_host_object(&self, _isolate: &v8::Isolate) -> bool {
@@ -413,10 +413,19 @@ pub(crate) fn throw_dom_exception(scope: &mut v8::PinScope<'_, '_>, message: v8:
     };
     scope.throw_exception(exception);
 }
-// …a DataCloneError in `words`.
+// …a DataCloneError in `words`: one the clone throws of its own, which the bindings tell from one a page's getter threw
+// (structured-clone.js `dataCloneError`).
 fn throw_data_clone_error(scope: &mut v8::PinScope<'_, '_>, words: &str) {
     if let Some(message) = v8::String::new(scope, words) {
-        throw_dom_exception(scope, message, "DataCloneError");
+        throw_refusal(scope, message);
+    }
+}
+fn throw_refusal(scope: &mut v8::PinScope<'_, '_>, message: v8::Local<'_, v8::String>) {
+    let Some(make) = host_step(scope, "dataCloneError") else { return throw_dom_exception(scope, message, "DataCloneError") };
+    let undefined = v8::undefined(scope).into();
+    // (…a step that threw, its exception the one thrown)
+    if let Some(exception) = make.call(scope, undefined, &[message.into()]) {
+        scope.throw_exception(exception);
     }
 }
 

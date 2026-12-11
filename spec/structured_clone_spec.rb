@@ -712,4 +712,25 @@ RSpec.describe 'Structured clone of platform objects' do
 
     expect(s.evaluate_script('got').sort).to eq(['dedicated true', 'shared messageerror'])
   end
+
+  # A DataCloneError a page's getter throws as the value is read goes on as it was thrown — not put in the words of the
+  # operation, as one the clone throws of its own is (HTML's StructuredSerializeInternal "?"; Chrome all four, Firefox but
+  # `pushState`; csim-bench misc52 `dce`).
+  it "lets a page's own DataCloneError through as it was thrown" do
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const own = new DOMException('mine', 'DataCloneError'), v = {get a() { throw own; }}, frame = frames[0];
+        const caught = (f) => { try { f(); return 'none'; } catch (e) { return e === own || e.message; } };
+        return [
+          caught(() => structuredClone(v)),
+          caught(() => history.pushState(v, '')),
+          caught(() => frame.postMessage(v, '*')),
+          caught(() => new MessageChannel().port1.postMessage(v)),
+          caught(() => structuredClone(() => 1))
+        ];
+      })()
+    JS
+    expect(got).to eq([true, true, true, true, "Failed to execute 'structuredClone' on 'Window': () => 1 could not be cloned."])
+  end
 end
