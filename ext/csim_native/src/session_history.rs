@@ -147,6 +147,16 @@ impl Data {
         }
         data
     }
+    // …the Referer and policy a replay of it — a reload, a traversal — refers by (HTML "create navigation params by
+    // fetching": its document state's request referrer and request referrer policy): those its request was sent with,
+    // the referrer sent as it is — or, a frame's (`nested`) of a document no request of its recorded (one its container
+    // loaded), its document's referrer as it was determined, sent as it is ("unsafe-url"). None for neither.
+    pub(crate) fn referred(&self, nested: bool) -> Option<(String, String)> {
+        match self.text("referer") {
+            Some(referer) => Some((referer.to_owned(), self.text("referrer_policy").unwrap_or("").to_owned())),
+            None => self.text("referrer").filter(|_| nested).map(|referrer| (referrer.to_owned(), "unsafe-url".to_owned())),
+        }
+    }
     // …the blob its document was made of, and whether its request's cookies were
     // cross-site.
     pub(crate) fn blob(&self) -> Option<&(Arc<[u8]>, String)> {
@@ -3361,6 +3371,14 @@ fn frame_navigable_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 pub(crate) fn frame_entry_of(arena: &crate::dom::RealmArena, realm: i32) -> Option<(SessionHistory, u64)> {
     let (frame, id) = frame_entry(arena, realm, false)?;
     Some((SessionHistory::of(frame.traversable_id)?, id))
+}
+// …and what a reload of its document refers by: its active entry's (`Data::referred`) — of none yet, its document's
+// referrer, sent as it is.
+pub(crate) fn frame_reload_referrer(arena: &crate::dom::RealmArena, realm: i32) -> (String, String) {
+    frame_entry_of(arena, realm).and_then(|(history, id)| history.replayed(id)).and_then(|(_, data)| data.referred(true)).unwrap_or_else(|| {
+        let referrer = arena.realm_document(realm).and_then(|doc| arena.document_states.referrer(doc)).unwrap_or_default();
+        (referrer.to_owned(), "unsafe-url".to_owned())
+    })
 }
 // __dom.frameEntry(realm, create) -> [traversable, entry] of frame realm `realm`'s active entry (`frame_entry`), the
 // host's — null for none.

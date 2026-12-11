@@ -182,7 +182,7 @@ module Capybara
           fetch = lambda {
             b.frame_navigation_fetch(
               r['url'],
-              r['referrer'],
+              referrer:         r['referrer'],
               is_reload:        r['reload'] == true,
               secure_ancestors: r['secureAncestors'] == true,
               defer_ok:         true,

@@ -341,17 +341,25 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     let node = arena.get(container);
     let dest = if node.is_some_and(|n| n.is_html_named("frame")) { "frame" } else { "iframe" };
     let policy = node.map_or("", crate::url_ops::referrer_policy_attribute);
-    let referrer = arena.location.href().to_owned();
     let sandbox = arena.frame_sandbox(container);
     let activated = arena.frame_navigation_activated(container);
     let active = arena.frame_realm(container);
     let reloaded = active.filter(|_| reload);
+    // (…a reload's made by the document reloading, referred as its entry's request was: session_history.rs
+    // `frame_reload_referrer` — another's by the container's document, under the policy its `referrerpolicy` sets)
+    let referrer = reloaded.map(|id| crate::session_history::frame_reload_referrer(arena, id));
     let controlled = crate::dom::dom(scope).arena.sw_may_control_navigation(cid, Some(container));
     // (…the host's request of it, by name: host_fns.rb `frameNavigationFetch`)
     let fields = [
         ("url", text(scope, &r.url)),
         ("reload", v8::Boolean::new(scope, reload).into()),
-        ("referrer", text(scope, &referrer)),
+        ("referrer", match &referrer {
+            Some((source, policy)) => {
+                let pair = [text(scope, source), text(scope, policy)];
+                v8::Array::new_with_elements(scope, &pair).into()
+            }
+            None => v8::null(scope).into(),
+        }),
         ("secureAncestors", v8::Boolean::new(scope, controlled).into()),
         ("dest", text(scope, dest)),
         ("containerRealm", v8::Integer::new(scope, cid).into()),

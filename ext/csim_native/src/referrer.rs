@@ -187,6 +187,7 @@ impl RedirectTaint {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "requestClient", request_client_op, context_id);
+    register(scope, ns, "navigationSource", navigation_source_op, context_id);
     register(scope, ns, "siteForCookies", site_for_cookies_op, context_id);
     register(scope, ns, "documentCookieURL", document_cookie_url_op, context_id);
     register(scope, ns, "ancestorDocuments", ancestor_documents_op, context_id);
@@ -262,6 +263,34 @@ pub(crate) fn navigation_referrer(arena: &mut RealmArena, r: i32, policy: &str) 
     let (source, own) = referrer_source(arena, doc.realm);
     let policy = if doc.opaque { "no-referrer" } else if policy.is_empty() { own } else { policy };
     (source, policy.to_owned())
+}
+
+// __dom.navigationSource(realm, elementPolicy) -> [url, opaque, crossSiteAncestor, referrerSource, referrerPolicy,
+// [policy, csp]]: the document of realm `realm` as a navigation it begins is made of it, read at once (HTML "navigate":
+// its source snapshot params, and the initiator Sec-Fetch-Site and cookies are judged by) — the URL its site and origin
+// are of (`creator_url`), whether that origin is opaque, its "has cross-site ancestor", the Referer it sends under
+// `elementPolicy` (`navigation_referrer`: a link's or a container's policy, else its own) and its policy container
+// (`policy_container`). The host's one read of it (browser.rb `navigation_source`, navigate.rs `Source`).
+fn navigation_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let r = args.get(0).int32_value(scope).unwrap_or(0);
+    let element_policy = args.get(1).to_rust_string_lossy(scope);
+    let arena = &mut dom(scope).arena;
+    let doc = document(arena, r);
+    let (source, _) = referrer_source(arena, doc.realm);
+    let url = creator_url(arena, doc.realm, source);
+    let cross_site_ancestor = has_cross_site_ancestor(&document_chain(arena, doc.realm, true, known_origin_key));
+    let (referrer, policy) = navigation_referrer(arena, r, &element_policy);
+    let (own, csp) = policy_container(arena, r);
+    let container = [v8::String::new(scope, &own).unwrap().into(), csp.and_then(|c| v8::String::new(scope, &c)).map_or_else(|| v8::null(scope).into(), Into::into)];
+    let items = [
+        v8::String::new(scope, &url).unwrap().into(),
+        v8::Boolean::new(scope, doc.opaque).into(),
+        v8::Boolean::new(scope, cross_site_ancestor).into(),
+        v8::String::new(scope, &referrer).unwrap().into(),
+        v8::String::new(scope, &policy).unwrap().into(),
+        v8::Array::new_with_elements(scope, &container).into(),
+    ];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // __dom.requestClient(realm, elementPolicy, opaque) -> [url, policy, opaque, realm, source, crossSiteAncestor]: the client

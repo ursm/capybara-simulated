@@ -190,8 +190,9 @@ impl Machine {
     // again), `by_user` (the user's: the driver's own, which no document initiates), `traversable` and `navigable` (the
     // session history it is of and its navigable — 0 a top-level one), `begun` (its ongoing navigation's number, where a
     // plan began it), `initiator` (the initiating document as it is now: browser.rb `navigation_source` — none where it is
-    // gone, or none began it), `referrer` ([referrer source, policy] as its source snapshot params took them: a link's
-    // policy, else its document's — none a user's), `activated` (its source snapshot's transient activation), `reload` (a
+    // gone, or none began it — its `referrer` and `policy_container` what its source snapshot params take where the
+    // navigation names none), `referrer` ([referrer source, policy] a plan's source snapshot params took as it began:
+    // else the initiator's), `source_policy` (likewise, else the initiator's policy container), `activated` (its source snapshot's transient activation), `reload` (a
     // container's reload), `sw` (none where no registration could answer it, else [partition, whether its navigable may be
     // controlled at an HTTPS URL, the top-level site a frame's registration is matched in]), `defers` (whether it may be
     // parked where a worker it waits on can't finish activating — a container's build none: the bindings park it),
@@ -222,6 +223,16 @@ impl Machine {
         let document = |key: &str| Initiator::from_ruby(ruby, Option::<RHash>::try_convert(get(key)?)?);
         let content_type = text("content_type")?;
         let initiator = document("initiator")?;
+        // (…what its source snapshot params take of the initiating document where the host names none — the Referer it
+        // sends and its policy container, as the document's one read gave them: browser.rb `navigation_source`)
+        let source = Option::<RHash>::try_convert(get("initiator")?)?;
+        let snapshot = |key: &str| source.map_or_else(|| Ok(ruby.qnil().as_value()), |h| h.aref::<_, Value>(ruby.to_symbol(key)));
+        let given_or_snapshot = |key: &str, of: &str| -> Result<Value, Error> {
+            let given = get(key)?;
+            if given.is_nil() { snapshot(of) } else { Ok(given) }
+        };
+        let referrer = given_or_snapshot("referrer", "referrer")?;
+        let source_policy = given_or_snapshot("source_policy", "policy_container")?;
         let client = document("client")?;
         let ancestors: Option<RArray> = Option::try_convert(get("ancestors")?)?;
         let ancestors = ancestors.map(|a| a.into_iter().map(Option::<String>::try_convert).collect::<Result<Vec<_>, _>>()).transpose()?;
@@ -239,8 +250,8 @@ impl Machine {
             number: None,
             begun: Option::<u64>::try_convert(get("begun")?)?.filter(|n| *n != 0),
             initiator,
-            referrer: Option::<(Option<String>, Option<String>)>::try_convert(get("referrer")?)?.map(|(s, p)| (s.unwrap_or_default(), p.unwrap_or_default())),
-            source_policy: Option::<(Option<String>, Option<String>)>::try_convert(get("source_policy")?)?.map(|(p, csp)| (p.unwrap_or_default(), csp)),
+            referrer: Option::<(Option<String>, Option<String>)>::try_convert(referrer)?.map(|(s, p)| (s.unwrap_or_default(), p.unwrap_or_default())),
+            source_policy: Option::<(Option<String>, Option<String>)>::try_convert(source_policy)?.map(|(p, csp)| (p.unwrap_or_default(), csp)),
             activated: get("activated")?.to_bool(),
             reload: get("reload")?.to_bool(),
             sw: Option::<(u64, bool, Option<String>)>::try_convert(get("sw")?)?,
@@ -336,9 +347,12 @@ impl Machine {
     fn request(&mut self) -> FetchRequest {
         let replay = self.replays();
         let entry = self.replayed.zip(self.history.as_ref()).filter(|_| replay).and_then(|(id, history)| history.replayed(id)).map(|e| e.1);
-        let (source, policy) = match entry.as_deref().and_then(|e| e.text("referer").map(|r| (r.to_owned(), e.text("referrer_policy").unwrap_or("").to_owned()))) {
-            Some(referred) => (Some(referred.0), referred.1),
-            None => self.referrer.clone().map_or((None, String::new()), |(s, p)| (Some(s), p)),
+        // (…a nested navigable's entry its container's load made, of no request recorded, by its document's referrer:
+        // `Data::referred`)
+        let referred = entry.as_deref().and_then(|e| e.referred(!self.kind.top_level()));
+        let (source, policy) = match referred.or_else(|| self.referrer.clone()) {
+            Some((source, policy)) => (Some(source), policy),
+            None => (None, String::new()),
         };
         let initiator = match &self.initiator {
             Some(i) => Some(i.url.clone()),

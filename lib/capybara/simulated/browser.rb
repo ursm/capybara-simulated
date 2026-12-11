@@ -598,9 +598,8 @@ module Capybara
       # HTML's source snapshot params of no source document — and a window's opener's as it opened it otherwise; `replace`
       # its history handling "replace", another window's `location.replace()`'s)
       def visit(url, referer: nil, referrer_policy: nil, initiator: nil, user_activated: initiator.nil?, replace: false)
-        # Explicitly nil for a driver-initiated visit (address-bar semantics, site
-        # 'none') — page-initiated internal callers reach `navigate` directly and
-        # inherit its `page_url` default.
+        # (…no Referer for a driver-initiated visit — address-bar semantics, site 'none' — one of no `referer` but an
+        # `initiator` referred as that document refers: navigate.rs `Machine::new`)
         # (…one to a fragment of the page's document navigated in it, no request made — HTML "navigate", the realm's to say:
         # location.js `tryFragmentNavigate`)
         url = resolve_visit_url(url)
@@ -2584,7 +2583,7 @@ module Capybara
         return unless id
 
         entry    = @session_history.entry(id)
-        made     = by_user ? {initiator: nil} : {initiator: navigation_source(0), source_policy: policy_container(0)}
+        made     = {initiator: (navigation_source(0) unless by_user)}
         # (…referred as the entry's document's request was, HTML's document state — its request referrer, the one Fetch
         # determined, "no-referrer" the empty string, under the policy it was first sent under: navigation_commit.rs
         # `Commit::sent` — a reload's too, HTML "create navigation params by fetching" (Firefox 159; Chrome 157 sends the
@@ -3602,7 +3601,7 @@ module Capybara
         history_handling: 'push',
         traversal: nil,
         replayed: nil,
-        referer: page_url,
+        referer: nil,
         referrer_policy: nil,
         source_policy: nil,
         user_activated: false
@@ -6846,29 +6845,27 @@ module Capybara
 
       # A frame container's own attribute navigation — the bridge's realmHooks.frameWindow build of its `src` (HTML
       # "process the iframe attributes": navigate, its source document the container's node document) — fetched as any
-      # navigation that makes a request is (navigate.rs, `run_navigation`): its referrer the container's document's —
-      # a srcdoc one's its own container's — under the policy the container's `referrerpolicy` attribute sets, else that
-      # document's (`realm_referrer`); a reload's by the document reloading, referred as its entry's document's request was
-      # (`entry_referrer`), another document's by that one under its own policy (Chrome: the container's attribute none
-      # of its). Its hops through a service worker that controls it where every ancestor is a secure context
-      # (`secure_ancestors`, the JS caller's chain), matched in the frame's container's top-level site. A request into the
-      # scope of a worker still activating waits for it — but a caller in a script (`defer_ok`: the iframe build) can't block for it, the settling message
-      # perhaps this very page's script's to send: `{'deferred' => true}`, the caller parking its build until the activated
-      # marker makes it again (swRetryDeferredNavs). Returns rackFetch's response wire shape (the JS frame builder reads
-      # body / headers / url / redirected / charset), `{'error' => true, 'url'}` for a failed navigation (respondWith network
-      # error / redirect loop / a blocked opener policy), its URL the hop it failed at — or `{'no_document' => true}` for
-      # one that made none: a 204 / 205, a hand-off, a download (saved by the container's document, `download_realm`).
+      # navigation that makes a request is (navigate.rs, `run_navigation`): made by the container's document — a srcdoc
+      # one referring as its own container's does — under the policy the container's `referrerpolicy` attribute sets,
+      # else that document's (`navigation_source`); a reload by the document reloading (`initiator_realm`), referred as
+      # its entry's request was (`referrer`: frame_response.rs, session_history.rs `frame_reload_referrer`; Chrome: the
+      # container's attribute none of its). Its hops through a service worker that controls it where every ancestor is a
+      # secure context (`secure_ancestors`, the JS caller's chain), matched in the frame's container's top-level site. A
+      # request into the scope of a worker still activating waits for it — but a caller in a script (`defer_ok`: the
+      # iframe build) can't block for it, the settling message perhaps this very page's script's to send:
+      # `{'deferred' => true}`, the caller parking its build until the activated marker makes it again
+      # (swRetryDeferredNavs). Returns rackFetch's response wire shape (the JS frame builder reads body / headers / url /
+      # redirected / charset), `{'error' => true, 'url'}` for a failed navigation (respondWith network error / redirect
+      # loop / a blocked opener policy), its URL the hop it failed at — or `{'no_document' => true}` for one that made
+      # none: a 204 / 205, a hand-off, a download (saved by the container's document, `download_realm`).
       def frame_navigation_fetch(
         url,
-        referrer_source,
+        container_realm:,
+        referrer: nil,
         is_reload: false,
         secure_ancestors: true,
-        method: 'GET',
-        body: nil,
-        content_type: nil,
         defer_ok: false,
         dest: 'iframe',
-        container_realm: nil,
         referrer_policy: nil,
         initiator_realm: nil,
         sandbox: nil,
@@ -6883,31 +6880,39 @@ module Capybara
           from_document(download_realm.to_i) { save_downloaded_response(url, {'content-type' => mime}, [bytes], sandbox: sandbox) } if mime && download_realm
           return {'no_document' => true}
         end
-        source_realm = container_realm
-        referrer = container_realm ? realm_referrer(container_realm.to_i, referrer_policy) : [referrer_source, referrer_policy]
-        if initiator_realm && (initiator_realm.to_i.zero? || @runtime.frame_realm_present?(initiator_realm.to_i))
-          referrer = is_reload ? entry_referrer(initiator_realm.to_i, current_frame_history_entry(initiator_realm.to_i) || {}) : realm_referrer(initiator_realm.to_i)
-          source_realm = initiator_realm
-        end
-        sw = sw_registered?
-        navigation = Native::Navigation.new({
+        # (…the container's document's, where the document reloading is gone)
+        initiator = navigation_source(initiator_realm) if initiator_realm
+        navigation = new_navigation({
           kind:         'container',
           url:          url.to_s,
-          body:         (body.to_s.b unless method.to_s.casecmp?('GET')),
-          content_type: content_type,
-          initiator:    (navigation_source(source_realm) if source_realm),
-          referrer:     [referrer[0].to_s, referrer[1].to_s],
+          initiator:    initiator || navigation_source(container_realm, referrer_policy),
+          referrer:     (referrer if initiator),
           activated:    user_activated,
           reload:       is_reload,
-          sw:           ([@sw_partition, secure_ancestors, blob_partition_site(container_realm.to_i)] if sw),
           defers:       defer_ok,
-          client_space: @client_space,
-          replaces:     (replaces_realm ? sw_replaced_document(replaces_realm) : [mint_resulting_client_id, container_realm && document_origin(container_realm)] if sw),
-          ancestors:    container_realm && @runtime.realm_direct_call(0, 'ancestorDocuments', container_realm.to_i, true),
-          dest:         dest.to_s,
-          jar:          @cookie_jar
-        })
+          ancestors:    @runtime.realm_direct_call(0, 'ancestorDocuments', container_realm.to_i, true),
+          dest:         dest.to_s
+        }) {
+          replaced = replaces_realm ? sw_replaced_document(replaces_realm) : [mint_resulting_client_id, document_origin(container_realm)]
+          [secure_ancestors, blob_partition_site(container_realm.to_i), replaced]
+        }
         run_navigation(navigation, NavigationHost.new(kind: :container, realm: container_realm.to_i, sandbox: sandbox, download_realm: download_realm))
+      end
+      # A navigation (navigate.rs `Navigation`) of `params`, with what every one takes of the session — the space its
+      # reserved client ids are made in, its cookie jar — and, where a service worker registration could answer it, what
+      # the block gives of it, read only then: whether its navigable may be controlled at an HTTPS URL, the top-level site
+      # a frame's registration is matched in (none a top-level one's: each URL's own), and the document it replaces.
+      private def new_navigation(params)
+        sw = sw_registered?
+        controlled, site, replaces = yield if sw
+        Native::Navigation.new(
+          params.merge(
+            sw:           ([@sw_partition, controlled, site] if sw),
+            replaces:     replaces,
+            client_space: @client_space,
+            jar:          @cookie_jar
+          )
+        )
       end
       # …its response, as the frame builder reads it (`frame_navigation_fetch`): of its last hop `hop` (`document` its body)
       # where its step makes a document (navigation_commit.rs `Step`).
@@ -10642,12 +10647,10 @@ module Capybara
 
         # …made by the document that navigates it — or, that one gone since it began it, by the URL and the policy it
         # referred by then (`source`, `policy`: its source snapshot params); a script's reload or traversal by the window's
-        # document, "as if navigable navigated itself"; the user's by none, as the page's (`replay_history_entry`) — its
-        # client the window's, Sec-Fetch-Site a user's (navigate.rs `request`).
+        # document, "as if navigable navigated itself", referred as that document refers; the user's by none, as the
+        # page's (`replay_history_entry`) — its client the window's, Sec-Fetch-Site a user's (navigate.rs `request`).
         initiator ||= realm_id unless by_user
-        source, policy = realm_referrer(initiator.to_i) if source.nil? && initiator && !by_user
-        sw = sw_registered?
-        navigation = Native::Navigation.new({
+        navigation = new_navigation({
           kind:           'window',
           url:            url.to_s,
           body:           post&.first&.b,
@@ -10661,19 +10664,15 @@ module Capybara
           initiator:      (navigation_source(initiator) if initiator),
           referrer:       ([source, policy.to_s] if source),
           # (…its source's policy container as its plan snapshotted it: navigation_plan.rs `Location::container`)
-          source_policy:  container || (policy_container(initiator) if initiator && !by_user),
+          source_policy:  container,
           activated:      activated == true,
-          sw:             ([@sw_partition, true, nil] if sw),
           defers:         true,
-          client_space:   @client_space,
           client:         (navigation_source(realm_id) if by_user),
-          replaces:       (sw_replaced_document(realm_id) if sw),
           leaving_origin: document_origin(realm_id),
           opened:         window_opened?(realm_id),
-          jar:            @cookie_jar,
           blob:           (blob = host_blob(blob)) && [blob[:type], blob[:bytes].to_s]
-        })
-        plan = {kind: kind, url: url, referred: replayed&.fetch(:referer, nil), policy: policy}
+        }) { [true, nil, sw_replaced_document(realm_id)] }
+        plan = {kind: kind, referred: replayed&.fetch(:referer, nil)}
         navigate_with(navigation, NavigationHost.new(kind: :window, realm: realm_id, history: history, initiator: initiator, source: source, by_user: by_user, plan: plan, replayed: id))
       end
       # …whether window realm `realm`'s browsing context is an auxiliary one whose opener is there, not disowned
@@ -10716,7 +10715,8 @@ module Capybara
             made[:creator] = [source, realm_id]
             # (…a reload's referrer the document's it replaces, the engine's to read: document_init.rs `reload_referrer`)
             made[:reload_referrer] = realm_id if kind == 'reload'
-            referrer = window_about_blank_referrer(kind, source, host.source, host.plan[:policy], host.plan[:referred], url) unless kind == 'reload'
+            # (…another's referred as its request would be — a traversal's as its entry was, sent as it is)
+            referrer = host.plan[:referred] if kind == 'traverse'
           end
         when 'blob_document'
           body = document_payload(blob[:bytes])
@@ -10818,14 +10818,6 @@ module Capybara
       # The session history of window realm `realm`'s document — its traversable's, a window `window.open` made in this
       # isolate (`traversable_history`).
       private def window_history(realm) = traversable_history(@runtime.frame_realm_tree(realm)[4])
-      # …the referrer of an about:blank document a window's navigation but a reload makes: a traversal's its entry's
-      # (`referred`), else the initiator's under the policy it navigated under (`source`, `policy`).
-      private def window_about_blank_referrer(kind, initiator, source, policy, referred, url)
-        return referred if kind == 'traverse'
-
-        source, policy = realm_referrer(initiator, policy) if source.nil?
-        source && Native.request_referrer(policy, source, url)
-      end
       # The page's reload its `location.reload()` planned (navigation_plan.rs `planReload`), taken after the call returns:
       # running it inside the V8 call would rebuild the Context under it, which V8 terminates with a
       # `ScriptTerminatedError`. (…`activated` whether the page had transient activation as it was called)
@@ -10892,7 +10884,7 @@ module Capybara
           cur = history&.entry(id)
           reload_url = cur[:url] if cur && cur[:url]
           if cur && Native.frame_route(reload_url.to_s, 'GET') == 'fetch' && @runtime.frame_realm_alive?(realm_id)
-            navigate_realm_self(realm_id, reload_url, cur[:body], cur[:content_type], handling: 'reload', replayed: id, referrer: entry_referrer(realm_id, cur), initiator: realm_id)
+            navigate_realm_self(realm_id, reload_url, cur[:body], cur[:content_type], handling: 'reload', replayed: id, initiator: realm_id)
           else
             # (…by the realm whose document holds its container: a nested frame's, its parent frame's)
             frame_realm_host_call(parent, 'reloadFrameByRealm', realm_id, reload_url)
@@ -11050,20 +11042,6 @@ module Capybara
 
         yield history, nav
       end
-      # The Referer and policy a reload or a traversal of frame realm `realm_id`'s `entry` refers by: its document state's
-      # request referrer and policy (navigation_commit.rs `Commit::sent`) — an entry of a document the container loaded
-      # its document's referrer, as it was determined, sent as it is; and of a frame with no entry yet, its document's.
-      def entry_referrer(realm_id, entry)
-        return [entry[:referer], entry[:referrer_policy].to_s] if entry.key?(:referer)
-
-        [entry.fetch(:referrer) { @runtime.realm_direct_call(realm_id, 'documentReferrer').to_s }, 'unsafe-url']
-      end
-      # The frame's CURRENT history entry (the loaded document), or nil — read by a reload to decide
-      # whether to re-POST.
-      def current_frame_history_entry(realm_id)
-        history, id = frame_entry(realm_id)
-        history&.entry(id)
-      end
       # The frame realm `realm_id` leaving its current entry: the entry's URL snapshotted now — keeping how it was reached
       # (a POST entry's body and content type: leaving a document doesn't change the request that loaded it, so a later
       # traversal back re-POSTs rather than GET-ing) — and its form state as the document is unloaded, as the next is
@@ -11196,8 +11174,7 @@ module Capybara
           blob = host_blob(frame_realm_host_call(parent, 'takeFrameNavBlob', realm_id, url, false, false))
           return reload_frame_realm_by_id(realm_id, url, blob ? blob[:bytes] : '', blob ? blob[:type] : 'text/html', **restored, history_state: [entry[:state]])
         end
-        navigate_realm_self(realm_id, url, entry[:body], entry[:content_type], handling: 'traverse', replayed: id, referrer: entry_referrer(realm_id, entry),
-                                                                                initiator: (realm_id unless by_user), restored: restored)
+        navigate_realm_self(realm_id, url, entry[:body], entry[:content_type], handling: 'traverse', replayed: id, initiator: (realm_id unless by_user), restored: restored)
       end
       # A form submitted in realm `realm_id`'s document — the page's, an entered frame's, one a frame's script submitted —
       # its request as it was submitted (`spec`, serialized in that realm: its shadow trees' controls left out, its action
@@ -11246,22 +11223,22 @@ module Capybara
 
         method, url, body, content_type = request
         post = method == 'GET' ? nil : [body, content_type]
-        initiator = route[:referrer]
+        referrer = route[:referrer]
         # (…whether its window had transient activation as it was submitted: navigation_plan.rs `planFormSubmission`)
         activated = spec['userActivated'] == true
         case how
         # (…a window's of this isolate navigated as its own location navigates it, its entry replaced by its own form's
         # submission alone: `navigate_window_realm`)
         when :window
-          navigate_window_realm(at, 'location', [url, spec['replace'] == true && route[:own], realm_id, *initiator, activated, nil], post: post)
+          navigate_window_realm(at, 'location', [url, spec['replace'] == true && route[:own], realm_id, *referrer, activated, nil], post: post)
         when :frame
           # (…a GET to a fragment of the document its frame is at moved within it: HTML "navigate to a fragment", the
           # frame's document's to tell — session_history.rs `navigateToFragment`, none of another URL)
           return if !post && @runtime.frame_realm_alive?(at) && @runtime.realm_call(at, 'fragmentNavigate', url, false) == true
 
-          navigate_frame_realm(at, url, post, referrer: initiator, initiator: realm_id, user_activated: activated)
+          navigate_frame_realm(at, url, post, referrer: referrer, initiator: realm_id, user_activated: activated)
         when :page
-          submit_into_page(realm_id, spec, url, post, initiator, activated, own: route[:own])
+          submit_into_page(realm_id, url, post, referrer, activated, replace: route[:own] && spec['replace'] == true)
         end
       end
       # …a frame's navigation by a form whose request could not be made: its document asked whether it may be unloaded, its
@@ -11274,21 +11251,12 @@ module Capybara
         end
       end
       # …into the page: the page's own form navigating it in place — replacing its session history entry where it is not
-      # completely loaded yet (`spec['replace']`), with no Referer for `rel=noreferrer` — or a frame's adding the page's
-      # entry, whether the frame's document is completely loaded or not: a form's replaces only its own navigable's (HTML
-      # "plan to navigate", the form document the target's active document).
-      private def submit_into_page(realm_id, spec, url, post, initiator, activated, own:)
-        unless own
-          return in_top_context { navigate_top_from(realm_id, initiator, url, post: post, user_activated: activated) }
-        end
-
-        policy   = Native.link_noreferrer(spec['rel'].to_s) ? 'no-referrer' : nil
-        handling = spec['replace'] == true ? 'replace' : 'push'
-        # (…a POST's Origin the form document's, `null` where that is opaque: `navigation_source`)
-        initiating = {initiator: navigation_source(0), source_policy: policy_container(0)}
-        return navigate(url, referrer_policy: policy, history_handling: handling, user_activated: activated, **initiating) unless post
-
-        navigate_post(url, *post, referrer_policy: policy, history_handling: handling, user_activated: activated, **initiating)
+      # completely loaded yet (`replace`) — or a frame's adding the page's entry, whether the frame's document is
+      # completely loaded or not: a form's replaces only its own navigable's (HTML "plan to navigate", the form document
+      # the target's active document). Referred as its route says (`referrer`: the form document's, under its policy or
+      # `rel=noreferrer`'s).
+      private def submit_into_page(realm_id, url, post, referrer, activated, replace:)
+        in_top_context { navigate_top_from(realm_id, referrer, url, post: post, replace: replace, user_activated: activated) }
       end
       # …a `javascript:` action's script run in realm `target`'s document, navigated by realm `realm_id`'s.
       # (…none of a frame realm disposed since it was routed: `realm_call` would run it in the page)
@@ -11350,9 +11318,9 @@ module Capybara
       # A navigation of frame realm `realm_id` to `url` — its document's own, a link's or a form's targeting it, another
       # document's `location` of it — a GET, or a POST of `post` ([body, content type]): its entry (`handling` :push, or
       # :replace the active one: a `location.replace`, a navigation of a document not completely loaded yet,
-      # `begin_frame_entry`) made as its document is, its Referer `referrer` ([source, policy]: its source snapshot params,
-      # its own document's by default) and its initiator the document of realm `initiator` (its own by default: an opaque
-      # one's cross-site, its Origin `null`) — where it goes of its URL's scheme the engine's (navigation_fetch.rs
+      # `begin_frame_entry`) made as its document is, its initiator the document of realm `initiator` (its own by default:
+      # an opaque one's cross-site, its Origin `null`) and its Referer `referrer` ([source, policy]: its source snapshot
+      # params, the initiator's by default) — where it goes of its URL's scheme the engine's (navigation_fetch.rs
       # `frame_route`): an HTTP(S) URL's fetched (`navigate_realm_self`); a POST to a URL no network answers —
       # about:blank's, a `data:` URL's — answered as a GET is (Chrome and Firefox alike), any other's failing; a URL no
       # fetch here answers (blob:, data:, about:, javascript:, a relative one) made as the container's own path makes it
@@ -11369,7 +11337,6 @@ module Capybara
         return commit_failed_frame_form(realm_id, url) if route == 'fail'
 
         if route == 'fetch'
-          referrer ||= realm_referrer(realm_id)
           navigate_realm_self(realm_id, url, *post, handling: handling.to_s, referrer: referrer, initiator: initiator, user_activated: user_activated, superseded: superseded)
         elsif !superseded
           navigate_frame_by_realm(realm_id, url, handling, sandbox, prompted: route != 'javascript')
@@ -11395,10 +11362,9 @@ module Capybara
       # "as if navigable navigated itself"). A controlled one's hops through the SW's fetch event first (mode 'navigate' — a
       # POST's body the SW reads via event.request.text()), skipped where an https navigation sits under an insecure
       # ancestor (`sw_may_control_frame_navigation?`), its reserved client adopted by the rebuilt realm.
-      private def navigate_realm_self(realm_id, url, body = nil, content_type = nil, handling:, referrer:, initiator:, user_activated: false, replayed: nil, restored: {}, superseded: false)
+      private def navigate_realm_self(realm_id, url, body = nil, content_type = nil, handling:, initiator:, referrer: nil, user_activated: false, replayed: nil, restored: {}, superseded: false)
         nav, _, _, history = frame_navigable(realm_id)
-        sw = sw_registered?
-        navigation = Native::Navigation.new({
+        navigation = new_navigation({
           kind:         'frame',
           url:          url.to_s,
           body:         body&.b,
@@ -11411,16 +11377,12 @@ module Capybara
           initiator:    (navigation_source(initiator) if initiator),
           referrer:     referrer && [referrer[0].to_s, referrer[1].to_s],
           activated:    user_activated,
-          sw:           ([@sw_partition, sw_may_control_frame_navigation?(realm_id), blob_partition_site(realm_id)] if sw),
           defers:       true,
-          client_space: @client_space,
           client:       (navigation_source(realm_id) if initiator.nil?),
-          replaces:     (sw_replaced_document(realm_id) if sw),
           ancestors:    @runtime.realm_direct_call(0, 'ancestorDocuments', realm_id.to_i),
           dest:         @runtime.realm_direct_call(0, 'frameDestination', realm_id.to_i),
-          jar:          @cookie_jar,
           superseded:   superseded
-        })
+        }) { [sw_may_control_frame_navigation?(realm_id), blob_partition_site(realm_id), sw_replaced_document(realm_id)] }
         navigate_with(navigation, NavigationHost.new(kind: :frame, realm: realm_id, history: history, replayed: replayed, restored: restored))
       end
       # The frame realm `realm_id`'s navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its entry done with as
@@ -11719,7 +11681,7 @@ module Capybara
       # document's now otherwise)
       def navigate_top_from(realm, initiator, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil)
         source, policy = initiator
-        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm), source_policy: container || policy_container(realm)}
+        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm), source_policy: container}
         from_document(realm) do
           handling = replace ? 'replace' : 'push'
           if post
@@ -11733,14 +11695,27 @@ module Capybara
       # a traversal no document began (navigate.rs, session_history.rs `Initiator`), read at once: the URL its site and
       # origin are of — an about:blank one's creator's — whether that origin is opaque (a sandboxed document's: its Origin
       # `null`, of no site, cross-site to every URL, for Fetch Metadata and cookies alike), whether it has a cross-site
-      # ancestor (Fetch "determine the same-site mode" step 4, of the request's client), its service worker client, and
-      # the realm it is (which the host's steps read; the engine none of) — none for a realm gone since.
-      private def navigation_source(realm)
+      # ancestor (Fetch "determine the same-site mode" step 4, of the request's client), the Referer it sends — under
+      # `element_policy`, a link's or a container's, else its own — and its policy container, which a navigation it begins
+      # snapshots where it names none (navigate.rs `Machine::new`), its service worker client, and the realm it is (which
+      # the host's steps read; the engine none of) — one read of it (referrer.rs `navigationSource`); none for a realm gone
+      # since.
+      private def navigation_source(realm, element_policy = nil)
         realm = realm.to_i
         return unless realm.zero? || @runtime.frame_realm_present?(realm)
 
-        url, _policy, opaque, _realm, _source, cross_site_ancestor = request_client(realm)
-        {url: url, opaque: opaque == true, cross_site_ancestor: cross_site_ancestor == true, client_id: sw_client_id(realm), realm: realm}
+        # (…the page's URL alone before the page has a realm to ask, as `request_client`'s)
+        url, opaque, cross_site_ancestor, referrer, policy, container =
+          @runtime.realm_direct_call(0, 'navigationSource', realm, element_policy.to_s) || [page_url, false, false, page_url, element_policy.to_s]
+        {
+          url:                 url,
+          opaque:              opaque == true,
+          cross_site_ancestor: cross_site_ancestor == true,
+          client_id:           sw_client_id(realm),
+          realm:               realm,
+          referrer:            [referrer, policy],
+          policy_container:    container
+        }
       end
       # The document a navigation replaces, `[its client id, its origin]`: `event.replacesClientId`, HTML's "replaces client id",
       # for a request of its origin alone (w3c/ServiceWorker#1679 asks for that check, open: Chrome and Firefox expose none).
@@ -11768,7 +11743,8 @@ module Capybara
       # (…`user_activated` its source snapshot's transient activation — the address bar's always: `visit` — which its
       # request carries across its redirects: Fetch's `Sec-Fetch-User`)
       # (…`initiator` the initiating document as it is now — `navigation_source` — none for one no document began: the
-      # user's; `source_policy` its policy container as its source snapshot took it)
+      # user's; `referer` / `referrer_policy` and `source_policy` its Referer and policy container as its source snapshot
+      # took them, where they are not the initiator's now)
       # (…`history_handling` how it is of the page's session history: 'push' an entry after the current one, 'replace' one
       # in its place, 'reload' and 'traverse' a replay — `traversal` a traversal's `[step, entry]`, the step it goes to and
       # the entry it makes the document of again: navigation_commit.rs `Handling` — `replayed` the entry a replay makes the
@@ -11777,7 +11753,7 @@ module Capybara
       def navigate(
         url,
         initiator:,
-        referer: page_url,
+        referer: nil,
         referrer_policy: nil,
         history_handling: 'push',
         traversal: nil,
@@ -11840,8 +11816,7 @@ module Capybara
         # (…the entry a replay goes to: a reload's the active one, a traversal's its own)
         replayed ||= traversal ? traversal[1] : @session_history.active(0) if replay
         traversed = replay && !initiator
-        sw = sw_registered?
-        navigation = Native::Navigation.new({
+        navigation = new_navigation({
           kind:           'page',
           url:            url.to_s,
           body:           body&.b,
@@ -11853,19 +11828,15 @@ module Capybara
           traversable:    @session_history.id,
           begun:          ongoing,
           initiator:      initiator,
-          referrer:       referer && [referer, (referrer_policy || main_document_referrer_policy).to_s],
+          referrer:       referer && [referer, referrer_policy.to_s],
           source_policy:  source_policy,
           activated:      user_activated,
-          sw:             ([@sw_partition, true, nil] if sw),
           defers:         true,
-          client_space:   @client_space,
           client:         (navigation_source(0) if traversed),
-          replaces:       (sw_replaced_document(0) if sw && window_has_document?),
           leaving_origin: (leaving_document_origin unless replay),
-          jar:            @cookie_jar,
           blob:           blob && [blob[:type], blob[:bytes].to_s],
           flushes:        true
-        })
+        }) { [true, nil, (sw_replaced_document(0) if window_has_document?)] }
         navigate_with(navigation, NavigationHost.new(kind: :page, realm: 0, history: @session_history, initiator: initiator, source: referer, replayed: replayed))
       end
       # A navigation (`run_navigation`), with what its navigable's kind does around it: the page's — its tasks flushed as it
