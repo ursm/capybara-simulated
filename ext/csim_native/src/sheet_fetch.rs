@@ -20,7 +20,7 @@ use std::rc::Rc;
 use crate::dom::{realm, realm_id, register, NodeId};
 use crate::font_files::Terminated;
 use crate::subresource_judge::{facts_of, judge, Consumer, Facts, J_CSS_MODULE, J_SHEET, SRC_ASSET, SRC_NETWORK, SRC_SCHEME, SRC_SW_SYNC, S_NO_BODY, V_CROSS_ORIGIN, V_FETCHED, V_OK};
-use crate::subresource_obtain::{call, now, H_ASSET, H_CHARSET, H_CONTROLLER, H_DOCUMENT, H_FILE, H_SW_ANSWER};
+use crate::subresource_obtain::{call, now, H_ASSET, H_CONTROLLER, H_DOCUMENT, H_FILE, H_SW_ANSWER};
 use crate::subresource_plan::{plan_in, PLAN_REQUEST};
 
 // A sheet's owner, and its node document (its request's client's).
@@ -382,8 +382,7 @@ struct Env {
 }
 fn env(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>) -> Result<Env, Terminated> {
     let doc = call(scope, host, H_DOCUMENT, &[])?.and_then(|d| v8::Local::new(scope, d).integer_value(scope)).and_then(NodeId::from_i64);
-    let charset = call(scope, host, H_CHARSET, &[])?;
-    let charset = crate::subresource_obtain::text_of(scope, charset).unwrap_or_default();
+    let charset = crate::subresource_obtain::document_charset(scope, doc);
     Ok(Env { doc, charset })
 }
 

@@ -111,4 +111,26 @@ RSpec.describe 'Document encoding' do
     }
     expect(got).to eq('Shift_JIS:あ')
   end
+
+  # A script's and a sheet's text decoded in their document's encoding where their Content-Type names none — the
+  # document's own, not what a page's `characterSet` getter answers.
+  it "decodes a script and a sheet in the document's encoding, whatever its characterSet getter says" do
+    s = simulated_session(app(
+      '/'      => ['text/html', '<!DOCTYPE html><meta charset=shift_jis><p id=p>x</p>'],
+      '/s.js'  => ['text/javascript', "window.got = '\x82\xA0';"],
+      '/s.css' => ['text/css', "#p::after { content: '\x82\xA0'; }"]
+    ))
+    s.visit '/'
+    s.execute_script(<<~JS)
+      Object.defineProperty(Document.prototype, 'characterSet', { get: () => 'UTF-8' });
+      document.head.append(Object.assign(document.createElement('script'), { src: '/s.js' }));
+      document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/s.css' }));
+    JS
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const wait = () => window.got && document.styleSheets.length ? done([window.got, getComputedStyle(p, '::after').content]) : setTimeout(wait, 10);
+      wait();
+    JS
+    expect(got).to eq(['あ', '"あ"'])
+  end
 end
