@@ -14,7 +14,7 @@
 
 use std::cell::RefCell;
 
-use magnus::{function, method, prelude::*, Error, RModule, RString, Ruby};
+use magnus::{function, method, prelude::*, Error, RHash, RModule, RString, Ruby};
 
 use crate::fetch_chain::{Followed, Judged, RequestChain, MAX_REDIRECTS};
 use crate::referrer::{http_origin, RedirectTaint};
@@ -25,6 +25,9 @@ struct Hops {
     answered_by: Option<u32>,
     // Whether the network answered the script.
     from_network: bool,
+    // …or a service worker did: the facts of its answer a Resource Timing entry is made of — its status, its URL, its
+    // `Content-Type` and its body's size.
+    worker_answer: Option<(u32, String, Option<String>, usize)>,
     // The referrer policy the response that answered it sets, '' for none.
     policy: &'static str,
 }
@@ -85,6 +88,7 @@ impl WorkerScriptFetch {
                 },
                 answered_by: None,
                 from_network: false,
+                worker_answer: None,
                 policy: "",
             }),
         }
@@ -119,8 +123,12 @@ impl WorkerScriptFetch {
         }
         let step = rb_self.step(reply.number("status").unwrap_or(200), &reply.locations(), Some(reply.text("url").to_owned()));
         rb_self.st.borrow_mut().policy = reply.header("referrer-policy").as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
-        let body = (step == Step::Script).then(|| ruby.str_from_slice(&reply.bytes("body_b64").unwrap_or_default()));
-        Ok(Some((step.name(), body)))
+        let bytes = (step == Step::Script).then(|| reply.bytes("body_b64").unwrap_or_default());
+        if let Some(bytes) = &bytes {
+            let target = rb_self.st.borrow().chain.target.clone();
+            rb_self.st.borrow_mut().worker_answer = Some((reply.number("status").unwrap_or(200), target, reply.header("content-type"), bytes.len()));
+        }
+        Ok(Some((step.name(), bytes.map(|b| ruby.str_from_slice(&b)))))
     }
 
     // #network(status, url, policy) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the
@@ -181,10 +189,26 @@ impl WorkerScriptFetch {
         self.st.borrow().answered_by
     }
     // #timed?: whether the script came from the network for a dedicated worker, whose creator files a Resource Timing
-    // entry of its fetch (a classic one's 'other', a module one's 'script'): a service worker's answer has none of its
-    // own, nor has a shared worker's script.
+    // entry of its fetch (a classic one's 'other', a module one's 'script') — the network's response's facts the host's
+    // (Native.resource_timing_meta) — where a shared worker's script, no subresource of any one document, files none.
     fn timed(&self) -> bool {
         !self.shared && self.st.borrow().from_network
+    }
+    // #answer_timing -> …and, a service worker's answer the script, the facts its entry is made of, as
+    // Native.resource_timing_meta gives a response's (Chrome 156 files one: initiator type 'other', a worker start);
+    // nil for none.
+    fn answer_timing(ruby: &Ruby, rb_self: &Self) -> Result<Option<RHash>, Error> {
+        let st = rb_self.st.borrow();
+        let Some((status, url, content_type, size)) = st.worker_answer.as_ref().filter(|_| !rb_self.shared) else { return Ok(None) };
+        let meta = ruby.hash_new();
+        let headers = ruby.hash_new();
+        headers.aset("content-type", content_type.clone())?;
+        meta.aset("url", url.as_str())?;
+        meta.aset("status", *status)?;
+        meta.aset("headers", headers)?;
+        meta.aset("bytes", *size)?;
+        meta.aset("encoded", *size)?;
+        Ok(Some(meta))
     }
 }
 
@@ -200,6 +224,7 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("redirects", method!(WorkerScriptFetch::redirects, 0))?;
     class.define_method("controller", method!(WorkerScriptFetch::controller, 0))?;
     class.define_method("timed?", method!(WorkerScriptFetch::timed, 0))?;
+    class.define_method("answer_timing", method!(WorkerScriptFetch::answer_timing, 0))?;
     Ok(())
 }
 

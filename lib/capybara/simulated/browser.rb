@@ -5219,8 +5219,9 @@ module Capybara
       # Returns {body:, url:, controller:, policy:, timing:} — `url` the FINAL RESPONSE URL, which becomes the worker's
       # self.location and the base its importScripts()/fetch() resolve against (a SW respondWith(fetch(elsewhere)) moves
       # it — Case #3's subdir); `controller` the SW that got the LAST fetch event, which controls the worker even where the
-      # final URL left every scope, nil for none; `policy` the referrer policy its response sets ('' none); `timing` the facts of the network's response where its creator files a
-      # Resource Timing entry of it (`WorkerScriptFetch#timed?`) — nil where the final response is no script (an HTTP
+      # final URL left every scope, nil for none; `policy` the referrer policy its response sets ('' none); `timing` the
+      # facts of the response — the network's, a service worker's answer's — where its creator files a Resource Timing
+      # entry of it (`WorkerScriptFetch#timed?`, `#answer_timing`) — nil where the final response is no script (an HTTP
       # error, a redirect it cannot follow: the worker fails to load), or :error where the load is BLOCKED (a network
       # error, a network-error respondWith, a response type same-origin mode forbids, a cross-origin / non-http Location, a
       # redirect loop) — it must fail the worker start, never fall back to the network.
@@ -5237,7 +5238,7 @@ module Capybara
           next if step == 'follow'
           break unless step
 
-          return worker_script_answer(step) { {body: body, url: fetch.target, controller: fetch.controller, policy: fetch.referrer_policy} }
+          return worker_script_answer(step) { {body: body, url: fetch.target, controller: fetch.controller, policy: fetch.referrer_policy, timing: fetch.answer_timing} }
         end
         res = rack_fetch('GET', fetch.target, '', {}, 'follow', 'same-origin', credentials: credentials, client_url: client_url, client_origin: client_origin,
                                                                                referrer_policy: referrer_policy, dest: shared ? 'sharedworker' : 'worker',
