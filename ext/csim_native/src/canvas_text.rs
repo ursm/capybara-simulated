@@ -32,11 +32,11 @@ pub(crate) struct Setting {
 }
 
 impl Setting {
-    // A line set as a page's text is painted (paint.rs): in `face` at `size` px, kerned, its own capitals or small ones, in
-    // its direction, from its left edge on its alphabetic baseline, unspaced — its spacing is in the pen steps the flow
-    // placed it by.
-    pub(crate) fn painted(face: i32, size: f64, small_caps: bool, rtl: bool) -> Setting {
-        Setting { face, size, kerning: true, small_caps, rtl, align: 0.0, baseline: Baseline::Alphabetic, letter: 0.0, word: 0.0 }
+    // A line set as a page's text is painted (paint.rs): in `face` at `size` px, kerned, its own glyphs (no small
+    // capitals: layout measures none), in its direction, from its left edge on its alphabetic baseline, unspaced — its
+    // spacing is in the pen steps the flow placed it by.
+    pub(crate) fn painted(face: i32, size: f64, rtl: bool) -> Setting {
+        Setting { face, size, kerning: true, small_caps: false, rtl, align: 0.0, baseline: Baseline::Alphabetic, letter: 0.0, word: 0.0 }
     }
     // The state's — the canvas element's direction where `direction: inherit` takes it, the root's font size where a
     // letter or word spacing is in `rem` (canvas_state.rs `inherited_rtl`, `root_font_size`), each a style read asked
@@ -170,7 +170,7 @@ fn canvas_draw_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let slot = args.get(5).uint32_value(scope).unwrap_or(0) as usize;
     draw_text(scope, h, slot, &text, [x, y], max_width, |scope| setting_args(scope, &args, h, 6));
 }
-// `fillText()` / `strokeText()` on the context's bitmap (`canvasBitmap`) with the style in `slot` — a page's, and the
+// `fillText()` / `strokeText()` on the context's bitmap with the style in `slot` — a page's, and the
 // painter's text (paint.rs) — the line placed at (x, y) through the CTM by `textAlign` and `textBaseline`, condensed to
 // `max_width` (one given that is not above 0 drawing nothing, None none), spaced a character at a time where letter or
 // word spacing opens gaps a line's single mask has no room for: set as `setting` says, asked only of a text that draws.

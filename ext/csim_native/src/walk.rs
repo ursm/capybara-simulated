@@ -181,6 +181,11 @@ impl Faces {
             }
         }
     }
+    // The face a style's text was laid out with, as the walk was told it — None where it was told none, or not asked:
+    // what the painter draws that text in (paint.rs), asking for nothing.
+    pub(crate) fn laid_out(&self, key: &FaceKey) -> Option<Face> {
+        self.known.get(key).copied().flatten()
+    }
     // The face the walk measures with — None, noted for it to name, where it has not been told (`Walk::face`).
     fn for_walk(&mut self, key: FaceKey) -> Option<Option<Face>> {
         let face = self.known.get(&key).copied();

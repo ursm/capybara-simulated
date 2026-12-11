@@ -552,6 +552,33 @@ RSpec.describe 'save_screenshot', engine_global: true do
     expect(s.evaluate_script('RustyRacer.steps.paintRuns()')).to eq([])
   end
 
+  # Text is drawn in the font layout measured it in, from the same computed values: a font of no size draws nothing
+  # (Chrome and Firefox: `font-size: 0` hides the text).
+  it 'draws nothing of a font of no size' do
+    s = page_with('<p style="margin:0;font-size:0;color:red">zero size text</p><p style="margin:0;font-size:0;color:red">' + 'x' * 40 + '</p>')
+    shot(s) do |img, px, _path|
+      inked = (0...img.height).flat_map {|y| (0...img.width).select {|x| px.call(x, y) != [255, 255, 255] } }
+      expect(inked).to eq([])
+    end
+  end
+
+  # A screenshot is no page action: it paints in the faces layout measured with and asks for none, as a browser's paint
+  # loads no font — what its characters use, the pass that laid them out asked for. A face scoped by `unicode-range` to a
+  # character no text uses is never downloaded (CSS Fonts 4 §4.5), a screenshot of that text included.
+  it 'starts no font load the page can observe' do
+    ahem = File.binread(File.expand_path('wpt/fonts/Ahem.ttf', __dir__))
+    html = '<!DOCTYPE html><meta charset="utf-8"><style>@font-face { font-family: Lazy; src: url(/ahem.ttf); unicode-range: U+41 }</style>' \
+           '<p style="font: 20px Lazy, serif">bcd</p>'
+    s = simulated_session(->(env) {
+      env['PATH_INFO'] == '/ahem.ttf' ? [200, {'content-type' => 'font/ttf'}, [ahem]] : [200, {'content-type' => 'text/html'}, [html]]
+    })
+    s.visit '/'
+    statuses = -> { s.evaluate_script('[...document.fonts].map((f) => f.status).concat(document.fonts.status)') }
+    before = statuses.call
+    shot(s) {}
+    expect([before, statuses.call]).to eq([%w[unloaded loaded], %w[unloaded loaded]])
+  end
+
   # `unicode-bidi: plaintext` takes a paragraph's direction from its first strong character outside any isolate (UAX #9
   # P2), as CSS Writing Modes says: an RLI…PDI around Latin text, then Hebrew, is a right-to-left paragraph.
   it "takes a plaintext paragraph's direction past its isolates" do

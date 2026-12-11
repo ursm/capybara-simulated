@@ -19,7 +19,6 @@ use std::collections::HashMap;
 
 use crate::canvas_state::{CanvasStateHandle, Color};
 use crate::dom::{NodeId, RealmArena};
-use crate::numbers::to_js_string;
 use crate::style::StyleEngine;
 
 // The text pieces the last pass that paints placed (walk_ops.rs `paint_rows`): `[x, y, baseline, width, justify, owner,
@@ -46,9 +45,17 @@ enum Cmd {
     FillRect(usize, [f64; 4]),
     // An element's content drawn into the rectangle — an image's bitmap, a canvas's — where it has any.
     Image(NodeId, [f64; 4]),
-    // Text drawn from its left edge in a colour and a font (the CSS shorthand), right to left or not, at a point,
-    // condensed to a width where one is given.
-    Text { color: usize, font: String, rtl: bool, text: String, at: [f64; 2], max: Option<f64> },
+    // Text drawn from its left edge in a colour and a font, right to left or not, at a point, condensed to a width where
+    // one is given.
+    Text { color: usize, font: Font, rtl: bool, text: String, at: [f64; 2], max: Option<f64> },
+}
+
+// A text's font as layout measured it: the face its style's text was laid out with (walk.rs `Faces::laid_out`, -1 for
+// none) and its size in px.
+#[derive(Clone, Copy)]
+struct Font {
+    face: i32,
+    size: f64,
 }
 
 struct List {
@@ -69,15 +76,13 @@ impl List {
         }));
     }
 
-    // The list drawn on the surface `g`, in realm `cid`: each command by the canvas operation it is (a clip by its path,
-    // a rectangle by `fillRect`, an element's content by `drawImage` into its rectangle, a text by `fillText`), in a
-    // handle scope of its own — what a command made (a clip's mask, a source's bitmap) is garbage once it is drawn, as it
-    // was when each was an op of its own. A command that throws — a clip's mask or an image's pixels too large to
-    // allocate — is left out of the picture and the rest drawn, a screenshot showing what it can; a clip left out takes
-    // what it clips with it, up to the `restore()` that ends it, rather than draw that unclipped.
-    fn draw(&self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle, cid: i32) {
-        // (…a font parsed once, as the shorthand's setter parses it: its size absolute, as a computed one is)
-        let mut fonts: HashMap<&str, Option<crate::cssom_decl::CanvasFont>> = HashMap::new();
+    // The list drawn on the surface `g`: each command by the canvas operation it is (a clip by its path, a rectangle by
+    // `fillRect`, an element's content by `drawImage` into its rectangle, a text by `fillText`), in a handle scope of its
+    // own — what a command made (a clip's mask, a source's bitmap) is garbage once it is drawn, as it was when each was an
+    // op of its own. A command that throws — a clip's mask or an image's pixels too large to allocate — is left out of the
+    // picture and the rest drawn, a screenshot showing what it can; a clip left out takes what it clips with it, up to the
+    // `restore()` that ends it, rather than draw that unclipped.
+    fn draw(&self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle) {
         let mut depth = 0usize;
         let mut skipping: Option<usize> = None;
         for cmd in &self.cmds {
@@ -94,7 +99,7 @@ impl List {
             }
             v8::scope!(let s, &mut *scope);
             v8::tc_scope!(let tc, s);
-            self.command(tc, g, cmd, cid, &mut fonts);
+            self.command(tc, g, cmd);
             if tc.has_terminated() {
                 return;
             }
@@ -106,7 +111,7 @@ impl List {
             }
         }
     }
-    fn command<'l>(&'l self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle, cmd: &'l Cmd, cid: i32, fonts: &mut HashMap<&'l str, Option<crate::cssom_decl::CanvasFont>>) {
+    fn command(&self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle, cmd: &Cmd) {
         use crate::canvas_path::{Path, FILL_NONZERO};
         match cmd {
             Cmd::Save => g.save(scope),
@@ -131,18 +136,12 @@ impl List {
                     crate::canvas_image::draw_image(scope, g, &source, [Some(0.0), Some(0.0), None, None, Some(*x), Some(*y), Some(*w), Some(*h)]);
                 }
             }
+            // (…its characters asking for no `unicode-range` face: the pass that laid them out asked for what they use, and a
+            // screenshot is no page action — it paints with what is there, as a browser's paint loads no font)
             Cmd::Text { color, font, rtl, text, at, max } => {
-                let parsed = fonts.entry(font).or_insert_with(|| crate::cssom_decl::canvas_font(font, || unreachable!("a computed font size is absolute")));
-                let Some(f) = parsed.as_ref() else { return };
-                let (family, bucket, px, small_caps) = (f.family.clone(), crate::font_faces::bucket(f.weight, f.slant != 0), f.px, f.small_caps);
                 g.set_fill(scope, self.colors[*color].clone());
-                let setting = |scope: &mut v8::PinScope<'_, '_>| {
-                    let face = crate::font_resolve::handle(scope, cid, &family, bucket);
-                    crate::canvas_text::Setting::painted(face, px, small_caps, *rtl)
-                };
-                crate::canvas_text::draw_text(scope, g, crate::canvas_state::FILL, text, *at, *max, setting);
-                // (…the `unicode-range` faces its characters asked for begun loading, as a canvas's text has them)
-                crate::font_resolve::faces_wanted(scope, cid);
+                let setting = |_: &mut v8::PinScope<'_, '_>| crate::canvas_text::Setting::painted(font.face, font.size, *rtl);
+                crate::font::probing(|| crate::canvas_text::draw_text(scope, g, crate::canvas_state::FILL, text, *at, *max, setting));
             }
         }
     }
@@ -254,21 +253,20 @@ impl Painter<'_> {
     fn text_color(&mut self, owner: Owner) -> String {
         self.value(owner.element, "color", owner.pseudo).unwrap_or_else(|| "rgb(0, 0, 0)".to_owned())
     }
-    // A font value of the piece's: its element's, or its pseudo-element's.
-    fn font_value(&mut self, owner: Owner, name: &str) -> Option<String> {
-        self.value(owner.element, name, owner.pseudo)
-    }
-    // The CSS font shorthand the canvas takes, built from the same computed values layout measured with — so the glyphs
-    // drawn are the glyphs that were measured. (A page that names no family gets the browser's STANDARD font, a serif in
-    // every major browser.)
-    fn font(&mut self, owner: Owner) -> String {
-        let size = self.font_value(owner, "font-size").map_or(f64::NAN, |v| parse_float(&v));
-        let size = if size.is_nan() || size == 0.0 { 16.0 } else { size };
-        let weight = self.font_value(owner, "font-weight").map_or(400.0, |v| parse_float(&v).trunc());
-        let style = self.font_value(owner, "font-style").unwrap_or_else(|| "normal".to_owned());
-        let family = self.font_value(owner, "font-family").filter(|f| !f.is_empty()).unwrap_or_else(|| "Times New Roman".to_owned());
-        let style = if style == "normal" { String::new() } else { format!("{style} ") };
-        format!("{style}{} {}px {family}", to_js_string(weight), to_js_string(size))
+    // The font a piece is drawn in — its element's, or its pseudo-element's — from the same computed values layout
+    // measured it with, so the glyphs drawn are the glyphs that were measured, in the face that measured them. None for
+    // a font of no size, which draws nothing. (Layout measures neither `font-variant-caps` nor `font-stretch` — its faces
+    // are matched by family, weight and style alone — so neither is drawn: small capitals would be drawn into the advance
+    // of the plain glyphs it measured. Both are layout's to model first.)
+    fn font(&mut self, owner: Owner) -> Option<Font> {
+        let style = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now)?;
+        let f = style.get_font();
+        let size = f64::from(f.font_size.computed_size().px());
+        if !(size > 0.0) {
+            return None;
+        }
+        let face = self.arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f))).map_or(-1, |face| face.handle);
+        Some(Font { face, size })
     }
     // A border side's width: 0 for none — whatever its colour, which decides only whether it shows.
     fn border_width(&mut self, el: NodeId, side: &str) -> f64 {
@@ -498,7 +496,7 @@ impl Painter<'_> {
         self.clipped(box_owner, m, true, |p| {
             let color = p.text_color(owner);
             let Some(color) = p.color(&color) else { return };
-            let font = p.font(owner);
+            let Some(font) = p.font(owner) else { return };
             // The piece's text in visual order on its paragraph's base direction (its element's, or — `unicode-bidi:
             // plaintext` — its own first strong character's), drawn from its left edge whichever that is.
             let rtl = match p.value(owner.element, "unicode-bidi", owner.pseudo).as_deref() {
@@ -514,7 +512,7 @@ impl Painter<'_> {
                 for (k, ch) in text.chars().enumerate() {
                     let (adv, step) = (steps.get(3 * k).copied().unwrap_or(0.0), steps.get(3 * k + 1).copied().unwrap_or(0.0));
                     if adv > 0.0 && !matches!(ch, ' ' | '\u{a0}' | '\t') {
-                        p.list.cmds.push(Cmd::Text { color, font: font.clone(), rtl, text: ch.to_string(), at: [pen, y], max: Some(adv) });
+                        p.list.cmds.push(Cmd::Text { color, font, rtl, text: ch.to_string(), at: [pen, y], max: Some(adv) });
                     }
                     pen += step;
                 }
@@ -706,10 +704,9 @@ fn paint_page(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     crate::dom::style_op(scope, cid, |scope| paint_page_unguarded(scope, &args, rv));
 }
 fn paint_page_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, args);
     let Some((list, [width, height, _, _])) = list_of(scope, args) else { return };
     let Some((_surface, g)) = crate::canvas_state::surface(scope, width, height) else { return };
-    list.draw(scope, g, cid);
+    list.draw(scope, g);
     let pixels = g.readable_bitmap(scope);
     if pixels.is_undefined() { rv.set_null() } else { rv.set(pixels) }
 }
@@ -753,13 +750,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_read_and_write_as_javascript_does() {
+    fn numbers_read_as_javascript_does() {
         assert_eq!(parse_float("13.5px"), 13.5);
         assert_eq!(parse_float(" -2e1px"), -20.0);
         assert_eq!(parse_float("1e"), 1.0);
         assert!(parse_float("px").is_nan());
-        assert_eq!(to_js_string(16.0), "16");
-        assert_eq!(to_js_string(13.333), "13.333");
         assert!(opaque("rgba(0, 0, 0, 0)".to_owned()).is_none());
         assert!(opaque("rgba(0, 0, 0, 0.5)".to_owned()).is_some());
     }

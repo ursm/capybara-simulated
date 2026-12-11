@@ -414,11 +414,17 @@ thread_local! {
 
 // `f` run as a probe of the layout's own — a space's width asked of every run, which may hold none — whose characters ask
 // for no face of a split (CSS Fonts 4 §4.5: a face is downloaded for the text's characters alone, Chrome `g1`).
+// (…restored however `f` ends: one that panics into a caller's `catch_unwind` must not leave every later measure asking
+// for nothing, its web fonts never loaded)
 pub(crate) fn probing<R>(f: impl FnOnce() -> R) -> R {
-    let was = PROBING.replace(true);
-    let r = f();
-    PROBING.set(was);
-    r
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PROBING.set(self.0);
+        }
+    }
+    let _restore = Restore(PROBING.replace(true));
+    f()
 }
 
 // The faces of realm `cid`'s list — the list of generation `list` — a character measured has asked for, by their places,
