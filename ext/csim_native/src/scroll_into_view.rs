@@ -10,22 +10,18 @@ use crate::layout::CLIP_SCROLLS;
 use crate::scroll_boxes::scroll_holder;
 use crate::style::StyleEngine;
 
-// Where a box is aligned in a scrollport along one axis (`ScrollIntoViewOptions`' `block` / `inline`).
+// Where a box is aligned in a scrollport along one axis (`ScrollIntoViewOptions`' `block` / `inline`), by the code the
+// bindings name it with (layout.js `ALIGN`).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Align {
-    Start,
-    Center,
-    End,
-    Nearest,
+    Start = 0,
+    Center = 1,
+    End = 2,
+    Nearest = 3,
 }
 impl Align {
     fn of(code: i32) -> Align {
-        match code {
-            1 => Align::Center,
-            2 => Align::End,
-            3 => Align::Nearest,
-            _ => Align::Start,
-        }
+        [Align::Center, Align::End, Align::Nearest].into_iter().find(|&a| a as i32 == code).unwrap_or(Align::Start)
     }
 }
 

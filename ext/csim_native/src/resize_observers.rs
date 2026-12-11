@@ -13,8 +13,7 @@ use crate::observation_list::ObservationList;
 struct Observation {
     // The target, held — a root, which the realm's context going lets go of (`discard_resize_observers`).
     held: v8::Global<v8::Value>,
-    // Where the observed box's `[inline, block]` sits among the sizes (resize_observation.rs `Sizes`): 0 the border
-    // box, 2 the content box, 4 the device-pixel content box.
+    // Where the observed box's `[inline, block]` sits among the sizes (resize_observation.rs `Sizes`): `BOX_*`.
     box_at: usize,
     // The size of the box last reported — (-1, -1) before the first, which differs from every size, so the first
     // update reports it.
@@ -100,12 +99,19 @@ fn ro_create(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     rv.set_uint32(id);
 }
 
+// Where each box `observe()` asks for sits among the sizes: the border box, the content box, the device-pixel content box.
+const BOX_BORDER: u32 = 0;
+const BOX_CONTENT: u32 = 2;
+const BOX_DEVICE_PIXEL_CONTENT: u32 = 4;
 // __dom.roObserve(id, targetNid, boxAt, target) — the observer observes the target's box anew (`boxAt`, its place
 // among the sizes), at the end of its list: a target observed again is observed with the box it is given now.
 fn ro_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return };
     let Some(target) = nid_arg(scope, &args, 1) else { return };
-    let box_at = (args.get(2).uint32_value(scope).unwrap_or(0) as usize).min(4) & !1;
+    let box_at = match args.get(2).uint32_value(scope).unwrap_or(BOX_BORDER) {
+        b @ (BOX_CONTENT | BOX_DEVICE_PIXEL_CONTENT) => b,
+        _ => BOX_BORDER,
+    } as usize;
     let node = args.get(3);
     if !node.is_object() {
         return;

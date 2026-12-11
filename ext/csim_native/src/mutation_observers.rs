@@ -74,6 +74,9 @@ pub(crate) struct Observers {
 
 const ANY_REGISTERED: usize = 0;
 const MICROTASK_QUEUED: usize = 1;
+// (…the bindings' alone, which they set as they notify: mutation-observer.js `deliverMutations`)
+#[allow(dead_code)]
+const NOTIFYING: usize = 2;
 const PENDING: usize = 3;
 pub(crate) const STYLE_LOADS: usize = 4;
 const FLAGS: usize = 5;
