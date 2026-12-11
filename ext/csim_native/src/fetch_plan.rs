@@ -97,6 +97,13 @@ fn pairs(ruby: &Ruby, headers: &Headers) -> RArray {
 fn http_origin(url: &str) -> Option<String> {
     crate::referrer::http_origin(url)
 }
+// The URL and the origin a request's client is judged by: its URL where it is an HTTP(S) one, else the page's (`top_url`);
+// its origin the one the client says (an opaque `null`, a worker's), else that URL's.
+fn request_client(url: Option<String>, origin: Option<String>, top_url: Option<String>) -> (Option<String>, Option<String>) {
+    let client = url.filter(|u| http_origin(u).is_some()).or(top_url);
+    let origin = origin.filter(|o| !o.is_empty()).or_else(|| client.as_deref().and_then(http_origin));
+    (client, origin)
+}
 fn port_blocked(url: &ada_url::Url) -> bool {
     url.port().parse::<u32>().is_ok_and(bad_port)
 }
@@ -143,8 +150,7 @@ impl FetchPlan {
         // that is no HTTP(S) URL (an about:blank / javascript: / data: realm's), the page's; its origin the realm's where
         // it says (a sandboxed document's opaque `null` its URL does not carry), else its URL's.
         let client_url = text("client_url")?;
-        let client = client_url.clone().filter(|u| http_origin(u).is_some()).or(text("top_url")?);
-        let client_origin = text("client_origin")?.filter(|o| !o.is_empty()).or_else(|| client.as_deref().and_then(http_origin));
+        let (client, client_origin) = request_client(client_url.clone(), text("client_origin")?, text("top_url")?);
         // The request's origin for every mode — Fetch appends an Origin to every non-GET/HEAD request whatever its mode —
         // and the document origin a mode's response type is judged by; a mode-less internal load has none. A worker's
         // re-issued navigation (`initiator`) is of its initiator's whatever its mode, a document's own navigation request
@@ -526,5 +532,8 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("begin_hop", method!(FetchPlan::begin_hop, 2))?;
     class.define_method("preflight_answer", method!(FetchPlan::preflight_answer, 2))?;
     class.define_method("response", method!(FetchPlan::response, 3))?;
+    // Native.client_origin(client_url, client_origin, top_url) -> the origin a request of that client is made as, as a
+    // plan judges it (`request_client`); nil for none.
+    native.define_module_function("client_origin", function!(|url: Option<String>, origin: Option<String>, top: Option<String>| request_client(url, origin, top).1, 3))?;
     Ok(())
 }

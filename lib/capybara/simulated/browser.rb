@@ -11012,10 +11012,12 @@ module Capybara
       # the host may ask from its thread).
       def client_for(realm, element_policy = nil, referrer: nil, opaque: nil)
         realm = realm.to_i
+        # (…a worker's, as the network judges it: its script's URL where that is an HTTP(S) one, and its origin — an opaque
+        # one's `null`, a blob: or data: worker's its creator's — which its URL may not say)
         if realm.negative?
-          url = @worker_host.worker_url(-realm).to_s
+          url, origin = @worker_host.worker_request_client(-realm)
           url = nil unless http_url?(url)
-          return {url: url, policy: element_policy.to_s, origin: nil, realm: nil, referrer: referrer || url, initiator: referrer && url_origin(url)}
+          return {url: url, policy: element_policy.to_s, origin: origin, realm: nil, referrer: referrer || url, initiator: referrer && origin}
         end
         url, policy, opaque, realm, source = request_client(realm, element_policy, opaque)
         origin = opaque ? 'null' : nil
@@ -11026,9 +11028,9 @@ module Capybara
       private def request_client(realm, element_policy = nil, opaque = nil)
         @runtime.realm_direct_call(0, 'requestClient', realm.to_i, element_policy.to_s, opaque) || [page_url, '', false, 0, page_url, false]
       end
-      # The origin a request of client `client` is made as — its own where it is opaque, else its URL's, the page's for a
-      # client of no http(s) URL — as `rack_fetch` judges its request.
-      def client_origin_of(client) = client[:origin] || url_origin(http_url?(client[:url]) ? client[:url] : page_url)
+      # The origin a request of client `client` is made as — the one it says (an opaque one's, a worker's), else its URL's,
+      # the page's for a client of no http(s) URL — as its fetch's plan judges it (fetch_plan.rs `request_client`).
+      def client_origin_of(client) = Native.client_origin(client[:url], client[:origin], page_url)
       # …and `client` pinned for a fetch made off the main thread (an image's): the origins of its document and its
       # ancestors' up to the top-level one, which the fetch's plan judges its cookies by at every hop (fetch_plan.rs
       # `ancestors`) — asked here, as no realm is asked from a host thread; an opaque client's own origin is judged by
