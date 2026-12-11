@@ -354,8 +354,9 @@ impl WorkerHost {
     // response's where it names one, else its creator's — the graph's fetch client is its creator's environment (HTML
     // "run a worker": "fetch a module worker script graph" given the outside settings; "fetch a single module script" a
     // module response's `Referrer-Policy` for its descendants). (A module that names one of its own below it not told
-    // apart: its graph's own. And a service worker's creator policy is its script's response's: the Update job's client,
-    // whose policy its graph's fetch would fall back to, is not kept — a soft update has none, the default.)
+    // apart: its graph's own. And a service worker's creator is its Register or Update job's client, whose environment
+    // its graph is fetched with — Service Workers' Update: "fetch a module worker script graph given job's serialized
+    // script url, job's client, …" — a Soft Update's none, the default.)
     fn worker_module_policy(&self, handle: i64) -> &'static str {
         self.identity(handle, "", |i| if i.referrer_policy.is_empty() { i.creator_policy } else { i.referrer_policy })
     }

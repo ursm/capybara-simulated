@@ -4916,7 +4916,7 @@ module Capybara
       # (…`secure` whether the context that creates it is a secure context, which a dedicated or shared one is as its owner is
       # — HTML "is a secure context", of its owner set[0] — and a service worker always)
       def worker_spawn(url, shared: false, service: false, creator_key: nil, realm_id: 0, controller_handle: 0, sw_scope: nil, sw_registration: 0, script_type: nil, update_via_cache: nil, name: '', cluster_key: nil, credentials: nil,
-                       sw_body: nil, sw_imports: nil, sw_policy: nil, site: nil, isolated: false, secure: true, origin: nil, site_for_cookies: nil)
+                       sw_body: nil, sw_imports: nil, sw_policy: nil, sw_client_policy: nil, site: nil, isolated: false, secure: true, origin: nil, site_for_cookies: nil)
         # A NEGATIVE realm_id is the worker-parent convention (a NESTED worker — `new
         # Worker` inside a worker isolate tags -(its own handle)): the spawn runs on the
         # PARENT WORKER's thread, so record the creator, route the child's messages back
@@ -4967,8 +4967,8 @@ module Capybara
         # (…as its creator's document requests it: its URL the referrer, its origin the request's)
         # (…its creator's referrer policy — its policy container's, a parent worker's its script's response's — which its
         # script's request and its module graph are made under, and a blob: script's worker keeps as its own; a service
-        # worker's its script resource's response's, `sw_policy`)
-        policy = if service then sw_policy.to_s
+        # worker's its job's client's, `sw_client_policy`, its own its script resource's response's, `sw_policy`)
+        policy = if service then sw_client_policy.to_s
                  elsif parent_worker then @worker_host.worker_referrer_policy(parent_worker)
                  else client_for(realm_id)[:policy]
                  end
@@ -5042,6 +5042,8 @@ module Capybara
             @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, at, window_now, epoch.to_f, shift.to_f, travel.to_f)
             @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, @browsing_context_group.name, !service && isolated == true, service || secure == true,
                                          policy.to_s)
+            # (…a service worker's policy container its script resource's response's, its creator's its job's client's)
+            @worker_host.worker_script_policy(handle, sw_policy.to_s) if service
             # …and the registry's worker, its script URL and TYPE what every realm's ServiceWorker of it reflects (an
             # update()/re-register from any realm parse-checks and respawns as its newest worker's type).
             # (…its bytes the first of its script resource map, which an update is byte-checked against: sw_registry.rs)
@@ -5928,10 +5930,13 @@ module Capybara
       # (`sw_run_here`).
       # (…`site` the top-level site of the caller's storage key, its registration's: sw_registry.rs)
       # (…the host's to run, the realm by the session's number for it: `sw_realm_key`)
-      def sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm_id, creator_key, site)
+      # (…`client_policy` the referrer policy of the caller's policy container, its job's client's: asked of the window or
+      # worker that asks, before the host is)
+      def sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm_id, creator_key, site, client_policy = nil)
+        client_policy ||= client_for(realm_id)[:policy].to_s
         unless sw_host?
           realm = sw_realm_key(realm_id)
-          return sw_host.sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm, creator_key, site)
+          return sw_host.sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm, creator_key, site, client_policy)
         end
 
         if kind == 'register'
@@ -5948,7 +5953,8 @@ module Capybara
           script_type.to_s,
           registration_id.to_i,
           realm_id.to_i,
-          creator_key.to_s
+          creator_key.to_s,
+          client_policy
         )
         return ['InvalidStateError', 'Failed to update a ServiceWorker: the registration has no worker, or the worker asking is installing.'] unless scheduled
 
@@ -6019,10 +6025,10 @@ module Capybara
       # …its script fetched and byte-checked (sw_update_fetch), and a changed one's worker spawned, the job
       # waiting for its evaluation (sw_job_evaluated).
       private def sw_fetch_job(id)
-        scope, script_url, update_via_cache, script_type, creator_key, site = Native.sw_job(@sw_partition, id)
+        scope, script_url, update_via_cache, script_type, creator_key, site, client_policy = Native.sw_job(@sw_partition, id)
         return unless scope
 
-        fetched = sw_update_fetch(Native::ServiceWorkerUpdate.new(@sw_partition, id, cookie_now), script_url)
+        fetched = sw_update_fetch(Native::ServiceWorkerUpdate.new(@sw_partition, id, cookie_now), script_url, client_policy)
         registration, cmds = Native.sw_job_fetched(@sw_partition, id, fetched['error'], !!fetched['changed'], (cookie_now if fetched['checked']))
         sw_run(cmds)
         return unless registration
@@ -6039,7 +6045,8 @@ module Capybara
             update_via_cache: update_via_cache,
             sw_body:          fetched['body'],
             sw_imports:       fetched['imports'],
-            sw_policy:        fetched['referrer_policy']
+            sw_policy:        fetched['referrer_policy'],
+            sw_client_policy: client_policy
           ).to_i
         rescue Exception # rubocop:disable Lint/RescueException
           # (…a spawn that raised made no worker — none of it is left: `worker_spawn` — so the job fails as Run Service
@@ -6447,13 +6454,15 @@ module Capybara
       # The requests of SW "Update", which `fetch` decides (service_worker.rs `ServiceWorkerUpdate`): the MAIN script, carrying
       # `Service-Worker: script` — servers gate SW scripts on it; imported scripts must NOT (service-worker-header) — of
       # destination "serviceworker", mode "same-origin", the job's client of the script's origin, which a registration's
-      # scope and script are; and, where it comes back byte-identical, each imported script the newest worker noted. What
-      # they made of it, `fetch.outcome`.
-      private def sw_update_fetch(fetch, script_url)
-        fetch.script_response(rack_fetch('GET', script_url.to_s, '', {'Service-Worker' => 'script'}, 'manual', 'same-origin', cache_mode: fetch.cache_mode, client_origin: url_origin(script_url.to_s).to_s, dest: 'serviceworker'))
+      # scope and script are; and, where it comes back byte-identical, each imported script the newest worker noted — each
+      # under the referrer policy of the job's client's policy container, `client_policy`. What they made of it,
+      # `fetch.outcome`.
+      private def sw_update_fetch(fetch, script_url, client_policy)
+        fetch.script_response(rack_fetch('GET', script_url.to_s, '', {'Service-Worker' => 'script'}, 'manual', 'same-origin', cache_mode: fetch.cache_mode, client_origin: url_origin(script_url.to_s).to_s,
+                                                                                                                             referrer_policy: client_policy, dest: 'serviceworker'))
         while (import = fetch.next_import)
           url, cache_mode, cors, dest = import
-          fetch.import_response(rack_fetch('GET', url, '', {}, 'follow', cors, cache_mode: cache_mode, client_url: script_url.to_s, dest: dest))
+          fetch.import_response(rack_fetch('GET', url, '', {}, 'follow', cors, cache_mode: cache_mode, client_url: script_url.to_s, referrer_policy: client_policy, dest: dest))
         end
         fetch.outcome
       end

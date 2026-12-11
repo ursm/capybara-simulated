@@ -27,9 +27,11 @@ RSpec.describe "a worker's referrer policy" do
     JS
   }
   let(:fonts) { [] }
+  let(:imports) { [] }
   let(:app) {
     worker_js = worker
     fonts     = self.fonts
+    imports   = self.imports
     lambda {|env|
       referer = env['HTTP_REFERER'].to_s
       case env['PATH_INFO']
@@ -46,7 +48,11 @@ RSpec.describe "a worker's referrer policy" do
       when '/m.js'      then [200, {'content-type' => 'text/javascript'}, ["import { r } from '/x.js'; postMessage(r);"]]
       when '/mo.js'     then [200, {'content-type' => 'text/javascript', 'referrer-policy' => 'origin'}, ["import { r } from '/x.js'; postMessage(r);"]]
       when '/dyn.js'    then [200, {'content-type' => 'text/javascript'}, ["import('/x.js').then((m) => postMessage(m.r));"]]
-      when '/x.js'      then [200, {'content-type' => 'text/javascript', 'cache-control' => 'no-store'}, ["export const r = #{referer.to_json};"]]
+      when '/x.js'
+        imports << referer
+        [200, {'content-type' => 'text/javascript', 'cache-control' => 'no-store'}, ["export const r = #{referer.to_json};"]]
+      when '/msw.js'
+        [200, {'content-type' => 'text/javascript'}, ["import { r } from '/x.js'; self.addEventListener('message', (e) => e.source.postMessage(r));"]]
       when '/sw.js'
         sw = <<~SW
           self.addEventListener('install', () => self.skipWaiting());
@@ -134,6 +140,29 @@ RSpec.describe "a worker's referrer policy" do
     session.visit '/no-referrer'
     expect(run_worker(session, "new Worker('/m.js', { type: 'module' })")).to eq('')
     expect(run_worker(session, "new Worker('/mo.js', { type: 'module' })")).to eq('http://www.example.com/')
+  end
+
+  # (…a service worker's creator its Register job's client: Service Workers' Update, "fetch a module worker script graph
+  # given job's serialized script url, job's client, …" — the spec's, and Chrome 158's: no Referer for the import, where
+  # Firefox 162 sends its script's URL, measured 2026-12-11; and an update()'s byte-check of its imports, of its job's
+  # client too)
+  it "fetches a module service worker's graph under its job's client's where its script's response names none" do
+    session = simulated_session(app)
+    session.visit '/no-referrer'
+    session.execute_script(<<~JS)
+      window.got = null;
+      navigator.serviceWorker.addEventListener('message', (e) => { window.got = [e.data]; });
+      navigator.serviceWorker.register('/msw.js', { type: 'module' }).then((reg) => {
+        window.reg = reg;
+        const w = reg.installing || reg.waiting || reg.active;
+        w.postMessage('referer?');
+      });
+    JS
+    expect(poll_until { session.evaluate_script('window.got') }).to eq([''])
+    session.execute_script('window.updated = null; reg.update().then(() => { window.updated = true; })')
+    poll_until { session.evaluate_script('window.updated') }
+    expect(imports.size).to be > 1
+    expect(imports.uniq).to eq([''])
   end
 
   it "makes an import() under its own, whatever its creator's" do
