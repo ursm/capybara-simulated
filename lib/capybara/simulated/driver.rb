@@ -166,7 +166,7 @@ module Capybara
         @popup_blocking  = popup_blocking
         # …and whether its requests may go to hosts the app does not serve (Browser#dispatched).
         @external_network = external_network
-        # …and how many windows it has made: each mints its contexts' ids in a space of its own (Browser#client_space),
+        # …and how many windows it has made: each mints its contexts' ids in a space of its own (worker_host.rs `client_id`),
         # and is known by its number (Browser#window_number: what the engine's registries keep a realm of it by), each
         # window's Browser by its number as long as it is open (`browser_of_window`), and the number of the one with the
         # system focus (`sw_window_activated`).

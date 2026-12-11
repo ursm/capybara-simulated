@@ -93,8 +93,8 @@ module Capybara
         # The session's partition of the storage registries — IndexedDB's, which every realm and worker of it is an agent
         # of, and Cache Storage's (idb_databases.rs, cache_storage.rs).
         'sessionPartition'             => ->(b) { b.session_partition },
-        # …and the space the window's environment ids are minted in (Browser#client_space).
-        'clientSpace'                  => ->(b) { b.client_space },
+        # …and the service-worker client id of a realm of the window's that adopted none (Browser#client_id).
+        'clientId'                     => ->(b, realm) { b.client_id(realm) },
         # (…this window's page set closing by its script, its close a task of its own)
         'windowClose'                  => ->(b) { b.script_close; nil },
         # A worker made (workers.js `spawnWorker`): its script URL, whether it is a shared one, the origin key of the context

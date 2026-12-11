@@ -1024,7 +1024,7 @@ mod tests {
     use super::*;
 
     fn host_with(kind: &str) -> WorkerHost {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         host.worker_new(1, kind.into(), None, 0, "https://a.test/w.js".into(), 100.0, 100.0, 0.0, 0.0, 0.0);
         host
     }

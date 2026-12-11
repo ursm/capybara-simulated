@@ -197,7 +197,7 @@ impl Machine {
     // `sw` (none where no registration could answer it, else [partition, whether its navigable may be controlled at an
     // HTTPS URL, the top-level site a frame's registration is matched in]), `defers` (whether it may be parked where a
     // worker it waits on can't finish activating — a container's build none: the bindings park it), `client_space` (the
-    // session's prefix of reserved client ids), `client` (the navigable's own document, as `initiator`: a replay's of
+    // window's prefix of reserved client ids), `client` (the navigable's own document, as `initiator`: a replay's of
     // no initiator's client), `replaces` ([client id, origin] of the document it replaces), `leaving_origin` / `opened`
     // (a top-level one's: navigation_commit.rs `Commit::new`), `ancestors` / `dest` (a frame's), `jar` (the cookie
     // jar), `blob` ([type, bytes] of a `blob:` URL's blob as its navigation began) and `flushes` (whether the page's

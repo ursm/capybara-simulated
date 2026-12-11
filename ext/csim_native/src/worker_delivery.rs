@@ -537,7 +537,7 @@ mod tests {
 
     #[test]
     fn a_phase_is_held_behind_a_claim_and_applied_at_once_with_none() {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         assert_eq!(host.changes_hold(vec![], vec![(1, "install".into(), true)]), vec![(1, "install".to_owned(), true)]);
         assert!(!host.changes_held());
         assert!(host.changes_hold(vec![1], vec![]).is_empty());

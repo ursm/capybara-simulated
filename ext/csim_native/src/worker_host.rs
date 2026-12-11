@@ -55,6 +55,9 @@ pub(crate) struct WorkerHost {
     pub(crate) outbox: Mutex<crate::worker_delivery::Outbox>,
     pub(crate) outbox_posted: Condvar,
     pub(crate) counts: crate::worker_delivery::Counts,
+    // The space its window's environment ids are minted in: none for the session's first window, `w<n>-` for its n-th
+    // (driver.rb `client_spaces`) — so two windows' realms of one number are two clients.
+    space: String,
 }
 
 #[derive(Default)]
@@ -135,9 +138,10 @@ struct Leg {
 static RESERVED_CLIENTS: AtomicU64 = AtomicU64::new(0);
 
 impl WorkerHost {
-    pub(crate) fn new() -> Self {
+    // WorkerHost.new(space) — the host of a window whose environment ids are minted in `space`.
+    pub(crate) fn new(space: String) -> Self {
         let (records, stirred) = crate::worker_records::new_records();
-        WorkerHost { owed: Default::default(), epoch: Mutex::new(0), state: Mutex::new(State { direct_seq: DIRECT_BASE, ..State::default() }), answered: Condvar::new(), records, stirred, held_changes: Mutex::default(), outbox: Mutex::default(), outbox_posted: Condvar::new(), counts: Default::default() }
+        WorkerHost { owed: Default::default(), epoch: Mutex::new(0), state: Mutex::new(State { direct_seq: DIRECT_BASE, ..State::default() }), answered: Condvar::new(), records, stirred, held_changes: Mutex::default(), outbox: Mutex::default(), outbox_posted: Condvar::new(), counts: Default::default(), space }
     }
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -389,7 +393,14 @@ impl WorkerHost {
         self.lock().replies.remove(&fetch_id);
     }
 
-    // ── Adopted client ids ──
+    // ── Client ids ──
+    // A context's service-worker Client id is its environment's id (HTML: each document a new environment, the id its
+    // navigation reserved — `event.resultingClientId` — a worker's its own), every one in the window's space:
+    // a navigation's reserved one (`reserved_client_id`, which a navigation's machine mints of the same space, handed
+    // it as its `client_space`), which its document's realm adopts; `client-<realm>` for a realm
+    // that adopted none (a frame built outside a navigation's chain); `client-worker-<handle>` for a dedicated or shared
+    // worker, distinct from a realm's, so the client-message router tells a worker client from a browsing context.
+    //
     // #adopt_client(realm, client_id) — realm `realm`'s document adopted the reserved client `client_id`: its id that one,
     // the one it had before naming nothing.
     fn adopt_client(&self, realm: i64, client_id: String) {
@@ -399,13 +410,27 @@ impl WorkerHost {
         }
         state.realms.insert(client_id, realm);
     }
-    // #client_of(realm) -> the client id realm `realm` adopted, nil for none.
-    fn client_of(&self, realm: i64) -> Option<String> {
-        self.lock().clients.get(&realm).cloned()
+    // #client_id(realm) -> realm `realm`'s client id: the one its document adopted (the page's realm 0 one per document,
+    // though the realm is reused across them), else its own.
+    fn client_id(&self, realm: i64) -> String {
+        self.lock().clients.get(&realm).cloned().unwrap_or_else(|| format!("client-{}{realm}", self.space))
     }
-    // #realm_of(client_id) -> the realm that adopted `client_id`, nil for none.
-    fn realm_of(&self, client_id: String) -> Option<i64> {
-        self.lock().realms.get(&client_id).copied()
+    // #worker_client_id(handle) -> worker `handle`'s.
+    fn worker_client_id(&self, handle: i64) -> String {
+        format!("client-{}worker-{handle}", self.space)
+    }
+    // #client_realm(client_id) -> the realm a client id names, nil for none: one a document that is gone adopted names
+    // none, the page's realm's next document's another.
+    fn client_realm(&self, client_id: String) -> Option<i64> {
+        if let Some(&realm) = self.lock().realms.get(&client_id) {
+            return Some(realm);
+        }
+        let own = client_id.strip_prefix("client-")?.strip_prefix(self.space.as_str())?;
+        own.bytes().all(|b| b.is_ascii_digit()).then(|| own.parse().ok()).flatten()
+    }
+    // #reserved_client_id -> a navigation's reserved client id in its space, made anew.
+    fn reserved_client_id(&self) -> String {
+        reserved_client_id(&self.space)
     }
     // #forget_client(realm) — realm `realm` is gone, the id it adopted with it.
     fn forget_client(&self, realm: i64) {
@@ -416,15 +441,14 @@ impl WorkerHost {
     }
 }
 
-// Native.reserved_client_id(space) -> a navigation's reserved client id, made anew — numbered the process's, in the
-// session's `space` (navigate.rs `Machine::mint`, browser.rb `mint_resulting_client_id`).
+// A navigation's reserved client id, made anew — numbered the process's, in the window's `space` (navigate.rs
+// `Machine::mint`, `WorkerHost#reserved_client_id`).
 pub(crate) fn reserved_client_id(space: &str) -> String {
     format!("client-{space}nav{}", RESERVED_CLIENTS.fetch_add(1, Ordering::Relaxed) + 1)
 }
 
 pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(), magnus::Error> {
     use magnus::{function, method, Module, Object};
-    native.define_module_function("reserved_client_id", function!(|space: String| reserved_client_id(&space), 1))?;
     let class = native.define_class("WorkerHost", ruby.class_object())?;
     for (name, value) in [
         ("BROADCAST", BROADCAST),
@@ -437,7 +461,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
         class.const_set(name, value)?;
     }
     class.const_set("FALLTHROUGH", FALLTHROUGH)?;
-    class.define_singleton_method("new", function!(WorkerHost::new, 0))?;
+    class.define_singleton_method("new", function!(WorkerHost::new, 1))?;
     class.define_singleton_method("direct?", function!(WorkerHost::is_direct, 1))?;
     class.define_method("owe", method!(WorkerHost::owe, 2))?;
     class.define_method("release", method!(WorkerHost::release, 2))?;
@@ -462,8 +486,10 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("awaiting?", method!(WorkerHost::is_awaiting, 1))?;
     class.define_method("forget_reply", method!(WorkerHost::forget_reply, 1))?;
     class.define_method("adopt_client", method!(WorkerHost::adopt_client, 2))?;
-    class.define_method("client_of", method!(WorkerHost::client_of, 1))?;
-    class.define_method("realm_of", method!(WorkerHost::realm_of, 1))?;
+    class.define_method("client_id", method!(WorkerHost::client_id, 1))?;
+    class.define_method("worker_client_id", method!(WorkerHost::worker_client_id, 1))?;
+    class.define_method("client_realm", method!(WorkerHost::client_realm, 1))?;
+    class.define_method("reserved_client_id", method!(WorkerHost::reserved_client_id, 0))?;
     class.define_method("forget_client", method!(WorkerHost::forget_client, 1))?;
     crate::worker_records::define(class)?;
     crate::worker_delivery::define(class)
@@ -473,8 +499,27 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_client_id_is_minted_in_the_windows_space_and_read_back() {
+        let host = WorkerHost::new("w2-".into());
+        assert_eq!(host.client_id(3), "client-w2-3");
+        assert_eq!(host.worker_client_id(5), "client-w2-worker-5");
+        assert_eq!(host.client_realm("client-w2-3".into()), Some(3));
+        // (…another window's, a worker's, a reserved one none of its realms adopted: none)
+        for id in ["client-3", "client-w2-worker-5", "client-w2-", "client-w2-+3"] {
+            assert_eq!(host.client_realm(id.into()), None, "{id}");
+        }
+        let reserved = host.reserved_client_id();
+        assert!(reserved.starts_with("client-w2-nav"));
+        assert_eq!(host.client_realm(reserved.clone()), None);
+        host.adopt_client(0, reserved.clone());
+        assert_eq!((host.client_id(0), host.client_realm(reserved.clone())), (reserved.clone(), Some(0)));
+        host.forget_client(0);
+        assert_eq!((host.client_id(0), host.client_realm(reserved)), ("client-w2-0".to_owned(), None));
+    }
+
     fn hosting_one() -> WorkerHost {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         let key = SharedWorkerKey { url: "u".into(), name: "n".into(), origin: "o".into(), site: "s".into() };
         host.lock().shared.push((7, SharedWorker { key, worker_type: "classic".into(), credentials: "same-origin".into(), secure: true, owners: vec![1] }));
         host
@@ -505,7 +550,7 @@ mod tests {
 
     #[test]
     fn a_release_never_goes_below_none() {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         host.owe(FETCH, 2);
         host.release(FETCH, 3);
         assert_eq!(host.owed_of(FETCH), 0);
@@ -516,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_worker_gone_lets_go_of_the_streams_it_held() {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         host.owe(FETCH, 2);
         host.stream_opened(7, 0, 1);
         host.stream_opened(7, 3, 1);
@@ -529,7 +574,7 @@ mod tests {
 
     #[test]
     fn a_race_is_decided_once() {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         host.race_leg(0, 1, "net".into(), 0.0);
         std::thread::sleep(Duration::from_millis(2));
         assert_eq!(host.race_winner(0, 1, Some("handler".into())).as_deref(), Some("net"));
@@ -543,7 +588,7 @@ mod tests {
 
     #[test]
     fn a_navigation_leg_after_its_wait_is_let_go_of() {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         let id = host.await_navigation();
         host.race_leg(0, id, "net".into(), 0.0);
         host.forget_reply(id);
@@ -554,7 +599,7 @@ mod tests {
 
     #[test]
     fn a_reply_reaches_only_the_thread_awaiting_it() {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         let id = host.await_navigation();
         assert!(id < 0 && !WorkerHost::is_direct(id));
         let direct = host.await_direct();
@@ -568,7 +613,7 @@ mod tests {
 
     #[test]
     fn a_release_from_before_a_clear_lets_go_of_nothing() {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         let before = host.owe(FETCH, 1);
         host.clear();
         let after = host.owe(FETCH, 1);
@@ -580,12 +625,12 @@ mod tests {
 
     #[test]
     fn an_adopted_client_names_its_realm_alone() {
-        let host = WorkerHost::new();
+        let host = WorkerHost::new(String::new());
         host.adopt_client(4, "client-nav1".into());
         host.adopt_client(4, "client-nav2".into());
-        assert_eq!(host.realm_of("client-nav1".into()), None);
-        assert_eq!(host.realm_of("client-nav2".into()), Some(4));
+        assert_eq!(host.client_realm("client-nav1".into()), None);
+        assert_eq!(host.client_realm("client-nav2".into()), Some(4));
         host.forget_client(4);
-        assert_eq!(host.client_of(4), None);
+        assert_eq!(host.client_id(4), "client-4");
     }
 }

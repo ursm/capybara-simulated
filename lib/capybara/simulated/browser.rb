@@ -272,8 +272,8 @@ module Capybara
         # registries (idb_databases.rs, cache_storage.rs, system_clipboard.rs), every window's and worker's.
         @session_partition            = session_partition || Native.session_partition_new
         @session_partition_owned      = session_partition.nil?
-        # …and the space this window's environment ids are minted in (`sw_client_id`, sw-client.js `clientId`): '' for
-        # the session's first window, `w<n>-` for each one after — a context's id unique in the session, whose lock
+        # …and the space this window's environment ids are minted in (worker_host.rs `client_id`): '' for the session's
+        # first window, `w<n>-` for each one after — a context's id unique in the session, whose lock
         # managers (web_locks.rs) every window's realms share.
         @client_space                 = client_space
         # …and its number in the session (the driver's: Driver#browser_of_window), which the session's number for each
@@ -437,7 +437,7 @@ module Capybara
         # streams each; a race-network-and-fetch-handler route's network legs; the replies a thread waits for in place (a
         # controlled worker's main script's fetch, a navigation's); the clock holds' budgets; and the client ids this
         # window's realms adopted.
-        @worker_host = Native::WorkerHost.new
+        @worker_host = Native::WorkerHost.new(@client_space)
         # …and how long the event loop holds its clock for a reply in flight its JavaScript cannot see — a fetch's from a
         # service worker, a message's ack, a socket's echoed close — a budget per kind spent once across its steps: the
         # engine's (clock_holds.rs).
@@ -2308,7 +2308,7 @@ module Capybara
       # default. The user-agent also flows into `navigator.userAgent`
       # on every VM rebuild so JS-side UA branches (Discourse's
       # `viewport_based_mobile_mode = false` path) resolve correctly.
-      attr_reader :default_viewport, :default_user_agent, :session_partition, :client_space, :window_number
+      attr_reader :default_viewport, :default_user_agent, :session_partition, :window_number
       # Whether the session's pointer is a touchscreen (the driver's `touch:`), whether its media elements play with no
       # user activation (the driver's `autoplay:`), and whether a script opens no window without one (the driver's
       # `popup_blocking:`, off unless it says so), told every document as it boots.
@@ -5015,7 +5015,7 @@ module Capybara
           elsif parent_worker then @worker_host.worker_site_for_cookies(parent_worker)&.first
           else site_for_cookies(realm_id)
           end
-        creator_client = parent_worker ? sw_worker_client_id(parent_worker) : sw_client_id(realm_id.to_i)
+        creator_client = parent_worker ? @worker_host.worker_client_id(parent_worker.to_i) : @worker_host.client_id(realm_id.to_i)
         uvc            = service ? update_via_cache || sw_scope_update_via_cache(sw_scope, site) : nil
         window_now     = @runtime.clock
         # Made at once or not at all: its records, its registry entry and its thread with no interrupt between them
@@ -5082,7 +5082,7 @@ module Capybara
             # for failed by its caller: `sw_fetch_job`)
             workers_drop(handle)
             @worker_host.worker_unmade(handle)
-            unregister_client(sw_worker_client_id(handle)) unless service
+            unregister_client(@worker_host.worker_client_id(handle.to_i)) unless service
             sw_run(Native.sw_worker_unmade(@sw_partition, handle, nil)) if service
             @worker_host.release(WorkerHost::BOOTING, 1) if owed
           end
@@ -5188,8 +5188,8 @@ module Capybara
           kind:                shared ? 'sharedworker' : 'worker',
           url:                 url.to_s,
           credentials:         credentials,
-          client_id:           creator_client || sw_worker_client_id(client_handle),
-          resulting_client_id: sw_worker_client_id(client_handle)
+          client_id:           creator_client || @worker_host.worker_client_id(client_handle.to_i),
+          resulting_client_id: @worker_host.worker_client_id(client_handle.to_i)
         )
         sw_worker_client_fetch(sw_handle, req, client_handle)
       end
@@ -5383,7 +5383,7 @@ module Capybara
       # (…the worker `client_handle` the request's client, which it refers by: worker_records.rs `worker_request_client`)
       private def sw_worker_chain(sw_handle, client_handle, **params)
         client = @worker_host.worker_request_client(client_handle.to_i) or return nil
-        chain  = Native::SwChain.new(params.merge(client_id: sw_worker_client_id(client_handle), client: client, referrer_source: client[3]))
+        chain  = Native::SwChain.new(params.merge(client_id: @worker_host.worker_client_id(client_handle.to_i), client: client, referrer_source: client[3]))
         step   = chain.wire
         step   = chain.take(sw_worker_client_fetch(sw_handle, step, client_handle)) while step.is_a?(String)
         return step if step
@@ -6510,7 +6510,7 @@ module Capybara
       # The registry's partition, which the realm then asks its controller in.
       # (…`site` the top-level site of its storage key: its top-level traversable's)
       def sw_note_client(realm_id, url, frame_type, controller_handle = nil, origin = nil, site: '')
-        note_client(sw_client_id(realm_id), realm_id.to_i, url, 'window', frame_type, controller_handle, origin, site)
+        note_client(@worker_host.client_id(realm_id.to_i), realm_id.to_i, url, 'window', frame_type, controller_handle, origin, site)
         @sw_partition
       end
 
@@ -6522,7 +6522,7 @@ module Capybara
       # (…`controller_handle` the worker that controls it, 0 none: its creator's, or the one its main script's fetch ended at)
       def sw_note_worker_client(handle, url, shared, controller_handle)
         origin = @worker_host.worker_client_origin(handle, url.to_s)
-        note_client(sw_worker_client_id(handle), -handle.to_i, url, shared ? 'sharedworker' : 'worker', 'none', controller_handle.to_i, origin, @worker_host.worker_partition(handle).to_s)
+        note_client(@worker_host.worker_client_id(handle.to_i), -handle.to_i, url, shared ? 'sharedworker' : 'worker', 'none', controller_handle.to_i, origin, @worker_host.worker_partition(handle).to_s)
       end
 
       # (…`origin` the client's own — a window's its document's, which an about:blank one inherits — what a service worker
@@ -6584,7 +6584,7 @@ module Capybara
       end
 
       private def perform_sw_client_navigate(handle, client_id, url, nav_id)
-        realm_id = sw_client_realm(client_id)
+        realm_id = @worker_host.client_realm(client_id.to_s)
         return sw_navigate_reply(handle, nav_id, '', '', 'the client is not a navigable browsing context') if realm_id.nil?
 
         return sw_navigate_reply(handle, nav_id, '', '', 'mixed content is not allowed') if @runtime.mixed_content_navigation?(realm_id, url)
@@ -6605,7 +6605,7 @@ module Capybara
         # as it is NOW — handing back the pre-navigation id would give the worker a client whose
         # postMessage is silently dropped and whose focus() would point the focus chain at a
         # discarded realm (see the sw_clientid_model note).
-        sw_navigate_reply(handle, nav_id, landed, sw_client_id(landed_realm), nil)
+        sw_navigate_reply(handle, nav_id, landed, @worker_host.client_id(landed_realm.to_i), nil)
       rescue StandardError => e
         sw_navigate_reply(handle, nav_id, '', '', "navigation failed: #{e.message}")
       end
@@ -6633,9 +6633,9 @@ module Capybara
       # Drop a client whose realm was disposed (frame navigated away / removed) so
       # matchAll stops returning a dead client. No-op for an unregistered realm.
       def sw_unregister_client(realm_id)
-        unregister_client(sw_client_id(realm_id))
+        unregister_client(@worker_host.client_id(realm_id.to_i))
         # Prune the disposed realm's adopted id AFTER the record removal consumed it
-        # (sw_client_id above resolves through it). Realm ids are never reused
+        # (WorkerHost#client_id resolves through it). Realm ids are never reused
         # (rusty's per-isolate counter is monotonic), so a stale pair is only growth —
         # but frame-realm churn is real (Discourse), so drop it eagerly.
         @worker_host.forget_client(realm_id.to_i)
@@ -6652,7 +6652,7 @@ module Capybara
 
       # A document loaded, its client reported: the reserved client its navigation made of it let go of where the report
       # made it none — a document of an opaque origin (a CSP-sandboxed one) is no client — `clients.get` of it then none.
-      def sw_document_loaded(realm_id) = discard_reserved_client(sw_client_id(realm_id))
+      def sw_document_loaded(realm_id) = discard_reserved_client(@worker_host.client_id(realm_id.to_i))
       # A navigation's reserved client let go of, its navigation having made no document of it — none where its document
       # adopted it (`run_navigation`).
       private def discard_reserved_client(id)
@@ -6713,37 +6713,18 @@ module Capybara
         nil
       end
 
-      # A worker's environment id — a dedicated or shared worker's Client id, a service worker's own. Distinct
-      # from the realm ids below so the client-message router can tell a worker client from a browsing context.
-      def sw_worker_client_id(handle) = "client-#{@client_space}worker-#{handle.to_i}"
-
-      # A realm's service-worker Client id — its document's environment id (HTML: each document a new environment, the
-      # id its navigation reserved, `event.resultingClientId`) — in this window's space (`@client_space`: none for the
-      # session's first window): the id it ADOPTED (`sw_adopt_client_id`), the page's realm 0 one per document though the
-      # realm is reused across them; `client-<realm>` for a realm that adopted none (a frame built outside a navigation's
-      # chain). The same spellings are produced JS-side by sw-client.js's clientId() (which prefers the adopted client id,
-      # realm_identity.rs), and read back by the client-message router below — so they must be minted in exactly one place.
-      def sw_client_id(realm_id)
-        @worker_host.client_of(realm_id.to_i) || "client-#{@client_space}#{realm_id.to_i}"
-      end
-
-      # The realm a client id names — the inverse of `sw_client_id`, nil for an unrecognized id: one a document that is
-      # gone adopted names none, the page's realm's next document's another.
-      def sw_client_realm(client_id)
-        id = client_id.to_s
-        adopted = @worker_host.realm_of(id) and return adopted
-
-        (m = /\Aclient-#{Regexp.escape(@client_space)}(\d+)\z/.match(id)) ? m[1].to_i : nil
-      end
-
       # One fresh reserved-client id (Service Workers "create a new environment settings
       # object" for a navigation, `FetchEvent.resultingClientId`): minted once per navigation
       # CHAIN, re-minted when a redirect hop crosses origins (a reserved client is origin-bound —
       # navigation-redirect tags 'a'→'x' across the hop), and ADOPTED by the committed document's
       # realm (`sw_adopt_client_id`) — a document no navigation fetched (an initial about:blank, a
       # blob: or an error document) one of its own. Its number the process's, unique across
-      # sessions: an adopted id names one realm only.
-      def mint_resulting_client_id = Native.reserved_client_id(@client_space.to_s)
+      # sessions: an adopted id names one realm only. Every client id — a realm's, a worker's, a reserved one — is minted
+      # by the engine, in this window's space (worker_host.rs `client_id`).
+      def mint_resulting_client_id = @worker_host.reserved_client_id
+
+      # The client id of a realm of this window's, a frame's that adopted none too (sw-client.js `clientId`).
+      def client_id(realm_id) = @worker_host.client_id(realm_id.to_i)
 
       # The committed document's realm ADOPTS the navigation's reserved client id (the
       # reserved client BECOMES the document's client). A rebuild of the same frame re-adopts
@@ -7347,7 +7328,7 @@ module Capybara
       # terminated one must stop showing up in matchAll — the same leak sw_unregister_client
       # prevents for a disposed realm. A no-op for a SERVICE worker, which is never a client.
       private def detach_worker(handle, w)
-        unregister_client(sw_worker_client_id(handle))
+        unregister_client(@worker_host.worker_client_id(handle.to_i))
         w[:inbox] << :terminate
       end
 
@@ -9287,8 +9268,8 @@ module Capybara
         # worker isolate today — that's the controlled-worker follow-up, not this line.)
         # A SERVICE worker is no client of another, but its global is an environment of its own all the
         # same, its id its own (what its lock requests are held by: web_locks.rs) — never the realm-numbered
-        # key of the window space, which would name the page's realm 0 (`sw_client_realm`).
-        rt.call('realmIdentify', 'clientId', sw_worker_client_id(handle))
+        # key of the window space, which would name the page's realm 0 (worker_host.rs `client_realm`).
+        rt.call('realmIdentify', 'clientId', @worker_host.worker_client_id(handle.to_i))
         # …the registry's client it is, its controller the one it was made with (`sw_note_worker_client`) — what its
         # `navigator.serviceWorker.controller` reads and its fetch()/XHR route by (sw_registry.rs `swController`) — a
         # service worker none.
@@ -10896,7 +10877,7 @@ module Capybara
       def frame_document_init(url, parent, realm, headers: nil, **made)
         url = url.to_s
         if sw_registered?
-          sw = http_url?(url) ? [@sw_partition, blob_partition_site(parent)] : [@sw_partition, nil, sw_client_id(parent), document_origin(parent)]
+          sw = http_url?(url) ? [@sw_partition, blob_partition_site(parent)] : [@sw_partition, nil, @worker_host.client_id(parent.to_i), document_origin(parent)]
         end
         document_init(url.empty? ? 'about:blank' : url, headers: headers, parent_realm: parent.to_i, sw: sw, frame_entry: realm.to_i, **made)
       end
@@ -11647,7 +11628,7 @@ module Capybara
           url:                 url,
           opaque:              opaque == true,
           cross_site_ancestor: cross_site_ancestor == true,
-          client_id:           sw_client_id(realm),
+          client_id:           @worker_host.client_id(realm.to_i),
           realm:               realm,
           referrer:            [referrer, policy],
           policy_container:    container
@@ -11655,7 +11636,7 @@ module Capybara
       end
       # The document a navigation replaces, `[its client id, its origin]`: `event.replacesClientId`, HTML's "replaces client id",
       # for a request of its origin alone (w3c/ServiceWorker#1679 asks for that check, open: Chrome and Firefox expose none).
-      private def sw_replaced_document(realm) = [sw_client_id(realm), document_origin(realm)]
+      private def sw_replaced_document(realm) = [@worker_host.client_id(realm.to_i), document_origin(realm)]
 
       # What the container `handle` in realm `parent` gives the document it is to hold at `url` (`frameSeed`) — its
       # origin `doc_origin` where the caller decides it (an error document's, a new opaque one: 'null'). (…the sandboxing

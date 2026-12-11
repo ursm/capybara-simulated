@@ -168,7 +168,7 @@ RSpec.describe 'a worker beside a page timer, on one virtual time', engine_globa
   # A window's wait for its workers' ticks (worker_records.rs `lockstep_await`) runs with the GVL released; an interrupt of
   # its thread — Thread#raise, Timeout, a signal — ends it at once rather than after a booting worker's 10 s guard.
   it 'lets an interrupt end a wait for a tick' do
-    host = Capybara::Simulated::Native::WorkerHost.new
+    host = Capybara::Simulated::Native::WorkerHost.new('')
     host.worker_new(1, 'dedicated', nil, 0, 'https://a.test/w.js', 0.0, 0.0, 0.0, 0.0, 0.0)
     expect(host.lockstep_due(0.0)).to eq([1])
     began  = Process.clock_gettime(Process::CLOCK_MONOTONIC)
