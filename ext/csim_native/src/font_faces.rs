@@ -48,14 +48,37 @@ impl Distance {
     }
 }
 
-// The bucket a face is resolved and measured in — `bold` at a weight of 600 or more, `italic` slanted, in the colon form
-// `fc_match` expects; '' for neither — which a page's text, a canvas's and a `local()` name all take.
-pub(crate) fn bucket(weight: f64, slanted: bool) -> &'static str {
-    match (weight >= 600.0, slanted) {
-        (true, true) => "bold:italic",
-        (true, false) => "bold",
-        (false, true) => "italic",
-        (false, false) => "",
+// What a face is resolved and measured for: the weight's bucket — bold at 600 or more — whether it is slanted, and its
+// `font-stretch` in percent (CSS Fonts 4 §5.2 matches the stretch first), which a page's text, a canvas's and a
+// `local()` name all take. Kept as the stretch's bits, so the bucket is a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Bucket {
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+    stretch: u32,
+}
+
+impl Bucket {
+    pub(crate) fn of(weight: f64, slanted: bool, stretch: f64) -> Bucket {
+        Bucket { bold: weight >= 600.0, italic: slanted, stretch: (stretch as f32).to_bits() }
+    }
+    // The regular face's: 400, upright, normal width.
+    pub(crate) const REGULAR: Bucket = Bucket { bold: false, italic: false, stretch: 0x42c8_0000 };
+    pub(crate) fn stretch(self) -> f64 {
+        f64::from(f32::from_bits(self.stretch))
+    }
+    // The weight it stands for in font matching.
+    fn weight(self) -> f64 {
+        if self.bold { 700.0 } else { 400.0 }
+    }
+    // Its weight and slant as fontconfig's pattern properties, in the colon form `fc_match` expects: '' for neither.
+    pub(crate) fn traits(self) -> &'static str {
+        match (self.bold, self.italic) {
+            (true, true) => "bold:italic",
+            (true, false) => "bold",
+            (false, true) => "italic",
+            (false, false) => "",
+        }
     }
 }
 
@@ -70,10 +93,6 @@ impl FaceRecord {
     // A face of `family` with every descriptor at its initial value.
     fn of(family: String) -> FaceRecord {
         FaceRecord { family, sources: Vec::new(), weight: (400.0, 400.0), stretch: (100.0, 100.0), slanted: false, ranges: None, size_adjust: 1.0, overrides: [None; 3], file: None, referrer: None, usable_for: f64::INFINITY }
-    }
-    // The weight / style its `local()` names are looked up under: the bucket of the low end of its weight and its slant.
-    pub(crate) fn local_style(&self) -> &'static str {
-        bucket(self.weight.0, self.slanted)
     }
     // How far it is from what a style asks for (CSS Fonts 4 §5.2): the nearest stretch first, then the same slant, then
     // the nearest weight.
@@ -189,22 +208,20 @@ fn unreadable_format(u: &style::font_face::UrlSource) -> bool {
     }
 }
 
-// The faces of a family stack (a computed `font-family`, as its value serializes) at a weight / style bucket
-// (`bold`, `italic`, `bold:italic`, ``), as indices into `faces`: every face of every family of the stack in the order
-// a character picks from them — family by family, each family's best match first (a tie to the later rule). CSS Fonts
-// 4 §5.2: the same style first, then the nearest weight.
-pub(crate) fn pick(faces: &[FaceRecord], stack: &str, bucket: &str) -> Vec<usize> {
+// The faces of a family stack (a computed `font-family`, as its value serializes) at a `bucket`, as indices into
+// `faces`: every face of every family of the stack in the order a character picks from them — family by family, each
+// family's best match first (a tie to the later rule). CSS Fonts 4 §5.2: the nearest stretch first, then the same
+// style, then the nearest weight.
+pub(crate) fn pick(faces: &[FaceRecord], stack: &str, bucket: Bucket) -> Vec<usize> {
     families(stack).iter().flat_map(|family| family_pick(faces, family, bucket)).collect()
 }
 // …one family's (lowercased) faces, best first.
-fn family_pick(faces: &[FaceRecord], family: &str, bucket: &str) -> Vec<usize> {
-    let want = if bucket.contains("bold") { 700.0 } else { 400.0 };
-    let italic = bucket.contains("italic");
+fn family_pick(faces: &[FaceRecord], family: &str, bucket: Bucket) -> Vec<usize> {
     let mut scored: Vec<(Distance, usize)> = faces
         .iter()
         .enumerate()
         .filter(|(_, f)| f.family == family)
-        .map(|(i, f)| (f.distance(100.0, want, italic), i))
+        .map(|(i, f)| (f.distance(bucket.stretch(), bucket.weight(), bucket.italic), i))
         .collect();
     // (…best first, and of equal ones the LATER rule)
     scored.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
@@ -219,7 +236,7 @@ fn family_pick(faces: &[FaceRecord], family: &str, bucket: &str) -> Vec<usize> {
 // Chrome and Firefox `fa1`: `U, serif, B` lays its lines out by `serif`, `U, NoSuchFont, B` by B, and a generic that
 // names nothing on the machine is passed over as that name is: system_fonts.rs). `installed` is asked of a family's
 // name as written, and whether it was written as a string, for a family of no faces.
-pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, bucket: &str, mut installed: impl FnMut(&str, bool) -> bool) -> Option<usize> {
+pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, bucket: Bucket, mut installed: impl FnMut(&str, bool) -> bool) -> Option<usize> {
     for (family, quoted) in family_list(stack) {
         let picked = family_pick(faces, &family.to_ascii_lowercase(), bucket);
         if picked.is_empty() {
@@ -236,7 +253,7 @@ pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, bucket: &str, m
 }
 // …the families it would ask `installed` about: of no faces, before the first family that has a face not excluding the
 // space.
-pub(crate) fn unknown_families(faces: &[FaceRecord], stack: &str, bucket: &str) -> Vec<(String, bool)> {
+pub(crate) fn unknown_families(faces: &[FaceRecord], stack: &str, bucket: Bucket) -> Vec<(String, bool)> {
     let mut asked = Vec::new();
     first_available(faces, stack, bucket, |f, quoted| {
         asked.push((f.to_owned(), quoted));
@@ -422,12 +439,9 @@ pub(crate) fn serialized_family_list(stack: &str) -> Vec<String> {
         })
         .collect()
 }
-// How far a face's weight range is from the weight wanted, in the order CSS Fonts 4 §5.2 prefers them: 0 inside it;
-// for a wanted 400 or 500, heavier faces up to 500 ascending, then lighter ones descending, then heavier past 500; for
-// less, lighter descending then heavier; for more, heavier ascending then lighter.
 // How far a stretch range is from the stretch asked for (CSS Fonts 4 §5.2 step 4a): at or below 100%, the narrower ones
 // first, nearest first, then the wider; above it, the wider first.
-fn stretch_distance(want: f64, (lo, hi): (f64, f64)) -> f64 {
+pub(crate) fn stretch_distance(want: f64, (lo, hi): (f64, f64)) -> f64 {
     if (lo..=hi).contains(&want) {
         return 0.0;
     }
@@ -439,6 +453,9 @@ fn stretch_distance(want: f64, (lo, hi): (f64, f64)) -> f64 {
         false => 1000.0 + narrower,
     }
 }
+// How far a face's weight range is from the weight wanted, in the order CSS Fonts 4 §5.2 prefers them: 0 inside it;
+// for a wanted 400 or 500, heavier faces up to 500 ascending, then lighter ones descending, then heavier past 500; for
+// less, lighter descending then heavier; for more, heavier ascending then lighter.
 fn weight_distance(want: f64, (lo, hi): (f64, f64)) -> f64 {
     if (lo..=hi).contains(&want) {
         return 0.0;
@@ -571,16 +588,14 @@ mod tests {
     }
 
     #[test]
-    fn local_style_reads_the_descriptors() {
-        let local_style_of = |weight: &str, style: &str| {
-            parse(&format!("font-family: a; font-weight: {weight}; font-style: {style}"), "about:blank").map_or("", |f| f.local_style())
-        };
-        assert_eq!(local_style_of("bold", "normal"), "bold");
-        assert_eq!(local_style_of("700 400", "normal"), "");
-        assert_eq!(local_style_of("650.5", "italic"), "bold:italic");
-        assert_eq!(local_style_of("normal", "oblique 0deg"), "");
-        assert_eq!(local_style_of("normal", "oblique -10deg"), "italic");
-        assert_eq!(local_style_of("auto", "auto"), "");
+    fn weight_and_slant_read_the_descriptors() {
+        let style_of = |weight: &str, style: &str| parse(&format!("font-family: a; font-weight: {weight}; font-style: {style}"), "about:blank").map(|f| (f.weight, f.slanted));
+        assert_eq!(style_of("bold", "normal"), Some(((700.0, 700.0), false)));
+        assert_eq!(style_of("700 400", "normal"), Some(((400.0, 700.0), false)));
+        assert_eq!(style_of("650.5", "italic"), Some(((650.5, 650.5), true)));
+        assert_eq!(style_of("normal", "oblique 0deg"), Some(((400.0, 400.0), false)));
+        assert_eq!(style_of("normal", "oblique -10deg"), Some(((400.0, 400.0), true)));
+        assert_eq!(style_of("auto", "auto"), Some(((400.0, 400.0), false)));
     }
 
     #[test]
@@ -633,26 +648,27 @@ mod tests {
     #[test]
     fn picks_by_style_then_weight() {
         let faces = [face("a", (400.0, 400.0), false), face("a", (700.0, 700.0), false), face("a", (400.0, 400.0), true), face("b", (300.0, 300.0), false)];
-        let first = |faces: &[FaceRecord], stack: &str, bucket: &str| first_available(faces, stack, bucket, |f, quoted| f == "Installed" || !quoted && is_generic(f));
-        assert_eq!(first(&faces, "A, b", ""), Some(0));
-        assert_eq!(first(&faces, "\"A\"", "bold"), Some(1));
-        assert_eq!(first(&faces, "a", "italic"), Some(2));
-        assert_eq!(first(&faces, "x, B", "bold"), Some(3));
-        assert_eq!(pick(&faces, "a, b", ""), vec![0, 1, 2, 3]);
+        let first = |faces: &[FaceRecord], stack: &str, bucket: Bucket| first_available(faces, stack, bucket, |f, quoted| f == "Installed" || !quoted && is_generic(f));
+        let [regular, bold, italic] = [(400.0, false), (700.0, false), (400.0, true)].map(|(w, s)| Bucket::of(w, s, 100.0));
+        assert_eq!(first(&faces, "A, b", regular), Some(0));
+        assert_eq!(first(&faces, "\"A\"", bold), Some(1));
+        assert_eq!(first(&faces, "a", italic), Some(2));
+        assert_eq!(first(&faces, "x, B", bold), Some(3));
+        assert_eq!(pick(&faces, "a, b", regular), vec![0, 1, 2, 3]);
         // (…the first available font is one whose range does not exclude the space: the later rule scoped away from it
         // is no primary, the earlier one is — a family every face of which excludes it is passed over, to the next
         // family's — and a generic family or an installed one before any is the first available font itself, a missing
         // one passed over)
         let scoped = |range: Option<Vec<(u32, u32)>>| FaceRecord { ranges: range, ..face("u", (400.0, 400.0), false) };
         let split = [scoped(Some(vec![(0, 0xff)])), scoped(Some(vec![(0, 0)])), face("b", (400.0, 400.0), false)];
-        assert_eq!(first(&split, "u", ""), Some(0));
-        assert_eq!(first(&split[1..], "u, b", ""), Some(1));
-        assert_eq!(first(&split[1..2], "u", ""), None);
-        assert_eq!(first(&split[1..], "u, serif, b", ""), None);
-        assert_eq!(first(&split[1..], "u, Installed, b", ""), None);
-        assert_eq!(first(&split[1..], "u, NoSuchFont, b", ""), Some(1));
-        assert_eq!(first(&split[1..], "u, \"serif\", b", ""), Some(1));
-        assert!(first(&faces, "serif", "").is_none());
+        assert_eq!(first(&split, "u", regular), Some(0));
+        assert_eq!(first(&split[1..], "u, b", regular), Some(1));
+        assert_eq!(first(&split[1..2], "u", regular), None);
+        assert_eq!(first(&split[1..], "u, serif, b", regular), None);
+        assert_eq!(first(&split[1..], "u, Installed, b", regular), None);
+        assert_eq!(first(&split[1..], "u, NoSuchFont, b", regular), Some(1));
+        assert_eq!(first(&split[1..], "u, \"serif\", b", regular), Some(1));
+        assert!(first(&faces, "serif", regular).is_none());
     }
 
     #[test]

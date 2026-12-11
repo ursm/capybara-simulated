@@ -69,15 +69,15 @@ enum Got {
 
 // The file a source gives that native reads (`font::register_path`, which keeps what it parsed), or none — a download
 // (subresource_obtain.rs `font_fetch_begin`), requested with the face's `referrer` where it has one (a rule's:
-// `FaceRecord::referrer`), or the font installed under a `local()` name at the weight / style `bucket`, which the page
-// side's `host` names (subresource-host.js) — once per source per realm, which a relayout asks again of no one. A
-// download begun here lands as a task the host queues (`H_FONT_LAND`) as many ms later as its server took.
-fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, bucket: &str, referrer: Option<&str>, host: v8::Local<'_, v8::Function>) -> Result<Got, Terminated> {
+// `FaceRecord::referrer`), or the font installed under a `local()` name, which the page side's `host` names
+// (subresource-host.js) — once per source per realm, which a relayout asks again of no one. A download begun here
+// lands as a task the host queues (`H_FONT_LAND`) as many ms later as its server took.
+fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, referrer: Option<&str>, host: v8::Local<'_, v8::Function>) -> Result<Got, Terminated> {
     let (kind, value) = match source {
         FaceSource::Url(url) => (URL, url.as_str()),
         FaceSource::Local(name) => (LOCAL, name.as_str()),
     };
-    let key = (kind, if kind == LOCAL { format!("{value}|{bucket}") } else { value.to_owned() });
+    let key = (kind, value.to_owned());
     let files = &realm(scope, cid).font_files;
     if kind == URL && files.flights.contains_key(value) {
         return Ok(Got::Pending);
@@ -112,26 +112,24 @@ fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, 
     let took = if kind == URL { realm(scope, cid).font_files.took.get(value).copied().unwrap_or(0.0) } else { 0.0 };
     Ok(path.filter(|p| crate::font::register_path(p) >= 0).map_or(Got::None(took), |p| Got::File(p, took)))
 }
-// Whether the family `name` of a stack (`quoted`: written as a string) is set in a system font native reads, at the
-// weight / style `bucket` — where it is not, the stack goes on to its next family.
-pub(crate) fn installed(name: &str, quoted: bool, bucket: &str) -> bool {
-    crate::system_fonts::family(name, quoted, bucket).is_some_and(|path| crate::font::register_path(&path) >= 0)
+// Whether the family `name` of a stack (`quoted`: written as a string) is set in a system font native reads, with the
+// weight / style `traits` — where it is not, the stack goes on to its next family.
+pub(crate) fn installed(name: &str, quoted: bool, traits: &str) -> bool {
+    crate::system_fonts::family(name, quoted, traits).is_some_and(|path| crate::font::register_path(&path) >= 0)
 }
 // …and what a face's sources come to: a buffer face's own `file`, else the first of its `sources` that gives one — a
-// browser tries each in turn: a `src` listing woff2, then woff, then ttf takes the first that comes; a `local()` name
-// looked up at the weight / style `bucket` its descriptors name — the face read from it where it came within `usable_for`
-// ms of the face's load beginning (its `font-display` periods: CSS Fonts 4 §4.9.1, the font display timeline starts as
-// the face is first used — the downloads of the sources it tried before counted in, Firefox `d1`; Chrome times the last
-// alone). Under way where the first source not yet known is a download under way — the FontFace `waiter`
-// (`[face, state]`), where given, waiting for it; failed, its other sources untried, where its document's abort cancelled
-// that download.
+// browser tries each in turn: a `src` listing woff2, then woff, then ttf takes the first that comes — the face read
+// from it where it came within `usable_for` ms of the face's load beginning (its `font-display` periods: CSS Fonts 4
+// §4.9.1, the font display timeline starts as the face is first used — the downloads of the sources it tried before
+// counted in, Firefox `d1`; Chrome times the last alone). Under way where the first source not yet known is a download
+// under way — the FontFace `waiter` (`[face, state]`), where given, waiting for it; failed, its other sources untried,
+// where its document's abort cancelled that download.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn face_file(
     scope: &mut v8::PinScope<'_, '_>,
     cid: i32,
     file: Option<&str>,
     sources: &[FaceSource],
-    bucket: &str,
     referrer: Option<&str>,
     usable_for: f64,
     host: v8::Local<'_, v8::Function>,
@@ -143,7 +141,7 @@ pub(crate) fn face_file(
     }
     let mut tried = 0.0;
     for source in sources {
-        match source_file(scope, cid, source, bucket, referrer, host)? {
+        match source_file(scope, cid, source, referrer, host)? {
             Got::File(path, took) => return Ok(FaceFile::Settled { file: (tried + took <= usable_for).then_some(path), loaded: true }),
             Got::None(took) => tried += took,
             Got::Cancelled => break,
@@ -170,7 +168,6 @@ pub(crate) fn known_file(
     cid: i32,
     file: Option<&str>,
     sources: &[FaceSource],
-    bucket: &str,
     referrer: Option<&str>,
     usable_for: f64,
     host: v8::Local<'_, v8::Function>,
@@ -182,7 +179,7 @@ pub(crate) fn known_file(
     for source in sources {
         let url = match source {
             FaceSource::Url(url) => url,
-            FaceSource::Local(_) => match source_file(scope, cid, source, bucket, referrer, host)? {
+            FaceSource::Local(_) => match source_file(scope, cid, source, referrer, host)? {
                 Got::File(path, _) => return Ok(Some(path)),
                 _ => continue,
             },

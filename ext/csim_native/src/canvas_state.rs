@@ -71,6 +71,8 @@ const STRETCHES: [&str; 9] = [
     "normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded",
     "extra-expanded", "ultra-expanded",
 ];
+// …each the stretch it is, in percent (CSS Fonts 4 §2.3).
+const STRETCH_PERCENTS: [f64; 9] = [100.0, 50.0, 62.5, 75.0, 87.5, 112.5, 125.0, 150.0, 200.0];
 pub(crate) const VARIANT_CAPS: [&str; 7] = ["normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps"];
 const RENDERINGS: [&str; 4] = ["auto", "optimizeSpeed", "optimizeLegibility", "geometricPrecision"];
 // The system font keywords, which name the platform's UI font: not modelled, one concrete default stands for all.
@@ -728,7 +730,7 @@ fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>,
 // Values' assumptions where no face can be had (`ex` and `ch` 0.5em, `ic` 1em, a line 1.2em, no cap height).
 fn default_font_base(scope: &mut v8::PinScope<'_, '_>) -> FontBase {
     const SIZE: f64 = 10.0;
-    let handle = crate::dom::current_realm(scope).map_or(-1, |cid| crate::font_resolve::handle(scope, cid, "sans-serif", crate::font_faces::bucket(400.0, false)));
+    let handle = crate::dom::current_realm(scope).map_or(-1, |cid| crate::font_resolve::handle(scope, cid, "sans-serif", crate::font_faces::Bucket::REGULAR));
     let measured = crate::font::with_font(handle, |m| {
         let (vertical, _, xh) = m.face([None; 3])?;
         Some(FontBase {
@@ -979,13 +981,16 @@ fn canvas_line_dash(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     h.state.borrow_mut().dash = dash;
 }
 
-// __dom.canvasFontFace(state) -> `[bucket, family]`: the face a text op is drawn with, which the bindings resolve by the
-// computed font's family in its weight's and slant's bucket (font_faces.rs `bucket`; canvas.js `_face`).
+// __dom.canvasFontFace(state) -> the face a text op is drawn with: the face the computed font's family stack resolves to
+// in the bucket its weight, slant and the state's `fontStretch` fall in (font_resolve.rs `handle`; canvas.js `_face`).
 fn canvas_font_face(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
-    let font = h.state().font.clone();
-    let items: [v8::Local<'_, v8::Value>; 2] = [string(scope, crate::font_faces::bucket(font.weight, font.slant != 0)), string(scope, &font.family)];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    let (font, stretch) = {
+        let s = h.state();
+        (s.font.clone(), STRETCH_PERCENTS[s.stretch as usize])
+    };
+    let cid = crate::dom::realm_id(scope, &args);
+    rv.set_int32(crate::font_resolve::handle(scope, cid, &font.family, crate::font_faces::Bucket::of(font.weight, font.slant != 0, stretch)));
 }
 
 #[cfg(test)]

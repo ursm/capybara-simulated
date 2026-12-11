@@ -54393,22 +54393,6 @@ html/canvas/element/manual/shadows/shadowBlur_gaussian_tolerance.1.html:
 - shadowBlur Gaussian pixel values for small blur
 html/canvas/element/manual/text/canvas.2d.direction.inherit.disconnected.canvas.html:
 - "== html/canvas/element/manual/text/canvas.2d.direction-ref.html"
-html/canvas/element/manual/text/canvas.2d.fontStretch.condensed.html:
-- "== html/canvas/element/manual/text/canvas.2d.fontStretch-ref.html"
-html/canvas/element/manual/text/canvas.2d.fontStretch.expanded.html:
-- "== html/canvas/element/manual/text/canvas.2d.fontStretch-ref.html"
-html/canvas/element/manual/text/canvas.2d.fontStretch.extra-condensed.html:
-- "== html/canvas/element/manual/text/canvas.2d.fontStretch-ref.html"
-html/canvas/element/manual/text/canvas.2d.fontStretch.extra-expanded.html:
-- "== html/canvas/element/manual/text/canvas.2d.fontStretch-ref.html"
-html/canvas/element/manual/text/canvas.2d.fontStretch.semi-condensed.html:
-- "== html/canvas/element/manual/text/canvas.2d.fontStretch-ref.html"
-html/canvas/element/manual/text/canvas.2d.fontStretch.semi-expanded.html:
-- "== html/canvas/element/manual/text/canvas.2d.fontStretch-ref.html"
-html/canvas/element/manual/text/canvas.2d.fontStretch.ultra-condensed.html:
-- "== html/canvas/element/manual/text/canvas.2d.fontStretch-ref.html"
-html/canvas/element/manual/text/canvas.2d.fontStretch.ultra-expanded.html:
-- "== html/canvas/element/manual/text/canvas.2d.fontStretch-ref.html"
 html/canvas/element/manual/transformations/canvas_transformations_reset_001.html:
 - "== html/canvas/element/manual/transformations/canvas_transformations_reset_001-ref.html"
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html:

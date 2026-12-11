@@ -92,9 +92,9 @@ fn same_face(a: Option<Face>, b: Option<Face>) -> bool {
     }
 }
 
-// Which face: the family list as the computed value serializes it, and its weight / style bucket (`''`, `bold`,
-// `italic`, `bold:italic`).
-pub(crate) type FaceKey = (String, &'static str);
+// Which face: the family list as the computed value serializes it, and the bucket its weight, style and stretch fall
+// in.
+pub(crate) type FaceKey = (String, crate::font_faces::Bucket);
 
 // The faces a realm has been told of — ONE table, which the walk and the style engine's font metrics (`ex`, `ch`, `lh`) both
 // read — and the ones asked for and not told: the walk's, which it names by declining with `Outcome::NeedsFaces` for the
@@ -146,11 +146,12 @@ impl SharedFaces {
     }
 }
 
-// A style's face key: its family list as it serializes, and the bucket its weight and style fall in.
+// A style's face key: its family list as it serializes, and the bucket its weight, style and stretch fall in.
 pub(crate) fn face_key(f: &style::properties::style_structs::Font) -> FaceKey {
     use style_traits::ToCss;
     let italic = f.font_style != style::values::computed::font::FontStyle::NORMAL;
-    (f.font_family.to_css_string(), crate::font_faces::bucket(f64::from(f.font_weight.value()), italic))
+    let stretch = f64::from(f.font_stretch.to_percentage().0) * 100.0;
+    (f.font_family.to_css_string(), crate::font_faces::Bucket::of(f64::from(f.font_weight.value()), italic, stretch))
 }
 
 impl Faces {
@@ -5789,7 +5790,7 @@ mod tests {
     #[test]
     fn the_root_line_height_is_noted_only_once_read() {
         use super::{Face, Faces};
-        let key = || ("serif".to_string(), "");
+        let key = || ("serif".to_string(), crate::font_faces::Bucket::REGULAR);
         let face = Face { handle: 1, asc: 0.9, desc: 0.2, gap: 0.0, space: 0.25, xh: 0.5 };
 
         let mut faces = Faces::default();
@@ -5821,7 +5822,7 @@ mod tests {
         let mut faces = Faces::default();
         faces.styling_root();
         faces.for_line_height(key());
-        faces.styled_root(Some(("Arial".to_string(), "")), false);
+        faces.styled_root(Some(("Arial".to_string(), crate::font_faces::Bucket::REGULAR)), false);
         assert_eq!(faces.metrics_missing(), [key()]);
         assert!(!faces.learn(key(), Some(face)).root_line);
 

@@ -200,13 +200,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
 
 // A face learnt for a family and a bucket, laid out by the metrics its file has (`FontMetrics::face`) or the
 // `@font-face` overrides of them — none the layout can measure with where it has no handle.
-pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: String, bucket: &str, (handle, overrides): crate::font_resolve::Resolved) {
-    let bucket = match bucket {
-        "bold" => "bold",
-        "italic" => "italic",
-        "bold:italic" => "bold:italic",
-        _ => "",
-    };
+pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: String, bucket: crate::font_faces::Bucket, (handle, overrides): crate::font_resolve::Resolved) {
     let metrics = crate::font::with_font(handle, |fm| fm.face(overrides)).flatten();
     let face = match metrics {
         Some((v, space, xh)) => Face { handle, asc: v.asc, desc: v.desc, gap: v.gap, space, xh: if xh > 0.0 { xh } else { 0.5 } },

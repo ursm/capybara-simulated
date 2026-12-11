@@ -9,7 +9,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use crate::fontconfig::{first_family, font_listed, font_match};
+use crate::font_faces::Bucket;
+use crate::fontconfig::{escaped, first_family, font_listed, font_match};
 
 // The standard font: what a stack none of whose families resolves is set in (Chrome's).
 const STANDARD: &str = "Times New Roman";
@@ -75,26 +76,13 @@ fn metric_compatible(a: &str, b: &str) -> bool {
     class(a).is_some_and(|of_a| class(b) == Some(of_a))
 }
 
-// fontconfig's pattern syntax escaped out of a name: `-`, `:` and `,` are pattern syntax — a family called
-// "Helvetica-Light" would parse as the family "Helvetica" at a size.
-fn escaped(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        if matches!(c, '-' | ':' | ',' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 // The face fontconfig matches `family` to with `traits` (a pattern's properties — a bucket's `bold:italic`, an SVG
 // font's `weight=200:slant=100`, none for the regular face), as fc-match answers it: the face (`font::face_name`), and
 // the names it declares.
 // (…asked once for each: a generic keyword's and the standard font's come here on every resolution of a family no
 // stack's memo answers — a page's first available font, a canvas's — and a match is fontconfig's whole sort)
 fn matched(family: &str, traits: &str) -> Option<(String, Vec<String>)> {
-    kept(&MATCHED, family, traits, || {
+    kept(&MATCHED, (family.to_owned(), traits.to_owned()), || {
         let mut pattern = escaped(family);
         if !traits.is_empty() {
             pattern.push(':');
@@ -115,7 +103,7 @@ fn matched(family: &str, traits: &str) -> Option<(String, Vec<String>)> {
 // 158, 25 characters at 20px: `"sans-serif"` 267.73 and `"serif"` 275.17 — fontconfig's own sans and serif — against the
 // keywords' Arial 251.22 and Times New Roman 237.03. (Firefox sets a quoted generic as the keyword's.)
 pub(crate) fn installed(family: &str, traits: &str) -> Option<String> {
-    kept(&INSTALLED, family, traits, || {
+    kept(&INSTALLED, (family.to_owned(), traits.to_owned()), || {
         let (face, names) = matched(family, traits)?;
         let first = first_family(&escaped(family));
         let taken = |name: &String| name.eq_ignore_ascii_case(family) || first.as_deref().is_some_and(|f| name.eq_ignore_ascii_case(f)) || metric_compatible(family, name);
@@ -129,7 +117,7 @@ pub(crate) fn installed(family: &str, traits: &str) -> Option<String> {
 // Sans for; Chrome and Firefox agree). The name alone decides: a face's descriptors choose among `@font-face` rules,
 // not among the fonts a `local()` may be.
 pub(crate) fn local(name: &str) -> Option<String> {
-    kept(&LOCAL, name, "", || {
+    kept(&LOCAL, (name.to_owned(), String::new()), || {
         let name = escaped(name);
         font_listed(&format!(":postscriptname={name}")).or_else(|| font_listed(&format!(":fullname={name}")))
     })
@@ -176,26 +164,61 @@ pub(crate) fn standard(traits: &str) -> Option<String> {
     matched(STANDARD, traits).map(|(face, _)| face)
 }
 
-// The face a family stack (a `font-family` value) is set in at `traits`: its first family that resolves, the standard
-// font's where none does — an empty stack's too.
-pub(crate) fn stack(stack: &str, traits: &str) -> Option<String> {
-    kept(&STACKS, stack, traits, || {
-        crate::font_faces::family_list(stack).iter().find_map(|(name, quoted)| family(name, *quoted, traits)).or_else(|| standard(traits))
+// The face a family stack (a `font-family` value) is set in at `bucket`: its first family that resolves, the standard
+// font's where none does — an empty stack's too — at the bucket's stretch (`stretched`).
+pub(crate) fn stack(stack: &str, bucket: Bucket) -> Option<String> {
+    kept(&STACKS, (stack.to_owned(), bucket), || {
+        let traits = bucket.traits();
+        let named = crate::font_faces::family_list(stack).iter().find_map(|(name, quoted)| family(name, *quoted, traits).map(|face| (face, name.clone())));
+        let (face, asked) = match named {
+            Some((face, name)) => (face, Some(name)),
+            None => (standard(traits)?, None),
+        };
+        Some(stretched(face, asked.as_deref(), bucket))
     })
 }
 
-// What was asked before, by (name, traits) — a miss kept as a hit is, so fontconfig is asked once for each.
+// A family's face `face`, matched by fontconfig for the bucket's weight and slant, at the bucket's stretch: CSS Fonts 4
+// §5.2 matches the stretch FIRST — of the widths the family's faces have, the nearest as the step orders them — and the
+// weight and slant only among the faces of that width, where fontconfig's own match ranks them above the width and
+// would cross to another one for a nearer weight. (Firefox; Chrome hands the width to fontconfig, and sets every
+// `condensed` value of a family with semi-condensed, condensed and extra-condensed faces in the semi-condensed one.)
+// The widths are the family's the stack ASKED for, where the face is listed under that name — a face of `Noto Serif`
+// listed as `Noto Serif ExtraCondensed` too is that name's only width, as Chrome and Firefox set it — else its first
+// family's (a generic's, which names none of them). The face itself where it is that width already.
+fn stretched(face: String, asked: Option<&str>, bucket: Bucket) -> String {
+    let Some((families, width)) = crate::fontconfig::face_family(&face) else { return face };
+    let family = asked.and_then(|a| families.iter().find(|f| f.eq_ignore_ascii_case(a))).unwrap_or(&families[0]).clone();
+    let widths = crate::fontconfig::family_widths(&family);
+    let distance = |w: i32| crate::font_faces::stretch_distance(bucket.stretch(), (percent(w), percent(w)));
+    let Some(&nearest) = widths.iter().min_by(|a, b| distance(**a).total_cmp(&distance(**b))) else { return face };
+    if nearest == width {
+        return face;
+    }
+    let pattern = format!("{}:{}", escaped(&family), bucket.traits());
+    crate::fontconfig::match_of_width(&family, nearest, &pattern).unwrap_or(face)
+}
+// A fontconfig width as the CSS percentage it stands for (fontconfig rounds the half ones down: 62.5% is its 63).
+fn percent(width: i32) -> f64 {
+    match width {
+        63 => 62.5,
+        87 => 87.5,
+        113 => 112.5,
+        w => f64::from(w),
+    }
+}
+
+// What was asked before, by name and traits — a miss kept as a hit is, so fontconfig is asked once for each.
 // The tables are the process's: the machine's fonts are the same for every session, so a `reset!` asks nothing again.
-type Kept<T = String> = OnceLock<Mutex<HashMap<(String, String), Option<T>>>>;
+type Kept<T = String, K = (String, String)> = OnceLock<Mutex<HashMap<K, Option<T>>>>;
 static MATCHED: Kept<(String, Vec<String>)> = OnceLock::new();
 static INSTALLED: Kept = OnceLock::new();
 static LOCAL: Kept = OnceLock::new();
-static STACKS: Kept = OnceLock::new();
+static STACKS: Kept<String, (String, Bucket)> = OnceLock::new();
 
 // (…fontconfig asked with the table let go of: an ask of one name holds up none of another)
-fn kept<T: Clone>(table: &'static Kept<T>, name: &str, traits: &str, ask: impl FnOnce() -> Option<T>) -> Option<T> {
+fn kept<T: Clone, K: Clone + Eq + std::hash::Hash>(table: &'static Kept<T, K>, key: K, ask: impl FnOnce() -> Option<T>) -> Option<T> {
     let table = table.get_or_init(Default::default);
-    let key = (name.to_owned(), traits.to_owned());
     if let Some(known) = table.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
         return known.clone();
     }
@@ -209,21 +232,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pattern_s_syntax_is_escaped_out_of_a_family_name() {
-        assert_eq!(escaped(r"Helvetica-Light: a,b\c"), r"Helvetica\-Light\: a\,b\\c");
-    }
-
-    #[test]
     fn a_stack_is_set_in_its_first_family_that_resolves() {
         let sans = generic("sans-serif", "").expect("a sans-serif face");
         assert_eq!(installed("No Such Family Anywhere", ""), None);
-        assert_eq!(stack("No Such Family Anywhere, sans-serif", ""), Some(sans.clone()));
-        assert_eq!(stack("SANS-SERIF, serif", ""), Some(sans.clone()));
+        assert_eq!(stack("No Such Family Anywhere, sans-serif", Bucket::REGULAR), Some(sans.clone()));
+        assert_eq!(stack("SANS-SERIF, serif", Bucket::REGULAR), Some(sans.clone()));
         // (…none of them resolving, and none there, the standard font's)
-        assert_eq!(stack("No Such Family Anywhere", ""), standard(""));
-        assert_eq!(stack("", ""), standard(""));
+        assert_eq!(stack("No Such Family Anywhere", Bucket::REGULAR), standard(""));
+        assert_eq!(stack("", Bucket::REGULAR), standard(""));
         // (…a quoted generic keyword is a family's name)
-        assert_eq!(stack(r#""sans-serif""#, ""), named("sans-serif", "").or_else(|| standard("")));
+        assert_eq!(stack(r#""sans-serif""#, Bucket::REGULAR), named("sans-serif", "").or_else(|| standard("")));
         // (…a family asked for again under its alternate name)
         assert_eq!(named("Helvetica", ""), installed("Helvetica", "").or_else(|| installed("Arial", "")));
     }
@@ -233,12 +251,35 @@ mod tests {
         let mono = generic("monospace", "").expect("a monospace face");
         for keyword in ["ui-sans-serif", "ui-serif", "ui-monospace", "ui-rounded", "math", "fangsong"] {
             assert_eq!(generic(keyword, ""), None, "{keyword}");
-            assert_eq!(stack(&format!("{keyword}, monospace"), ""), Some(mono.clone()), "{keyword}");
+            assert_eq!(stack(&format!("{keyword}, monospace"), Bucket::REGULAR), Some(mono.clone()), "{keyword}");
         }
         // (…one set in a family only where that is installed is that family's, as its name is)
         assert_eq!(generic("cursive", ""), named("Comic Sans MS", ""));
         assert_eq!(generic("emoji", "bold"), named("Noto Color Emoji", "bold"));
-        assert_eq!(stack("No Such Family Anywhere, fantasy", ""), named("Impact", "").or_else(|| standard("")));
+        assert_eq!(stack("No Such Family Anywhere, fantasy", Bucket::REGULAR), named("Impact", "").or_else(|| standard("")));
+    }
+
+    #[test]
+    fn a_stretch_is_matched_before_the_weight_and_slant() {
+        // (…of a family with condensed faces, the nearest narrower width for a condensed stretch — none narrower, the
+        // nearest wider — and the same width's bold for a bold one; one width alone, its own face)
+        let width = |face: &str| crate::fontconfig::face_family(face).map(|(_, w)| w);
+        // (…and a family named by a name only one width's faces are listed under, that width's face whatever the
+        // stretch: Chrome and Firefox set `"Noto Serif ExtraCondensed"` extra-condensed)
+        if crate::fontconfig::family_widths("Noto Serif ExtraCondensed") == [63] {
+            assert_eq!(stack("Noto Serif ExtraCondensed", Bucket::REGULAR).and_then(|f| width(&f)), Some(63));
+        }
+        let widths = crate::fontconfig::family_widths("Noto Serif");
+        if [63, 75, 87, 100].iter().all(|w| widths.contains(w)) {
+            let at = |stretch: f64, weight: f64| stack("Noto Serif", Bucket::of(weight, false, stretch)).and_then(|f| width(&f));
+            assert_eq!([at(75.0, 400.0), at(80.0, 400.0), at(62.5, 700.0), at(50.0, 400.0), at(125.0, 400.0)], [75, 75, 63, 63, 100].map(Some));
+            let bold = stack("Noto Serif", Bucket::of(700.0, false, 75.0)).unwrap();
+            assert_ne!(bold, stack("Noto Serif", Bucket::of(400.0, false, 75.0)).unwrap());
+        }
+        let mono = stack("monospace", Bucket::REGULAR);
+        if mono.as_deref().and_then(crate::fontconfig::face_family).is_some_and(|(f, _)| crate::fontconfig::family_widths(&f[0]).len() == 1) {
+            assert_eq!(stack("monospace", Bucket::of(400.0, false, 50.0)), mono);
+        }
     }
 
     #[test]
@@ -246,7 +287,7 @@ mod tests {
         let system = matched("sans-serif", "bold").map(|(face, _)| face);
         assert_eq!(generic("system-ui", "bold"), system);
         assert_eq!(family("System-UI", true, "bold"), system);
-        assert_eq!(stack("system-ui, serif", "bold"), system);
+        assert_eq!(stack("system-ui, serif", Bucket::of(700.0, false, 100.0)), system);
     }
 
     #[test]

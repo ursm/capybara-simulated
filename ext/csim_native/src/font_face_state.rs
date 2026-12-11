@@ -379,13 +379,11 @@ pub(crate) fn connect(scope: &mut v8::PinScope<'_, '_>, state: v8::Local<'_, v8:
     }
 }
 
-// What `load()` loads a face from: its buffer's file, its sources, the weight / style its `local()` names are looked up
-// under, and the referrer its downloads are requested with.
-pub(crate) fn load_inputs(scope: &mut v8::PinScope<'_, '_>, state: v8::Local<'_, v8::Value>) -> Option<(Option<String>, Vec<FaceSource>, &'static str, Option<String>)> {
+// What `load()` loads a face from: its buffer's file, its sources, and the referrer its downloads are requested with.
+pub(crate) fn load_inputs(scope: &mut v8::PinScope<'_, '_>, state: v8::Local<'_, v8::Value>) -> Option<(Option<String>, Vec<FaceSource>, Option<String>)> {
     let face = face(scope, state)?;
-    let mut f = face.borrow_mut();
-    let bucket = f.record().local_style();
-    Some((f.file.clone(), f.sources.clone().unwrap_or_default(), bucket, f.referrer.clone()))
+    let f = face.borrow();
+    Some((f.file.clone(), f.sources.clone().unwrap_or_default(), f.referrer.clone()))
 }
 
 // __dom.ffFile(state, subresources, face) -> the file the face of state `state` (the FontFace `face`) is read from, null where
@@ -394,8 +392,8 @@ pub(crate) fn load_inputs(scope: &mut v8::PinScope<'_, '_>, state: v8::Local<'_,
 // it lands (font_resolve.rs `fontFetchLand`).
 fn file_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Ok(state), Ok(subresources), Ok(owner)) = (v8::Local::<v8::Object>::try_from(args.get(0)), v8::Local::<v8::Function>::try_from(args.get(1)), v8::Local::<v8::Object>::try_from(args.get(2))) else { return rv.set_null() };
-    let Some((file, sources, bucket, referrer)) = load_inputs(scope, state.into()) else { return rv.set_null() };
+    let Some((file, sources, referrer)) = load_inputs(scope, state.into()) else { return rv.set_null() };
     let cid = crate::dom::realm_id(scope, &args);
-    let file = crate::font_files::face_file(scope, cid, file.as_deref(), &sources, bucket, referrer.as_deref(), f64::INFINITY, subresources, Some((owner, state)));
+    let file = crate::font_files::face_file(scope, cid, file.as_deref(), &sources, referrer.as_deref(), f64::INFINITY, subresources, Some((owner, state)));
     crate::font_files::answer_file(scope, &mut rv, file);
 }
