@@ -892,17 +892,18 @@ fn text_current(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     rv.set_bool(current);
 }
 
-// __dom.caretRect(nid, offset, upstream, boxed) -> [x, y, width, height]: the caret's rect at the place (`caret_rect`) —
-// `boxed`, where the text has none there, the box of the child there or the element (`box_caret_rect`) — or undefined.
+// __dom.caretRect(nid, offset, upstream) -> [x, y, width, height]: the caret's rect at the place (`caret_rect`), or
+// undefined.
 fn caret_rect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(node) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
     let cid = crate::dom::realm_id(scope, &args);
-    if let Some(rect) = caret_rect_of(scope, cid, node, offset, args.get(2).is_true(), args.get(3).is_true()) {
+    if let Some(rect) = caret_rect_of(scope, cid, node, offset, args.get(2).is_true(), false) {
         rv.set(crate::dom::f64_array(scope, &rect).into());
     }
 }
-// …of realm `cid`'s text as the last recording pass placed it.
+// …of realm `cid`'s text as the last recording pass placed it — `boxed`, where the text has none there, the box of the
+// child there or the element (`box_caret_rect`): a caret revealed (scroll_into_view.rs).
 pub(crate) fn caret_rect_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: u32, upstream: bool, boxed: bool) -> Option<[f64; 4]> {
     with_text(scope, cid, |arena, g| {
         arena.caret_rect(g, node, offset, upstream).or_else(|| boxed.then(|| arena.box_caret_rect(node, offset)).flatten())
