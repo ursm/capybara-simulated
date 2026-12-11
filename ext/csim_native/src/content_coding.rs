@@ -8,7 +8,7 @@
 // (`ERR_CONTENT_DECODING_FAILED`: fetch() rejects). Zstandard (RFC 8878, its content coding RFC 9659) is stricter in
 // both, Chrome and Firefox alike (measured 2026-12-11): its frames one after another, skippable ones among them, decode
 // in turn, but bytes after a frame that begin none fail, as a frame's wrong checksum does, and one whose window is
-// above 8 MB (RFC 9659's limit) — while one cut short still gives what it decoded.
+// above the 8 MB RFC 9659 has decoders support — while one cut short still gives what it decoded.
 
 use std::borrow::Cow;
 
@@ -136,7 +136,6 @@ impl Stage {
                 *self = Stage::Deflate(flate2::write::DeflateDecoder::new(Vec::new()));
                 self.feed(&head)
             }
-            Stage::Zstd(mut zstd) => zstd.end(),
             _ => Some(Vec::new()),
         }
     }
@@ -193,115 +192,44 @@ impl Brotli {
         }
     }
 }
-// A Zstandard stream decoded as it comes: its bytes kept until they make a frame's header, then a block — what the
-// decoder takes whole — each frame's content checked against its checksum where it has one; a skippable frame passed
-// over; None where they are no stream. At the body's end, what a frame cut short decoded, its last block made up
-// (`end`); the beginning of one, nothing.
-// (…a frame's last window of content — up to 8 MB — handed out only as the frame ends or the body does, where libzstd,
-// Chrome's and Firefox's, hands out each block as it decodes it: ruzstd keeps the window it refers back into, and lends
-// none of it out before the frame is finished. So an event stream in one long zstd frame dispatches its events late — a
-// gap, until a decoder that lends it out: libzstd itself, `zstd-safe`, is a C dependency.)
+// A Zstandard stream decoded as it comes, by libzstd — Chrome's decoder and Firefox's: each block handed out as it
+// decodes, so an event stream in one long frame dispatches its events as they arrive. Frames one after another decode in
+// turn, a skippable one passed over, each frame's content checked against its checksum where it has one; None where the
+// bytes are no stream — after a frame, ones that begin none (libzstd tells as soon as a byte departs from both magic
+// numbers), a wrong checksum, a window above 8 MB — but for a frame whose declared content fits one output buffer and
+// that has come whole, which libzstd decodes in one pass, with no window to hold (Chrome's and Firefox's alike, at
+// their buffers' size). At the body's end nothing is left: what a frame cut short decoded is out already.
 struct Zstd {
-    decoder: ruzstd::decoding::FrameDecoder,
-    pending: Vec<u8>,
-    in_frame: bool,
+    dctx: zstd_safe::DCtx<'static>,
+    // (…what a call decodes to before it is copied out: libzstd's recommended output size, one block's)
+    buf: Box<[u8]>,
 }
 impl Default for Zstd {
     fn default() -> Self {
-        let mut decoder = ruzstd::decoding::FrameDecoder::new();
-        decoder.set_max_window_size(ZSTD_MAX_WINDOW);
-        Zstd { decoder, pending: Vec::new(), in_frame: false }
+        let mut dctx = zstd_safe::DCtx::create();
+        // (…RFC 9659 §3: "decoders MUST support a Window_Size of up to and including 8 MB, and encoders MUST NOT
+        // generate frames requiring a Window_Size larger than 8 MB" — larger refused, as Chrome and Firefox refuse it;
+        // which bounds what the decoder holds to that window and two blocks)
+        dctx.set_parameter(zstd_safe::DParameter::WindowLogMax(ZSTD_MAX_WINDOW_LOG)).expect("windowLogMax in libzstd's range");
+        Zstd { dctx, buf: vec![0; zstd_safe::DCtx::out_size()].into_boxed_slice() }
     }
 }
-// (…RFC 9659 §3: "the window size … MUST be limited to 8 MB" — larger refused, as Chrome and Firefox refuse it)
-const ZSTD_MAX_WINDOW: u64 = 8 << 20;
-const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+const ZSTD_MAX_WINDOW_LOG: u32 = 23;
 impl Zstd {
     fn feed(&mut self, input: &[u8]) -> Option<Vec<u8>> {
-        self.pending.extend_from_slice(input);
+        let mut input = zstd_safe::InBuffer::around(input);
         let mut out = Vec::new();
+        // (…until every byte is taken and what they decoded is out: a buffer it filled may have more to give)
         loop {
-            if !self.in_frame {
-                match self.next()? {
-                    Next::Awaited => break,
-                    Next::Skippable(len) => {
-                        self.pending.drain(..len);
-                    }
-                    Next::Frame(header) => {
-                        self.decoder.reset(&self.pending[..header]).ok()?;
-                        self.pending.drain(..header);
-                        self.in_frame = true;
-                    }
-                }
-                continue;
-            }
-            let mut buf = [0u8; 32 * 1024];
-            let (read, written) = self.decoder.decode_from_to(&self.pending, &mut buf).ok()?;
-            // (…a frame whose last block is decoded and whose checksum has not all come answers it read four bytes it
-            // has not: ruzstd's `decode_from_to`, which then read none)
-            if read > self.pending.len() {
-                break;
-            }
-            self.pending.drain(..read);
-            out.extend_from_slice(&buf[..written]);
-            if self.decoder.is_finished() && self.decoder.can_collect() == 0 {
-                if let Some(sum) = self.decoder.get_checksum_from_data() {
-                    if self.decoder.get_calculated_checksum() != Some(sum) {
-                        return None;
-                    }
-                }
-                self.in_frame = false;
-            } else if read == 0 && written == 0 {
-                break;
-            }
-        }
-        Some(out)
-    }
-    // …and at the body's end, what the frame cut short decoded, all of it: ruzstd keeps a window's worth back until a
-    // frame is finished, so its last block is made up — an empty one, a checksum after it where it awaits one — the
-    // block it was in the middle of dropped, the checksum not checked.
-    fn end(&mut self) -> Option<Vec<u8>> {
-        let mut out = Vec::new();
-        if !self.in_frame {
-            return Some(out);
-        }
-        let mut buf = [0u8; 32 * 1024];
-        let (_, written) = self.decoder.decode_from_to(&[1, 0, 0, 0, 0, 0, 0], &mut buf).ok()?;
-        out.extend_from_slice(&buf[..written]);
-        loop {
-            match std::io::Read::read(&mut self.decoder, &mut buf).ok()? {
-                0 => return Some(out),
-                n => out.extend_from_slice(&buf[..n]),
+            let mut output = zstd_safe::OutBuffer::around(&mut self.buf[..]);
+            self.dctx.decompress_stream(&mut output, &mut input).ok()?;
+            let written = output.pos();
+            out.extend_from_slice(&self.buf[..written]);
+            if written < self.buf.len() && input.pos() == input.src.len() {
+                return Some(out);
             }
         }
     }
-    // What `pending` begins, between frames: a frame's header, whole, its length; a skippable frame, whole, its length;
-    // either not whole yet; None where it begins neither (bytes after a frame that are none: a failure).
-    fn next(&self) -> Option<Next> {
-        let p = &self.pending;
-        let magic = &p[..p.len().min(4)];
-        if ZSTD_MAGIC.starts_with(magic) {
-            let Some(&descriptor) = p.get(4) else { return Some(Next::Awaited) };
-            // (…its Frame_Header_Descriptor's fields: the window descriptor's byte but in a single segment, the
-            // dictionary ID's and the content size's — RFC 8878 §3.1.1.1)
-            let single_segment = descriptor & 0x20 != 0;
-            let content_size = [usize::from(single_segment), 2, 4, 8][usize::from(descriptor >> 6)];
-            let len = 5 + usize::from(!single_segment) + [0, 1, 2, 4][usize::from(descriptor & 3)] + content_size;
-            return Some(if p.len() >= len { Next::Frame(len) } else { Next::Awaited });
-        }
-        // (…a skippable frame: its magic number 0x184D2A5?, its size, its data — RFC 8878 §3.1.2)
-        if !(magic.first().is_none_or(|b| b & 0xf0 == 0x50) && [0x2a, 0x4d, 0x18].starts_with(&magic[1.min(magic.len())..])) {
-            return None;
-        }
-        let Some(size) = p.get(4..8) else { return Some(Next::Awaited) };
-        let len = 8 + u32::from_le_bytes([size[0], size[1], size[2], size[3]]) as usize;
-        Some(if p.len() >= len { Next::Skippable(len) } else { Next::Awaited })
-    }
-}
-enum Next {
-    Awaited,
-    Skippable(usize),
-    Frame(usize),
 }
 
 // (…the decoder's memory from the global allocator: brotli-decompressor's `std` allocator is behind a feature no other
@@ -406,6 +334,11 @@ mod tests {
         assert!(decode("br", b"\xff\xff").is_none());
     }
 
+    fn zstd(bytes: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::with_capacity(bytes.len() + 64);
+        zstd_safe::compress(&mut frame, bytes, 3).unwrap();
+        frame
+    }
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
     }
@@ -430,22 +363,26 @@ mod tests {
         let hello = zstd_hello();
         assert!(decode("zstd", &hello[..hello.len() / 2]).unwrap().is_empty());
         assert_eq!(decode("zstd", &hello[..hello.len() - 2]).unwrap().as_ref(), b"hello");
-        // (…the whole of a last block that decodes to more than one read takes, its checksum cut short)
+        // (…a last block whose checksum is cut short: the block out all the same)
         let many = hex("28b52ffd0468a500006068656c6c6f20776f726c64200100b1d4cf4b1233b771ae");
         assert_eq!(decode("zstd", &many).unwrap().as_ref(), &b"hello world ".repeat(10000)[..]);
         assert_eq!(decode("zstd", &many[..many.len() - 2]).unwrap().as_ref(), &b"hello world ".repeat(10000)[..]);
-        // (…and of one cut short in a block, the blocks before it: a window's worth of them as well)
+        // (…and of one cut short in a block, the blocks before it, each out as it decoded)
         let blocks = hex("28b52ffd0468a400006068656c6c6f20776f726c64200100f1ffcf4b12440000000100fdffcf0b104500000001003d7e39000264482c27");
         let text = b"hello world ".repeat(30000);
         assert_eq!(decode("zstd", &blocks).unwrap().as_ref(), &text[..]);
         assert_eq!(decode("zstd", &blocks[..blocks.len() - 8]).unwrap().as_ref(), &text[..2 << 17]);
-        assert_eq!(decode("zstd", &[&hello[..], &ZSTD_MAGIC[..2]].concat()).unwrap().as_ref(), b"hello");
+        assert_eq!(decode("zstd", &[&hello[..], &hex("28b5")].concat()).unwrap().as_ref(), b"hello");
         assert!(decode("zstd", &[&hello[..], b"garbage!"].concat()).is_none());
         assert!(decode("zstd", &[&hello[..], b"g"].concat()).is_none());
         let mut wrong = hello.clone();
         *wrong.last_mut().unwrap() ^= 0xff;
         assert!(decode("zstd", &wrong).is_none());
         assert!(decode("zstd", &hex("28b52ffda000000001")).is_none());
+        // (…but one whose window is above 8 MB and whose declared content, come whole, fits one output buffer decodes:
+        // libzstd's single pass, which holds no window — a 16 MB window, 256 bytes of content, a raw block)
+        let wide = [hex("28b52ffd40700000010800"), vec![b'a'; 256]].concat();
+        assert_eq!(decode("zstd", &wide).unwrap().as_ref(), &[b'a'; 256][..]);
         assert!(decode("zstd", b"plain text").is_none());
     }
 
@@ -455,7 +392,9 @@ mod tests {
         let text: Vec<u8> = (0..4000u32).flat_map(|i| format!("data: {i}\n\n").into_bytes()).collect();
         let br = [0x0b, 0x02, 0x80, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x03];
         let hello_world = b"hello world ".repeat(200);
-        let cases: [(&str, Vec<u8>, &[u8]); 7] = [
+        // (…a frame of several blocks, no checksum, its content known: more than two output buffers' worth)
+        let big = text.repeat(8);
+        let cases: [(&str, Vec<u8>, &[u8]); 8] = [
             ("gzip", gzip(&text), &text),
             ("deflate", deflate(&text, true), &text),
             ("deflate", deflate(&text, false), &text),
@@ -463,6 +402,7 @@ mod tests {
             ("br", [&br[..], b"xx"].concat(), b"hello"),
             ("zstd", [zstd_hello_world(), hex("502a4d1801000000"), b"x".to_vec(), zstd_hello()].concat(), &[&hello_world[..], b"hello"].concat()),
             ("zstd, gzip", gzip(&zstd_hello_world()), &hello_world),
+            ("zstd", zstd(&big), &big),
         ];
         for (header, body, want) in cases {
             for size in [1, 7, 4096] {
@@ -479,6 +419,12 @@ mod tests {
         let body = gzip(&text);
         let mut d = Decoder::new("gzip");
         assert!(d.feed(&body[..body.len() / 2]).unwrap().starts_with(b"data: 0\n\n"));
+        // (…and those of one zstd frame before it ends — its first blocks of several, 128 KB of content each: libzstd
+        // hands out each block as it decodes it)
+        let events: Vec<u8> = (0..40000u32).flat_map(|i| format!("data: {i}\n\n").into_bytes()).collect();
+        let frame = zstd(&events);
+        let mut d = Decoder::new("zstd");
+        assert!(d.feed(&frame[..frame.len() / 2]).unwrap().starts_with(b"data: 0\n\n"));
         // (…bytes that are no stream fail as they come)
         assert!(Decoder::new("gzip").feed(b"no").is_none());
         assert!(Decoder::new("gzip").end().unwrap().is_empty());

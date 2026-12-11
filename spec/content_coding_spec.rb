@@ -141,6 +141,43 @@ RSpec.describe 'content codings' do
     expect(session.evaluate_script('__got[2]')).to eq('two')
   end
 
+  # …and a zstd one's within its frame, each block's content out as the block arrives — not a window's worth held until
+  # the frame ends (Chrome and Firefox: libzstd's streaming decoder). Raw blocks under a frame header that declares an
+  # 8 MB window and no content size, the frame's last block held back.
+  ContentCodingZstdStreamBody = Struct.new(:release) {
+    def each
+      yield ['28b52ffd0068'].pack('H*') + block("data: one\n\n", last: false)
+      release.pop
+      yield block("data: two\n\n", last: true)
+    end
+
+    # (…a Raw_Block: its three-byte header — Last_Block, Block_Type 0, Block_Size — and its bytes as they are, RFC 8878
+    # §3.1.1.2)
+    def block(bytes, last:)
+      [bytes.bytesize << 3 | (last ? 1 : 0)].pack('V')[0, 3] + bytes
+    end
+  }
+
+  it "decodes a zstd event stream's blocks as they come, within one frame" do
+    release = Queue.new
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/stream'
+        [200, {'content-type' => 'text/event-stream', 'content-encoding' => 'zstd'}, ContentCodingZstdStreamBody.new(release)]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><html><body></body></html>']]
+      end
+    })
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.__got = [];
+      const source = new EventSource('/stream');
+      source.onmessage = (e) => { __got.push(e.data); if (e.data === 'two') source.close(); };
+    JS
+    expect(poll_until { session.evaluate_script('__got.length == 1 && __got') }).to eq(%w[one])
+    release << true
+    expect(poll_until { session.evaluate_script('__got.length == 2 && __got') }).to eq(%w[one two])
+  end
+
   # …and one whose bytes stop decoding ends there, a network error: the source reconnects (HTML "reestablish the
   # connection"), the events it decoded before dispatched.
   ContentCodingBrokenBody = Struct.new(:release) {
