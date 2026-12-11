@@ -94,6 +94,7 @@ mod input_value;
 mod input_types;
 mod intersection;
 mod intersection_observers;
+mod observations;
 mod html_parse;
 mod data_url;
 mod declarative_refresh;

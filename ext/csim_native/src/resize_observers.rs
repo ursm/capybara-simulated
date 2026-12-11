@@ -41,6 +41,8 @@ pub(crate) struct ResizeObservers {
     // In creation order: ids only grow, and an observer joins as it first observes something, so it is kept sorted.
     observing: Vec<Observer>,
     next: u32,
+    // The layout generation its last update left (observations.rs `due`).
+    pub(crate) last_generation: Option<u32>,
 }
 
 impl RealmArena {
@@ -57,10 +59,17 @@ impl RealmArena {
         if let Some(observers) = observers {
             observers.observing.clear();
         }
+        if let Some(st) = self.realm_state(cid) {
+            st.note_observers();
+        }
     }
 }
 
 impl ResizeObservers {
+    // Whether any of them observes anything.
+    pub(crate) fn observing(&self) -> bool {
+        !self.observing.is_empty()
+    }
     fn observer(&mut self, id: u32) -> Option<&mut Observer> {
         self.observing.iter_mut().find(|o| o.id == id)
     }
@@ -75,10 +84,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "roObserve", ro_observe, context_id);
     crate::dom::register(scope, ns, "roUnobserve", ro_unobserve, context_id);
     crate::dom::register(scope, ns, "roDisconnect", ro_disconnect, context_id);
-    crate::dom::register(scope, ns, "roObserving", ro_observing, context_id);
-    crate::dom::register(scope, ns, "roGather", ro_gather, context_id);
+    crate::dom::register(scope, ns, "roUpdate", ro_update, context_id);
     crate::dom::register(scope, ns, "roTakeActive", ro_take_active, context_id);
-    crate::dom::register(scope, ns, "roSkipped", ro_skipped, context_id);
     crate::dom::register(scope, ns, "roHolds", ro_holds, context_id);
 }
 
@@ -104,7 +111,8 @@ const BOX_BORDER: u32 = 0;
 const BOX_CONTENT: u32 = 2;
 const BOX_DEVICE_PIXEL_CONTENT: u32 = 4;
 // __dom.roObserve(id, targetNid, boxAt, target) — the observer observes the target's box anew (`boxAt`, its place
-// among the sizes), at the end of its list: a target observed again is observed with the box it is given now.
+// among the sizes), at the end of its list: a target observed again is observed with the box it is given now — and
+// owed its first report at the next rendering update, whatever the geometry.
 fn ro_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return };
     let Some(target) = nid_arg(scope, &args, 1) else { return };
@@ -132,6 +140,8 @@ fn ro_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
     let observer = observers.observer(id).expect("inserted above");
     observer.observations.push(target, Observation { held, box_at, last: [-1.0, -1.0] });
+    crate::dom::realm(scope, cid).note_observers();
+    crate::observations::owe(scope, cid, crate::observations::RESIZE);
 }
 
 // __dom.roUnobserve(id, target) -> whether the realm still holds the observer: one left observing nothing is no longer
@@ -150,7 +160,9 @@ fn ro_unobserve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     if !held {
         observers.observing.retain(|o| o.id != id);
     }
-    crate::dom::realm(scope, cid).note_resize_foreign(cid);
+    let arena = crate::dom::realm(scope, cid);
+    arena.note_resize_foreign(cid);
+    arena.note_observers();
     rv.set_bool(held);
 }
 
@@ -161,20 +173,43 @@ fn ro_disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let arena = crate::dom::realm(scope, cid);
     arena.resize_observers.observing.retain(|o| o.id != id);
     arena.note_resize_foreign(cid);
+    arena.note_observers();
 }
 
-// __dom.roObserving() -> whether any of the realm's ResizeObservers observes anything.
-fn ro_observing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.roUpdate() — the rendering update's resize observation loop (Resize Observer §3.4.1, HTML "update the
+// rendering"), where it has any to run (observations.rs `due`: it observes anything, and they are owed or the layout
+// moved since): the observations gathered at depth 0 (`gather`), and while any is active, each observer's broadcast —
+// the bindings' `broadcastResizeObservations` (observers.js), their callbacks, which answers the shallowest depth it
+// broadcast — and those gathered again below it. One left skipped is the loop error, reported — and still active: one
+// more update owed, which reports it.
+fn ro_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    rv.set_bool(!crate::dom::realm(scope, cid).resize_observers.observing.is_empty());
+    // (…this realm's update run: a change in a realm it observes a node of asks it again)
+    crate::dom::dom(scope).arena.foreign_observations_ran(cid);
+    if !crate::observations::due(scope, cid, crate::observations::RESIZE, |st| &mut st.resize_observers.last_generation) {
+        return;
+    }
+    let mut active = gather(scope, cid, 0.0);
+    while !active.is_empty() {
+        let ids: Vec<v8::Local<v8::Value>> = active.iter().map(|&id| v8::Integer::new_from_unsigned(scope, id).into()).collect();
+        let ids = v8::Array::new_with_elements(scope, &ids).into();
+        // (…none where the broadcast threw, which it does only as a script is terminated)
+        let Some(depth) = crate::dom::call_host_step(scope, "broadcastResizeObservations", &[ids]).and_then(|d| d.number_value(scope)) else { return };
+        active = gather(scope, cid, depth);
+    }
+    if crate::dom::realm(scope, cid).resize_observers.observing.iter().any(|o| o.skipped) {
+        crate::dom::call_host_step(scope, "resizeObservationsUndelivered", &[]);
+        crate::observations::owe(scope, cid, crate::observations::RESIZE);
+    }
+    // (…the generation the layout its callbacks left is valid for)
+    let generation = crate::observations::layout_generation(scope);
+    crate::dom::realm(scope, cid).resize_observers.last_generation = generation;
 }
 
-// __dom.roGather(depth) -> "gather active observations at depth": each observation whose box's size differs from the one
-// it last reported — every target measured (`measure`) — active where its target is deeper than `depth`, else skipped;
-// the observers with any active, in creation order, for the broadcast to visit.
-fn ro_gather(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let depth = args.get(0).number_value(scope).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+// "Gather active observations at depth" `depth`: each observation whose box's size differs from the one it last
+// reported — every target measured (`measure`) — active where its target is deeper than `depth`, else skipped; the
+// observers with any active, in creation order, for the broadcast to visit.
+fn gather(scope: &mut v8::PinScope<'_, '_>, cid: i32, depth: f64) -> Vec<u32> {
     let measured = measure(scope, cid);
     let observers = &mut crate::dom::realm(scope, cid).resize_observers;
     let mut at = 0;
@@ -200,8 +235,7 @@ fn ro_gather(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
     // (…and whether any target is another realm's node, whose changes its realm's then ask this one's update for)
     crate::dom::realm(scope, cid).note_resize_foreign(cid);
-    let ids: Vec<v8::Local<v8::Value>> = with_active.iter().map(|&id| v8::Integer::new_from_unsigned(scope, id).into()).collect();
-    rv.set(v8::Array::new_with_elements(scope, &ids).into());
+    with_active
 }
 // Every observation's target measured, in the order the gather visits them, in the layout of its document — each realm
 // laid out first (`geometry::lay_out_realms_of`: a frame's target is its document's): its sizes at the display's device
@@ -247,6 +281,7 @@ fn ro_take_active(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     }
     if observer.observations.is_empty() {
         observers.observing.retain(|o| o.id != id);
+        crate::dom::realm(scope, cid).note_observers();
     }
     let sizes: Vec<f64> = active.iter().flat_map(|a| a.sizes).collect();
     let targets: Vec<v8::Local<v8::Value>> = active.iter().map(|a| v8::Local::new(scope, &a.held)).collect();
@@ -254,10 +289,4 @@ fn ro_take_active(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let sizes = crate::dom::f64_array(scope, &sizes);
     let shallowest = v8::Number::new(scope, shallowest);
     rv.set(v8::Array::new_with_elements(scope, &[targets.into(), sizes.into(), shallowest.into()]).into());
-}
-
-// __dom.roSkipped() -> whether the last gather left an observation skipped: the loop error, and one more update owed.
-fn ro_skipped(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).resize_observers.observing.iter().any(|o| o.skipped));
 }

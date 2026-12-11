@@ -831,13 +831,14 @@ pub(crate) struct Generations {
 // text's data); the style state's (a state no other moves); the rule set's (the cascade made of other sheets — the
 // bindings' `currentCascadeVersion`, generations.js); the scroll's (a scroll offset moved, or a scroll into view asked for, which
 // moves every rendered box and no other generation). And beside them a word of flags rather than a count: the
-// observations the realm owes at its next rendering update (`OBSERVATIONS_*`, observers.js), which keep its event loop
+// observations the realm owes at its next rendering update (observations.rs), which keep its event loop
 // stepping (timers.rs `realmPending`); and the marks of what its style engine was handed (sheet_feed.rs `fresh`) —
 // whether its document's cascade is stale (1 until it is first handed one), the rule-set generation its document's
 // sheets were handed at, and the rule-set and tree generations its shadow roots' were — which the bindings compare with
 // no call before they ask the engine anything (cascade.js `feedStyleEngineSheets`). And last the media's: moved where
 // what a media query asks of the realm's screen did — its viewport's size, the session's pointer — which no other
-// generation sees until the cascade is fed again, and a `matchMedia` list never.
+// generation sees until the cascade is fed again, and a `matchMedia` list never. And then a word of flags again: the kinds
+// of observers the realm has (observations.rs), which a change asks the observations of only where it has some.
 pub(crate) const GEN_DIRTY: usize = 0;
 pub(crate) const GEN_SUBTREE_MARKS: usize = 1;
 pub(crate) const GEN_SETTLE: usize = 2;
@@ -852,7 +853,8 @@ pub(crate) const GEN_STYLE_FED: usize = 10;
 pub(crate) const GEN_SHADOWS_FED: usize = 11;
 pub(crate) const GEN_SHADOWS_TREE: usize = 12;
 pub(crate) const GEN_MEDIA: usize = 13;
-const GENERATIONS: usize = 14;
+pub(crate) const GEN_OBSERVERS: usize = 14;
+const GENERATIONS: usize = 15;
 
 impl Generations {
     pub(crate) fn get(&self, which: usize) -> u32 {
@@ -3412,7 +3414,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::perf_timeline::install(scope, ns, context_id);
     crate::xhr_state::install(scope, ns, context_id);
     crate::element_flags::install(scope, ns, context_id);
-    crate::foreign_observations::install(scope, ns, context_id);
+    crate::foreign_observations::install(scope, ns);
+    crate::observations::install(scope, ns, context_id);
     crate::intersection_observers::install(scope, ns, context_id);
     crate::scroll_events::install(scope, ns, context_id);
     crate::timers::install(scope, ns, context_id);

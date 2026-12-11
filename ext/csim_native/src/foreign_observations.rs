@@ -2,11 +2,11 @@
 // element, a frame's of the page's, one frame's of a sibling's, a target adopted into another document since it was
 // observed — whose updates a change in ANY realm may owe a report, though it moves none of their own generations. A
 // realm joins as one of its observers observes such a target, or a gather finds one (an adoption since), and leaves as
-// its gathers, unobserves and disconnects leave none; it is asked once — its pending flag raised — until its update
-// runs. Every realm's bindings read whether there are any with no call (`__dom.foreignObserved`), so a page with none
-// pays a load of the word per change.
+// its gathers, unobserves and disconnects leave none; it is asked once — its observations owed (observations.rs
+// `observationsChanged`) — until its update runs. Every realm's bindings read whether there are any with no call
+// (`__dom.foreignObserved`), so a page with none pays a load of the word per change.
 
-use crate::dom::{realm_id, NodeId, RealmArena};
+use crate::dom::{NodeId, RealmArena};
 
 // Which kind of observer holds the foreign target, a bit each.
 pub(crate) const RESIZE: u8 = 1;
@@ -59,31 +59,22 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+impl RealmArena {
+    // The realms other than `cid` whose observers observe another realm's node and were not asked since their update
+    // last ran — each of them asked now.
+    pub(crate) fn foreign_observers_to_ask(&mut self, cid: i32) -> Vec<i32> {
+        let fo = &mut self.foreign_observations;
+        let ask: Vec<i32> = fo.realms.iter().map(|&(r, _)| r).filter(|&r| r != cid && !fo.asked.contains(&r)).collect();
+        fo.asked.extend(&ask);
+        ask
+    }
+    // …realm `cid`'s update ran: a change after it asks it again.
+    pub(crate) fn foreign_observations_ran(&mut self, cid: i32) {
+        self.foreign_observations.asked.retain(|&r| r != cid);
+    }
+}
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     let word = crate::dom::dom(scope).arena.foreign_observed.store();
     crate::dom::view_word(scope, ns, "foreignObserved", word);
-    crate::dom::register(scope, ns, "foreignObserversToAsk", foreign_observers_to_ask, context_id);
-    crate::dom::register(scope, ns, "foreignObservationsRan", foreign_observations_ran, context_id);
-}
-
-// __dom.foreignObserversToAsk() -> the realms other than this one whose observers observe another realm's node and
-// were not asked since their update last ran — each of them asked now.
-fn foreign_observers_to_ask(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let fo = &mut crate::dom::dom(scope).arena.foreign_observations;
-    let mut ask = Vec::new();
-    for &(r, _) in &fo.realms {
-        if r != cid && !fo.asked.contains(&r) {
-            ask.push(r);
-        }
-    }
-    fo.asked.extend(&ask);
-    let values: Vec<v8::Local<v8::Value>> = ask.iter().map(|&r| v8::Integer::new(scope, r).into()).collect();
-    rv.set(v8::Array::new_with_elements(scope, &values).into());
-}
-
-// __dom.foreignObservationsRan() — this realm's update ran: a change after it asks it again.
-fn foreign_observations_ran(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    crate::dom::dom(scope).arena.foreign_observations.asked.retain(|&r| r != cid);
 }
