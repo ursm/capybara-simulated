@@ -414,6 +414,7 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         (made.origin, made.location_origin) = (created.document, created.location.map(str::to_owned));
         made.about_base = realm_base_url(scope, opener);
         made.initiator = realm_policy_container(scope, opener);
+        made.referrer = Some(crate::referrer::navigation_referrer(&mut crate::dom::dom(scope).arena, opener, "").0);
         made.opener = Some(opener);
     }
     if let Some(reloaded) = int(scope, "reload_referrer") {

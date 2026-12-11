@@ -652,7 +652,9 @@ module Capybara
       # own navigation, and what gives the window the system focus — the driver's own window as a user's gesture's)
       # (…`by_script` whether web content made it — a script's `window.open`, a link's or a form's target — which a script
       # may close, not the driver's `open_new_window`: HTML "is created by web content", its traversable's)
-      def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, referrer: nil, referrer_policy: nil,
+      # (…`element_policy` the referrer policy the element that opened it sets — a link's `referrerpolicy`, `noreferrer`'s
+      # `no-referrer` — '' for its document's own: the engine refers by that document under it, Browser#navigation_initiator)
+      def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, element_policy: '',
                           by_script: true, planned: false)
         opener, name, sandbox = made.values_at('opener', 'name', 'sandbox')
         about_blank = url.to_s.empty? || Native.about_blank_url(url.to_s)
@@ -667,11 +669,10 @@ module Capybara
             source,
             url.to_s,
             name:            name.to_s,
-            opener_realm:    realm.to_i,
-            planned:         planned,
-            referrer:        referrer,
-            referrer_policy: referrer_policy,
-            activated:       activated
+            opener_realm:   realm.to_i,
+            planned:        planned,
+            element_policy: element_policy,
+            activated:      activated
           )
         end
         @next_window_seq += 1
@@ -706,8 +707,7 @@ module Capybara
           plan = {
             source:          source,
             initiator_realm: realm,
-            referrer:        referrer,
-            referrer_policy: referrer_policy,
+            element_policy:  element_policy,
             user_activated:  activated
           }
           if post
@@ -723,27 +723,23 @@ module Capybara
       # A new window of `host`'s browsing context group, opened by the document of its realm `opener_realm`, in its
       # isolate: its initial about:blank of its creator's origin and base URL, named `name` — at `url` where that is
       # about:blank or none (Browser#initial_document_at), its initial about:blank still — or, opened for another, that
-      # navigation, by the same document, referred as `referrer` and `referrer_policy` say, its source snapshot's
-      # activation `activated`: planned for the window, which its event loop takes as a task of its own
+      # navigation, by the same document, its source snapshot's activation `activated`: planned for the window, which its event loop takes as a task of its own
       # (Browser#consume_pending_window_nav) — HTML's window open steps and "follow the hyperlink" both "navigate" the
       # navigable they chose, the rest of which runs in parallel: what the opener queued before it comes first, a zero
       # timer its click handler set before the new document's script (Chrome 158 and Firefox 159: rvw `L01`, `L05`,
       # `K02`) — a `blob:` URL's of the blob its plan takes as it is made, the click's (blob_urls.rs `navigation_blob`), a
       # `javascript:` URL's run as the window's own task (location.js `navigateFrom`) — under the referrer policy a
-      # hyperlink set, a script's `open()` its document's. Its handle returned, nil where the isolate made no realm for it.
-      private def open_realm_window(host, url, name:, opener_realm:, planned:, referrer:, referrer_policy:, activated:)
-        realm = host.open_window_realm(
-          name:            name,
-          opener_realm_id: opener_realm,
-          creator_url:     referrer
-        )
+      # hyperlink set (`element_policy`), a script's `open()` its document's. Its handle returned, nil where the isolate
+      # made no realm for it.
+      private def open_realm_window(host, url, name:, opener_realm:, planned:, element_policy:, activated:)
+        realm = host.open_window_realm(name: name, opener_realm_id: opener_realm)
         return unless realm
 
         window = add_realm_window(host, realm)
         if url.empty? || Native.about_blank_url(url)
           host.initial_document_at(realm, url)
         else
-          host.plan_window_realm_navigation(realm, url, opener_realm, activated == true, planned ? '' : referrer_policy.to_s)
+          host.plan_window_realm_navigation(realm, url, opener_realm, activated == true, planned ? '' : element_policy.to_s)
         end
         window.window_handle
       end
@@ -785,17 +781,16 @@ module Capybara
       # ('' for none): the window a realm of its isolate — its number returned, which the script's `open()` hands out as
       # a WindowProxy of that realm, its navigation, if any, planned as a task of its own — or, without its opener, a
       # Browser of its own, nil returned: `window.open` returns null, its about:blank document a new opaque origin, not
-      # the opener's. (…`referrer` / `referrer_policy` its navigation's, the calling document's)
-      def open_script_window(source, made, realm:, referrer:, referrer_policy:)
+      # the opener's. (…its navigation referred by the calling document, under `element_policy`: `noreferrer`'s, or '')
+      def open_script_window(source, made, realm:, element_policy:)
         handle = open_aux_window(
           made['url'].to_s,
-          made:            made,
-          source:          source,
-          realm:           realm,
-          activated:       made['activated'] == true,
-          referrer:        referrer,
-          referrer_policy: referrer_policy,
-          planned:         true
+          made:           made,
+          source:         source,
+          realm:          realm,
+          activated:      made['activated'] == true,
+          element_policy: element_policy,
+          planned:        true
         )
         window = window_browser(handle)
         # (…its content area the size its features asked for, the default's for a dimension they left at 0)
@@ -875,17 +870,15 @@ module Capybara
       # A blob: URL's blob is resolved here too, in the source's blob URL store (`blob_bytes_for`), as HTML resolves a URL's
       # blob URL entry as it is parsed: one the source revokes after still loads; none, a revoked one's, is a network error.
       # (…`blob` the one a snapshot taken before already holds: a link's, as it was clicked)
-      private def navigate_window(browser, url, source:, initiator_realm: 0, referrer: nil, referrer_policy: nil, user_activated: false, blob: nil)
+      private def navigate_window(browser, url, source:, initiator_realm: 0, element_policy: '', user_activated: false, blob: nil)
         return if url.nil? || url.to_s.empty?
 
         blob ||= blob_bytes_for(url, source) if url.to_s.start_with?('blob:')
-        initiator = source.navigation_initiator(initiator_realm.to_i)
+        initiator = source.navigation_initiator(initiator_realm.to_i, element_policy)
         browser.traversable.plan_navigation(
           url.to_s,
           false,
           user_activated == true,
-          referrer,
-          referrer_policy,
           initiator,
           blob&.fetch(:bytes),
           blob&.fetch(:type)
@@ -894,15 +887,13 @@ module Capybara
 
       # …a form's submission that opened it, with a POST resource (HTML "navigate", `documentResource` a POST resource: its
       # encoded body and content type, from the form's document's origin — the initiator's), planned likewise.
-      private def post_window(browser, url, post, source:, initiator_realm:, referrer:, referrer_policy:, user_activated:)
-        initiator = source.navigation_initiator(initiator_realm.to_i)
+      private def post_window(browser, url, post, source:, initiator_realm:, element_policy:, user_activated:)
+        initiator = source.navigation_initiator(initiator_realm.to_i, element_policy)
         browser.traversable.plan_post(
           url.to_s,
           post[:body].to_s,
           post[:content_type].to_s,
           user_activated == true,
-          referrer,
-          referrer_policy,
           initiator
         )
       end

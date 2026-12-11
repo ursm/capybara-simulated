@@ -504,10 +504,28 @@ struct Planned {
     url: String,
     replace: bool,
     activated: bool,
-    referrer: Option<String>,
-    policy: Option<String>,
+    source: Snapshot,
     initiator: Option<Initiator>,
     resource: Resource,
+}
+// What a planned navigation's source snapshot params take of the document that began it besides its `Initiator`: the
+// Referer it sends — `[URL it refers by, policy]`, under the element's policy where one set it — and its policy
+// container, `[referrer policy, CSP list]`, as the one read of it gave them (browser.rb `navigation_source`), carried to
+// the window whose task begins it, as navigate.rs `Machine::new` takes them where the host names none.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Snapshot {
+    referrer: Option<(String, String)>,
+    container: Option<(String, Option<String>)>,
+}
+impl Snapshot {
+    // …of the `referrer:` and `policy_container:` of a `navigation_source` hash, none for nil.
+    fn from_ruby(ruby: &magnus::Ruby, hash: Option<RHash>) -> Result<Self, magnus::Error> {
+        let Some(hash) = hash else { return Ok(Snapshot::default()) };
+        Ok(Snapshot {
+            referrer: hash.aref(ruby.to_symbol("referrer"))?,
+            container: hash.aref(ruby.to_symbol("policy_container"))?,
+        })
+    }
 }
 // The document that initiates a navigation — the frame whose script did, not its window's page — or is its client, the
 // navigable's own of a traversal no document began, as the host reads it (browser.rb `navigation_source`): the URL its
@@ -2069,8 +2087,9 @@ impl SessionHistory {
     fn plan_navigation(&self, planned: Planned) {
         plan_on(&mut self.lock(), planned);
     }
-    // #plan_navigation(url, replace, activated, referrer, policy, initiator, blob_bytes, blob_type): …a GET's, a `blob:`
-    // URL's of the blob given; `initiator` the document that began it (`Initiator`: nil none).
+    // #plan_navigation(url, replace, activated, initiator, blob_bytes, blob_type): …a GET's, a `blob:` URL's of the blob
+    // given; `initiator` the document that began it as the host read it (`navigation_source`: its `Initiator` and its
+    // `Snapshot`; nil none).
     #[allow(clippy::too_many_arguments)]
     fn plan_navigation_for_ruby(
         ruby: &magnus::Ruby,
@@ -2078,8 +2097,6 @@ impl SessionHistory {
         url: String,
         replace: bool,
         activated: bool,
-        referrer: Option<String>,
-        policy: Option<String>,
         initiator: Option<RHash>,
         blob_bytes: Option<RString>,
         blob_type: Option<String>,
@@ -2088,13 +2105,13 @@ impl SessionHistory {
             Some(b) => Resource::Blob(crate::fetch_rules::ruby_bytes(b), blob_type.unwrap_or_default()),
             None => Resource::Get,
         };
+        let source = Snapshot::from_ruby(ruby, initiator)?;
         let initiator = Initiator::from_ruby(ruby, initiator)?;
-        rb_self.plan_navigation(Planned { url, replace, activated, referrer, policy, initiator, resource });
+        rb_self.plan_navigation(Planned { url, replace, activated, source, initiator, resource });
         Ok(())
     }
-    // #plan_post(url, body, content_type, activated, referrer, policy, initiator): …a POST's, a form's submission that
-    // opened it (HTML "navigate" with a POST resource; its history handling "push").
-    #[allow(clippy::too_many_arguments)]
+    // #plan_post(url, body, content_type, activated, initiator): …a POST's, a form's submission that opened it (HTML
+    // "navigate" with a POST resource; its history handling "push").
     fn plan_post_for_ruby(
         ruby: &magnus::Ruby,
         rb_self: &Self,
@@ -2102,21 +2119,21 @@ impl SessionHistory {
         body: RString,
         content_type: String,
         activated: bool,
-        referrer: Option<String>,
-        policy: Option<String>,
         initiator: Option<RHash>,
     ) -> Result<(), magnus::Error> {
         let resource = Resource::Post { body: crate::fetch_rules::ruby_bytes(body), content_type };
+        let source = Snapshot::from_ruby(ruby, initiator)?;
         let initiator = Initiator::from_ruby(ruby, initiator)?;
-        rb_self.plan_navigation(Planned { url, replace: false, activated, referrer, policy, initiator, resource });
+        rb_self.plan_navigation(Planned { url, replace: false, activated, source, initiator, resource });
         Ok(())
     }
     // The navigation planned of it, taken (HTML: its task run).
     fn take_planned(&self) -> Option<Planned> {
         asking(&mut self.lock(), |t| t.asked.planned.take())
     }
-    // #take_planned -> {url:, replace:, activated:, referrer:, policy:, initiator: (`Initiator`, nil none)} and one of
-    // blob: [bytes, type], post: [body, content_type] — or nil for none
+    // #take_planned -> {url:, replace:, activated:, initiator: (`Initiator` with its `Snapshot`'s `referrer:` and
+    // `policy_container:`, as `navigation_source` gave them; nil none)} and one of blob: [bytes, type], post: [body,
+    // content_type] — or nil for none
     // (`take_planned`).
     fn take_planned_for_ruby(ruby: &magnus::Ruby, rb_self: &Self) -> Result<Option<RHash>, magnus::Error> {
         let Some(p) = rb_self.take_planned() else { return Ok(None) };
@@ -2124,9 +2141,12 @@ impl SessionHistory {
         hash.aset(ruby.to_symbol("url"), p.url)?;
         hash.aset(ruby.to_symbol("replace"), p.replace)?;
         hash.aset(ruby.to_symbol("activated"), p.activated)?;
-        hash.aset(ruby.to_symbol("referrer"), p.referrer)?;
-        hash.aset(ruby.to_symbol("policy"), p.policy)?;
-        hash.aset(ruby.to_symbol("initiator"), p.initiator.map(|i| i.into_ruby(ruby)).transpose()?)?;
+        let initiator = p.initiator.map(|i| i.into_ruby(ruby)).transpose()?;
+        if let Some(initiator) = initiator {
+            initiator.aset(ruby.to_symbol("referrer"), p.source.referrer)?;
+            initiator.aset(ruby.to_symbol("policy_container"), p.source.container)?;
+        }
+        hash.aset(ruby.to_symbol("initiator"), initiator)?;
         match p.resource {
             Resource::Get => {}
             Resource::Blob(bytes, kind) => hash.aset(ruby.to_symbol("blob"), (ruby.str_from_slice(&bytes), kind))?,
@@ -2179,8 +2199,8 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("closing?", method!(SessionHistory::is_closing, 0))?;
     class.define_method("closed?", method!(SessionHistory::is_closed, 0))?;
     class.define_method("take_close", method!(SessionHistory::take_close, 0))?;
-    class.define_method("plan_navigation", method!(SessionHistory::plan_navigation_for_ruby, 8))?;
-    class.define_method("plan_post", method!(SessionHistory::plan_post_for_ruby, 7))?;
+    class.define_method("plan_navigation", method!(SessionHistory::plan_navigation_for_ruby, 6))?;
+    class.define_method("plan_post", method!(SessionHistory::plan_post_for_ruby, 5))?;
     class.define_method("take_planned", method!(SessionHistory::take_planned_for_ruby, 0))?;
     class.define_method("asked?", method!(SessionHistory::is_asked, 0))?;
     class.define_method("clear_name", method!(SessionHistory::clear_name, 0))?;
@@ -2654,8 +2674,7 @@ mod tests {
             url: url.into(),
             replace: false,
             activated: false,
-            referrer: None,
-            policy: None,
+            source: Snapshot::default(),
             initiator: None,
             resource,
         };

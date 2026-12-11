@@ -2090,21 +2090,20 @@ module Capybara
       # A hyperlink's new window (HTML "follow the hyperlink" with a target that names none): named by its target but
       # for `_blank` — a second link of the name navigates the window the first opened — with the opener `opener` says
       # (token_list.rs `noopener`), and loaded with its document's URL as the referrer (steps 8-9), under the policy its
-      # `rel` / `referrerpolicy` set (`link_policy`: '' for its document's) — the document of realm `realm_id`'s — and with
-      # the activation its window had as it was followed (`user_activated`: navigation_plan.rs, navigables.rs `linkRoute`).
+      # `rel` / `referrerpolicy` set (`link_policy`: '' for its document's) — the document of realm `realm_id`'s, the
+      # engine's to refer by (referrer.rs `navigationSource`) — and with the activation its window had as it was followed
+      # (`user_activated`: navigation_plan.rs, navigables.rs `linkRoute`).
       def open_hyperlink_window(url, name:, opener:, link_policy:, user_activated:, realm_id:, blob: nil)
         # (…none of a realm gone since it was followed)
         made = new_window(realm_id, url, name, opener) or return
-        referrer, policy = realm_referrer(realm_id, link_policy)
         @driver.open_aux_window(
           url,
-          made:            made,
-          source:          self,
-          realm:           realm_id,
-          activated:       user_activated,
-          blob_snapshot:   blob,
-          referrer:        referrer || '',
-          referrer_policy: policy
+          made:           made,
+          source:         self,
+          realm:          realm_id,
+          activated:      user_activated,
+          blob_snapshot:  blob,
+          element_policy: link_policy
         )
       end
       # The new window the document of realm `realm` opens for `url` under the target name `name`, as the engine says it
@@ -7749,8 +7748,8 @@ module Capybara
       # navigation's referrer the calling document, realm `opener_realm_id`'s — none for `noreferrer`.
       def open_child_window(opener_realm_id, made)
         return nil unless @driver.respond_to?(:open_script_window)
-        referrer, policy = made['noreferrer'] ? ['', 'no-referrer'] : realm_referrer(opener_realm_id.to_i)
-        @driver.open_script_window(self, made, realm: opener_realm_id.to_i, referrer: referrer || '', referrer_policy: policy)
+
+        @driver.open_script_window(self, made, realm: opener_realm_id.to_i, element_policy: made['noreferrer'] ? 'no-referrer' : '')
       end
 
       # A `target=_blank`/named link/area activation from frame or window realm `realm_id` in THIS browser opens a new
@@ -7774,10 +7773,10 @@ module Capybara
       # document of realm `opener_realm_id` — as a realm in THIS browser's isolate, returning the new realm's context id
       # for `window.open` to wrap in a NATIVE WindowProxy: `popup.document` a real same-isolate Document, its listeners and
       # callbacks its own (Driver#open_realm_window).
-      # (…its about:blank document's referrer its creator's URL, `creator_url`, its origins, its base URL and its policy
-      # container its creator's: HTML "create a new auxiliary browsing context and document" — document_init.rs `opener`)
-      def open_window_realm(name: nil, opener_realm_id: 0, creator_url: nil)
-        init = document_init('about:blank', opener: opener_realm_id.to_i, referrer: creator_url.to_s, content_type: 'text/html')
+      # (…its about:blank document's referrer its creator's URL, its origins, its base URL and its policy container its
+      # creator's: HTML "create a new auxiliary browsing context and document" — document_init.rs `opener`)
+      def open_window_realm(name: nil, opener_realm_id: 0)
+        init = document_init('about:blank', opener: opener_realm_id.to_i, content_type: 'text/html')
         realm = @runtime.create_window_realm(
           '', '',
           window_name: name,
@@ -8036,19 +8035,14 @@ module Capybara
       def closing? = @session_history.closing?
 
       # The navigation this window was opened for (Driver#navigate_window, a form's submission that opened it:
-      # session_history.rs `Planned`), taken: begun with the source snapshot taken there — the Referer and policy of the
-      # document that began it, its URL as the initiator, the activation it had. A blob: one's document loaded from the
+      # session_history.rs `Planned`), taken: begun with the source snapshot taken there — the document that began it as
+      # the initiator, the Referer it sends and its policy container with it, the activation it had. A blob: one's document loaded from the
       # blob its URL resolved to as the source parsed it — a network error where none; a POST one's posted, from the
       # form's document's origin.
       private def consume_planned_navigation
         planned = @session_history.take_planned or return false
         url     = planned[:url]
-        made    = {
-          referer:         planned[:referrer],
-          referrer_policy: planned[:policy],
-          initiator:       planned[:initiator],
-          user_activated:  planned[:activated]
-        }
+        made    = {initiator: planned[:initiator], user_activated: planned[:activated]}
         if (blob = planned[:blob])
           fail_blob_document(url) unless @driver.respond_to?(:load_blob_document) && @driver.load_blob_document(self, url, *blob)
         elsif url.match?(/\Ablob:/i)
@@ -11232,14 +11226,13 @@ module Capybara
         route   = form_route(realm_id, spec)
         request = form_request(spec, action) unless route[:script]
         made    = new_window(realm_id, action, route[:name], !Native.link_noopener(spec['rel'].to_s, spec['target'].to_s)) or return
-        source, policy = route[:referrer]
+        # (…referred under the policy its route says, its document's or `noreferrer`'s)
         window = {
-          made:            made,
-          source:          self,
-          realm:           realm_id,
-          activated:       spec['userActivated'] == true,
-          referrer:        source.to_s,
-          referrer_policy: policy.to_s
+          made:           made,
+          source:         self,
+          realm:          realm_id,
+          activated:      spec['userActivated'] == true,
+          element_policy: route[:referrer][1].to_s
         }
         return @driver.window_browser(@driver.open_aux_window(**window))&.realm if made['opener']
 
@@ -11595,17 +11588,6 @@ module Capybara
 
       private
 
-      # The document of realm `realm_id` (0 the page) as a navigation's Referer is made of it, `[source, policy]` (the
-      # engine's: referrer.rs `requestClient`): its URL and the policy the element that navigates sets
-      # (`element_policy`: a link's `referrerpolicy` / `rel=noreferrer`, a container's `referrerpolicy`), else its own (the
-      # policy its `<meta name="referrer">` and its response set). An iframe srcdoc document refers as its container
-      # document does (Referrer Policy's "determine request's referrer": "while document is an iframe srcdoc document, let
-      # document be document's browsing context's browsing context container's node document"), under the policy it
-      # inherits from it unless its own meta sets one. One whose origin is opaque — a sandboxed document's — refers as
-      # none, whatever the element's policy ("If document's origin is an opaque origin, return no referrer": Chrome 158;
-      # Firefox 159 refers by its URL — measured 2026-12-10): its URL stays the initiator its Origin and Sec-Fetch-Site
-      # are made of.
-      def realm_referrer(realm_id, element_policy = nil) = request_client(realm_id, element_policy).values_at(4, 1)
       # The top-level browsing context navigated by the page — a link followed in it or `target=_top` from a frame
       # within it — its Referer the browsing context it was followed in, under the policy the link sets (`policy`: its
       # `referrerpolicy`, `no-referrer` for `rel=noreferrer`), else that document's.
@@ -11780,7 +11762,9 @@ module Capybara
           blob:           blob && [blob[:type], blob[:bytes].to_s],
           flushes:        true
         }) { [true, nil, (sw_replaced_document(0) if window_has_document?)] }
-        navigate_with(navigation, NavigationHost.new(kind: :page, realm: 0, history: @session_history, initiator: initiator, source: referer, replayed: replayed))
+        # (…the URL it referred by: the one given, else its source snapshot's)
+        source = referer || initiator&.dig(:referrer, 0)
+        navigate_with(navigation, NavigationHost.new(kind: :page, realm: 0, history: @session_history, initiator: initiator, source: source, replayed: replayed))
       end
       # A navigation (`run_navigation`), with what its navigable's kind does around it: the page's — its tasks flushed as it
       # went (`flush_outgoing_page_init`), which still stand where it made no document or parked: HTML "navigate" asks

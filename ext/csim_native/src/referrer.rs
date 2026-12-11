@@ -219,7 +219,9 @@ pub(crate) fn policy_container(arena: &mut RealmArena, r: i32) -> (String, Optio
 }
 // The referrer source and policy of a request the document of realm `r` makes (Referrer Policy "determine request's
 // referrer" steps 2-3): its URL under its policy — an iframe srcdoc document's its container document's, under that
-// one's unless its own sets one — and one of an opaque origin's `no-referrer`, a step before.
+// one's unless its own sets one — and one of an opaque origin's `no-referrer`, a step before, whatever an element's
+// policy ("If document's origin is an opaque origin, return no referrer": Chrome 158; Firefox 159 refers by its URL —
+// measured 2026-12-10).
 fn referrer_source(arena: &mut RealmArena, r: i32) -> (String, &'static str) {
     let doc = document(arena, r);
     if doc.opaque {
