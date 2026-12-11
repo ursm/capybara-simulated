@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::canvas_state::{handle, CanvasStateHandle, ALIGNS, KERNINGS};
+use crate::font::Caps;
 use crate::text::{line, Baseline, Placement};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
@@ -16,14 +17,13 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "canvasDrawText", canvas_draw_text, context_id);
 }
 
-// What a line of text is set with: the face (font.rs's handle, -1 for none) at `size` px, its kerning, its small
-// capitals, its direction, the fraction of its advance `textAlign` puts left of the anchor, its baseline, and its letter
+// What a line of text is set with: the face (font.rs's handle, -1 for none — one that sets its capitals, `register_caps`)
+// at `size` px, its kerning, its direction, the fraction of its advance `textAlign` puts left of the anchor, its baseline, and its letter
 // and word spacing in px.
 pub(crate) struct Setting {
     face: i32,
     size: f64,
     kerning: bool,
-    small_caps: bool,
     rtl: bool,
     align: f64,
     baseline: Baseline,
@@ -32,15 +32,14 @@ pub(crate) struct Setting {
 }
 
 impl Setting {
-    // A line set as a page's text is painted (paint.rs): in `face` at `size` px, kerned, its own glyphs (no small
-    // capitals: layout measures none), in its direction, from its left edge on its alphabetic baseline, unspaced — its
-    // spacing is in the pen steps the flow placed it by.
+    // A line set as a page's text is painted (paint.rs): in `face` at `size` px, kerned, in its direction, from its left
+    // edge on its alphabetic baseline, unspaced — its spacing is in the pen steps the flow placed it by.
     pub(crate) fn painted(face: i32, size: f64, rtl: bool) -> Setting {
-        Setting { face, size, kerning: true, small_caps: false, rtl, align: 0.0, baseline: Baseline::Alphabetic, letter: 0.0, word: 0.0 }
+        Setting { face, size, kerning: true, rtl, align: 0.0, baseline: Baseline::Alphabetic, letter: 0.0, word: 0.0 }
     }
     // The state's — the canvas element's direction where `direction: inherit` takes it, the root's font size where a
     // letter or word spacing is in `rem` (canvas_state.rs `inherited_rtl`, `root_font_size`), each a style read asked
-    // only then — drawn with `face`.
+    // only then — drawn with `face`, setting the capitals of its `fontVariantCaps`, else of its font's `small-caps`.
     fn of(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, face: i32, canvas: v8::Local<'_, v8::Value>) -> Setting {
         let (inherits, rem) = {
             let s = h.state();
@@ -62,11 +61,14 @@ impl Setting {
             _ => 0.0,
         };
         let spacing = |v: &str| if v == "0px" { 0.0 } else { crate::cssom_decl::canvas_spacing(v, s.font.px, root_size).map_or(0.0, |(_, px)| px) };
+        let caps = match s.variant_caps {
+            0 if s.font.small_caps => Caps::SmallCaps,
+            k => Caps::ALL.get(usize::from(k)).copied().unwrap_or_default(),
+        };
         Setting {
-            face,
+            face: crate::font::register_caps(face, caps),
             size: s.font.px,
             kerning: KERNINGS[s.kerning as usize] != "none",
-            small_caps: s.font.small_caps || s.variant_caps != 0,
             rtl,
             align,
             baseline: Baseline::from_index(i32::from(s.baseline)),
@@ -85,19 +87,19 @@ fn prepared(text: &str) -> String {
 // A line's metrics, in user-space px, unspaced and from its start: `[advance, inkLeft, inkRight, inkAscent,
 // inkDescent, ascent, descent, emAscent, emDescent, hangingBaseline, ideographicBaseline]` — a face native reads none of
 // measured as an unknown font is (a 6px advance a character, 8 and 2 high); the baselines off the face's `BASE` table,
-// else its vertical metrics, as Chrome derives them. Kept for the next measure of the same line: they depend on the face,
-// size, kerning, capitals, direction and text alone.
+// else its vertical metrics, as Chrome derives them. Kept for the next measure of the same line: they depend on the face
+// (its capitals with it), size, kerning, direction and text alone.
 type Metrics = [f64; 11];
-type MetricsKey = (i32, u64, bool, bool, bool, String);
+type MetricsKey = (i32, u64, bool, bool, String);
 thread_local! {
     static MEASURED: RefCell<HashMap<MetricsKey, Metrics>> = RefCell::new(HashMap::new());
 }
 fn metrics(text: &str, s: &Setting) -> Metrics {
-    let key = (s.face, s.size.to_bits(), s.kerning, s.small_caps, s.rtl, text.to_owned());
+    let key = (s.face, s.size.to_bits(), s.kerning, s.rtl, text.to_owned());
     if let Some(m) = MEASURED.with(|c| c.borrow().get(&key).copied()) {
         return m;
     }
-    let measured = std::panic::catch_unwind(|| line(text, s.face, s.size, s.kerning, s.small_caps, s.rtl, None)).ok().flatten();
+    let measured = std::panic::catch_unwind(|| line(text, s.face, s.size, s.kerning, s.rtl, None)).ok().flatten();
     let m = match measured {
         Some(l) => {
             let (hanging, ideographic) = l.baselines.unwrap_or((l.ascent * 0.8, -l.descent));
@@ -220,7 +222,7 @@ fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usiz
         window: [(-ox).min(0.0), (-oy).min(0.0), w.max(w - ox), hgt.max(hgt - oy)],
         shadow_blur: blur,
     };
-    let Some(l) = std::panic::catch_unwind(|| line(text, s.face, s.size * scale, s.kerning, s.small_caps, s.rtl, Some(&place))).ok().flatten() else { return };
+    let Some(l) = std::panic::catch_unwind(|| line(text, s.face, s.size * scale, s.kerning, s.rtl, Some(&place))).ok().flatten() else { return };
     let (w, hgt, x, y, mask) = match l.mask {
         Some(mk) => (mk.width as usize, mk.height as usize, mk.x as i64, mk.y as i64, mk.bytes),
         None => (1, 1, 0, 0, vec![0]),

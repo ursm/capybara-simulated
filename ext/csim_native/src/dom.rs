@@ -3643,7 +3643,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::navigation_plan::install(scope, ns, context_id);
     crate::module_map::install(scope, ns, context_id);
     crate::canvas_path::install(scope, ns, context_id);
-    crate::text::install(scope, ns, context_id);
     crate::dom_matrix::install(scope, ns, context_id);
     crate::validity::install(scope, ns, context_id);
     crate::form_state::install(scope, ns, context_id);

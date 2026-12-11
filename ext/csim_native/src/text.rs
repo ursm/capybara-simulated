@@ -22,6 +22,8 @@ struct Face {
     data: Arc<[u8]>,
     index: u32,
     shaper: ShaperData,
+    // The features its GSUB has (a feature record of any script).
+    features: Vec<[u8; 4]>,
 }
 
 impl Face {
@@ -33,6 +35,9 @@ impl Face {
     }
     fn upem(&self) -> f64 {
         f64::from(self.font().metrics(Size::unscaled(), LocationRef::default()).units_per_em)
+    }
+    fn has(&self, tag: &[u8; 4]) -> bool {
+        self.features.contains(tag)
     }
 }
 
@@ -46,8 +51,11 @@ fn face(name: &str) -> Option<Arc<Face>> {
         .or_insert_with(|| {
             let (path, index) = crate::font::face_file(name);
             let data: Arc<[u8]> = std::fs::read(path).ok()?.into();
-            let shaper = ShaperData::new(&FontRef::from_index(&data, index).ok()?);
-            Some(Arc::new(Face { data, index, shaper }))
+            let (shaper, features) = {
+                let font = FontRef::from_index(&data, index).ok()?;
+                (ShaperData::new(&font), gsub_features(&font))
+            };
+            Some(Arc::new(Face { data, index, shaper, features }))
         })
         .clone()
 }
@@ -64,17 +72,126 @@ fn fallback(pattern: String) -> Option<Arc<Face>> {
     })
 }
 
-// A run of the line in one face at one size: its text, the face, and its size as a multiple of the font's (its face's
-// `size-adjust`, and a synthesized small capital's 0.7).
+// A run of the line in one face at one size: its text, the face, its size as a multiple of the font's (its face's
+// `size-adjust`, and a synthesized small capital's 0.7), and the features its capitals turn on.
 struct Run {
     text: String,
     face: Arc<Face>,
     size: f64,
+    features: &'static [[u8; 4]],
 }
 
-// Chrome's synthesized small capitals: a lowercase letter set as its capital at this fraction of the font size, where
-// the face has no `smcp` of its own.
-const SMALL_CAPS_SIZE: f64 = 0.7;
+// A synthesized small capital: a letter set as its capital at this fraction of the font size (Chrome's; Firefox's is
+// 0.8, and CSS Fonts 4 §6.6 says only "scaled").
+pub(crate) const SMALL_CAPS_SIZE: f64 = 0.7;
+
+// How a face sets a `font-variant-caps` (CSS Fonts 4 §6.6): the features it turns on — on every character, or on the
+// capitals a `unicase` without `unic` sets as small capitals (`Synth::UpperAsSmall`) — and which letters it synthesizes
+// where the face has no glyphs for them.
+struct CapsPlan {
+    features: &'static [[u8; 4]],
+    synth: Synth,
+}
+// The letters a face sets as capitals of their own (`SMALL_CAPS_SIZE`) for want of the glyphs: none, the lowercase
+// (`small-caps`), every cased one (`all-small-caps`), the uppercase (a `unicase` of a face with no `smcp` either) — or the
+// uppercase set as their lowercase's small capitals, the face's `smcp` (a `unicase` of a face with no `unic`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Synth {
+    #[default]
+    None,
+    Lower,
+    Cased,
+    Upper,
+    UpperAsSmall,
+}
+impl Synth {
+    // Whether `c` is set as its capital at `SMALL_CAPS_SIZE`. A caseless character never is: "it must not attempt to
+    // simulate alternates for codepoints which are considered caseless" (Firefox; Chrome scales a digit and a space
+    // under `all-small-caps` and `unicase`).
+    pub(crate) fn scales(self, c: char) -> bool {
+        match self {
+            Synth::Lower => lower(c),
+            Synth::Cased => lower(c) || upper(c),
+            Synth::Upper => upper(c),
+            Synth::None | Synth::UpperAsSmall => false,
+        }
+    }
+}
+// A lowercase letter with a capital of its own; a capital with a lowercase of its own.
+fn lower(c: char) -> bool {
+    c.is_lowercase() && c.to_uppercase().next() != Some(c)
+}
+fn upper(c: char) -> bool {
+    c.is_uppercase() && c.to_lowercase().next() != Some(c)
+}
+
+const SMCP: [[u8; 4]; 1] = [*b"smcp"];
+const C2SC_SMCP: [[u8; 4]; 2] = [*b"c2sc", *b"smcp"];
+const PCAP: [[u8; 4]; 1] = [*b"pcap"];
+const C2PC_PCAP: [[u8; 4]; 2] = [*b"c2pc", *b"pcap"];
+const UNIC: [[u8; 4]; 1] = [*b"unic"];
+const TITL: [[u8; 4]; 1] = [*b"titl"];
+
+// The face's plan for `caps`: its glyphs where its feature list has the features — decided per face, not per
+// character, as §6.6 asks — and where it has not, petite capitals as small ones, small ones synthesized, a `unicase` as
+// small capitals of the lowercased capitals, titling capitals as the face's own.
+fn caps_plan(face: &Face, caps: crate::font::Caps) -> CapsPlan {
+    use crate::font::Caps;
+    let plan = |features: &'static [[u8; 4]], synth| CapsPlan { features, synth };
+    match caps {
+        Caps::Normal => plan(&[], Synth::None),
+        Caps::SmallCaps if face.has(b"smcp") => plan(&SMCP, Synth::None),
+        Caps::SmallCaps => plan(&[], Synth::Lower),
+        Caps::AllSmallCaps if face.has(b"smcp") && face.has(b"c2sc") => plan(&C2SC_SMCP, Synth::None),
+        Caps::AllSmallCaps => plan(&[], Synth::Cased),
+        Caps::PetiteCaps if face.has(b"pcap") => plan(&PCAP, Synth::None),
+        Caps::PetiteCaps => caps_plan(face, Caps::SmallCaps),
+        Caps::AllPetiteCaps if face.has(b"pcap") && face.has(b"c2pc") => plan(&C2PC_PCAP, Synth::None),
+        Caps::AllPetiteCaps => caps_plan(face, Caps::AllSmallCaps),
+        Caps::Unicase if face.has(b"unic") => plan(&UNIC, Synth::None),
+        Caps::Unicase if face.has(b"smcp") => plan(&SMCP, Synth::UpperAsSmall),
+        Caps::Unicase => plan(&[], Synth::Upper),
+        Caps::TitlingCaps if face.has(b"titl") => plan(&TITL, Synth::None),
+        Caps::TitlingCaps => plan(&[], Synth::None),
+    }
+}
+// How the plan sets `c`: the text it shapes it as — its capital, or a capital's lowercase — the fraction of the size it
+// is set at, and the features it turns on for it.
+fn set_as(plan: &CapsPlan, c: char) -> (String, f64, &'static [[u8; 4]]) {
+    match plan.synth {
+        Synth::UpperAsSmall if upper(c) => (c.to_lowercase().collect(), 1.0, plan.features),
+        Synth::UpperAsSmall => (c.to_string(), 1.0, &[]),
+        synth if lower(c) && synth.scales(c) => (c.to_uppercase().collect(), SMALL_CAPS_SIZE, plan.features),
+        synth if synth.scales(c) => (c.to_string(), SMALL_CAPS_SIZE, plan.features),
+        _ => (c.to_string(), 1.0, plan.features),
+    }
+}
+
+// The capitals `caps` of the face fontconfig named (`font::face_name`), as layout measures them (font.rs
+// `register_caps`): what it synthesizes, and each printable ASCII character's advance in ems as the face sets it — its
+// substituted glyph's, or its capital's at `SMALL_CAPS_SIZE` — None where it maps none. None for a face not read.
+pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<(Synth, [Option<f64>; 128])> {
+    let face = face(name)?;
+    let plan = caps_plan(&face, caps);
+    let font = face.font();
+    let shaper = face.shaper.shaper(&font).build();
+    let upem = face.upem();
+    let mut ascii = [None; 128];
+    for cp in 32u8..=126 {
+        let (text, size, features) = set_as(&plan, char::from(cp));
+        if !text.chars().all(|c| face.maps(c)) {
+            continue;
+        }
+        let features: Vec<Feature> = features.iter().map(|t| Feature::new(Tag::new(t), 1, ..)).collect();
+        let mut buffer = UnicodeBuffer::new();
+        buffer.push_str(&text);
+        buffer.guess_segment_properties();
+        let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
+        let units: i32 = glyphs.glyph_positions().iter().map(|p| p.x_advance).sum();
+        ascii[usize::from(cp)] = (units > 0).then(|| f64::from(units) / upem * size);
+    }
+    Some((plan.synth, ascii))
+}
 
 // The line's own face: the one `handle` (font.rs) names, or — where its `@font-face`s split by `unicode-range` — the
 // member a character's code point picks; and its `size-adjust`.
@@ -86,14 +203,16 @@ fn face_of_handle(handle: i32, c: char) -> Option<(Arc<Face>, f64)> {
 
 // The line split into runs by the face each character is set in: the line's own (`face_of_handle`), else — for a
 // character it does not map — fontconfig's face for that character (the first face that has it, as Chrome asks
-// fontconfig), else the line's own still (its `.notdef`). With `small_caps` and a face without `smcp`, a lowercase
-// letter becomes its capital, at `SMALL_CAPS_SIZE`.
-fn runs(text: &str, handle: i32, small_caps: bool) -> Vec<Run> {
+// fontconfig), else the line's own still (its `.notdef`); and by how that face sets it under the capitals the handle
+// sets (`caps_plan`): with its features, or a letter as its capital at `SMALL_CAPS_SIZE`.
+fn runs(text: &str, handle: i32) -> Vec<Run> {
+    let caps = crate::font::with_font(handle, crate::font::FontMetrics::caps).unwrap_or_default();
     let mut out: Vec<Run> = Vec::new();
+    // (…the plan asked again only as the face changes, which within a run it rarely does)
+    let mut plan: Option<(Arc<Face>, CapsPlan)> = None;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         let Some((own, scale)) = face_of_handle(handle, c) else { continue };
-        let lower = small_caps && c.is_lowercase() && c.to_uppercase().next() != Some(c) && !has_feature(&own, b"smcp");
         // (…a variation selector after a character asks for its emoji presentation — VS16, the colour emoji face — or
         // its text one, VS15, as Chrome picks the face by it; the selector itself goes with the character)
         let next = chars.peek().copied();
@@ -109,15 +228,18 @@ fn runs(text: &str, handle: i32, small_caps: bool) -> Vec<Run> {
         } else {
             fallback(format!("{presentation}:charset={:x}", u32::from(c))).filter(|f| f.maps(c)).map_or((own, scale), |f| (f, 1.0))
         };
-        let size = scale * if lower { SMALL_CAPS_SIZE } else { 1.0 };
-        let mut set: String = if lower { c.to_uppercase().collect() } else { c.to_string() };
+        if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
+            plan = Some((face.clone(), caps_plan(&face, caps)));
+        }
+        let (mut set, at, features) = set_as(&plan.as_ref().expect("planned above").1, c);
+        let size = scale * at;
         if let Some(vs @ ('\u{FE0E}' | '\u{FE0F}')) = next {
             set.push(vs);
             chars.next();
         }
         match out.last_mut() {
-            Some(run) if Arc::ptr_eq(&run.face, &face) && run.size == size => run.text.push_str(&set),
-            _ => out.push(Run { text: set, face, size }),
+            Some(run) if Arc::ptr_eq(&run.face, &face) && run.size == size && run.features == features => run.text.push_str(&set),
+            _ => out.push(Run { text: set, face, size, features }),
         }
     }
     out
@@ -127,10 +249,13 @@ fn runs(text: &str, handle: i32, small_caps: bool) -> Vec<Run> {
 fn ignorable(c: char) -> bool {
     matches!(u32::from(c), 0xAD | 0x34F | 0x61C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
-// Whether a face's GSUB has the feature `tag` (a feature record of any script).
-fn has_feature(face: &Face, tag: &[u8; 4]) -> bool {
+// The features a face's GSUB has (a feature record of any script).
+fn gsub_features(font: &FontRef) -> Vec<[u8; 4]> {
     use skrifa::raw::TableProvider;
-    face.font().gsub().ok().and_then(|g| g.feature_list().ok()).is_some_and(|list| list.feature_records().iter().any(|r| r.feature_tag() == skrifa::raw::types::Tag::new(tag)))
+    let mut tags: Vec<[u8; 4]> = font.gsub().ok().and_then(|g| g.feature_list().ok()).map_or_else(Vec::new, |list| list.feature_records().iter().map(|r| r.feature_tag().to_be_bytes()).collect());
+    tags.sort_unstable();
+    tags.dedup();
+    tags
 }
 
 // A glyph placed on the line: its face, its id, and where its origin lies (px, the pen's x and the baseline's y-up
@@ -144,17 +269,10 @@ struct Placed {
 }
 
 // The line shaped: its glyphs placed, and its advance (px). `size` is the font size in px, before a face's
-// `size-adjust`; `small_caps` turns the face's `smcp` on, or synthesizes it (`runs`). Its characters are put in visual order by the Unicode bidirectional
+// `size-adjust`; the capitals the handle sets turn a face's features on, or synthesize them (`runs`). Its characters are put in visual order by the Unicode bidirectional
 // algorithm (UAX #9) on the base direction `rtl` says — the canvas's `direction` — and each level run shaped in its
 // own direction, a right-to-left one's face runs laid down from its end.
-fn shape(text: &str, handle: i32, size: f64, kerning: bool, small_caps: bool, rtl: bool) -> (Vec<Placed>, f64) {
-    let mut features = Vec::new();
-    if !kerning {
-        features.push(Feature::new(Tag::new(b"kern"), 0, ..));
-    }
-    if small_caps {
-        features.push(Feature::new(Tag::new(b"smcp"), 1, ..));
-    }
+fn shape(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool) -> (Vec<Placed>, f64) {
     let mut placed = Vec::new();
     let mut pen = 0.0;
     let base = if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
@@ -164,7 +282,7 @@ fn shape(text: &str, handle: i32, size: f64, kerning: bool, small_caps: bool, rt
         let (levels, visual) = bidi.visual_runs(para, para.range.clone());
         for range in visual {
             let rtl_run = levels[range.start].is_rtl();
-            let mut face_runs = runs(&text[range], handle, small_caps);
+            let mut face_runs = runs(&text[range], handle);
             if rtl_run {
                 face_runs.reverse();
             }
@@ -179,6 +297,7 @@ fn shape(text: &str, handle: i32, size: f64, kerning: bool, small_caps: bool, rt
         buffer.push_str(&run.text);
         buffer.set_direction(if rtl_run { Direction::RightToLeft } else { Direction::LeftToRight });
         buffer.guess_segment_properties();
+        let features: Vec<Feature> = (!kerning).then(|| Feature::new(Tag::new(b"kern"), 0, ..)).into_iter().chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
         let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
         for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
             placed.push(Placed { face: run.face.clone(), glyph: info.glyph_id, x: pen + f64::from(pos.x_offset) * scale, y: f64::from(pos.y_offset) * scale, scale });
@@ -373,12 +492,12 @@ impl Baseline {
 }
 
 // `text` in the face `handle` (font.rs) at `size` px: shaped, measured, and — where it is `place`d — drawn.
-pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, small_caps: bool, rtl: bool, place: Option<&Placement>) -> Option<Line> {
+pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool, place: Option<&Placement>) -> Option<Line> {
     // (…a NUL takes up no space, as Chrome sets it)
     let text = text.replace('\0', "");
     let (name, face_scale, vertical) = crate::font::with_font(handle, |fm| fm.source())?;
     let primary = face(&name)?;
-    let (placed, advance) = shape(&text, handle, size, kerning, small_caps, rtl);
+    let (placed, advance) = shape(&text, handle, size, kerning, rtl);
     let (rings, sprites, edges) = outlines(&placed);
     let (mut l, mut t, mut r, mut b) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     let corners = sprites.iter().flat_map(|s| [(s.left, s.top), (s.left + s.width, s.top + s.height)]);
@@ -517,66 +636,4 @@ fn base_baselines(face: &Face, size: f64) -> Option<(f64, f64)> {
     let romn = f64::from(coords.get(&b"romn"[..]).copied().unwrap_or(0));
     let at = |t: &[u8]| (coords.get(t).map_or(romn, |&v| f64::from(v)) - romn) * size / upem;
     Some((at(b"hang"), at(b"ideo")))
-}
-
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "canvasText", canvas_text, context_id);
-}
-
-// __dom.canvasText(text, handle, size, kerning, smallCaps, rtl[, place]) -> the line `text` makes in the face `handle` at
-// `size` px, on a right-to-left base direction where `rtl` (`line`): `{advance, inkLeft, inkRight, inkAscent,
-// inkDescent, ascent, descent, emAscent, emDescent[, hangingBaseline, ideographicBaseline][, maskX, maskY, maskWidth,
-// maskHeight, mask]}` — or null where the face is none native reads. `place`, a Float64Array `[anchorX, anchorY, align,
-// baseline, maxWidth, windowLeft, windowTop, windowRight, windowBottom, shadowBlur]` (`Placement`; the baseline its
-// `textBaseline`'s index), draws it too: the mask is what of it reaches the canvas, its left and top in device pixels,
-// its bytes a Uint8Array of coverage.
-fn canvas_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let text = args.get(0).to_rust_string_lossy(scope);
-    let handle = args.get(1).int32_value(scope).unwrap_or(-1);
-    let size = args.get(2).number_value(scope).unwrap_or(10.0);
-    let [kerning, small_caps, rtl] = [3, 4, 5].map(|k| args.get(k).boolean_value(scope));
-    let place = match *crate::dom::f64_arg(args.get(6)) {
-        [ax, ay, align, baseline, max_width, wl, wt, wr, wb, shadow_blur] => Some(Placement {
-            anchor: (ax, ay),
-            align,
-            baseline: Baseline::from_index(baseline as i32),
-            max_width,
-            window: [wl, wt, wr, wb],
-            shadow_blur,
-        }),
-        _ => None,
-    };
-    let Some(line) = std::panic::catch_unwind(|| line(&text, handle, size, kerning, small_caps, rtl, place.as_ref())).ok().flatten() else { return rv.set_null() };
-    let obj = v8::Object::new(scope);
-    let set = |scope: &mut v8::PinScope<'_, '_>, key: &str, value: v8::Local<'_, v8::Value>| {
-        let key = v8::String::new(scope, key).expect("a short string");
-        obj.set(scope, key.into(), value);
-    };
-    let [l, r, a, d] = line.ink;
-    let mut numbers = vec![
-        ("advance", line.advance),
-        ("inkLeft", l),
-        ("inkRight", r),
-        ("inkAscent", a),
-        ("inkDescent", d),
-        ("ascent", line.ascent),
-        ("descent", line.descent),
-        ("emAscent", line.em.0),
-        ("emDescent", line.em.1),
-    ];
-    if let Some((hang, ideo)) = line.baselines {
-        numbers.extend([("hangingBaseline", hang), ("ideographicBaseline", ideo)]);
-    }
-    if let Some(m) = &line.mask {
-        numbers.extend([("maskX", m.x as f64), ("maskY", m.y as f64), ("maskWidth", m.width as f64), ("maskHeight", m.height as f64)]);
-    }
-    for (key, n) in numbers {
-        let value = v8::Number::new(scope, n).into();
-        set(scope, key, value);
-    }
-    if let Some(m) = line.mask {
-        let mask = crate::dom::u8_array(scope, m.bytes);
-        set(scope, "mask", mask);
-    }
-    rv.set(obj.into());
 }

@@ -254,10 +254,8 @@ impl Painter<'_> {
         self.value(owner.element, "color", owner.pseudo).unwrap_or_else(|| "rgb(0, 0, 0)".to_owned())
     }
     // The font a piece is drawn in — its element's, or its pseudo-element's — from the same computed values layout
-    // measured it with, so the glyphs drawn are the glyphs that were measured, in the face that measured them. None for
-    // a font of no size, which draws nothing. (Layout measures neither `font-variant-caps` nor `font-stretch` — its faces
-    // are matched by family, weight and style alone — so neither is drawn: small capitals would be drawn into the advance
-    // of the plain glyphs it measured. Both are layout's to model first.)
+    // measured it with, so the glyphs drawn are the glyphs that were measured, in the face that measured them, setting
+    // the capitals it measured (`walk::Face::setting`). None for a font of no size, which draws nothing.
     fn font(&mut self, owner: Owner) -> Option<Font> {
         let style = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now)?;
         let f = style.get_font();
@@ -265,7 +263,7 @@ impl Painter<'_> {
         if !(size > 0.0) {
             return None;
         }
-        let face = self.arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f))).map_or(-1, |face| face.handle);
+        let face = self.arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f))).map_or(-1, |face| face.setting(f).handle);
         Some(Font { face, size })
     }
     // A border side's width: 0 for none — whatever its colour, which decides only whether it shows.

@@ -20,6 +20,7 @@ use skrifa::{FontRef, MetadataProvider};
 // One font's measured advances: printable ASCII (32..=126) as em-fractions (advance units / units-per-em,
 // matching the host reader), indexed by byte; None where the font maps no glyph or a non-positive
 // advance (the JS side answers those with `avg`). `avg` is the mean of the present ASCII advances.
+#[derive(Clone)]
 pub(crate) struct FontMetrics {
     ascii: [Option<f64>; 128],
     avg: f64,
@@ -44,6 +45,40 @@ pub(crate) struct FontMetrics {
     letters: bool,
     // The face it was read from (`face_name`), which a canvas's text is shaped and drawn in too (text.rs).
     path: std::sync::Arc<str>,
+    // The capitals it sets (`register_caps`), and the letters it sets as capitals of its own at a fraction of the size
+    // where the face has no glyphs for them — what a character outside the ASCII table is measured by.
+    caps: Caps,
+    synthesized: crate::text::Synth,
+}
+
+// `font-variant-caps` (CSS Fonts 4 §6.6), in its grammar's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Caps {
+    #[default]
+    Normal,
+    SmallCaps,
+    AllSmallCaps,
+    PetiteCaps,
+    AllPetiteCaps,
+    Unicase,
+    TitlingCaps,
+}
+impl Caps {
+    // In the grammar's order, a canvas's `fontVariantCaps` indexes it by (canvas_state.rs `VARIANT_CAPS`).
+    pub(crate) const ALL: [Caps; 7] = [Caps::Normal, Caps::SmallCaps, Caps::AllSmallCaps, Caps::PetiteCaps, Caps::AllPetiteCaps, Caps::Unicase, Caps::TitlingCaps];
+    // A computed style's.
+    pub(crate) fn of(font: &style::properties::style_structs::Font) -> Caps {
+        use style::computed_values::font_variant_caps::T;
+        match font.font_variant_caps {
+            T::Normal => Caps::Normal,
+            T::SmallCaps => Caps::SmallCaps,
+            T::AllSmallCaps => Caps::AllSmallCaps,
+            T::PetiteCaps => Caps::PetiteCaps,
+            T::AllPetiteCaps => Caps::AllPetiteCaps,
+            T::Unicase => Caps::Unicase,
+            T::TitlingCaps => Caps::TitlingCaps,
+        }
+    }
 }
 
 // One face of a `unicode-range` split: its registered handle, the ranges it covers (None: every code point), and its
@@ -205,6 +240,8 @@ impl FontMetrics {
             ideographic,
             letters,
             path: "".into(),
+            caps: Caps::Normal,
+            synthesized: crate::text::Synth::None,
         })
     }
 
@@ -383,7 +420,12 @@ fn unit_of(cp: u32, prev: i64, fm: &FontMetrics) -> f64 {
         if cp == 0x00A0 {
             return fm.ascii[0x20].unwrap_or(fm.avg);
         }
-        return if is_wide_char(cp) { 1.0 } else { fm.avg };
+        if is_wide_char(cp) {
+            return 1.0;
+        }
+        // (…a letter the face sets as a capital of its own, at the fraction of the size its capitals are)
+        let synthesized = char::from_u32(cp).is_some_and(|c| fm.synthesized.scales(c));
+        return fm.avg * if synthesized { crate::text::SMALL_CAPS_SIZE } else { 1.0 };
     }
     1.0
 }
@@ -545,20 +587,10 @@ pub(crate) fn register_scaled(handle: i32, scale: f64) -> i32 {
             x_height: fm.x_height * scale,
             cap_height: fm.cap_height * scale,
             ideographic: fm.ideographic.map(|a| a * scale),
-            letters: fm.letters,
-            path: fm.path.clone(),
+            ..fm.clone()
         })
     });
-    let h = match scaled {
-        Some(metrics) => FONTS.with(|f| {
-            let mut v = f.borrow_mut();
-            v.push(Some(metrics));
-            (v.len() - 1) as i32
-        }),
-        None => -1,
-    };
-    FONT_IDX.with(|m| m.borrow_mut().insert(key, h));
-    h
+    keep(key, scaled)
 }
 
 // A family stack whose `@font-face`s restrict their `unicode-range`s (font_resolve.rs `stack_handle`): the face
@@ -574,20 +606,34 @@ pub(crate) fn register_stack(primary: i32, members: Vec<StackMember>) -> i32 {
         return h;
     }
     let stacked = FONTS.with(|f| {
-        f.borrow().get(primary as usize).and_then(Option::as_ref).map(|fm| FontMetrics {
-            ascii: fm.ascii,
-            avg: fm.avg,
-            split: Some(members.clone()),
-            scale: fm.scale,
-            vertical: fm.vertical,
-            x_height: fm.x_height,
-            cap_height: fm.cap_height,
-            ideographic: fm.ideographic,
-            letters: fm.letters,
-            path: fm.path.clone(),
-        })
+        f.borrow().get(primary as usize).and_then(Option::as_ref).map(|fm| FontMetrics { split: Some(members.clone()), ..fm.clone() })
     });
-    let h = match stacked {
+    keep(key, stacked)
+}
+
+// The face `handle` setting the capitals `caps` (CSS Fonts 4 §6.6): each printable ASCII character measured as the face
+// sets it — by the glyph its feature substitutes (`smcp`, `c2sc`, … a single substitution, one glyph for one), or, where
+// the face has none, as the capital it is cased to at `text::SMALL_CAPS_SIZE` (text.rs `caps_advances`) — and a split's
+// every member setting them too. Its own handle, shared per (face, caps); the face's own for `normal`, and -1 for a face
+// that is not registered.
+pub(crate) fn register_caps(handle: i32, caps: Caps) -> i32 {
+    if caps == Caps::Normal || handle < 0 {
+        return handle;
+    }
+    let key = format!("c:{handle}:{caps:?}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
+    let split = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_caps(m.handle, caps), ..m.clone() }).collect());
+    // (…a face the shaper cannot read keeps its own advances, as it draws its own glyphs)
+    let (synthesized, ascii) = crate::text::caps_advances(&fm.path, caps).map_or((fm.synthesized, fm.ascii), |(synthesized, advances)| (synthesized, advances.map(|a| a.map(|a| a * fm.scale))));
+    keep(key, Some(FontMetrics { ascii, split, caps, synthesized, ..fm }))
+}
+
+// `metrics` registered under `key` — none kept as -1 — and its handle.
+fn keep(key: String, metrics: Option<FontMetrics>) -> i32 {
+    let h = match metrics {
         Some(metrics) => FONTS.with(|f| {
             let mut v = f.borrow_mut();
             v.push(Some(metrics));
@@ -603,6 +649,10 @@ impl FontMetrics {
     // The face it was read from (`face_name`), the `size-adjust` it is drawn at, and its vertical metrics in ems.
     pub(crate) fn source(&self) -> (std::sync::Arc<str>, f64, Option<VerticalMetrics>) {
         (self.path.clone(), self.scale, self.vertical)
+    }
+    // …and the capitals it sets (`register_caps`).
+    pub(crate) fn caps(&self) -> Caps {
+        self.caps
     }
 }
 

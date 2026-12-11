@@ -699,7 +699,7 @@ fn text_line(arena: &RealmArena, text: NodeId, part: Option<NodeId>, vp: [f64; 2
         let os = style(arena, st.owner)?;
         let font = os.get_font();
         let size = f64::from(font.font_size.computed_size().px());
-        let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?;
+        let face = arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?.setting(font);
         let inherited = os.get_inherited_text();
         let (ls, ws) = (crate::walk::spacing(&inherited.letter_spacing.0, &os), crate::walk::spacing(&inherited.word_spacing, &os));
         let advance = crate::font::with_font(face.handle, |m| m.measure_run(&st.chars, size, ls, ws, 0.0, 0.0, 0.0))?;

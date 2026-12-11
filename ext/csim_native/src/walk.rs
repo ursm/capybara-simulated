@@ -79,6 +79,14 @@ pub(crate) struct Face {
     pub(crate) xh: f64,
 }
 
+impl Face {
+    // The face setting the capitals `font` asks for (`font-variant-caps`): a handle of its own, its vertical metrics and
+    // its space the face's — a space is caseless, never a capital.
+    pub(crate) fn setting(self, font: &style::properties::style_structs::Font) -> Face {
+        Face { handle: crate::font::register_caps(self.handle, crate::font::Caps::of(font)), ..self }
+    }
+}
+
 // Whether two answers for a face are the same face, to the bit: its handle (a `size-adjust` is a handle of its own) and
 // its metrics.
 fn same_face(a: Option<Face>, b: Option<Face>) -> bool {
@@ -4589,9 +4597,9 @@ impl<'a> Walk<'a> {
 
     // The face `style`'s font resolves to, as the JS side resolved it for its family and bucket.
     fn face(&mut self, style: &ComputedValues) -> Result<Face, &'static str> {
-        let key = face_key(style.get_font());
-        match self.faces.with(|faces| faces.for_walk(key)) {
-            Some(Some(face)) => Ok(face),
+        let font = style.get_font();
+        match self.faces.with(|faces| faces.for_walk(face_key(font))) {
+            Some(Some(face)) => Ok(face.setting(font)),
             Some(None) => Err("run-font-not-system"),
             // (…one not asked yet is noted, and the walk goes on with a stand-in, so ONE walk names every face the pass
             // needs: `build` answers NeedsFaces rather than records built with it)
