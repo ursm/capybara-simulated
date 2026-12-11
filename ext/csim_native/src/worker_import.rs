@@ -3,8 +3,9 @@
 // fetch exists, so no fetch event fires for it (Service Workers §3.1.4) — and none it does not hold past installing
 // (§4.3 "importScripts(urls)"); else a `data:` or `blob:` URL's own body, the Update probe's response where an update
 // spawned the worker, its controlling service worker's answer, or the network's; judged as a worker-imported script's
-// (subresource_judge.rs `judge`), its errors muted where it is of another origin. The bindings (workers.js
-// `importScripts`) run what this answers.
+// (subresource_judge.rs `judge`), its errors muted where it is of another origin — and the Resource Timing entry its
+// fetch files where there was one that came to a response (HTML: its request's initiator type "other"). The bindings
+// (workers.js `importScripts`) run what this answers.
 
 use crate::dom::{realm, realm_id};
 use crate::font_files::Terminated;
@@ -16,23 +17,41 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "workerImport", worker_import_op, context_id);
 }
 
-// __dom.workerImport(url, host) -> `[body, muted]` of the script the calling worker imports from `url` (its source text,
-// and whether its errors are muted), or null where it failed to load — `host` the bindings' (subresource-host.js).
+// __dom.workerImport(url, host, start) -> `[body, muted, entry]` of the script the calling worker imports from `url` (its
+// source text — null where it failed to load — and whether its errors are muted), `host` the bindings'
+// (subresource-host.js), `start` the time its fetch began; `entry` the description of the Resource Timing entry its
+// fetch files (performance.js `recordResourceTiming`), undefined for none.
 fn worker_import_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return rv.set_null() };
     let url = args.get(0).to_rust_string_lossy(scope);
+    let start = args.get(2);
     let cid = realm_id(scope, &args);
-    match worker_import(scope, host, cid, &url) {
-        Ok(Some((body, muted))) => {
-            let muted = v8::Boolean::new(scope, muted).into();
-            rv.set(v8::Array::new_with_elements(scope, &[body, muted]).into());
+    let mut entry = None;
+    let imported = match worker_import(scope, host, cid, &url, &mut entry) {
+        Ok(imported) => imported,
+        Err(Terminated) => return,
+    };
+    let (body, muted) = match imported {
+        Some((body, muted)) => (body, v8::Boolean::new(scope, muted).into()),
+        None => (v8::null(scope).into(), v8::Boolean::new(scope, false).into()),
+    };
+    let entry = match entry {
+        // (…a service worker's answer the entry's facts as one, the network's as its response)
+        Some((resp, answered)) => {
+            let desc = v8::Object::new(scope);
+            for (key, value) in [("name", text(scope, &url)), ("startTime", start), (if answered { "answer" } else { "resp" }, resp.into())] {
+                let key = v8::String::new(scope, key).unwrap();
+                desc.set(scope, key.into(), value);
+            }
+            desc.into()
         }
-        Ok(None) => rv.set_null(),
-        Err(Terminated) => {}
-    }
+        None => v8::undefined(scope).into(),
+    };
+    rv.set(v8::Array::new_with_elements(scope, &[body, muted, entry]).into());
 }
 
-fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Function>, cid: i32, url: &str) -> Result<Option<(v8::Local<'s, v8::Value>, bool)>, Terminated> {
+// (…`entry` the response its fetch's Resource Timing entry is filed of, and whether a service worker answered it)
+fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Function>, cid: i32, url: &str, entry: &mut Option<(v8::Local<'s, v8::Object>, bool)>) -> Result<Option<(v8::Local<'s, v8::Value>, bool)>, Terminated> {
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(None) };
     let handle = state.identity.worker_handle();
     let service = state.service_worker.is_some();
@@ -45,6 +64,7 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
     }
     let cache_mode = worker.as_ref().and_then(|g| g.import_cache_mode());
     let probed = worker.and_then(|g| g.take_probed_import(url));
+    let probed_none = probed.is_none();
     // (…a data: or blob: URL's its own — no server to ask, no fetch event — its body UTF-8 decoded, as any
     // worker-imported script's is, whatever its MIME type: the JavaScript MIME type check is an HTTP(S) response's; a
     // UTF-8 BOM taken off and no other, UTF-16's no encoding it names)
@@ -57,12 +77,16 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
         // (…a version an update spawned the Update probe's response — the 404 its byte check saw the one this sees, once
         // per URL — a controlled worker's its service worker's answer, null where it let the request through, and the
         // network's last: a script's request, its cache mode a service worker's updateViaCache's)
+        let mut answered = false;
         let resp = match probed.and_then(|json| v8::String::new(scope, &json)).and_then(|json| v8::json::parse(scope, json)) {
             Some(resp) => Some(resp),
             None => {
                 let (u, h) = (text(scope, url), v8::Integer::new_from_unsigned(scope, handle).into());
                 match call(scope, host, H_SW_IMPORT, &[u, h])? {
-                    Some(answer) => Some(v8::Local::new(scope, answer)),
+                    Some(answer) => {
+                        answered = true;
+                        Some(v8::Local::new(scope, answer))
+                    }
                     None => {
                         let mode = match cache_mode {
                             Some(m) => text(scope, m),
@@ -77,6 +101,11 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
         let source = if route == crate::fetch_rules::ROUTE_NETWORK { SRC_NETWORK } else { SRC_SCHEME };
         let facts = facts_of(scope, resp, J_WORKER_IMPORT, source);
         let body = resp.and_then(|r| member(scope, r, "body")).unwrap_or_else(|| v8::String::empty(scope).into());
+        // (…filed where its fetch came to a response, whatever its status or MIME type — no network error's: Fetch
+        // "finalize and report timing", a URL list of none — and an Update probe's not this fetch's)
+        if !facts.network_error && probed_none {
+            *entry = resp.map(|r| (r, answered));
+        }
         (facts, body, source)
     };
     // (…a response that is no ok one — a network error, a 404, a body cut short — a NetworkError, as an HTTP(S) one whose
