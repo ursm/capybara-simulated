@@ -1186,6 +1186,30 @@ RSpec.describe 'table layout' do
     expect(fixed_top).to be_within(0.01).of(flow_top)
   end
 
+  # The width a `width: 100%` table has past its columns' max-content goes to the columns given no width — equally where
+  # none of them wants any, a `<col>` no cell is in none of it — then to those given a length, by max-content, then to
+  # those given a percentage, by it (Chrome 158 and Firefox 162, measured 2026-12-11: 300 + 400, 300 + 200 + 200, 525 +
+  # 175, 560 + 140, 186.7 + 140 + 373.3 of 700; a `width: 0` column a length too; the percentages' 460 + 240 Chrome's
+  # alone, Firefox 451.7 + 248.3). Redmine's Gantt chart is such a table: its chart column holds nothing but a scroller
+  # of positioned bars.
+  it 'shares the width past max-content over the columns given none, then those given a length, then a percentage' do
+    html = <<~HTML
+      <!doctype html><meta charset="utf-8"><body style="margin:0;width:700px">
+      <table style="width:100%" cellspacing="0" cellpadding="0"><tr><td id="a1" style="width:300px">x</td><td style="display:none"></td><td id="b1"><div style="position:relative;height:20px;overflow:auto"><div style="position:absolute;left:36px;width:48px;height:12px"></div></div></td></tr></table>
+      <table style="width:100%" cellspacing="0" cellpadding="0"><tr><td id="a2" style="width:300px">x</td><td id="b2"></td><td id="c2"></td></tr></table>
+      <table style="width:100%" cellspacing="0" cellpadding="0"><tr><td id="a3" style="width:300px">x</td><td id="b3" style="width:100px"></td></tr></table>
+      <table style="width:100%" cellspacing="0" cellpadding="0"><colgroup><col><col><col></colgroup><tr><td id="a4" style="width:300px">x</td><td id="b4"></td></tr></table>
+      <table style="width:100%" cellspacing="0" cellpadding="0"><tr><td id="a5" style="width:300px">x</td><td id="b5" style="width:0"></td><td id="c5"></td></tr></table>
+      <table style="width:100%" cellspacing="0" cellpadding="0"><tr><td id="a6" style="width:100px">x</td><td id="b6" style="width:20%">x</td><td id="c6" style="width:200px">xx</td></tr></table>
+      <table style="width:100%" cellspacing="0" cellpadding="0"><tr><td id="a7" style="width:20%"></td><td id="b7" style="width:10%"><div style="width:80px"></div></td></tr></table>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    ids = %w[a1 b1 a2 b2 c2 a3 b3 a4 b4 a5 b5 c5 a6 b6 c6 a7 b7]
+    got = s.evaluate_script("#{ids.to_json}.map((id) => Math.round(document.getElementById(id).getBoundingClientRect().width * 10) / 10)")
+    expect(ids.zip(got).to_h).to eq(ids.zip([300, 400, 300, 200, 200, 525, 175, 300, 400, 300, 0, 400, 186.7, 140, 373.3, 460, 240]).to_h)
+  end
+
   # A collapsed border is shared across ROWS too: widening a cell's bottom border widens the top half of the cell below
   # it, whose own style never changed, and its client box follows the pass that laid it out. Chrome: 4 / 20 after.
   it "follows a facing cell in another row into a collapsed cell's client box" do

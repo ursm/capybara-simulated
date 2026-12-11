@@ -6309,7 +6309,8 @@ fn table_gaps(count: usize, sp: f64) -> f64 {
 // Each column's sizing inputs. `min` / `max` are the widest its cells NEED and
 // WANT (their own `intrinsic_widths`, so a cell's declared width and min/max-width already speak there); `spec`
 // is the width a column was GIVEN by a cell's declared LENGTH and `pct` the fraction a `%` gave it, 0 for
-// neither — either makes the column "constrained", taking no part in sharing out space beyond max-content. A
+// neither — either makes the column "constrained" (`given`: a length, a zero one too), sharing out space beyond
+// max-content only after the columns that are not; `cells` whether any cell ORIGINATES in it. A
 // cell that SPANS columns sizes none of them on its own: it only tops up whatever the ones it covers are short
 // of (`distribute_span`), the spacing it swallows discounted.
 struct TableCols {
@@ -6317,6 +6318,8 @@ struct TableCols {
     max: Vec<f64>,
     spec: Vec<f64>,
     pct: Vec<f64>,
+    given: Vec<bool>,
+    cells: Vec<bool>,
 }
 // A table's COLUMNS as the walk marshalled them on its side-channel (`grid_start`): how many there are — a
 // count a `<col>` / `<colgroup span>` raises past the cells' own reach — and what each one was
@@ -6359,7 +6362,7 @@ fn table_columns(
     children: &[Vec<usize>],
 ) -> Option<TableCols> {
     let n = g.c_count;
-    let mut cols = TableCols { min: vec![0.0; n], max: vec![0.0; n], spec: vec![0.0; n], pct: vec![0.0; n] };
+    let mut cols = TableCols { min: vec![0.0; n], max: vec![0.0; n], spec: vec![0.0; n], pct: vec![0.0; n], given: vec![false; n], cells: vec![false; n] };
     let mut spans: Vec<(usize, usize, f64, f64)> = Vec::new(); // (col, colspan, min, max)
     for &r in &g.rows {
         for &c in &children[r] {
@@ -6379,6 +6382,9 @@ fn table_columns(
                 let floor = clamp_min_max(content + extra, to_border(k.decl_min_w), to_border(k.decl_max_w));
                 (imin.max(floor), imax.max(floor))
             };
+            if k.cell_col < n {
+                cols.cells[k.cell_col] = true;
+            }
             if k.cell_colspan > 1 {
                 spans.push((k.cell_col, k.cell_colspan, imin, imax));
                 continue;
@@ -6390,6 +6396,7 @@ fn table_columns(
                 cols.pct[col] = cols.pct[col].max(k.cell_pct);
             } else if !is_auto(k.decl_w) {
                 cols.spec[col] = cols.spec[col].max(imax);
+                cols.given[col] = true;
             }
         }
     }
@@ -6399,6 +6406,7 @@ fn table_columns(
         for ci in 0..n.min(d.count) {
             if !is_auto(d.spec[ci]) {
                 cols.spec[ci] = cols.spec[ci].max(d.spec[ci]);
+                cols.given[ci] = true;
             }
             if d.pct[ci] > 0.0 {
                 cols.pct[ci] = cols.pct[ci].max(d.pct[ci]);
@@ -6432,8 +6440,13 @@ fn distribute_span(widths: &mut [f64], start: usize, span: usize, required: f64)
 // CSS Tables 3 §"Distributing width to columns" — a ladder of guesses, each a wider table than the last, with
 // the assignable width interpolated between whichever two it falls between: min-content (every column at its
 // minimum), specified-width (…and the columns GIVEN a width or a percentage raised to it), max-content (…and
-// every remaining column raised to its maximum), beyond (the surplus shared over the columns given neither).
-// Chrome-exact on every branch.
+// every remaining column raised to its maximum), beyond (the surplus shared, in this order, over: the columns given
+// neither, by their max-content where any wants width, else EQUALLY among those a cell originates in; the columns given
+// a length, by their max-content; the columns given a percentage, by it; every column, equally). Chrome 158 and Firefox
+// 162 alike, measured 2026-12-11 on 700px tables: an empty column beside a `width: 300px` one 400, not 0 — none for a
+// `<col>` no cell is in; `width: 100px` + `width: 20%` 560 + 140; a `width: 0` column its min-content (a length all the
+// same). Chrome-exact on every branch, and Firefox but for the percentages' share (Chrome's, the spec's: 20% + 10% at
+// 460 + 240, where Firefox has 451.7 + 248.3).
 fn distribute_columns(cols: &TableCols, assignable: f64) -> Vec<f64> {
     let n = cols.min.len();
     if n == 0 {
@@ -6458,15 +6471,23 @@ fn distribute_columns(cols: &TableCols, assignable: f64) -> Vec<f64> {
         return (0..n).map(|i| specified[i] + (maxes[i] - specified[i]) * ratio).collect();
     }
     let surplus = assignable - max_sum;
-    let growable: Vec<f64> = (0..n).map(|i| if cols.spec[i] > 0.0 || cols.pct[i] > 0.0 { 0.0 } else { maxes[i] }).collect();
-    let basis: f64 = growable.iter().sum();
-    if basis > 0.0 {
-        return (0..n).map(|i| maxes[i] + surplus * (growable[i] / basis)).collect();
+    let pct = |i: usize| cols.pct[i] > 0.0;
+    let free = |i: usize| !cols.given[i] && !pct(i);
+    // (…each rung's columns weighted; the first rung with any weight takes the surplus)
+    let rungs: [&dyn Fn(usize) -> f64; 4] = [
+        &|i| if free(i) { maxes[i] } else { 0.0 },
+        &|i| if free(i) && cols.cells[i] { 1.0 } else { 0.0 },
+        &|i| if cols.given[i] && !pct(i) { maxes[i] } else { 0.0 },
+        &|i| cols.pct[i],
+    ];
+    for weight in rungs {
+        let weights: Vec<f64> = (0..n).map(weight).collect();
+        let basis: f64 = weights.iter().sum();
+        if basis > 0.0 {
+            return (0..n).map(|i| maxes[i] + surplus * (weights[i] / basis)).collect();
+        }
     }
-    if max_sum > 0.0 {
-        return maxes.iter().map(|m| m + surplus * (m / max_sum)).collect();
-    }
-    vec![assignable / n as f64; n]
+    (0..n).map(|i| maxes[i] + surplus / n as f64).collect()
 }
 // `table-layout: fixed` (§17.5.2): the columns come from the FIRST ROW alone — a `<col>` width, then a
 // first-row cell's declared width (a border box: the column holds the whole cell, so a content-box declaration
@@ -9206,6 +9227,31 @@ fn used_width(n: &Input, auto_w: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The surplus past max-content goes to the columns given no width — by their max-content, else equally — and to
+    // the ones given one only where every column was (Chrome 158: 300 + 400, 300 + 200 + 200, 525 + 175 of 700).
+    #[test]
+    fn a_tables_surplus_goes_to_its_unconstrained_columns() {
+        let cols = |max: &[f64], spec: &[f64], pct: &[f64], cells: &[bool]| TableCols {
+            min: max.to_vec(),
+            max: max.to_vec(),
+            spec: spec.to_vec(),
+            pct: pct.to_vec(),
+            given: spec.iter().map(|s| !s.is_nan()).collect(),
+            cells: cells.to_vec()
+        };
+        let auto = f64::NAN;
+        assert_eq!(distribute_columns(&cols(&[300.0, 0.0], &[300.0, auto], &[0.0, 0.0], &[true, true]), 700.0), [300.0, 400.0]);
+        assert_eq!(distribute_columns(&cols(&[300.0, 0.0, 0.0], &[300.0, auto, auto], &[0.0; 3], &[true; 3]), 700.0), [300.0, 200.0, 200.0]);
+        assert_eq!(distribute_columns(&cols(&[300.0, 100.0], &[300.0, 100.0], &[0.0, 0.0], &[true, true]), 700.0), [525.0, 175.0]);
+        assert_eq!(distribute_columns(&cols(&[300.0, 100.0], &[300.0, auto], &[0.0, 0.0], &[true, true]), 700.0), [300.0, 400.0]);
+        // (…no share for a `<col>` no cell is in; a `width: 0` column given a length; a length's column before a
+        // percentage's; percentages by their fractions)
+        assert_eq!(distribute_columns(&cols(&[300.0, 0.0, 0.0], &[300.0, auto, auto], &[0.0; 3], &[true, true, false]), 700.0), [300.0, 400.0, 0.0]);
+        assert_eq!(distribute_columns(&cols(&[300.0, 8.0, 0.0], &[300.0, 0.0, auto], &[0.0; 3], &[true; 3]), 700.0), [300.0, 8.0, 392.0]);
+        assert_eq!(distribute_columns(&cols(&[100.0, 8.0], &[100.0, auto], &[0.0, 0.2], &[true, true]), 700.0), [560.0, 140.0]);
+        assert_eq!(distribute_columns(&cols(&[8.0, 80.0], &[auto, auto], &[0.2, 0.1], &[true, true]), 700.0), [460.0, 240.0]);
+    }
 
     fn blk(nid: f64, parent: i32) -> Input {
         Input {
