@@ -256,20 +256,22 @@ fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: 
 }
 
 // The faces native asked for — the Rust walk's (`in_pass`), or the style engine's font metrics' — each resolved
-// (`family_face`) and learnt (walk_ops.rs `learn_face`). A face that yields no measure — no file native can read, or one
-// with no vertical metrics, as a colour emoji font has (`font-family: emoji`) — is learnt as the face its text FALLS
-// BACK to: the next family of the stack that does measure, else the default sans-serif, which a browser draws the
-// letters with (Chrome: `emoji, monospace` sets `abc def` in monospace). The walk lays it out with that rather than
-// declining the page. (Chrome keeps the emoji face's own space and line box — 62.6 and 19 for `abc def` alone, where
-// this gives sans-serif's 52.5 and 17 — which wants a per-character fallback this model does not have.)
+// (`family_face`) and learnt (walk_ops.rs `learn_face`). A face that sets no letters — a colour emoji font
+// (`font-family: emoji`) — sets what it maps and FALLS BACK for the rest to the next family of the stack that does
+// measure, else the user agent's default font, serif (font.rs `register_fallback`: Chrome and Firefox set `emoji, monospace`
+// in monospace, `emoji` alone in serif, around the emoji face's space and on its line box). One no native file
+// can read is learnt as that fallback outright. The walk lays it out with either rather than declining the page.
 pub(crate) fn teach(scope: &mut v8::PinScope<'_, '_>, cid: i32, wanted: &[crate::walk::FaceKey], in_pass: bool) -> Result<(), Terminated> {
     for &(ref family, bucket) in wanted {
         let mut face = family_face(scope, cid, family, bucket, in_pass)?;
         if !measures(face) {
-            let fallbacks = crate::font_faces::serialized_family_list(family).into_iter().skip(1).chain(std::iter::once("sans-serif".to_owned()));
+            let own = face.0;
+            let fallbacks = crate::font_faces::serialized_family_list(family).into_iter().skip(1).chain(std::iter::once("serif".to_owned()));
             for next in fallbacks {
-                face = family_face(scope, cid, &next, bucket, in_pass)?;
-                if measures(face) {
+                let fallback = family_face(scope, cid, &next, bucket, in_pass)?;
+                if measures(fallback) {
+                    let composite = crate::font::register_fallback(own, fallback.0);
+                    face = if measures((composite, face.1)) { (composite, face.1) } else { fallback };
                     break;
                 }
             }

@@ -652,6 +652,27 @@ pub(crate) fn register_stack(primary: i32, members: Vec<StackMember>) -> i32 {
     keep(key, stacked)
 }
 
+// A face that sets no letters of its own — a colour emoji one, `font-family: emoji` — as text set in it is: each
+// character it maps in it, the rest in `fallback` (CSS Fonts 4 §5.4, the next family of the list, else the user
+// agent's default), and its line box, its space and a `ch` its own as the first available font's (Chrome and Firefox:
+// `abc def` in `emoji` is the serif face's letters around the emoji face's space). Its own handle, shared per (face,
+// fallback); -1 for a face not registered or not read.
+pub(crate) fn register_fallback(primary: i32, fallback: i32) -> i32 {
+    let key = format!("f:{primary}:{fallback}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    // (…a fallback that is a split itself handing its members over first, each character the face it picks, and the
+    // rest to the split's own face)
+    let composite = with_font(primary, FontMetrics::clone).and_then(|fm| {
+        let own = StackMember { ranges: Some(crate::text::coverage(&fm.path)?), handle: primary, vertical: fm.vertical, wanted: None };
+        let (vertical, members) = with_font(fallback, |f| (f.vertical, f.split.clone().unwrap_or_default()))?;
+        let rest = StackMember { ranges: None, handle: fallback, vertical, wanted: None };
+        Some(FontMetrics { split: Some([vec![own], members, vec![rest]].concat()), letters: true, ..fm })
+    });
+    keep(key, composite)
+}
+
 // The face `handle` setting the capitals `caps` (CSS Fonts 4 §6.6): each printable ASCII character measured as the face
 // sets it — by the glyph its feature substitutes (`smcp`, `c2sc`, … a single substitution, one glyph for one), or, where
 // the face has none, as the capital it is cased to at `text::SMALL_CAPS_SIZE` (text.rs `caps_advances`) — and a split's

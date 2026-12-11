@@ -252,6 +252,18 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
 fn ignorable(c: char) -> bool {
     matches!(u32::from(c), 0xAD | 0x34F | 0x61C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
+// The code points the face fontconfig named (`font::face_name`) maps, as ascending ranges — None for a face not read.
+pub(crate) fn coverage(name: &str) -> Option<Vec<(u32, u32)>> {
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for (cp, _) in face(name)?.font().charmap().mappings() {
+        match ranges.last_mut() {
+            Some((_, hi)) if *hi + 1 == cp => *hi = cp,
+            _ => ranges.push((cp, cp)),
+        }
+    }
+    Some(ranges)
+}
+
 // The features a face's GSUB has (a feature record of any script).
 fn gsub_features(font: &FontRef) -> Vec<[u8; 4]> {
     use skrifa::raw::TableProvider;

@@ -703,10 +703,11 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
       '<div>hello world</div></body></html>'
     )
     expect(root.evaluate_script('(r => [r.x, r.y, +r.width.toFixed(2)])(document.documentElement.getBoundingClientRect())')).to eq([20, 10, 121.6])
-    # …and a face the walk cannot measure — a colour emoji font maps no letters — lays its text out in the face it falls
-    # back to, sans-serif; Chrome keeps the emoji face's own space and line box (62.6 x 19 for `abc def`).
+    # …and a face that sets no letters — a colour emoji font — sets its own space on its own line box, and the letters in
+    # the default face it falls back to, serif: 62.55 x 19 for `abc def`, where Chrome's 62.64 rounds the emoji face's
+    # space to the whole pixel (Firefox, whose serif is Noto Serif: 70.88 x 19)
     emoji = page('<body><span id="e" style="font-family: emoji">abc def</span></body>')
-    expect_shared_gap(emoji.evaluate_script('+e.getBoundingClientRect().width.toFixed(1)'), shared: 52.5, chrome: 62.6, what: 'emoji face')
+    expect(emoji.evaluate_script('(r => [+r.width.toFixed(2), r.height])(e.getBoundingClientRect())')).to eq([62.55, 19])
   end
 
   # A document whose root the walk lays nothing out for — an SVG one — has the root's box alone, and keeps it after a
@@ -760,9 +761,9 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     fit = page('<body style="margin: 0"><div style="width: 400px; display: grid; grid-template-columns: fit-content(min(40%, 300px)) 1fr">' \
                '<div>aaaa bbbb cccc dddd eeee ffff</div><div id="k">b</div></div></body>')
     expect(fit.evaluate_script('(r => [r.x, r.width])(k.getBoundingClientRect())')).to eq([160, 240])
-    # (…and a face the walk cannot measure falls back to the next family of the stack: `emoji, monospace` sets the
-    # letters in monospace, seven of them 67.2 wide — Chrome's 77.6 keeps the emoji face's own space)
+    # (…and a face that sets no letters falls back to the next family of the stack: `emoji, monospace` sets the letters in
+    # monospace around the emoji face's space, Firefox's 77.52 — Chrome's 77.61 rounds that space to the whole pixel)
     emoji = page('<body><span id="e" style="font-family: emoji, monospace">abc def</span></body>')
-    expect_shared_gap(emoji.evaluate_script('+e.getBoundingClientRect().width.toFixed(1)'), shared: 67.2, chrome: 77.6, what: 'emoji, monospace')
+    expect(emoji.evaluate_script('+e.getBoundingClientRect().width.toFixed(2)')).to eq(77.52)
   end
 end
