@@ -92,7 +92,24 @@ RSpec.describe 'element displayedness' do
     ['<div style="position:fixed;inset:0;overflow:hidden"><div style="height:1500px"></div><button class=m>go</button></div>', 'f'],
     ['<div style="position:fixed;top:0;left:-300px;width:250px;height:100px;overflow:auto"><button class=m>go</button></div>', 'f'],
     # …and an icon as wide as the box that shrinks to fit it
-    ['<a class=m href="#" style="display:inline-block"><svg class=m viewBox="0 0 20 20" style="width:100%"></svg></a>', 'TT']
+    ['<a class=m href="#" style="display:inline-block"><svg class=m viewBox="0 0 20 20" style="width:100%"></svg></a>', 'TT'],
+    # …and what is set back past the page's top left corner by what is beside or around it, whose own styles say nothing of it
+    ['<div style="margin-left:-500px;width:100px"><p class=m>x</p></div>', 'f'],
+    ['<p style="margin-bottom:-500px">a</p><p class=m>x</p>', 'f'],
+    ['<p style="margin-bottom:-50%;width:1px">a</p><p class=m>x</p>', 'f'],
+    ['<style>i::before{content:"a";display:block;margin-bottom:-500px}</style><i></i><p class=m>x</p>', 'f'],
+    ['<i style="float:left;width:50px;margin-right:-500px">a</i><b class=m>x</b>', 'T'],
+    ['<div id=h><b class=m>b</b></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<div style="position:absolute;left:-999px"><slot></slot></div>\'</script>', 'f'],
+    ['<div id=h style="position:absolute;left:-999px"></div><b class=m>b</b><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<i>zz</i>\'</script>', 'T'],
+    ['<svg style="overflow:visible" width=50 height=20><text x=-500 y=10 class=m>x</text></svg>', 'f'],
+    ['<div style="display:flex;width:10px;justify-content:flex-end"><i style="flex:none;width:400px"></i><b class=m style="flex:none;width:10px;order:-1">x</b></div>', 'f'],
+    ['<div style="display:flex;width:10px;justify-content:center"><b class=m style="flex:none;width:10px">x</b><i style="flex:none;width:900px"></i></div>', 'f'],
+    ['<div style="display:flex;width:10px;justify-content:space-around"><b class=m style="flex:none;width:10px">x</b><i style="flex:none;width:900px"></i></div>', 'T'],
+    ['<div style="display:flex;flex-wrap:wrap-reverse;height:10px;width:40px"><i style="width:40px;height:90px"></i><b class=m style="width:40px;height:9px">x</b></div>', 'f'],
+    ['<button style="height:10px;display:block;margin-top:0"><div class=m>a</div><div style="height:500px"></div></button>', 'T'],
+    ['<div style="height:10px;align-content:end"><b class=m>x</b><p style="height:200px"></p></div>', 'T'],
+    ['<div style="width:300px;text-align:right;white-space:nowrap"><b class=m>x</b><i style="display:inline-block;width:900px"></i></div>', 'T'],
+    ['<div style="width:40px;height:0;line-height:0"><b class=m>x</b></div>', 'T']
   ].freeze
 
   def page_session(body)
@@ -125,6 +142,28 @@ RSpec.describe 'element displayedness' do
     expect(displayed(session)).to eq('f')
     session.execute_script('box.scrollTop = 99')
     expect(displayed(session)).to eq('T')
+  end
+
+  # (…an answer is kept for as long as nothing has moved)
+  it 'follows a scroll, an animation and the viewport' do
+    session = page_session(<<~HTML)
+      <div id="s" style="height:30px;overflow:hidden"><p class="m" style="margin:0;height:30px">x</p><p style="height:500px"></p></div>
+      <p class="m" id="faded">x</p>
+      <p class="m" id="carried">x</p>
+      <p class="m" style="position:fixed;top:0;left:50vw;margin-left:-600px;width:100px">x</p>
+    HTML
+    expect(displayed(session)).to eq('TTTT')
+    session.execute_script('s.scrollTop = 100')
+    expect(displayed(session)).to eq('fTTT')
+    session.execute_script(<<~JS)
+      faded.animate([{opacity: 0}, {opacity: 0}], {duration: 1e6});
+      carried.animate([{transform: 'translateX(-9999px)'}, {transform: 'translateX(-9999px)'}], {duration: 1e6});
+    JS
+    expect(displayed(session)).to eq('fffT')
+    session.execute_script('document.getAnimations().forEach((a) => a.cancel()); s.scrollTop = 0')
+    expect(displayed(session)).to eq('TTTT')
+    session.current_window.resize_to 600, 600
+    expect(displayed(session)).to eq('TTTf')
   end
 
   # (…asked on a Fiber's small stack, where Capybara filters what it finds as it is taken)

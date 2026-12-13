@@ -2815,12 +2815,14 @@ fn snapshot_attr(node: &crate::dom::NodeData, key: &str, value: &str) -> (AttrId
     (ident, value)
 }
 
-// The computed style the last traversal gave `id`.
-pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+// The styles the last traversal gave `id`, and the computed one among them.
+pub(crate) fn element_styles(arena: &RealmArena, id: NodeId) -> Option<ElementDataRef<'_>> {
     let slot = arena.style_slot(id)?;
     // SAFETY: no traversal runs while a style is read.
-    let data = unsafe { &*slot.data.get() }.as_ref()?.borrow();
-    data.styles.get_primary().cloned()
+    Some(unsafe { &*slot.data.get() }.as_ref()?.borrow())
+}
+pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    element_styles(arena, id)?.styles.get_primary().cloned()
 }
 // …and the style it gave `id`'s EAGER pseudo-element `pseudo` (`::before`, `::after`, …), where it made one.
 // Whether a box of `style` skips its contents: `content-visibility: hidden` (a `hidden=until-found`'s, in the UA sheet) on
@@ -2839,10 +2841,7 @@ pub(crate) fn skips_contents(style: &ComputedValues) -> bool {
 }
 
 pub(crate) fn eager_pseudo(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement) -> Option<Arc<ComputedValues>> {
-    let slot = arena.style_slot(id)?;
-    // SAFETY: as above.
-    let data = unsafe { &*slot.data.get() }.as_ref()?.borrow();
-    eager_style(&data, pseudo)
+    eager_style(&*element_styles(arena, id)?, pseudo)
 }
 
 // Is a box of `style`, under a parent of `parent`, a flex or grid item: its parent a flex or grid container, and

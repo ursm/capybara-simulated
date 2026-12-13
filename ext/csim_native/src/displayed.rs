@@ -9,8 +9,10 @@
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::focus::descendants;
 use crate::geometry::{rendered_box, scroll_size};
+use crate::rendered::ANSWER_KEY;
 use crate::svg_geometry::half_stroke;
-use crate::style::{primary_style, StyleEngine};
+use crate::style::{element_styles, StyleEngine};
+use std::collections::HashMap;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
@@ -25,17 +27,52 @@ enum Overflowed {
     Scroll,
 }
 
-// Whether `id` is displayed, in the document as it was last laid out in `viewport` — or, not `laid_out`, whether its
-// styles alone leave it to be.
-pub(crate) fn displayed(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, viewport: [f64; 2], laid_out: bool, now: f64) -> bool {
-    Displayedness { engine, arena, viewport, laid_out, now }.shown(id, false)
+// The two halves of the question: what `id`'s styles alone say, and — only of one they leave displayed — where the last
+// layout put it.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Styles,
+    Layout,
+}
+
+// Each element's answer, for as long as nothing it reads can have moved — Capybara's every find asks it of every element its
+// selector matches, and polls: the realm's generations (`ANSWER_KEY`, the scrolling's), its viewport, and the timeline's
+// time where anything is animated, an opacity or a transform moving with nothing laid out or restyled for it.
+#[derive(Default)]
+pub(crate) struct Kept {
+    key: Option<Key>,
+    // …and whether the page is known to be laid out as they stand: what an element's answer waits for.
+    laid_out: bool,
+    answers: HashMap<NodeId, bool>,
+    // …the elements no layout is asked about (`Displayedness::in_flow`), and whether anything on the page `sets_back`.
+    in_flow: HashMap<NodeId, bool>,
+    set_back: Option<bool>,
+}
+#[derive(PartialEq)]
+struct Key {
+    generations: [u32; ANSWER_KEY.len()],
+    scroll: u32,
+    viewport: [f64; 2],
+    animated_at: Option<f64>,
+}
+impl Kept {
+    fn at(&mut self, key: Key) -> &mut Kept {
+        if self.key.as_ref() != Some(&key) {
+            self.key = Some(key);
+            self.laid_out = false;
+            self.answers.clear();
+            self.in_flow.clear();
+            self.set_back = None;
+        }
+        self
+    }
 }
 
 struct Displayedness<'a> {
     engine: &'a mut StyleEngine,
     arena: &'a RealmArena,
     viewport: [f64; 2],
-    laid_out: bool,
+    by: By,
     now: f64,
 }
 
@@ -59,15 +96,15 @@ impl Displayedness<'_> {
             return select.is_some_and(|select| self.shown(select, true));
         }
         if let Some(map) = self.image_map(id, n) {
-            return map.is_some_and(|(image, [_, _, w, h])| (!self.laid_out || (w > 0.0 && h > 0.0)) && self.shown(image, ignore_opacity));
+            return map.is_some_and(|(image, [_, _, w, h])| (self.by == By::Styles || (w > 0.0 && h > 0.0)) && self.shown(image, ignore_opacity));
         }
         if named(n, "noscript") || (named(n, "input") && n.plain_attr("type").is_some_and(|t| t.eq_ignore_ascii_case("hidden"))) {
             return false;
         }
-        self.engine.shown(self.arena, id, self.now) == 1
-            && self.composed(id)
-            && (ignore_opacity || !self.transparent(id))
-            && (!self.laid_out || !self.hidden_by_overflow(id, n))
+        match self.by {
+            By::Styles => self.engine.shown(self.arena, id, self.now) == 1 && self.composed(id) && (ignore_opacity || !self.transparent(id)),
+            By::Layout => !self.hidden_by_overflow(id, n),
+        }
     }
     // The elements around `id` in its own tree: a shadow tree's end at its root.
     fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + use<'_> {
@@ -97,7 +134,45 @@ impl Displayedness<'_> {
         false
     }
     fn transparent(&mut self, id: NodeId) -> bool {
-        std::iter::successors(Some(id), |&n| parent_element(self.arena, n)).any(|n| primary_style(self.arena, n).is_some_and(|s| s.get_effects().opacity == 0.0))
+        std::iter::successors(Some(id), |&n| parent_element(self.arena, n)).any(|n| element_styles(self.arena, n).and_then(|d| Some(d.styles.get_primary()?.get_effects().opacity == 0.0)).unwrap_or(false))
+    }
+
+    // Whether the layout, wherever it puts `id`, leaves it displayed: what most finds need none for, a page polled between two
+    // changes of it. (…an option or an image map's area is asked of another element)
+    fn shown_wherever_laid(&mut self, id: NodeId, kept: &mut Kept) -> bool {
+        let Some(n) = self.arena.get(id) else { return false };
+        !["option", "optgroup", "area", "map"].iter().any(|tag| named(n, tag)) && self.in_flow(id, kept)
+    }
+    // Whether the boxes around `id` hide none of it wherever the layout puts it: none of them has an overflow, and all of it
+    // is laid out from the page's top left corner on — no box of it, nor one beside it, set back past where it starts.
+    fn in_flow(&self, id: NodeId, kept: &mut Kept) -> bool {
+        self.chain_in_flow(id, &mut kept.in_flow)
+            && !*kept.set_back.get_or_insert_with(|| {
+                let root = std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(self.arena, n).filter(|&p| self.arena.is_element(p))).last();
+                root.is_none_or(|root| sets_back(self.arena, root))
+            })
+    }
+    // (…the boxes it is laid out in, a shadow tree's and a slot's among them)
+    fn chain_in_flow(&self, id: NodeId, known: &mut HashMap<NodeId, bool>) -> bool {
+        let mut around = Vec::new();
+        let mut at = id;
+        let answer = loop {
+            if !self.arena.get(at).is_some_and(|n| starts_in_flow(self.arena, at, n)) {
+                break false;
+            }
+            let Some((p, pn)) = crate::geometry::flat_parent(self.arena, at).and_then(|p| Some((p, self.arena.get(p)?))) else { break true };
+            // (…a `<button>` centres what it holds)
+            if pn.kind != NodeKind::Element || named(pn, "button") {
+                break pn.kind != NodeKind::Element;
+            }
+            if let Some(&answer) = known.get(&p) {
+                break answer;
+            }
+            around.push(p);
+            at = p;
+        };
+        known.extend(around.into_iter().map(|p| (p, answer)));
+        answer
     }
 
     // Whether an element has a size, or holds — its overflow not hidden — an element that does, or any text at all. (A
@@ -255,6 +330,73 @@ impl Displayedness<'_> {
     }
 }
 
+// Whether an element's box is laid out from where it starts, down and to the right, as what it holds is, and shows all of it.
+// (…not SVG content, which says where it is)
+fn starts_in_flow(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
+    use style::computed_values::direction::T as Direction;
+    use style::computed_values::flex_direction::T as FlexDirection;
+    use style::computed_values::flex_wrap::T as FlexWrap;
+    use style::computed_values::float::T as Float;
+    use style::values::specified::align::AlignFlags;
+    let Some(data) = element_styles(arena, id).filter(|_| !crate::svg_geometry::is_svg(n)) else { return false };
+    let Some(s) = data.styles.get_primary() else { return false };
+    let b = s.get_box();
+    let p = s.get_position();
+    let at_start = |flags: AlignFlags| {
+        matches!(
+            flags.value(),
+            AlignFlags::AUTO | AlignFlags::NORMAL | AlignFlags::START | AlignFlags::FLEX_START | AlignFlags::STRETCH | AlignFlags::BASELINE | AlignFlags::SPACE_BETWEEN
+        )
+    };
+    [b.overflow_x, b.overflow_y] == [Overflow::Visible; 2]
+        && b.clone_position() == Position::Static
+        && b.clone_float() == Float::None
+        && s.get_inherited_box().direction == Direction::Ltr
+        && s.writing_mode.is_horizontal()
+        && b.transform.0.is_empty()
+        && matches!(b.translate, style::values::generics::transform::GenericTranslate::None)
+        && matches!(b.rotate, style::values::generics::transform::GenericRotate::None)
+        && matches!(b.scale, style::values::generics::transform::GenericScale::None)
+        && matches!(b.offset_path, style::values::generics::motion::GenericOffsetPath::None)
+        && s.get_inherited_text().text_indent.length.to_length().is_some_and(|l| l.px() >= 0.0)
+        && p.flex_direction != FlexDirection::RowReverse
+        && p.flex_direction != FlexDirection::ColumnReverse
+        && p.flex_wrap != FlexWrap::WrapReverse
+        && at_start(p.justify_content.primary())
+        && at_start(p.align_content.primary())
+        && at_start(p.align_items.0)
+        && at_start(p.justify_items.computed.0.0)
+        && at_start(p.align_self.0)
+        && at_start(p.justify_self.0)
+}
+// Whether a box under `root` can set back one laid out in flow beside or inside it: by a negative margin, or text spaced so.
+fn sets_back(arena: &RealmArena, root: NodeId) -> bool {
+    use style::values::computed::{LengthPercentage, Margin};
+    let negative = |lp: &LengthPercentage| lp.to_length().map(|l| l.px()).or_else(|| lp.to_percentage().map(|p| p.0)).is_none_or(|v| v < 0.0);
+    let styled_back = |s: &ComputedValues| {
+        let m = s.get_margin();
+        let t = s.get_inherited_text();
+        [&m.margin_top, &m.margin_right, &m.margin_bottom, &m.margin_left].into_iter().any(|m| match m {
+            Margin::Auto => false,
+            Margin::LengthPercentage(lp) => negative(lp),
+            _ => true,
+        }) || negative(&t.letter_spacing.0)
+            || negative(&t.word_spacing)
+    };
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { continue };
+        // (…a `display: none` one's contents are unstyled)
+        let Some(data) = element_styles(arena, id) else { continue };
+        let Some(s) = data.styles.get_primary() else { continue };
+        if styled_back(s) || crate::walk::PSEUDOS.iter().filter_map(|p| data.styles.pseudos.get(p)).any(|s| styled_back(s)) {
+            return true;
+        }
+        stack.extend(crate::geometry::flat_children(arena, n));
+    }
+    false
+}
+
 // The bounds of an `<area>`'s shape, in its image.
 fn area_rect(n: &NodeData) -> [f64; 4] {
     let coords: Vec<f64> = n.plain_attr("coords").unwrap_or_default().split(',').map(|c| c.trim().parse().unwrap_or(0.0)).collect();
@@ -271,15 +413,51 @@ fn area_rect(n: &NodeData) -> [f64; 4] {
     }
 }
 
-// __dom.displayed(nid, laidOut) -> whether the element is displayed (`displayed`), over the layout as it stands or by its
-// styles alone; undefined where the realm has no engine.
+// __dom.displayed(nid, laidOut) -> whether the element is displayed, kept (`Kept`): undefined where the layout decides it and
+// is not yet known to stand, as it does once `laidOut` has said so; null where the realm has no engine.
 fn displayed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let viewport = crate::viewport::here(scope, &args);
-    let laid_out = args.get(1).is_true();
-    if let Some(answer) = crate::rendered::with_engine(scope, &args, |engine, arena, now| displayed(engine, arena, id, viewport, laid_out, now)) {
-        rv.set_bool(answer);
+    let cid = crate::dom::realm_id(scope, &args);
+    let viewport = crate::viewport::of(scope, cid);
+    let kept = kept(scope, cid, viewport);
+    kept.laid_out |= args.get(1).is_true();
+    if let Some(&answer) = kept.answers.get(&id) {
+        return rv.set_bool(answer);
     }
+    // (…lent to the question, which reads the arena it is kept in)
+    let mut lent = std::mem::take(kept);
+    let animated = lent.key.as_ref().is_some_and(|key| key.animated_at.is_some());
+    let answer = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+        let mut ask = Displayedness { engine, arena, viewport, by: By::Styles, now };
+        if !ask.shown(id, false) {
+            return Some(false);
+        }
+        if !lent.laid_out {
+            // (…not where anything is animated: what it moves, no style of a box says)
+            return (!animated && ask.shown_wherever_laid(id, &mut lent)).then_some(true);
+        }
+        ask.by = By::Layout;
+        Some(ask.shown(id, false))
+    });
+    if let Some(Some(answer)) = answer {
+        lent.answers.insert(id, answer);
+    }
+    crate::dom::realm(scope, cid).displayed = lent;
+    match answer {
+        None => rv.set_null(),
+        Some(None) => {}
+        Some(Some(answer)) => rv.set_bool(answer),
+    }
+}
+// The answers kept of realm `cid`, as it stands now.
+fn kept<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32, viewport: [f64; 2]) -> &'s mut Kept {
+    let d = crate::dom::dom(scope);
+    let animated = d.styles.get(&cid).is_some_and(|engine| !engine.web_animations.effects.is_empty());
+    let animated_at = animated.then(|| d.arena.timeline_time(cid));
+    let arena = crate::dom::realm(scope, cid);
+    let g = &arena.generations;
+    let key = Key { generations: ANSWER_KEY.map(|w| g.get(w)), scroll: g.get(crate::dom::GEN_SCROLL), viewport, animated_at };
+    arena.displayed.at(key)
 }
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "displayed", displayed_op, context_id);

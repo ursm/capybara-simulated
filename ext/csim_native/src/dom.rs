@@ -1261,8 +1261,9 @@ pub(crate) struct RealmState {
     // The parents its document's parse changed since its last layout pass began (mutation_observers.rs `noteParsed`).
     pub(crate) parsed: crate::mutation_observers::ParsedMarks,
     // What its reads of its elements' rendered-ness and text answered since its generations were last as they are now
-    // (rendered.rs `Answered`).
+    // (rendered.rs `Answered`, displayed.rs `Kept`).
     pub(crate) answered: crate::rendered::Answered,
+    pub(crate) displayed: crate::displayed::Kept,
     // …and what the command queries of its selection found (command_state.rs `Kept`).
     pub(crate) command_reads: crate::command_state::Kept,
     // The generations its document was last laid out as of (walk_ops.rs `layoutDue`), none where it is to be laid out
