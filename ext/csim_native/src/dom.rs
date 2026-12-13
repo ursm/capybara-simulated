@@ -1249,6 +1249,9 @@ pub(crate) struct RealmState {
     // What the document about to load into it begins with, told before it loads and taken as it does
     // (document_lifecycle.rs `pend_document`, `docLoadBegin`).
     pub(crate) pending_document: crate::document_lifecycle::PendingDocument,
+    // …and whether that document was reported a service-worker client as it was created, its load's report then none
+    // (sw_registry.rs `swClientFacts`).
+    pub(crate) client_reported: bool,
     pub(crate) speculative: Option<std::ops::Range<u64>>,
     // …and the event loop's clock as it began, which those fetches began at.
     pub(crate) parse_began_at: f64,
@@ -2954,7 +2957,7 @@ pub(crate) struct Dom {
     pub(crate) walk_reuse: std::collections::HashMap<i32, crate::walk_reuse::WalkReuse>,
     // Each realm's last line-wise caret move (text_geometry.rs `CaretMove`), until anything else sets its selection.
     pub(crate) caret_moves: std::collections::HashMap<i32, crate::text_geometry::CaretMove>,
-    // Whether the session's pointer is a touchscreen (`setTouchInput`): what every realm's device answers `pointer` /
+    // Whether the session's pointer is a touchscreen (`setHostWindow`): what every realm's device answers `pointer` /
     // `hover` by (style.rs `Screen`).
     pub(crate) touch_input: bool,
     // Each realm's arena object — its `__dom` and the realm's answers about its own nodes — which a reader in another
@@ -3546,8 +3549,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "mediaMatches", media_matches, context_id);
     register(scope, ns, "cssColor", css_color, context_id);
     register(scope, ns, "cssEscape", css_escape, context_id);
-    register(scope, ns, "setTouchInput", set_touch_input, context_id);
-    register(scope, ns, "setAutoplay", set_autoplay, context_id);
     register(scope, ns, "styleRestyled", style_restyled, context_id);
     register(scope, ns, "styleFlush", style_flush, context_id);
     register(scope, ns, "styleTick", style_tick, context_id);
@@ -6096,24 +6097,6 @@ fn css_color(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let Some(css) = v8::String::new(scope, &css) else { return rv.set_null() };
     items.push(css.into());
     rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
-
-// __dom.setTouchInput(touch): whether the session's pointer is a touchscreen — its documents' devices answer by it from
-// their next sheet update on.
-fn set_touch_input(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let touch = args.get(0).is_true();
-    let d = dom(scope);
-    if d.touch_input != touch {
-        d.touch_input = touch;
-        for state in d.arena.realm_states_mut() {
-            state.generations.bump(GEN_MEDIA);
-        }
-    }
-}
-
-// __dom.setAutoplay(on): whether the session's media elements play with no user activation (media.rs `allowed_to_play`).
-fn set_autoplay(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    dom(scope).arena.autoplay = args.get(0).is_true();
 }
 
 // __dom.declSupportsCondition(text) -> `CSS.supports(conditionText)`.

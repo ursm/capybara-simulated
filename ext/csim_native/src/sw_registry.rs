@@ -547,16 +547,20 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "swClientFacts", client_facts_op, context_id);
     crate::dom::register(scope, ns, "swCreationURL", creation_url_op, context_id);
 }
-// __dom.swClientFacts() -> what the calling realm's environment is as a service-worker client, the engine's: `[creation
+// __dom.swClientFacts(created) -> what the calling realm's environment is as a service-worker client, the engine's: `[creation
 // URL, frame type, origin, top-level site of its storage key]` — its document's URL as it stands (HTML: the creation URL,
 // which history.pushState leaves), its navigable's frame type (navigables.rs `client_frame_type`), its document's origin,
 // its partition — null for an opaque origin's, which is no client (Service Workers: a client of an opaque origin has no
-// storage key a registration is of).
+// storage key a registration is of). Asked as its document is created (`created`) and as it begins loading, where one
+// created so was asked of already: null too (one no navigation created — an initial about:blank, a `javascript:` URL's
+// result — is a client from its load).
 fn client_facts_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope, &args);
+    let created = args.get(0).is_true();
     let arena = crate::dom::realm(scope, cid);
+    let reported = arena.realm_state_mut(cid).is_some_and(|s| std::mem::replace(&mut s.client_reported, created));
     let origin = arena.location.origin().to_owned();
-    if origin == "null" {
+    if origin == "null" || (reported && !created) {
         return rv.set_null();
     }
     let url = arena.location.href().to_owned();

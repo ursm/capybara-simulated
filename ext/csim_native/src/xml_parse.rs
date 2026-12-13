@@ -693,12 +693,12 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "xmlBuild", xml_build, context_id);
 }
 
-// __dom.xmlBuild(source, contextNid, document, templateDocument) -> [count, nodes…, element, names, flags, …], or null
+// __dom.xmlBuild(source, contextNid, document) -> [count, nodes…, element, names, flags, …], or null
 // where the source is a fragment's and not well-formed: the XML parse of `source` built by the engine — a document's,
 // `contextNid` -1, its nodes made the children of `document` (its scripts parser-inserted, which the bindings run as
 // it loads), a `<parsererror>` where it is not well-formed; or a fragment's in that element's namespace scope (its
 // scripts already started, those in template contents too), its top-level nodes answered out of any parent — every
-// node in `document`, an XHTML `<template>`'s contents in `templateDocument`; then the elements the bindings have steps
+// node in `document`, an XHTML `<template>`'s contents in its inert template document; then the elements the bindings have steps
 // for (html_parse.rs `Build::answer`).
 fn xml_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let src = crate::dom::utf16_arg(scope, args.get(0));
@@ -716,9 +716,8 @@ fn xml_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let Some(document) = crate::node_handle::nid_of(scope, doc.into()) else { return };
     let Some(cid) = crate::dom::dom(scope).arena.get(document).map(|n| n.realm) else { return };
     let doc = v8::Local::new(scope, doc);
-    let template_doc = v8::Local::<v8::Object>::try_from(args.get(3)).ok().map(|d| v8::Local::new(scope, d)).unwrap_or(doc);
     let into = context.is_none().then_some(document);
-    let mut build = Build::new(cid, Some(doc), Some(template_doc), Vec::new());
+    let mut build = Build::new(cid, Some(doc), Vec::new());
     if into.is_some() {
         build.script = crate::script::SCRIPT_PARSER_INSERTED;
     } else {

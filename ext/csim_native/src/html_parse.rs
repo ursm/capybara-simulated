@@ -422,6 +422,8 @@ struct Parse {
     // …and, where a build paused (`Pause`), the steps of its batch left and the status the parse stopped with
     // (`htmlRunBuilt`).
     pending: Option<(std::vec::IntoIter<Operand>, i32)>,
+    // …and the `<link>`s and `<style>`s its last batch inserted, whose sheets and preloads `htmlSheetsInserted` begins.
+    sheet_owners: Vec<crate::dom::NodeId>,
     // The pending parsing-blocking script (HTML "An end tag whose tag name is 'script'" in the text insertion mode): a
     // script prepared at its end tag that was not ready to run there — an external one, whose fetch is under way; an
     // inline one a style sheet blocks — by the number of what was prepared (script_lists.rs `Prepared`). Until it has run
@@ -515,6 +517,7 @@ fn parses<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Parses {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "htmlParse", html_parse, context_id);
     register(scope, ns, "htmlRunBuilt", html_run_built, context_id);
+    register(scope, ns, "htmlSheetsInserted", html_sheets_inserted, context_id);
     register(scope, ns, "htmlHandle", html_handle, context_id);
     register(scope, ns, "htmlScriptBegin", html_script_begin, context_id);
     register(scope, ns, "htmlScriptEnd", html_script_end, context_id);
@@ -640,6 +643,7 @@ fn begin_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::Node
         handles: Vec::new(),
         held: Vec::new(),
         pending: None,
+        sheet_owners: Vec::new(),
         pending_script: None,
         waited: false,
         resuming: false,
@@ -788,10 +792,10 @@ fn insertion_parent(ops: &[Operand], handle: i32) -> Option<(i32, Option<i32>)> 
     None
 }
 
-// __dom.htmlRunBuilt(id, flags, document, templateDocument, html, head, body) -> [status, quirks, sheets, connect,
+// __dom.htmlRunBuilt(id, flags, document, html, head, body) -> [status, quirks, sheets, connect,
 // images, reused, count, nodes…, element, names, flags, …]: the parse run on to where it stops — a script to run first
 // (its handle), or the input run out (-1) — and the batch built as the page's own insertions are (`Build`'s live mode),
-// its nodes in `document`, a template's contents in `templateDocument`, the first `<html>`, `<head>` and `<body>` it
+// its nodes in `document`, the first `<html>`, `<head>` and `<body>` it
 // parses the document's own (`html`, `head`, `body`): the document's mode it set (`quirks`, -1 none), whether a style
 // sheet's element came in (`sheets`), and the elements the bindings act on — `connect` with a connection step, `images`
 // that may fetch one, `reused` skeleton elements, and the node a build that paused at a select's node paused at (the
@@ -809,9 +813,8 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         };
         let doc = v8::Local::<v8::Object>::try_from(args.get(2)).ok().map(|d| v8::Local::new(scope, d));
         let Some(document) = doc.and_then(|d| crate::node_handle::nid_of(scope, d.into())) else { return };
-        let skeleton: [Option<crate::dom::NodeId>; 3] = [4, 5, 6].map(|k| crate::node_handle::nid_of(scope, args.get(k)));
+        let skeleton: [Option<crate::dom::NodeId>; 3] = [3, 4, 5].map(|k| crate::node_handle::nid_of(scope, args.get(k)));
         let Some(cid) = crate::dom::dom(scope).arena.get(document).map(|n| n.realm) else { return };
-        let template_doc = v8::Local::<v8::Object>::try_from(args.get(3)).ok().map(|d| v8::Local::new(scope, d)).or(doc);
         let Some(p) = parses(scope).live.get_mut(&id) else { return };
         let ops = match resumed {
             Some((rest, _)) => rest,
@@ -829,7 +832,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
             skeleton,
             ..Live::default()
         };
-        let mut build = Build::new(cid, doc, template_doc, handles);
+        let mut build = Build::new(cid, doc, handles);
         build.standins = standins;
         build.script = crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_PARSER_INSERTED;
         build.live = Some(live);
@@ -860,6 +863,10 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         let connect: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::connection_steps::has_connection_step)).collect();
         let images: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::image_requests::is_image_element)).collect();
         let sheets = live.inserted.iter().any(|e| named(e, &["style", "link"]));
+        let sheet_owners = connect.iter().copied().filter(|&e| arena.get(e).is_some_and(|n| n.is_html_named("link") || n.is_html_named("style"))).collect();
+        if let Some(p) = parses(scope).live.get_mut(&id) {
+            p.sheet_owners = sheet_owners;
+        }
         let quirks = build.quirks.unwrap_or(-1);
         let counts = [status, quirks, i32::from(sheets), connect.len() as i32, images.len() as i32, live.reused.len() as i32];
         let tops: Vec<crate::dom::NodeId> = connect.into_iter().chain(images).chain(live.reused).chain(stepped).collect();
@@ -868,6 +875,26 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         out.extend(answer);
         rv.set(v8::Array::new_with_elements(scope, &out).into());
     });
+}
+
+// __dom.htmlSheetsInserted(id, host): the `<link>`s and `<style>`s the parse's last batch inserted begin what the parser
+// begins for them as each comes in, before their connection steps: one whose style sheet blocks scripts blocks them from
+// now (script_lists.rs `sheet_begins`), and a preload's fetch is planned, under the policy the parse noted as it inserted
+// it — its consumers may come before its connection steps (link_loads.rs `preload_inserted`).
+fn html_sheets_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let id = parse_id(scope, &args);
+    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
+    let cid = crate::dom::realm_id(scope, &args);
+    let owners = parses(scope).live.get_mut(&id).map(|p| std::mem::take(&mut p.sheet_owners)).unwrap_or_default();
+    for el in owners {
+        let Ok(blocks) = crate::sheet_feed::blocks_scripts(scope, cid, host, el) else { return };
+        if blocks {
+            crate::script_lists::sheet_begins(crate::dom::realm(scope, cid), cid, el);
+        }
+        if crate::link_loads::preload_inserted(scope, cid, host, el).is_err() {
+            return;
+        }
+    }
 }
 
 // __dom.htmlHandle(id, handle) -> the node a parse's handle names (the engine's build made, or the bindings), or null.
@@ -1139,6 +1166,7 @@ pub(crate) struct Build<'s> {
     pub(crate) cid: i32,
     maker: i32,
     doc: Option<v8::Local<'s, v8::Object>>,
+    // (…its inert template document, once one of its templates asked: `template_document`)
     template_doc: Option<v8::Local<'s, v8::Object>>,
     nodes: Vec<Option<crate::dom::NodeId>>,
     held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
@@ -1447,10 +1475,11 @@ impl<'s> Build<'s> {
             }
         }
         if contents && self.in_contents.insert(child) {
+            let template_doc = self.template_document(scope);
             let handle = crate::dom::realm(scope, self.cid).get(child).and_then(|n| n.link.handle().map(|h| h as *const crate::node_handle::NodeHandle));
             // SAFETY: the node's handle lives while the build holds it, which it does every node it made.
             if let Some(h) = handle {
-                unsafe { &*h }.set_document(scope, self.template_doc);
+                unsafe { &*h }.set_document(scope, template_doc);
             }
         }
         self.script_made(scope, child, contents);
@@ -1604,10 +1633,21 @@ impl<'s> Build<'s> {
         self.attributes(scope, el, attrs, Vec::new());
         self.is_value(scope, el);
     }
+    // The inert document its template contents are in: its document's "appropriate template contents owner document" (HTML),
+    // the bindings' to make (dom-nodes.js `inertTemplateDocFor`), once a template of the build has contents.
+    fn template_document(&mut self, scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Object>> {
+        if self.template_doc.is_none() {
+            let recv = v8::undefined(scope).into();
+            let made = self.doc.zip(crate::dom::host_step(scope, "inertTemplateDocument")).and_then(|(doc, hook)| hook.call(scope, recv, &[doc.into()]));
+            self.template_doc = made.and_then(|d| v8::Local::<v8::Object>::try_from(d).ok()).or(self.doc);
+        }
+        self.template_doc
+    }
     // A template's contents: a fragment of their own, in the inert document, with template contents' null registry.
     pub(crate) fn contents_of(&mut self, scope: &mut v8::PinScope<'s, '_>, template: crate::dom::NodeId) -> crate::dom::NodeId {
         let frag = crate::dom::realm(scope, self.cid).create(crate::dom::NodeData::of_kind(crate::dom::NodeKind::Fragment, Vec::new()), None);
-        let held = crate::node_handle::bare(scope, frag, self.template_doc, self.maker);
+        let template_doc = self.template_document(scope);
+        let held = crate::node_handle::bare(scope, frag, template_doc, self.maker);
         if let Some(h) = held.get() {
             h.set_registry_state(crate::ce_reactions::TRACKING);
         }
@@ -1814,9 +1854,9 @@ impl<'s> Build<'s> {
     }
 }
 
-// __dom.htmlParseFragment(html, wellFormed, contextNid, document, templateDocument, declarative, registry, registryObject) -> [count, nodes…, element, names, flags, …]: HTML's fragment parsing algorithm in the context of an
+// __dom.htmlParseFragment(html, wellFormed, contextNid, document, declarative, registry, registryObject) -> [count, nodes…, element, names, flags, …]: HTML's fragment parsing algorithm in the context of an
 // element (none: a body), built by the engine — the nodes
-// in `document`, those in template contents in `templateDocument` — and answered as the parse's top-level nodes, out
+// in `document`, those in template contents in its inert template document — and answered as the parse's top-level nodes, out
 // of any parent, then the elements the bindings have steps for (`BUILT_*`), each with the names of its attributes whose
 // steps are theirs (undefined for none). With `declarative` (setHTMLUnsafe's), the declarative shadow roots the markup
 // makes are attached; with a `registry` code (ce_reactions.rs: 0 none), the context's registry association, which every
@@ -1846,17 +1886,16 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
             arena.document_states.has_browsing_context(d) && !arena.get(d).is_some_and(|n| arena.scripts_sandboxed(n.realm))
         });
         let opts = TreeBuilderOpts { scripting_enabled: scripting, quirks_mode: quirks_mode(i32::try_from(mode).ok()), ..Default::default() };
-        let declarative = args.get(5).boolean_value(scope);
+        let declarative = args.get(4).boolean_value(scope);
         let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), declarative, false), 1, form.is_some().then_some(2), opts);
         let initial_state = Some(builder.tokenizer_state_for_context_elem(scripting));
         let tokenizer = Tokenizer::new(builder, TokenizerOpts { initial_state, discard_bom: false, ..Default::default() });
         // (…re-rooted in this scope, as the build's other handles are)
         let doc = v8::Local::<v8::Object>::try_from(args.get(3)).ok().map(|d| v8::Local::new(scope, d));
-        let template_doc = v8::Local::<v8::Object>::try_from(args.get(4)).ok().map(|d| v8::Local::new(scope, d)).or(doc);
-        let mut build = Build::new(cid, doc, template_doc, vec![None, None, form]);
+        let mut build = Build::new(cid, doc, vec![None, None, form]);
         build.contents_script = crate::script::SCRIPT_ALREADY_STARTED;
-        let registry = args.get(6).uint32_value(scope).unwrap_or(0);
-        let registry_object = v8::Local::<v8::Object>::try_from(args.get(7)).ok().map(|r| v8::Local::new(scope, r));
+        let registry = args.get(5).uint32_value(scope).unwrap_or(0);
+        let registry_object = v8::Local::<v8::Object>::try_from(args.get(6)).ok().map(|r| v8::Local::new(scope, r));
         build.registry = (registry != 0).then_some((registry, registry_object));
         build.images = true;
         let ops = parsed(tokenizer, html);
@@ -1880,7 +1919,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     });
 }
 
-// __dom.htmlParseDocument(html, wellFormed, document, templateDocument, declarative) -> [quirks, element, names, flags,
+// __dom.htmlParseDocument(html, wellFormed, document, declarative) -> [quirks, element, names, flags,
 // …] ([-2] for a parse a panic wound down): HTML's parse of a whole document no script runs in
 // (DOMParser's, scripting off), built by the engine into `document` (empty) as a fragment parse is (`htmlParseFragment`)
 // — its doctype too, and with `declarative` (parseHTMLUnsafe's) its declarative shadow roots — answered as the mode it
@@ -1892,13 +1931,12 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let html = parser_text(scope, args.get(0), well_formed, &mut standins);
         let Some(document) = crate::node_handle::nid_of(scope, args.get(2)) else { return };
         let opts = TreeBuilderOpts { scripting_enabled: false, ..Default::default() };
-        let declarative = args.get(4).boolean_value(scope);
+        let declarative = args.get(3).boolean_value(scope);
         let tokenizer = Tokenizer::new(TreeBuilder::new(Sink::new(None, declarative, false), opts), TokenizerOpts { discard_bom: false, ..Default::default() });
         let cid = crate::dom::realm_id(scope, &args);
         let doc = v8::Local::<v8::Object>::try_from(args.get(2)).ok().map(|d| v8::Local::new(scope, d));
-        let template_doc = v8::Local::<v8::Object>::try_from(args.get(3)).ok().map(|d| v8::Local::new(scope, d)).or(doc);
         let ops = parsed(tokenizer, html);
-        let mut build = Build::new(cid, doc, template_doc, vec![Some(document), None, None]);
+        let mut build = Build::new(cid, doc, vec![Some(document), None, None]);
         build.standins = standins;
         if build.take(scope, ops.into_iter()).is_none() {
             return;
@@ -1930,12 +1968,12 @@ fn parsed(tokenizer: Tokenizer<TreeBuilder<u32, Sink>>, html: String) -> Vec<Ope
 }
 
 impl<'s> Build<'s> {
-    pub(crate) fn new(cid: i32, doc: Option<v8::Local<'s, v8::Object>>, template_doc: Option<v8::Local<'s, v8::Object>>, nodes: Vec<Option<crate::dom::NodeId>>) -> Build<'s> {
+    pub(crate) fn new(cid: i32, doc: Option<v8::Local<'s, v8::Object>>, nodes: Vec<Option<crate::dom::NodeId>>) -> Build<'s> {
         Build {
             cid,
             maker: cid,
             doc,
-            template_doc,
+            template_doc: None,
             nodes,
             held: Vec::new(),
             in_contents: std::collections::HashSet::new(),

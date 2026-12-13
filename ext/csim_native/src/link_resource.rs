@@ -6,7 +6,6 @@ use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena, STATE_LINK_MEDIA_
 use crate::token_list::{link_types, LINK_ALTERNATE, LINK_MANIFEST, LINK_MODULEPRELOAD, LINK_PREFETCH, LINK_PRELOAD, LINK_STYLESHEET};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "linkBlocksScripts", link_blocks_scripts_op, context_id);
     crate::dom::register(scope, ns, "linkMediaSkipped", link_media_skipped_op, context_id);
 }
 
@@ -119,33 +118,27 @@ pub(crate) fn link_response_accepted(
 // …realm `cid`'s link `id`'s, its media matched on the realm's viewport (its request's destination its request plan's:
 // subresource_plan.rs `destination_of`).
 pub(crate) fn link_plan_here(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Plan {
-    let media = realm(scope, cid).get(id).and_then(|n| n.plain_attr("media").map(str::to_owned));
-    let matched = media.map(|m| {
-        let [w, h] = crate::viewport::of(scope, cid);
-        crate::media_query_lists::matches(scope, cid, &m, (w as f32, h as f32))
-    });
-    link_plan(crate::dom::dom(scope).arena.enter(cid), id, |_| matched.unwrap_or(true))
+    let matched = media_matches(scope, cid, id);
+    link_plan(crate::dom::dom(scope).arena.enter(cid), id, |_| matched)
 }
 
-// __dom.linkBlocksScripts(nid) -> whether the link, as the parser creates it, contributes a script-blocking style sheet
-// (HTML): one whose plan fetches a style sheet — none disabled, of another `type`, with no `href` — enabled as it is
-// created, so no alternative one (its sheet disabled until it is chosen), and whose `media` matches the environment now.
-// Chrome and Firefox wait for none of the others (rv-r13-probe `s4_media`, `s4_alt`, `s4_badtype`, `s4_disabled`).
-fn link_blocks_scripts_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
-    let Some((rel, media)) = realm(scope, cid).get(id).map(|n| (link_types(n.plain_attr("rel").unwrap_or("")), n.plain_attr("media").map(str::to_owned))) else {
-        return rv.set_bool(false);
-    };
-    if rel & LINK_ALTERNATE != 0 {
-        return rv.set_bool(false);
+// Whether the link, as the parser creates it, contributes a script-blocking style sheet (HTML): one whose plan fetches a
+// style sheet — none disabled, of another `type`, with no `href` — enabled as it is created, so no alternative one (its
+// sheet disabled until it is chosen), and whose `media` matches the environment now. Chrome and Firefox wait for none of
+// the others (rv-r13-probe `s4_media`, `s4_alt`, `s4_badtype`, `s4_disabled`).
+pub(crate) fn link_blocks_scripts(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
+    let alternate = realm(scope, cid).get(id).is_none_or(|n| link_types(n.plain_attr("rel").unwrap_or("")) & LINK_ALTERNATE != 0);
+    if alternate {
+        return false;
     }
     let plan = link_plan(crate::dom::dom(scope).arena.enter(cid), id, |_| true);
-    if plan.verdict != PLAN_FETCH || plan.obtains & OBTAINS_STYLESHEET == 0 {
-        return rv.set_bool(false);
-    }
-    let viewport = crate::media_query_lists::viewport_here(scope, &args);
-    rv.set_bool(media.is_none_or(|m| crate::media_query_lists::matches(scope, cid, &m, viewport)));
+    plan.verdict == PLAN_FETCH && plan.obtains & OBTAINS_STYLESHEET != 0 && media_matches(scope, cid, id)
+}
+// Whether the element's `media` attribute, where it has one, matches the environment now.
+pub(crate) fn media_matches(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
+    let Some(media) = realm(scope, cid).get(id).and_then(|n| n.plain_attr("media").map(str::to_owned)) else { return true };
+    let [w, h] = crate::viewport::of(scope, cid);
+    crate::media_query_lists::matches(scope, cid, &media, (w as f32, h as f32))
 }
 
 // __dom.linkMediaSkipped(nid) -> whether the link's last plan obtained nothing for its `media` (a change of that is

@@ -2097,14 +2097,24 @@ fn new_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let members = new_window_members(scope, &window);
     rv.set(record(scope, &members).into());
 }
-// __dom.setHostWindow(mail, popupBlocking): what the host tells the isolate of its window as each document boots — its
-// mailbox (window_mail.rs) and whether the session blocks pop-ups (the driver's `popup_blocking:`); the number of its
-// blob URL registry is blob_registry.rs `setBlobWindow`.
+// __dom.setHostWindow(mail, popupBlocking, touch, autoplay): what the host tells the isolate of its window as each
+// document boots — its mailbox (window_mail.rs), whether the session blocks pop-ups (the driver's `popup_blocking:`),
+// whether its pointer is a touchscreen, its documents' devices answering by it from now on, and whether its media
+// elements play with no user activation (media.rs `allowed_to_play`); the number of its blob URL registry is
+// blob_registry.rs `setBlobWindow`.
 fn set_host_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let mail = args.get(0).number_value(scope).map_or(0, |n| n as u64);
-    let arena = &mut crate::dom::dom(scope).arena;
-    crate::window_mail::attach(arena, mail);
-    arena.popups_allowed = !args.get(1).is_true();
+    let touch = args.get(2).is_true();
+    let d = crate::dom::dom(scope);
+    crate::window_mail::attach(&mut d.arena, mail);
+    d.arena.popups_allowed = !args.get(1).is_true();
+    d.arena.autoplay = args.get(3).is_true();
+    if d.touch_input != touch {
+        d.touch_input = touch;
+        for state in d.arena.realm_states_mut() {
+            state.generations.bump(crate::dom::GEN_MEDIA);
+        }
+    }
 }
 // __dom.targetsOwnNavigable(target) -> whether the navigable target `target` chooses from the calling realm's
 // (`RealmArena::choose_navigable`) is its own: `_self`, a top-level one's `_top` or `_parent`, its own name.

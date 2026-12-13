@@ -109,17 +109,23 @@ fn queue_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, task: Task) -> u32 {
     id
 }
 
-// __dom.linkLoadBegin(el, early, host) -> the steps (`LINK_LOAD_*`) of the `<link>` `el`'s load as its link is processed — none
-// for a disconnected one: its attributes set before it is inserted, connecting it is what obtains its resource — or, as
-// the parser inserts a preload (`early`), its fetch planned alone: its consumers may come before its connection steps.
+// __dom.linkLoadBegin(el, host) -> the steps (`LINK_LOAD_*`) of the `<link>` `el`'s load as its link is processed — none
+// for a disconnected one: its attributes set before it is inserted, connecting it is what obtains its resource.
 fn link_load_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let early = args.get(1).is_true();
-    let (Some(el), Ok(host)) = (nid_arg(scope, &args, 0), v8::Local::<v8::Function>::try_from(args.get(2))) else { return };
+    let (Some(el), Ok(host)) = (nid_arg(scope, &args, 0), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
     let cid = realm_id(scope, &args);
     let mut steps = Vec::new();
-    if link_begin(scope, cid, host, el, early, &mut steps).is_ok() {
+    if link_begin(scope, cid, host, el, false, &mut steps).is_ok() {
         rv.set(steps_value(scope, &steps));
     }
+}
+// …a `<link rel=preload>`'s the parser inserts, its fetch planned alone — none for any other element.
+pub(crate) fn preload_inserted(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<(), Terminated> {
+    let preload = |n: &crate::dom::NodeData| n.is_html_named("link") && crate::token_list::link_types(n.plain_attr("rel").unwrap_or("")) & crate::token_list::LINK_PRELOAD != 0;
+    if !realm(scope, cid).get(el).is_some_and(preload) {
+        return Ok(());
+    }
+    link_begin(scope, cid, host, el, true, &mut Vec::new())
 }
 fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, early: bool, steps: &mut Vec<Action>) -> Result<(), Terminated> {
     if !crate::dom::dom(scope).arena.is_connected(el) {

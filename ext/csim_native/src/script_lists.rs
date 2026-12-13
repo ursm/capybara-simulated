@@ -153,7 +153,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "scriptLandingTake", take_op, context_id);
     register(scope, ns, "scriptLandingsWake", wake_op, context_id);
     register(scope, ns, "scriptsPending", pending_op, context_id);
-    register(scope, ns, "sheetBlockBegin", sheet_begin_op, context_id);
     register(scope, ns, "sheetBlockEnd", sheet_end_op, context_id);
     register(scope, ns, "sheetBlockSettle", sheet_settle_op, context_id);
     register(scope, ns, "sheetWaitersParsed", waiters_parsed_op, context_id);
@@ -529,12 +528,10 @@ fn pending_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set_uint32(lists_of(realm(scope, cid), cid).map_or(0, |lists| lists.pending()));
 }
 
-// __dom.sheetBlockBegin(el) — the element `el` contributes a style sheet that blocks scripts, from now until its sheet is
-// in (`sheetBlockEnd`): the parser's next script waits on it (`parserSheetWait`).
-fn sheet_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(el) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
-    let Some(lists) = lists_of(realm(scope, cid), cid) else { return };
+// The element `el` contributes a style sheet that blocks scripts, from now until its sheet is in (`sheetBlockEnd`): the
+// parser's next script waits on it (`parserSheetWait`).
+pub(crate) fn sheet_begins(arena: &mut RealmArena, cid: i32, el: NodeId) {
+    let Some(lists) = lists_of(arena, cid) else { return };
     if lists.sheets.iter().any(|s| s.el == el) {
         return;
     }
