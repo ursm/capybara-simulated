@@ -927,7 +927,8 @@ x</div>))
         expect_layout(%(<div style="#{tb}"><span style="margin-left:-6px"><span style="padding-left:6px">word #{mark}more</span></span></div>))
       end
       # What a held-back marker reads is where its fragment OPENED, which is not the fragment's leftmost
-      # extent: content further along the line can reach further left than the box's own start (Chrome 6).
+      # extent: content further along the line can reach further left than the box's own start: 6. (An INLINE-level marker's
+      # place; this block-level one Chrome and Firefox put at the next line's start, 0 / 22, as above.)
       it 'reads where its fragment opened, not how far left the fragment reaches' do
         expect_layout(%(<div style="#{tb}"><span style="padding-left:6px">#{mark}alpha<span style="margin-left:-90px">beta</span></span></div>))
         expect_layout(%(<div style="#{tb}"><span style="margin-left:6px"><span style="padding-left:6px">#{mark}alpha<span style="margin-left:-5px">beta</span></span></span></div>))
