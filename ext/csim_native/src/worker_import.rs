@@ -17,10 +17,18 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "workerImport", worker_import_op, context_id);
 }
 
-// __dom.workerImport(url, host, start) -> `[body, muted, entry]` of the script the calling worker imports from `url` (its
-// source text — null where it failed to load — and whether its errors are muted), `host` the bindings'
-// (subresource-host.js), `start` the time its fetch began; `entry` the description of the Resource Timing entry its
-// fetch files (performance.js `recordResourceTiming`), undefined for none.
+// A script the worker imported: its source text, whether its errors are muted, and its base URL — its response's, after
+// its redirects (HTML "fetch a classic worker-imported script": "creating a classic script given …, response's URL"),
+// the one asked for where the response names none: a service worker's made one; a muted script's `about:blank`, which shows
+// the page nothing of where it came from ("creating a classic script": "If mutedErrors is true, then set baseURL to
+// about:blank").
+type Imported<'s> = (v8::Local<'s, v8::Value>, bool, String);
+
+// __dom.workerImport(url, host, start) -> `[body, muted, entry, referring]` of the script the calling worker imports from
+// `url` (its source text — null where it failed to load — whether its errors are muted, and the referring script number
+// the `import()`s it makes name: module_map.rs), `host` the bindings' (subresource-host.js), `start` the time its fetch
+// began; `entry` the description of the Resource Timing entry its fetch files (performance.js `recordResourceTiming`),
+// undefined for none.
 fn worker_import_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return rv.set_null() };
     let url = args.get(0).to_rust_string_lossy(scope);
@@ -31,10 +39,11 @@ fn worker_import_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         Ok(imported) => imported,
         Err(Terminated) => return,
     };
-    let (body, muted) = match imported {
-        Some((body, muted)) => (body, v8::Boolean::new(scope, muted).into()),
-        None => (v8::null(scope).into(), v8::Boolean::new(scope, false).into()),
+    let (body, muted, referring) = match imported {
+        Some((body, muted, base)) => (body, muted, crate::module_map::worker_referring(scope, cid, &base)),
+        None => (v8::null(scope).into(), false, 0),
     };
+    let (muted, referring) = (v8::Boolean::new(scope, muted).into(), v8::Number::new(scope, referring as f64).into());
     let entry = match entry {
         // (…a service worker's answer the entry's facts as one, the network's as its response)
         Some((resp, answered)) => {
@@ -47,16 +56,16 @@ fn worker_import_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         }
         None => v8::undefined(scope).into(),
     };
-    rv.set(v8::Array::new_with_elements(scope, &[body, muted, entry]).into());
+    rv.set(v8::Array::new_with_elements(scope, &[body, muted, entry, referring]).into());
 }
 
 // (…`entry` the response its fetch's Resource Timing entry is filed of, and whether a service worker answered it)
-fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Function>, cid: i32, url: &str, entry: &mut Option<(v8::Local<'s, v8::Object>, bool)>) -> Result<Option<(v8::Local<'s, v8::Value>, bool)>, Terminated> {
+fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Function>, cid: i32, url: &str, entry: &mut Option<(v8::Local<'s, v8::Object>, bool)>) -> Result<Option<Imported<'s>>, Terminated> {
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(None) };
     let handle = state.identity.worker_handle();
     let service = state.service_worker.is_some();
-    if let Some((source, muted)) = state.script_resources.get(url).filter(|_| service).cloned() {
-        return Ok(Some((crate::dom::utf16_value(scope, &source), muted)));
+    if let Some((source, muted, base)) = state.script_resources.get(url).filter(|_| service).cloned() {
+        return Ok(Some((crate::dom::utf16_value(scope, &source), muted, base)));
     }
     let worker = state.service_worker.as_mut();
     if worker.as_ref().is_some_and(|g| g.installed()) {
@@ -69,10 +78,10 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
     // worker-imported script's is, whatever its MIME type: the JavaScript MIME type check is an HTTP(S) response's; a
     // UTF-8 BOM taken off and no other, UTF-16's no encoding it names)
     let route = crate::fetch_rules::fetch_route(url, 0, "");
-    let (facts, body, source) = if matches!(route, crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) {
+    let (facts, body, source, base) = if matches!(route, crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) {
         let Some((bytes, content_type)) = crate::subresource_obtain::scheme_response(scope, host, url)? else { return Ok(None) };
         let (decoded, _) = encoding_rs::UTF_8.decode_with_bom_removal(&bytes);
-        (crate::subresource_obtain::scheme_facts(content_type), text(scope, &decoded), SRC_SCHEME)
+        (crate::subresource_obtain::scheme_facts(content_type), text(scope, &decoded), SRC_SCHEME, None)
     } else {
         // (…a version an update spawned the Update probe's response — the 404 its byte check saw the one this sees, once
         // per URL — a controlled worker's its service worker's answer, null where it let the request through, and the
@@ -106,7 +115,8 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
         if !facts.network_error && probed_none {
             *entry = resp.map(|r| (r, answered));
         }
-        (facts, body, source)
+        let base = resp.and_then(|r| member(scope, r, "url")).map(|u| u.to_rust_string_lossy(scope)).filter(|u| !u.is_empty());
+        (facts, body, source, base)
     };
     // (…a response that is no ok one — a network error, a 404, a body cut short — a NetworkError, as an HTTP(S) one whose
     // Content-Type is no JavaScript MIME type is)
@@ -121,12 +131,13 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
         call(scope, host, H_SW_NOTE_IMPORT, &[u, body, h])?;
     }
     let muted = verdict & V_CROSS_ORIGIN != 0;
+    let base = if muted { "about:blank".to_owned() } else { base.unwrap_or_else(|| url.to_owned()) };
     let units: Option<Vec<u16>> = service.then(|| crate::dom::utf16_arg(scope, body));
     let arena = realm(scope, cid);
     crate::script::note_muted(arena, url, muted);
     // (…entered in the map before it runs: a re-import from inside it finds it)
     if let (Some(units), Some(s)) = (units, arena.realm_state_mut(cid)) {
-        s.script_resources.insert(url.to_owned(), (units, muted));
+        s.script_resources.insert(url.to_owned(), (units, muted, base.clone()));
     }
-    Ok(Some((body, muted)))
+    Ok(Some((body, muted, base)))
 }

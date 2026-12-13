@@ -4,6 +4,7 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 require_relative 'support/https_app_host'
+require_relative 'support/every_host_local'
 
 # What a worker's script requests carry. A module's refers by the base URL of the script that imports it (HTML "fetch the
 # descendants of a module script", HostLoadImportedModule); a service worker's module graph is fetched in credentials mode
@@ -25,6 +26,11 @@ RSpec.describe "a worker's script request", :https do
       when '/sw.js'      then [200, {'content-type' => 'text/javascript'}, ["import '/lib/im.js';"]]
       when '/classic.js' then [200, {'content-type' => 'text/javascript'}, ["importScripts('/lib/i.js');"]]
       when '/lib/im.js', '/lib/dyn.js' then [200, {'content-type' => 'text/javascript'}, ["import './#{path[%r{/(\w+)\.js}, 1]}deep.js';"]]
+      when '/import.js'  then [200, {'content-type' => 'text/javascript'}, ["importScripts('/moved.js'); imported.then(postMessage, (e) => postMessage(String(e)));"]]
+      when '/import-other.js'
+        [200, {'content-type' => 'text/javascript'}, ["importScripts('https://other.example/other/i.js'); imported.then(postMessage, (e) => postMessage(String(e)));"]]
+      when '/moved.js'   then [302, {'location' => '/other/i.js'}, []]
+      when '/other/i.js' then [200, {'content-type' => 'text/javascript'}, ["self.imported = import('./m.js').then(() => 'ran');"]]
       when '/relay.js'
         [200, {'content-type' => 'text/javascript'}, ["const seen = []; onfetch = (e) => { seen.push([new URL(e.request.url).pathname, new URL(e.request.referrer).pathname]); e.respondWith(fetch(e.request)); }; onmessage = (e) => e.source.postMessage(seen);"]]
       when /\.js\z/      then [200, {'content-type' => 'text/javascript'}, ['']]
@@ -34,7 +40,7 @@ RSpec.describe "a worker's script request", :https do
   end
   before { session.visit '/page' }
 
-  def worker(options) = session.evaluate_async_script("const d = arguments[0]; new Worker('/m.js', #{options}).onmessage = (e) => d(e.data);")
+  def worker(options, url = '/m.js') = session.evaluate_async_script("const d = arguments[0]; new Worker('#{url}', #{options}).onmessage = (e) => d(e.data);")
   def register(script, type)
     session.evaluate_async_script(<<~JS)
       const d = arguments[0];
@@ -105,5 +111,24 @@ RSpec.describe "a worker's script request", :https do
         ['/lib/i.js',   '/page', 'c=1']
       ]
     )
+  end
+
+  # (HTML "fetch a classic worker-imported script": its base URL is its response's, as Chrome and Firefox have it)
+  it 'resolves a module an imported script imports against that script, where its redirects led' do
+    expect(worker('{}', '/import.js')).to eq('ran')
+    expect(seen.map {|path, referrer| [path, referrer] }).to eq(
+      [
+        ['/import.js',  '/page'],
+        ['/moved.js',   '/import.js'],
+        ['/other/i.js', '/import.js'],
+        ['/other/m.js', '/other/i.js']
+      ]
+    )
+  end
+
+  # (…and `about:blank` one of another origin's, whose URL is no page's to read: "creating a classic script")
+  it 'resolves none an imported script of another origin imports', :every_host_local do
+    expect(worker('{}', '/import-other.js')).to start_with('TypeError')
+    expect(seen.map(&:first)).to eq(%w[/import-other.js /other/i.js])
   end
 end

@@ -56757,9 +56757,6 @@ html/semantics/scripting-1/the-script-element/json-module/load-error-events.html
 - "[harness] no subtests"
 html/semantics/scripting-1/the-script-element/module/charset-02.html:
 - UTF-8 module script with UTF-8 BOM
-html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha/base-url-worker-importScripts.html:
-- Relative URL-like from cross-origin importScripts()
-- Relative URL-like from same-origin importScripts()
 html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha/base-url.sub.html:
 - Relative URL-like from cross origin classic <script> with crossorigin attribute
 - Relative URL-like from cross origin classic <script> without crossorigin attribute

@@ -1211,10 +1211,10 @@ impl PointerMarks {
 // A realm's own state (`RealmArena`): its document's.
 #[derive(Default)]
 pub(crate) struct RealmState {
-    // A service worker's script resource map (Service Workers §3.1.4: its imported scripts, by URL — each its source text
-    // and whether its errors are muted), which a repeated `importScripts` of one runs again from, before any fetch
-    // (worker_import.rs `workerImport`).
-    pub(crate) script_resources: std::collections::HashMap<String, (Vec<u16>, bool)>,
+    // A service worker's script resource map (Service Workers §3.1.4: its imported scripts, by URL — each its source text,
+    // whether its errors are muted and its base URL), which a repeated `importScripts` of one runs again from, before any
+    // fetch (worker_import.rs `workerImport`).
+    pub(crate) script_resources: std::collections::HashMap<String, (Vec<u16>, bool, String)>,
     // …and, a service worker's realm, what its spawn gave it (service_worker.rs `swGlobalInit`).
     pub(crate) service_worker: Option<crate::service_worker::ServiceWorkerGlobal>,
     // …and who it is to the host: its client id, its window key, a worker's handle (realm_identity.rs).

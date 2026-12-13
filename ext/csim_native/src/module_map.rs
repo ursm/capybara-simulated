@@ -432,6 +432,11 @@ pub(crate) fn classic_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: 
     let Some(base) = url.map(str::to_owned).or_else(|| doc.map(|doc| arena.document_base_url(doc))) else { return 0 };
     referring_number(plan, &base)
 }
+// …and the classic script from `base` the worker `cid` imports (worker_import.rs): the default script fetch options.
+pub(crate) fn worker_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, base: &str) -> i64 {
+    let plan = crate::subresource_plan::plan_in(realm(scope, cid), crate::subresource_plan::J_MODULE_SCRIPT, None, None, None);
+    referring_number(plan, base)
+}
 // __dom.activeScript() -> `[name, referring]`: HTML's active script — the page's script the topmost frame not the driver's
 // is of, code an `eval` or a `Function` made looked through to the script that made it (script.rs `page_frame`) — by
 // its name and the referring script number its record carries (`referring_of`). What a timer's string handler is
