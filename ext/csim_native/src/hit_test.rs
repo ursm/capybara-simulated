@@ -9,6 +9,7 @@
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
+use crate::clip_path::ClippedOff;
 use crate::geometry::{box_style, flat_parent, laid, laid_frags, laid_out_box, transform_chain, M4};
 use crate::walk::WalkDisplay;
 use std::collections::HashMap;
@@ -334,14 +335,29 @@ impl<'a> Painting<'a> {
     // answering as its element; `all` false keeps the topmost alone. The root last, for the canvas it paints: the area
     // the root paints even where its box is shorter (Chrome: `elementFromPoint` below a 50px body is `<html>`).
     pub(crate) fn hit(&mut self, x: f64, y: f64, all: bool) -> Vec<NodeId> {
+        self.styling_instances(|p| p.hit_styled(x, y, all))
+    }
+    // `ask` with the style engine lent to the SVG geometry, for a `<clipPath>`'s content (`with_instance_styles`).
+    fn styling_instances<R>(&mut self, ask: impl FnOnce(&mut Self) -> R) -> R {
+        match self.engine {
+            Some(engine) => crate::svg_geometry::with_instance_styles(engine, || ask(self)),
+            None => ask(self),
+        }
+    }
+    // Whether a `clip` or a `clip-path` clips `id` away at the viewport point (`ClippedOff`).
+    fn clipped_off(&mut self, id: NodeId, x: f64, y: f64) -> bool {
+        self.styling_instances(|p| ClippedOff::at(x, y).from(p.arena, id))
+    }
+    fn hit_styled(&mut self, x: f64, y: f64, all: bool) -> Vec<NodeId> {
         let Some(root) = self.arena.layout_root else { return Vec::new() };
         let mut found: Vec<((NodeId, bool), Vec<f64>)> = Vec::new();
+        let mut clipped = ClippedOff::at(x, y);
         if let Some(body) = self.body(root) {
             let at = self.preorder.iter().position(|&n| n == body);
             if let Some(at) = at {
                 for k in at..self.ends[at] {
                     let id = self.preorder[k];
-                    if self.skipped[k] || !self.hits(id, x, y) {
+                    if self.skipped[k] || !self.hits(id, x, y, &mut clipped) {
                         continue;
                     }
                     let layer = (id, self.paints_replaced(id));
@@ -491,7 +507,7 @@ impl<'a> Painting<'a> {
     fn paints_replaced(&self, id: NodeId) -> bool {
         self.arena.get(id).is_some_and(|n| matches!(n.rendering_tag(), "img" | "canvas" | "video" | "iframe" | "embed" | "object" | "select"))
     }
-    fn hits(&self, id: NodeId, x: f64, y: f64) -> bool {
+    fn hits(&self, id: NodeId, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
         let Some(s) = self.style(id) else { return false };
         if s.get_inherited_ui().pointer_events == style::computed_values::pointer_events::T::None {
             return false;
@@ -500,7 +516,7 @@ impl<'a> Painting<'a> {
             return false;
         }
         // (…and not inert: as if absent to a hit, HTML §6.6.2 — asked of a box around the point alone)
-        contains_point(self.arena, id, x, y) && !clipped_at(self.arena, id, x, y) && !self.arena.is_inert(id)
+        contains_point(self.arena, id, x, y) && !crate::clip_path::rounded_off(self.arena, id, &s, x, y) && !clipped_at(self.arena, id, x, y) && !clipped.from(self.arena, id) && !self.arena.is_inert(id)
     }
 }
 
@@ -531,7 +547,7 @@ fn merge_sort<T: Clone>(items: &mut [T], before: &dyn Fn(&T, &T) -> bool) {
 // The point `(x, y)` carried back through `id`'s transform chain onto the plane its box was laid out in — None where the
 // chain is degenerate, or the point's preimage lies on or BEHIND the projection plane (a `perspective(200px)
 // translateZ(250px)` box has negative `w` everywhere, and a browser hits it nowhere).
-fn untransformed(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> Option<[f64; 2]> {
+pub(crate) fn untransformed(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> Option<[f64; 2]> {
     let Some(m) = transform_chain(arena, id) else { return Some([x, y]) };
     let inverse = invert_homography(&m)?;
     let [px, py] = apply_homography(&inverse, x, y)?;
@@ -691,6 +707,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "hitTest", hit_test_op, context_id);
     crate::dom::register(scope, ns, "elementsFromPoint", elements_from_point_op, context_id);
     crate::dom::register(scope, ns, "pointerTarget", pointer_target_op, context_id);
+    crate::dom::register(scope, ns, "clippedOff", clipped_off_op, context_id);
     crate::dom::register(scope, ns, "clickObstructor", click_obstructor_op, context_id);
     crate::dom::register(scope, ns, "clickPoint", click_point_op, context_id);
 }
@@ -758,15 +775,28 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 
 // __dom.pointerTarget(nid, x, y) -> what the driver's pointer aimed at the element `nid` at the viewport point lands on —
 // the event's real target, as WebDriver's element click's is — where that is inside it in the flat tree (a closed
-// details' summary, a button's icon, a node in its shadow tree); the element itself where it is not, or nothing is there.
+// details' summary, a button's icon, a node in its shadow tree), or the element is clipped away there; the element itself
+// otherwise.
 fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
     let cid = crate::dom::realm_id(scope, &args);
-    let hit = painting(scope, &args, |p| p.hit(x, y, false)).and_then(|hits| hits.first().copied());
-    let arena = crate::dom::realm(scope, cid);
-    let inside = hit.filter(|&h| h != target && crate::geometry::flat_inclusive_ancestor(arena, target, h));
-    rv.set(crate::dom::node_value(scope, Some(inside.unwrap_or(target))));
+    let at = painting(scope, &args, |p| {
+        let hit = p.hit(x, y, false).first().copied()?;
+        let inside = crate::geometry::flat_inclusive_ancestor(p.arena, target, hit);
+        // (…an option is picked in its `<select>`'s picker, which is in no box of the page's)
+        let in_page = !p.arena.get(target).is_some_and(|n| n.is_html_named("option"));
+        (inside || (in_page && (clipped_away(p.arena, target) || p.clipped_off(target, x, y)))).then_some(hit)
+    });
+    let at = at.flatten();
+    rv.set(crate::dom::node_value(scope, Some(at.unwrap_or(target))));
+}
+// __dom.clippedOff(nid, x, y) -> whether a `clip` or a `clip-path` of the element, or of an ancestor, clips it away at the
+// viewport point (`ClippedOff`).
+fn clipped_off_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
+    let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    rv.set_bool(painting(scope, &args, |p| p.clipped_off(target, x, y)).unwrap_or(false));
 }
 
 // __dom.clickObstructor(nid, x, y, rect) -> what receives a real pointer click aimed at the element `nid` at the

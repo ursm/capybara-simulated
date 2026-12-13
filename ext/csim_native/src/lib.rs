@@ -32,6 +32,7 @@ mod caret_moves;
 mod ce_reactions;
 mod change_on_blur;
 mod character_data;
+mod clip_path;
 mod cloning;
 mod range_contents;
 mod element_references;

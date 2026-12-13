@@ -1,0 +1,322 @@
+// What `clip` and `clip-path` (CSS Masking 1) leave of a box: an element is no target of a pointer, nor of
+// `elementFromPoint`, at a point outside its clipping region (§5: "pointer events must not be dispatched on the clipped
+// regions"), and neither is anything of its subtree — out-of-flow boxes included, whatever box they are placed against:
+// it is the element's group that is clipped, where an `overflow` clips the boxes it contains (`hit_test::clipped_at`).
+
+use std::collections::HashMap;
+
+use crate::dom::{NodeId, RealmArena, STATE_MODAL, STATE_POPOVER_OPEN};
+use crate::geometry::{box_style, edges, flat_parent, is_boxless, laid_frags, laid_out_box};
+use crate::svg_geometry::Shape;
+use style::properties::ComputedValues;
+use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
+use style::values::computed::url::ComputedUrl;
+use style::values::computed::{BorderCornerRadius, Length, LengthPercentage, Position};
+use style::values::generics::basic_shape::{self as generic, FillRule, ShapeBox, ShapeGeometryBox as Reference};
+use style::values::generics::position::PositionOrAuto;
+use style::values::generics::ClipRectOrAuto;
+use style::Zero;
+
+// A box a `clip-path` is laid out in — `[x, y, w, h]` — and its corners' radii, from the top left clockwise.
+type ReferenceBox = ([f64; 4], [[f64; 2]; 4]);
+
+// Whether a point of the viewport is clipped away from a box, each box's answer kept for as long as the question is of
+// the one point.
+pub(crate) struct ClippedOff {
+    at: [f64; 2],
+    boxes: HashMap<NodeId, bool>,
+}
+impl ClippedOff {
+    pub(crate) fn at(x: f64, y: f64) -> ClippedOff {
+        ClippedOff { at: [x, y], boxes: HashMap::new() }
+    }
+    // …by its own `clip` or `clip-path`, or an ancestor's. (A top layer element is rendered as the root's sibling: none of
+    // its ancestors' clips it.)
+    pub(crate) fn from(&mut self, arena: &RealmArena, id: NodeId) -> bool {
+        if let Some(&off) = self.boxes.get(&id) {
+            return off;
+        }
+        let top_layer = arena.get(id).is_some_and(|n| n.state & (STATE_MODAL | STATE_POPOVER_OPEN) != 0);
+        let off = clips_away(arena, id, self.at) || (!top_layer && flat_parent(arena, id).is_some_and(|p| self.from(arena, p)));
+        self.boxes.insert(id, off);
+        off
+    }
+}
+
+// Whether a style has a `clip-path`…
+pub(crate) fn clips(s: &ComputedValues) -> bool {
+    !matches!(s.get_svg().clip_path, ClipPath::None)
+}
+// …or a `clip` that applies: to an absolutely positioned element alone (§7).
+fn clip_applies(s: &ComputedValues) -> bool {
+    use style::computed_values::position::T as Position;
+    !s.get_effects().clip.is_auto() && matches!(s.get_box().position, Position::Absolute | Position::Fixed)
+}
+// Whether `id`'s own `clip` or `clip-path` clips the viewport point away from it.
+fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
+    let Some(s) = box_style(arena, id).filter(|s| (clips(s) || clip_applies(s)) && !is_boxless(arena, id, s)) else { return false };
+    let Some(border) = laid_out_box(arena, id) else { return false };
+    let Some(p) = crate::hit_test::untransformed(arena, id, x, y) else { return true };
+    if let ClipRectOrAuto::Rect(rect) = &s.get_effects().clip {
+        let [bx, by, bw, bh] = border;
+        let side = |v: &style::values::computed::LengthOrAuto, auto: f64| v.non_auto().map_or(auto, |l| f64::from(l.px()));
+        let within = |p: f64, from: f64, to: f64| p >= from && p < to;
+        let left = within(p[0] - bx, side(&rect.left, 0.0), side(&rect.right, bw)) && within(p[1] - by, side(&rect.top, 0.0), side(&rect.bottom, bh));
+        if clip_applies(&s) && !left {
+            return true;
+        }
+    }
+    let reference = |of: Reference| reference_box(&s, border, edges(arena, id).unwrap_or([0.0; 12]), of);
+    !path_leaves(arena, id, &s.get_svg().clip_path, reference, p, |clip| {
+        // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box)
+        let [bx, by, bw, bh] = border;
+        crate::svg_geometry::clip_path_holds(arena, clip, [p[0] - bx, p[1] - by], [0.0, 0.0, bw, bh], [bw, bh])
+    })
+}
+
+// Whether the viewport point is outside the curve of `id`'s border edge, in the corner a `border-radius` rounds off, where
+// the box accepts no pointer event (CSS Backgrounds 3 §4.3).
+pub(crate) fn rounded_off(arena: &RealmArena, id: NodeId, s: &ComputedValues, x: f64, y: f64) -> bool {
+    let b = s.get_border();
+    let corners = [&b.border_top_left_radius, &b.border_top_right_radius, &b.border_bottom_right_radius, &b.border_bottom_left_radius];
+    if corners.iter().all(|c| c.0.width.0.is_zero() || c.0.height.0.is_zero()) {
+        return false;
+    }
+    // (…an inline box broken over lines has its corners on its first and last pieces: none taken off)
+    if arena.get(id).and_then(|n| laid_frags(arena, n)).is_some_and(|f| f.len() > 1) {
+        return false;
+    }
+    let (Some(border), Some(p)) = (laid_out_box(arena, id), crate::hit_test::untransformed(arena, id, x, y)) else { return false };
+    let (rect, corners) = reference_box(s, border, [0.0; 12], Reference::StrokeBox);
+    !Shape::rounded(rect, corners).holds(p, true)
+}
+
+// A CSS box's reference boxes (§5.1), its border box and its edges given — padding, border and margin, each top / right /
+// bottom / left: the SVG ones its content box (`fill-box`) and its border box (`stroke-box`, `view-box`), which is the
+// one used where none is named. Its corners are the border box's, as much less round as the box is inside it.
+fn reference_box(s: &ComputedValues, [x, y, w, h]: [f64; 4], e: [f64; 12], of: Reference) -> ReferenceBox {
+    let [padding, border, margin] = [0, 4, 8].map(|at| [e[at], e[at + 1], e[at + 2], e[at + 3]]);
+    let inset = match of {
+        Reference::ShapeBox(ShapeBox::MarginBox) => margin.map(|v| -v),
+        Reference::ShapeBox(ShapeBox::PaddingBox) => border,
+        Reference::ShapeBox(ShapeBox::ContentBox) | Reference::FillBox => std::array::from_fn(|i| border[i] + padding[i]),
+        _ => [0.0; 4],
+    };
+    let [top, right, bottom, left] = inset;
+    let b = s.get_border();
+    let radius = |c: &BorderCornerRadius, dx: f64, dy: f64| {
+        let [rx, ry] = [px(&c.0.width.0, w), px(&c.0.height.0, h)];
+        if rx > 0.0 && ry > 0.0 { [(rx - dx).max(0.0), (ry - dy).max(0.0)] } else { [0.0; 2] }
+    };
+    let corners = [
+        radius(&b.border_top_left_radius, left, top),
+        radius(&b.border_top_right_radius, right, top),
+        radius(&b.border_bottom_right_radius, right, bottom),
+        radius(&b.border_bottom_left_radius, left, bottom),
+    ];
+    let rect = [x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
+    (rect, fitted(rect, corners))
+}
+// Corner radii that overlap along a side, all reduced by the one factor that makes them fit (CSS Backgrounds 3 §4.5).
+fn fitted([_, _, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
+    let [tl, tr, br, bl] = corners;
+    let sides = [(w, tl[0] + tr[0]), (w, bl[0] + br[0]), (h, tl[1] + bl[1]), (h, tr[1] + br[1])];
+    let f = sides.iter().filter(|(_, sum)| *sum > 0.0).map(|(side, sum)| side / sum).fold(1.0, f64::min);
+    corners.map(|c| c.map(|r| r * f))
+}
+
+// Whether `path`, the `clip-path` of `id`, leaves the point `p`, given its reference boxes in the space `p` is in, and
+// whether a `<clipPath>` it names does. A reference to no `<clipPath>` clips nothing (§5).
+pub(crate) fn path_leaves(
+    arena: &RealmArena,
+    id: NodeId,
+    path: &ClipPath,
+    reference: impl Fn(Reference) -> ReferenceBox,
+    p: [f64; 2],
+    holds: impl Fn(NodeId) -> bool,
+) -> bool {
+    match path {
+        ClipPath::None => true,
+        // (…one into another document, which is not fetched, among them)
+        ClipPath::Url(ComputedUrl::Valid(_)) => true,
+        ClipPath::Url(ComputedUrl::Invalid(reference)) => crate::svg_geometry::referenced(arena, id, reference)
+            .filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath"))
+            .is_none_or(holds),
+        ClipPath::Box(of) => {
+            let (rect, corners) = reference(*of);
+            Shape::rounded(rect, corners).holds(p, true)
+        }
+        ClipPath::Shape(shape, of) => {
+            let [x, y, w, h] = reference(*of).0;
+            let (shape, nonzero) = laid_out(shape, [w, h]);
+            shape.holds([p[0] - x, p[1] - y], nonzero)
+        }
+    }
+}
+
+fn px(lp: &LengthPercentage, basis: f64) -> f64 {
+    f64::from(lp.resolve(Length::new(basis as f32)).px())
+}
+// A basic shape (CSS Shapes 1 §3.1) in a reference box of `[w, h]`, from its top left corner, and whether its area is by
+// the `nonzero` rule.
+fn laid_out(shape: &BasicShape, [w, h]: [f64; 2]) -> (Shape, bool) {
+    let nonzero = |fill: &FillRule| *fill == FillRule::Nonzero;
+    let point = |at: &Position| [px(&at.horizontal, w), px(&at.vertical, h)];
+    let centre = |position: &PositionOrAuto<Position>| match position {
+        PositionOrAuto::Position(at) => point(at),
+        PositionOrAuto::Auto => [w / 2.0, h / 2.0],
+    };
+    let shape = match shape {
+        generic::GenericBasicShape::Rect(inset) => {
+            let sides = &inset.rect;
+            // (…insets that overlap leave no area)
+            let [top, right, bottom, left] = [px(&sides.0, h), px(&sides.1, w), px(&sides.2, h), px(&sides.3, w)];
+            let rect = [left, top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
+            let radius = |c: &BorderCornerRadius| [px(&c.0.width.0, w), px(&c.0.height.0, h)];
+            let round = &inset.round;
+            let corners = [&round.top_left, &round.top_right, &round.bottom_right, &round.bottom_left].map(radius);
+            Shape::rounded(rect, fitted(rect, corners))
+        }
+        generic::GenericBasicShape::Circle(circle) => {
+            let [cx, cy] = centre(&circle.position);
+            let sides = [cx.abs(), (w - cx).abs(), cy.abs(), (h - cy).abs()];
+            let corners = corner_distances([cx, cy], [w, h]).map(|[dx, dy]| dx.hypot(dy));
+            let r = match &circle.radius {
+                ShapeRadius::Length(r) => px(&r.0, w.hypot(h) / std::f64::consts::SQRT_2),
+                ShapeRadius::ClosestSide => least(&sides),
+                ShapeRadius::FarthestSide => most(&sides),
+                ShapeRadius::ClosestCorner => least(&corners),
+                ShapeRadius::FarthestCorner => most(&corners),
+            };
+            Shape::Ellipse([cx, cy, r, r])
+        }
+        generic::GenericBasicShape::Ellipse(ellipse) => {
+            let [cx, cy] = centre(&ellipse.position);
+            // (…a corner's semi-axis by the ratio of the side's, the ellipse through the corner)
+            let axes = |pick: fn(&[f64]) -> f64| [pick(&[cx.abs(), (w - cx).abs()]), pick(&[cy.abs(), (h - cy).abs()])];
+            let through = |pick: fn(&[f64]) -> f64, axis: usize| {
+                let side = axes(pick);
+                let reach = corner_distances([cx, cy], [w, h]).map(|[dx, dy]| (dx / side[0]).hypot(dy / side[1]));
+                side[axis] * pick(&reach)
+            };
+            let semiaxis = |r: &ShapeRadius, axis: usize| match r {
+                ShapeRadius::Length(r) => px(&r.0, [w, h][axis]),
+                ShapeRadius::ClosestSide => axes(least)[axis],
+                ShapeRadius::FarthestSide => axes(most)[axis],
+                ShapeRadius::ClosestCorner => through(least, axis),
+                ShapeRadius::FarthestCorner => through(most, axis),
+            };
+            Shape::Ellipse([cx, cy, semiaxis(&ellipse.semiaxis_x, 0), semiaxis(&ellipse.semiaxis_y, 1)])
+        }
+        generic::GenericBasicShape::Polygon(polygon) => {
+            let points = polygon.coordinates.iter().map(|c| [px(&c.0, w), px(&c.1, h)]).collect();
+            return (Shape::polygon(points), nonzero(&polygon.fill));
+        }
+        generic::GenericBasicShape::PathOrShape(generic::GenericPathOrShapeFunction::Path(path)) => {
+            return (Shape::path_of(&path.path), nonzero(&path.fill));
+        }
+        generic::GenericBasicShape::PathOrShape(generic::GenericPathOrShapeFunction::Shape(shape)) => {
+            return (Shape::path(&path_data(shape.commands(), [w, h])), nonzero(&shape.fill));
+        }
+    };
+    (shape, true)
+}
+// A `shape()`'s commands (CSS Shapes 2 §4.4) as path data, every point absolute.
+fn path_data(commands: &[ShapeCommand], [w, h]: [f64; 2]) -> String {
+    use generic::{AxisEndPoint, AxisPosition, ControlReference, GenericShapeCommand as Command};
+    let mut out = String::new();
+    // (…where the path is, and where its subpath began)
+    let (mut at, mut start) = ([0.0, 0.0], [0.0, 0.0]);
+    let add = |from: [f64; 2], by: &generic::CoordinatePair<LengthPercentage>| [from[0] + px(&by.x, w), from[1] + px(&by.y, h)];
+    let position = |p: &Position| [px(&p.horizontal, w), px(&p.vertical, h)];
+    let end = |p: &generic::CommandEndPoint<Position, LengthPercentage>, at: [f64; 2]| match p {
+        generic::CommandEndPoint::ToPosition(to) => position(to),
+        generic::CommandEndPoint::ByCoordinate(by) => add(at, by),
+    };
+    let along = |p: &AxisEndPoint<LengthPercentage>, from: f64, basis: f64| match p {
+        AxisEndPoint::ToPosition(AxisPosition::LengthPercent(to)) => px(to, basis),
+        AxisEndPoint::ToPosition(AxisPosition::Keyword(to)) => f64::from(to.as_percentage().0) * basis,
+        AxisEndPoint::ByCoordinate(by) => from + px(by, basis),
+    };
+    let control = |p: &generic::ControlPoint<Position, LengthPercentage>, from: [f64; 2], to: [f64; 2]| match p {
+        generic::ControlPoint::Absolute(at) => position(at),
+        generic::ControlPoint::Relative(by) => add(
+            match by.reference {
+                ControlReference::Start => from,
+                ControlReference::End => to,
+                ControlReference::Origin => [0.0, 0.0],
+            },
+            &by.coord,
+        ),
+    };
+    for command in commands {
+        let from = at;
+        let (letter, points) = match command {
+            Command::Close => {
+                at = start;
+                out.push('Z');
+                continue;
+            }
+            Command::Arc { point, radii, arc_sweep, arc_size, rotate } => {
+                at = end(point, from);
+                // (…one radius a percentage of the box's diagonal, as a circle's)
+                let [rx, ry] = match radii.ry.as_ref() {
+                    Some(ry) => [px(&radii.rx, w), px(ry, h)],
+                    None => [px(&radii.rx, w.hypot(h) / std::f64::consts::SQRT_2); 2],
+                };
+                let [large, sweep] = [*arc_size == generic::ArcSize::Large, *arc_sweep == generic::ArcSweep::Cw].map(u8::from);
+                out.push_str(&format!("A{rx} {ry} {} {large} {sweep} {} {}", rotate.degrees(), at[0], at[1]));
+                continue;
+            }
+            Command::Move { point } => {
+                at = end(point, from);
+                start = at;
+                ('M', vec![at])
+            }
+            Command::Line { point } => {
+                at = end(point, from);
+                ('L', vec![at])
+            }
+            Command::HLine { x } => {
+                at[0] = along(x, from[0], w);
+                ('L', vec![at])
+            }
+            Command::VLine { y } => {
+                at[1] = along(y, from[1], h);
+                ('L', vec![at])
+            }
+            Command::CubicCurve { point, control1, control2 } => {
+                at = end(point, from);
+                ('C', vec![control(control1, from, at), control(control2, from, at), at])
+            }
+            Command::QuadCurve { point, control1 } => {
+                at = end(point, from);
+                ('Q', vec![control(control1, from, at), at])
+            }
+            Command::SmoothCubic { point, control2 } => {
+                at = end(point, from);
+                ('S', vec![control(control2, from, at), at])
+            }
+            Command::SmoothQuad { point } => {
+                at = end(point, from);
+                ('T', vec![at])
+            }
+        };
+        out.push(letter);
+        for [x, y] in points {
+            out.push_str(&format!("{x} {y} "));
+        }
+    }
+    out
+}
+
+fn least(values: &[f64]) -> f64 {
+    values.iter().copied().fold(f64::INFINITY, f64::min)
+}
+fn most(values: &[f64]) -> f64 {
+    values.iter().copied().fold(0.0, f64::max)
+}
+// How far each corner of a box of `size` is from `at` in it, along each axis.
+fn corner_distances([cx, cy]: [f64; 2], [w, h]: [f64; 2]) -> [[f64; 2]; 4] {
+    [[cx, cy], [w - cx, cy], [w - cx, h - cy], [cx, h - cy]].map(|[dx, dy]| [dx.abs(), dy.abs()])
+}

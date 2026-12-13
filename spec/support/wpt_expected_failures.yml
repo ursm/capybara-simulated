@@ -55496,8 +55496,6 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-b
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/no-red-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-gap-position-relative.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-gap-position-relative-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-radius-hittest.html:
-- fieldset, border-radius and hit testing
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-radius-with-alpha.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-radius-with-alpha-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-calculating-min-max-content.html:

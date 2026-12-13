@@ -94,7 +94,7 @@ fn instance_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>>
     RESOLVED.with_borrow_mut(|resolved| resolved.insert(id, style.clone()));
     style
 }
-fn with_instance_styles<R>(engine: &crate::style::StyleEngine, ask: impl FnOnce() -> R) -> R {
+pub(crate) fn with_instance_styles<R>(engine: &crate::style::StyleEngine, ask: impl FnOnce() -> R) -> R {
     struct Restore(*const crate::style::StyleEngine);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -308,7 +308,7 @@ fn map_from(arena: &RealmArena, id: NodeId, top: NodeId, start: (Affine, [f64; 2
 }
 
 // A shape's geometry in its user space, as its geometry properties compute.
-enum Shape {
+pub(crate) enum Shape {
     // A rect, an image, a foreignObject: [x, y, w, h].
     Rect([f64; 4]),
     // A circle, an ellipse: centre and radii.
@@ -318,6 +318,50 @@ enum Shape {
     Path(std::rc::Rc<Subpaths>, Option<[f64; 4]>),
 }
 type Subpaths = Vec<(Vec<[f64; 2]>, bool)>;
+impl Shape {
+    // A box with its corners rounded (`rounded_segments`).
+    pub(crate) fn rounded(rect: [f64; 4], corners: [[f64; 2]; 4]) -> Shape {
+        Shape::of(&rounded_segments(rect, corners))
+    }
+    pub(crate) fn polygon(points: Vec<[f64; 2]>) -> Shape {
+        let b = union_points(points.iter().copied());
+        Shape::Path(std::rc::Rc::new(vec![(points, true)]), b)
+    }
+    // A path's, by its data: as text (SVG 2 §9.3), or as a computed value holds it.
+    pub(crate) fn path(data: &str) -> Shape {
+        Shape::of(&segments(data))
+    }
+    pub(crate) fn path_of(data: &style::values::specified::svg_path::SVGPathData) -> Shape {
+        let (subpaths, bbox) = data_geometry(data);
+        Shape::Path(subpaths, bbox)
+    }
+    fn of(segs: &[Seg]) -> Shape {
+        Shape::Path(std::rc::Rc::new(flatten(segs)), bbox_of(segs))
+    }
+    // Whether the point is in the shape's AREA, by the winding rule: a shape of no area holds none, as a clip leaves
+    // nothing of what it clips to one.
+    pub(crate) fn holds(&self, [x, y]: [f64; 2], nonzero: bool) -> bool {
+        match self {
+            Shape::Rect([rx, ry, w, h]) => x >= *rx && x < rx + w && y >= *ry && y < ry + h,
+            Shape::Ellipse([cx, cy, rx, ry]) => *rx > 0.0 && *ry > 0.0 && ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0,
+            // (…each subpath closed for its fill, the winding number or its parity)
+            Shape::Path(subpaths, _) => {
+                let mut winding = 0i32;
+                for (pts, _) in subpaths.iter() {
+                    for i in 0..pts.len() {
+                        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                        if a[1] <= y && b[1] > y && cross(a, b, [x, y]) > 0.0 {
+                            winding += 1;
+                        } else if a[1] > y && b[1] <= y && cross(a, b, [x, y]) < 0.0 {
+                            winding -= 1;
+                        }
+                    }
+                }
+                if nonzero { winding != 0 } else { winding % 2 != 0 }
+            }
+        }
+    }
+}
 
 // A path's geometry by its data, flattened once: a page's paths are asked of at every hit and every client rect, and a
 // chart's thousands re-flattened at each (5,000 paths: a click 1.9 → 6.5 ms). Keyed on the computed `d`'s command list
@@ -334,32 +378,45 @@ struct PathMemo {
 thread_local! {
     static PATH_MEMO: std::cell::RefCell<PathMemo> = Default::default();
 }
-fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> PathGeometry {
-    let computed = match s.map(|s| &s.get_svg().d) {
-        Some(style::values::specified::svg::DProperty::Path(data)) => Some(&data.0),
-        _ => None,
-    };
-    let text = n.plain_attr("d").unwrap_or("");
-    let hit = PATH_MEMO.with_borrow(|memo| match computed {
-        Some(commands) => memo.by_commands.get(&(commands.as_ptr() as usize)).map(|(_, g)| g.clone()),
-        None => memo.by_text.get(text).cloned(),
-    });
-    if let Some(found) = hit {
-        return found;
+// (…`found` in it, else made of `data`'s text and `keep`-t)
+fn remembered(found: impl Fn(&PathMemo) -> Option<PathGeometry>, data: impl FnOnce() -> String, keep: impl FnOnce(&mut PathMemo, PathGeometry)) -> PathGeometry {
+    if let Some(geometry) = PATH_MEMO.with_borrow(found) {
+        return geometry;
     }
-    let segs = segments(&path_data(n, s));
+    let segs = segments(&data());
     let geometry: PathGeometry = (std::rc::Rc::new(flatten(&segs)), bbox_of(&segs));
     PATH_MEMO.with_borrow_mut(|memo| {
         if memo.by_commands.len() + memo.by_text.len() >= PATH_MEMO_LIMIT {
             *memo = PathMemo::default();
         }
-        if let Some(commands) = computed {
-            memo.by_commands.insert(commands.as_ptr() as usize, (commands.clone(), geometry.clone()));
-        } else {
-            memo.by_text.insert(text.to_string(), geometry.clone());
-        }
+        keep(memo, geometry.clone());
     });
     geometry
+}
+// …by the computed value's data.
+fn data_geometry(data: &style::values::specified::svg_path::SVGPathData) -> PathGeometry {
+    let at = data.0.as_ptr() as usize;
+    remembered(
+        |memo| memo.by_commands.get(&at).map(|(_, g)| g.clone()),
+        || data_text(data),
+        |memo, geometry| {
+            memo.by_commands.insert(at, (data.0.clone(), geometry));
+        },
+    )
+}
+// …and a `<path>`'s: its `d` property's (a presentation attribute or CSS), else its attribute's.
+fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> PathGeometry {
+    if let Some(style::values::specified::svg::DProperty::Path(data)) = s.map(|s| &s.get_svg().d) {
+        return data_geometry(data);
+    }
+    let text = n.plain_attr("d").unwrap_or("");
+    remembered(
+        |memo| memo.by_text.get(text).cloned(),
+        || text.to_string(),
+        |memo, geometry| {
+            memo.by_text.insert(text.to_string(), geometry);
+        },
+    )
 }
 fn shape(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Shape> {
     let svg = s.map(|s| s.get_svg());
@@ -381,8 +438,8 @@ fn shape(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Shape
                 size(pos.map(|p| &p.width), "width", vp[0]),
                 size(pos.map(|p| &p.height), "height", vp[1]),
             ];
-            match rounded_rect(n, s, r, vp) {
-                Some(segs) => Shape::Path(std::rc::Rc::new(flatten(&segs)), Some([r[0], r[1], r[0] + r[2], r[1] + r[3]])),
+            match corner_radii(n, s, r, vp) {
+                Some(radii) => Shape::rounded(r, [radii; 4]),
                 None => Shape::Rect(r),
             }
         }
@@ -423,9 +480,9 @@ fn shape(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Shape
         _ => return None,
     })
 }
-// A rect's rounded corners as its equivalent path's segments (SVG 2 §10.2): from (x + rx, y) clockwise, each corner a
-// quarter of an ellipse of `rx` by `ry` — the one `auto` the other's, each at most half its side; none where either is 0.
-fn rounded_rect(n: &NodeData, s: Option<&ComputedValues>, [x, y, w, h]: [f64; 4], vp: [f64; 2]) -> Option<Vec<Seg>> {
+// A rect's corner radii (SVG 2 §10.2): `rx` and `ry`, the one `auto` the other's, each at most half its side; none where
+// either is 0.
+fn corner_radii(n: &NodeData, s: Option<&ComputedValues>, [_, _, w, h]: [f64; 4], vp: [f64; 2]) -> Option<[f64; 2]> {
     use style::values::generics::length::GenericLengthPercentageOrAuto as Auto;
     let radius = |name: &str, basis: f64| match s.map(|s| s.get_svg()) {
         Some(svg) => match if name == "rx" { &svg.rx } else { &svg.ry } {
@@ -436,33 +493,38 @@ fn rounded_rect(n: &NodeData, s: Option<&ComputedValues>, [x, y, w, h]: [f64; 4]
     };
     let (rx, ry) = (radius("rx", vp[0]), radius("ry", vp[1]));
     let (rx, ry) = (rx.or(ry).unwrap_or(0.0).min(w / 2.0), ry.or(rx).unwrap_or(0.0).min(h / 2.0));
-    if rx <= 0.0 || ry <= 0.0 {
-        return None;
-    }
-    let arc = |from: [f64; 2], to: [f64; 2]| arc_center(from, rx, ry, 0.0, false, true, to).unwrap_or(Seg::Line(to));
+    (rx > 0.0 && ry > 0.0).then_some([rx, ry])
+}
+// A box with its corners rounded as its equivalent path: from its top edge clockwise, each corner a quarter of an
+// ellipse by its two radii — from the top left clockwise — and none where either is 0.
+fn rounded_segments([x, y, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> Vec<Seg> {
+    let arc = |from: [f64; 2], to: [f64; 2], [rx, ry]: [f64; 2]| arc_center(from, rx, ry, 0.0, false, true, to).unwrap_or(Seg::Line(to));
+    let [tl, tr, br, bl] = corners.map(|c| if c[0] > 0.0 && c[1] > 0.0 { c } else { [0.0; 2] });
     let (x1, y1) = (x + w, y + h);
-    Some(vec![
-        Seg::Move([x + rx, y]),
-        Seg::Line([x1 - rx, y]),
-        arc([x1 - rx, y], [x1, y + ry]),
-        Seg::Line([x1, y1 - ry]),
-        arc([x1, y1 - ry], [x1 - rx, y1]),
-        Seg::Line([x + rx, y1]),
-        arc([x + rx, y1], [x, y1 - ry]),
-        Seg::Line([x, y + ry]),
-        arc([x, y + ry], [x + rx, y]),
+    vec![
+        Seg::Move([x + tl[0], y]),
+        Seg::Line([x1 - tr[0], y]),
+        arc([x1 - tr[0], y], [x1, y + tr[1]], tr),
+        Seg::Line([x1, y1 - br[1]]),
+        arc([x1, y1 - br[1]], [x1 - br[0], y1], br),
+        Seg::Line([x + bl[0], y1]),
+        arc([x + bl[0], y1], [x, y1 - bl[1]], bl),
+        Seg::Line([x, y + tl[1]]),
+        arc([x, y + tl[1]], [x + tl[0], y], tl),
         Seg::Close,
-    ])
+    ]
 }
 // A path's data: its `d` property's (a presentation attribute or CSS), else its attribute's.
 fn path_data(n: &NodeData, s: Option<&ComputedValues>) -> String {
-    if let Some(style::values::specified::svg::DProperty::Path(data)) = s.map(|s| &s.get_svg().d) {
-        let mut out = String::new();
-        if data.to_css(&mut style_traits::CssWriter::new(&mut out), false).is_ok() {
-            return out;
-        }
+    match s.map(|s| &s.get_svg().d) {
+        Some(style::values::specified::svg::DProperty::Path(data)) => data_text(data),
+        _ => n.plain_attr("d").unwrap_or("").to_string(),
     }
-    n.plain_attr("d").unwrap_or("").to_string()
+}
+fn data_text(data: &style::values::specified::svg_path::SVGPathData) -> String {
+    let mut out = String::new();
+    let _ = data.to_css(&mut style_traits::CssWriter::new(&mut out), false);
+    out
 }
 fn shape_bbox(shape: &Shape) -> Option<[f64; 4]> {
     match shape {
@@ -561,11 +623,17 @@ const USE_INSTANCES: u32 = 10_000;
 fn in_use_instance() -> bool {
     EXPANDING.with_borrow(|stack| !stack.is_empty())
 }
+fn use_target(arena: &RealmArena, id: NodeId, n: &NodeData) -> Option<NodeId> {
+    referenced(arena, id, n.hyperlink_href()?)
+}
+// The SVG element a same-document reference `#id` names, in `from`'s tree.
+pub(crate) fn referenced(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
+    let units: Vec<u16> = reference.strip_prefix('#')?.encode_utf16().collect();
+    arena.element_by_id(arena.root_of(from), &units).filter(|&id| arena.get(id).is_some_and(is_svg))
+}
 fn use_bbox(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2], stroke: bool) -> Option<[f64; 4]> {
-    let fragment = n.hyperlink_href()?.strip_prefix('#')?;
-    let units: Vec<u16> = fragment.encode_utf16().collect();
-    let target = arena.element_by_id(arena.root_of(id), &units)?;
-    let tn = arena.get(target).filter(|tn| is_svg(tn))?;
+    let target = use_target(arena, id, n)?;
+    let tn = arena.get(target)?;
     if arena.shadow_including_inclusive_ancestor(target, id) || EXPANDING.with_borrow(|stack| stack.contains(&target)) {
         return None;
     }
@@ -807,6 +875,10 @@ pub(crate) fn hit(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Nod
             continue;
         }
         let m = then(&parent_map, &element_transform(arena, id, n, s.as_deref(), vp));
+        // (…nor anything of one its `clip-path` leaves nothing of there)
+        if s.as_deref().is_some_and(|s| crate::clip_path::clips(s)) && !invert(&m).is_some_and(|inv| clip_leaves(arena, id, s.as_deref(), apply(&inv, px, py), vp)) {
+            continue;
+        }
         if CONTAINERS.contains(&&*n.local_name) {
             let (map, child_vp) = if &*n.local_name == "svg" {
                 let [vx, vy, vw, vh] = inner_viewport(n, s.as_deref(), vp);
@@ -832,6 +904,86 @@ pub(crate) fn hit(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Nod
         }
     }
     found
+}
+
+// Whether the `clip-path` of the SVG element `id` leaves the point `p` of its user space: its reference boxes its
+// geometry's and its viewport's (CSS Masking 1 §5.1).
+fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f64; 2], vp: [f64; 2]) -> bool {
+    use style::values::generics::basic_shape::{ShapeBox, ShapeGeometryBox as Reference};
+    let Some(s) = s else { return true };
+    let boxed = |b: Option<[f64; 4]>| b.map_or([0.0; 4], |[x0, y0, x1, y1]| [x0, y0, x1 - x0, y1 - y0]);
+    let reference = |of: Reference| {
+        let rect = match of {
+            Reference::StrokeBox | Reference::ShapeBox(ShapeBox::BorderBox | ShapeBox::MarginBox) => boxed(bbox_in(arena, id, vp, true)),
+            Reference::ViewBox => [0.0, 0.0, vp[0], vp[1]],
+            _ => boxed(local_bbox(arena, id, vp)),
+        };
+        (rect, [[0.0; 2]; 4])
+    };
+    crate::clip_path::path_leaves(arena, id, &s.get_svg().clip_path, reference, p, |clip| {
+        clip_path_holds(arena, clip, p, boxed(local_bbox(arena, id, vp)), vp)
+    })
+}
+// Whether the `<clipPath>` `clip` leaves the point `p` of what refers to it, whose user space `p` is in, whose bounding
+// box is `bbox` and whose viewport is of `vp` (CSS Masking 1 §6.2): inside one of its children — a shape's fill by its
+// `clip-rule`, a text's box, or the one a `<use>` of it names — each clipped by its own `clip-path`, as the
+// `<clipPath>` is by its. One that comes back to itself clips nothing. Its content is never rendered, and styled as a
+// `<use>`'s instance is (`instance_style`).
+pub(crate) fn clip_path_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64; 4], vp: [f64; 2]) -> bool {
+    if EXPANDING.with_borrow(|stack| stack.contains(&clip)) {
+        return true;
+    }
+    EXPANDING.with_borrow_mut(|stack| stack.push(clip));
+    let holds = clip_content_holds(arena, clip, p, bbox, vp);
+    EXPANDING.with_borrow_mut(|stack| stack.pop());
+    holds
+}
+fn clip_content_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64; 4], vp: [f64; 2]) -> bool {
+    let Some(n) = arena.get(clip) else { return true };
+    let s = style(arena, clip);
+    if !clip_leaves(arena, clip, s.as_deref(), p, vp) {
+        return false;
+    }
+    let (p, vp) = if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") {
+        let [x, y, w, h] = bbox;
+        if w <= 0.0 || h <= 0.0 {
+            return false;
+        }
+        ([(p[0] - x) / w, (p[1] - y) / h], [1.0, 1.0])
+    } else {
+        (p, vp)
+    };
+    let Some(inverse) = invert(&element_transform(arena, clip, n, s.as_deref(), vp)) else { return false };
+    let p = apply(&inverse, p[0], p[1]);
+    n.children.iter().any(|&c| clip_child_holds(arena, c, p, vp))
+}
+fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -> bool {
+    let Some(n) = arena.get(id).filter(|n| is_svg(n)) else { return false };
+    let s = style(arena, id);
+    let s = s.as_deref();
+    let hidden = |s: &ComputedValues| {
+        s.get_box().clone_display().is_none() || s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible
+    };
+    if s.is_some_and(hidden) {
+        return false;
+    }
+    let Some(inverse) = invert(&element_transform(arena, id, n, s, vp)) else { return false };
+    let p = apply(&inverse, p[0], p[1]);
+    let inside = match &*n.local_name {
+        "use" => {
+            let at = |name: &str, basis: f64| attr_length(n, s, name, basis).unwrap_or(0.0);
+            // (…a shape or a text: a `<use>` of anything else is none of a clip's)
+            use_target(arena, id, n)
+                .filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"))
+                .is_some_and(|t| clip_child_holds(arena, t, [p[0] - at("x", vp[0]), p[1] - at("y", vp[1])], vp))
+        }
+        "text" => local_bbox(arena, id, vp).is_some_and(|[x0, y0, x1, y1]| p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1),
+        _ => shape(n, s, vp).is_some_and(|sh| {
+            let evenodd = s.is_some_and(|s| s.get_inherited_svg().clip_rule == style::values::generics::basic_shape::FillRule::Evenodd);
+            sh.holds(p, !evenodd)
+        }),
+    };
+    inside && clip_leaves(arena, id, s, p, vp)
 }
 
 // Whether a shape takes the point (ux, uy) of its user space, by its `pointer-events`: its fill area and its stroke
@@ -875,28 +1027,12 @@ fn half_stroke(svg: &style::properties::style_structs::InheritedSVG, vp: [f64; 2
         _ => 0.5,
     }
 }
+// Whether the point is in the shape's fill, its edges in it as Chrome has it.
 fn in_fill(sh: &Shape, x: f64, y: f64, nonzero: bool) -> bool {
     match sh {
         Shape::Rect([rx, ry, w, h]) => x >= *rx && x <= rx + w && y >= *ry && y <= ry + h,
-        Shape::Ellipse([cx, cy, rx, ry]) => *rx > 0.0 && *ry > 0.0 && ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0,
-        // (…each subpath closed for its fill, the winding number or its parity — a point on its edge in it, as Chrome has it)
-        Shape::Path(subpaths, _) => {
-            if in_stroke(sh, x, y, 1e-6) {
-                return true;
-            }
-            let mut winding = 0i32;
-            for (pts, _) in subpaths.iter() {
-                for i in 0..pts.len() {
-                    let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-                    if a[1] <= y && b[1] > y && cross(a, b, [x, y]) > 0.0 {
-                        winding += 1;
-                    } else if a[1] > y && b[1] <= y && cross(a, b, [x, y]) < 0.0 {
-                        winding -= 1;
-                    }
-                }
-            }
-            if nonzero { winding != 0 } else { winding % 2 != 0 }
-        }
+        Shape::Ellipse(_) => sh.holds([x, y], nonzero),
+        Shape::Path(..) => in_stroke(sh, x, y, 1e-6) || sh.holds([x, y], nonzero),
     }
 }
 fn cross(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
@@ -1308,10 +1444,11 @@ mod tests {
 
     #[test]
     fn rounded_rects() {
+        let rounded = |n: &NodeData, r: [f64; 4]| corner_radii(n, None, r, [0.0, 0.0]).map(|c| rounded_segments(r, [c; 4]));
         let mut n = NodeData::of_kind(NodeKind::Element, Vec::new());
         n.attributes = vec![("rx".into(), "10".into())];
         // (`ry` auto is `rx`: two straights of 80, two of 30, and a whole ellipse of radius 10 at the corners)
-        let segs = rounded_rect(&n, None, [0.0, 0.0, 100.0, 50.0], [0.0, 0.0]).unwrap();
+        let segs = rounded(&n, [0.0, 0.0, 100.0, 50.0]).unwrap();
         let outline = flatten_in(&segs, LENGTH_STEPS);
         let length: f64 = legs(&outline).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum();
         assert!((length - (220.0 + std::f64::consts::TAU * 10.0)).abs() < 1e-3, "{length}");
@@ -1320,8 +1457,8 @@ mod tests {
         assert!(in_fill(&rect, 5.0, 25.0, true));
         // (radii at most half a side: an `rx` of 80 on a 100-wide rect is 50; none on a rect of no width)
         n.attributes = vec![("rx".into(), "80".into()), ("ry".into(), "5".into())];
-        assert!(matches!(rounded_rect(&n, None, [0.0, 0.0, 100.0, 50.0], [0.0, 0.0]).unwrap()[1], Seg::Line([50.0, 0.0])));
-        assert!(rounded_rect(&n, None, [0.0, 0.0, 0.0, 50.0], [0.0, 0.0]).is_none());
+        assert!(matches!(rounded(&n, [0.0, 0.0, 100.0, 50.0]).unwrap()[1], Seg::Line([50.0, 0.0])));
+        assert!(rounded(&n, [0.0, 0.0, 0.0, 50.0]).is_none());
     }
 
     #[test]
@@ -1587,7 +1724,8 @@ fn outline(arena: &RealmArena, id: NodeId) -> Option<Subpaths> {
         }
         Shape::Path(..) if &*n.local_name == "path" => flatten_in(&segments(&path_data(n, s.as_deref())), LENGTH_STEPS),
         Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => {
-            flatten_in(&rounded_rect(n, s.as_deref(), [x0, y0, x1 - x0, y1 - y0], vp)?, LENGTH_STEPS)
+            let r = [x0, y0, x1 - x0, y1 - y0];
+            flatten_in(&rounded_segments(r, [corner_radii(n, s.as_deref(), r, vp)?; 4]), LENGTH_STEPS)
         }
         Shape::Path(subpaths, _) => (*subpaths).clone(),
     })
