@@ -59,7 +59,7 @@ module Capybara
       # inside a JSON string, `<` cannot appear anywhere else in JSON, and
       # `JSON.parse` restores it, so the round trip is exact.
       def self.render_viewer(json_text)
-        template = (@viewer_template ||= File.read(VIEWER_TEMPLATE_PATH))
+        template = (@viewer_template ||= File.read(VIEWER_TEMPLATE_PATH, encoding: Encoding::UTF_8))
         # Block form: the replacement is taken literally, so backslashes
         # in the JSON aren't interpreted as regexp backreferences.
         template.sub(VIEWER_DATA_TOKEN) { json_text.to_s.gsub('<', '\u003c') }

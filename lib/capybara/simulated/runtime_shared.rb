@@ -8,8 +8,9 @@ module Capybara
       BRIDGE_JS        = File.expand_path('js/bridge.bundle.js',                 __dir__).freeze
       VENDOR_BUNDLE_JS = File.expand_path('../../../vendor/js/vendor.bundle.js', __dir__).freeze
 
-      def self.bridge_src        = File.read(BRIDGE_JS)
-      def self.vendor_bundle_src = File.read(VENDOR_BUNDLE_JS)
+      # (UTF-8 by name: under `LANG=C` a read without it is US-ASCII, which V8 refuses)
+      def self.bridge_src        = File.read(BRIDGE_JS, encoding: Encoding::UTF_8)
+      def self.vendor_bundle_src = File.read(VENDOR_BUNDLE_JS, encoding: Encoding::UTF_8)
 
       # Combined source baked into the V8 Snapshot: the vendor bundle first (so bridge can take
       # `globalThis.__csimVendor.streams`, streams.js), then bridge proper. The host's procs are no part
