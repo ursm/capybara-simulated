@@ -924,7 +924,7 @@ const RUNTIME = [
   'PLATFORM', 'createObject', 'rootInterface', 'inheritInterface', 'checkPlatformSteps', 'Dictionary', 'EMPTY_DICTIONARY', 'freeze', 'frozenCopy', 'rejectedPromise', 'promiseResolvedWith', 'brandKey', 'makeSlots', 'stampSlots', 'slotsOf', 'thisOf', 'thisIs', 'required', 'constructedBy', 'registerInterface', 'interfaceCheck',
   'isBufferOf', 'toBuffer', 'checkBuffer', 'toDOMString', 'toUSVString', 'toByteString', 'toEnum', 'enumValue', 'toBoolean', 'toUnsignedShort', 'toUnsignedLong', 'toShort', 'toLong', 'toUnsignedLongLong', 'toLongLong', 'toEnforcedInteger', 'toClampedInteger', 'toDouble', 'toFloat', 'toUnrestrictedFloat',
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
-  'NO_ARGUMENTS', 'pageList', 'defineConstants', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
+  'NO_ARGUMENTS', 'pageList', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'defineClassString', 'enumerable', 'installMembers',
   'defineLength', 'defineUnscopables', 'unforgeableMembers', 'putForward', 'defaultJSONOf', 'defineSetlike', 'defineMaplike',
   'ceEnter', 'ceLeave', 'exposeInterface', 'exposeNamespace'
 ];
@@ -1043,8 +1043,8 @@ const HANDLED = {
   // ([Serializable] / [Transferable]: the structured clone's to honour — platform-globals.js `cloneInto` — no member's;
   // [LegacyWindowAlias]: the Window's other names for the interface object, its implementation's to put there;
   // [LegacyOverrideBuiltIns] / [LegacyUnenumerableNamedProperties]: how a legacy platform object's names are seen —
-  // `legacyKind`; [LegacyFactoryFunction]: `Audio` / `Image` / `Option`, whose steps are prose, defined
-  // beside the interface object by its implementation — dom-class-aliases.js)
+  // `legacyKind`; [LegacyFactoryFunction]: `Audio` / `Image` / `Option`, defined with the interface object —
+  // `legacyFactories`)
   interface: [
     'Exposed', 'SecureContext', 'Global', 'LegacyUnenumerableNamedProperties', 'Serializable', 'Transferable', 'LegacyWindowAlias',
     'LegacyOverrideBuiltIns', 'LegacyFactoryFunction'
@@ -2364,7 +2364,18 @@ function elementClass(def, constructors, installed, checks) {
     throw new Error(`${name}: an element interface's constructor that is no [HTMLConstructor] is not generated yet`);
   }
   const steps = ctor ? `return construct(${name}, new.target);` : `throw new TypeError("Failed to construct '${name}': Illegal constructor");`;
-  return classFunction(def, 'Parent, construct, impl', [], [steps], installed, checks);
+  const { lines, defines } = installed;
+  return classFunction(def, 'Parent, construct, impl', [], [steps], { lines: [...lines, ...legacyFactories(def, checks)], defines }, checks);
+}
+// Its legacy factory functions (Web IDL §3.7.2; webidl.js `defineLegacyFactoryFunction`), whose object
+// `impl.construct_<Name>(…)` makes of its arguments, converted as a constructor's.
+const factoriesOf = (def) => (def.extAttrs || []).filter((e) => e.name === 'LegacyFactoryFunction');
+function legacyFactories(def, checks) {
+  return factoriesOf(def).flatMap((factory) => {
+    const name = factory.rhs.value;
+    const steps = constructorSteps(name, [{ arguments: factory.arguments }], checks, (converted) => [`return impl.construct_${name}(${converted.join(', ')});`]);
+    return [`  defineLegacyFactoryFunction('${name}', ${requiredArguments(factory)}, ${def.name}.prototype, function () {`, ...steps.map((l) => `    ${l}`), `  });`];
+  });
 }
 // The function that makes an interface's class, `define<Name>(…)`: the class — flat, `class extends Object`, which makes no
 // object before its body, its constructor's statements `steps` — chained to the class of the interface it inherits by its
@@ -2876,11 +2887,10 @@ const legacyWindowAliases = Object.fromEntries([...definitions.values()].flatMap
 // others' XMLHttpRequest).
 const MADE_GLOBALS = ['Window', ...WORKER_GLOBALS];
 const exposable = [...definitions.values()].filter((d) => d.type === 'interface' || d.type === 'callback interface' || d.type === 'namespace');
-const factoriesOf = (d) => (d.extAttrs || []).filter((e) => e.name === 'LegacyFactoryFunction').map((e) => e.rhs.value);
 const namesWhere = (test) => exposable.filter((d) => {
   const set = exposureOf(d);
   return set !== null && MADE_GLOBALS.some((g) => set.has(g)) && test(set);
-}).flatMap((d) => [d.name, ...factoriesOf(d)]).sort();
+}).flatMap((d) => [d.name, ...factoriesOf(d).map((e) => e.rhs.value)]).sort();
 const inAWorker = (set) => WORKER_GLOBALS.some((g) => set.has(g));
 const notExposedIn = {
   Window: namesWhere((set) => !set.has('Window')),
