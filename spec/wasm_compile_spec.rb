@@ -39,4 +39,25 @@ RSpec.describe 'WebAssembly compilation' do
 
     expect(s.evaluate_script('order')).to eq(%w[micro compile instantiate])
   end
+
+  # A worker's are the engine's own too: the bytes taken as it is asked — a write to them after it changes nothing — and
+  # settled in a task, after the microtasks.
+  it "settles a worker's, of the bytes it was handed" do
+    worker = <<~JS
+      const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+      const order = [WebAssembly.instantiate.length];
+      const compiled = WebAssembly.compile(bytes).then((m) => order.push('compile ' + (m instanceof WebAssembly.Module)), (e) => order.push(String(e)));
+      bytes.fill(0);
+      Promise.resolve().then(() => order.push('micro')).then(() => order.push('micro'));
+      compiled.then(() => postMessage(order));
+    JS
+    s = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/javascript'}, [worker]] if env['PATH_INFO'] == '/w.js'
+      [200, {'content-type' => 'text/html'}, ['<!doctype html><p>x<script>new Worker("/w.js").onmessage = (e) => { window.got = e.data; };</script>']]
+    })
+    s.visit '/'
+    poll_until { s.evaluate_script('!!window.got') }
+
+    expect(s.evaluate_script('got')).to eq([1, 'micro', 'micro', 'compile true'])
+  end
 end
