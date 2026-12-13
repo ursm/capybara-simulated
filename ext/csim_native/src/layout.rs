@@ -2056,6 +2056,12 @@ fn line_layout(
             }
         }};
     }
+    // What follows the word ending run `$ri` with no break opportunity between (`glued_width`): what has to fit beside it.
+    macro_rules! glued {
+        ($ri:expr) => {
+            glued_width(&runs[$ri + 1..], &run_texts[$ri + 1..], &ws_modes, content_w, pct_h)?
+        };
+    }
     let mut pending_space: Option<PendingSpace> = None;
     // An inline box OPENING where the flow stands — past a collapsed space still pending, which counts as placed
     // where the flow met it: that is where an EMPTY one sits.
@@ -2820,6 +2826,9 @@ fn line_layout(
                                 }
                                 first = false;
                             }
+                            if k == text.len() && !is_ws_u16(text[k - 1]) {
+                                unit += glued!(ri);
+                            }
                         }
                         if breaks && has_body && line_x + pending_w + ow + unit > room {
                             // The collapsed space still pending goes down first, as a HANG: it counts as placed
@@ -3081,10 +3090,9 @@ fn line_layout(
                         // A word glued to the previous one across a run boundary — no space between, a mixed-font
                         // word like `foo<b>bar</b>` or `H<sub>2</sub>O` where the edgeless inline emits no
                         // OPEN/CLOSE run to split the fonts — has `space_before` false, so the break-before test
-                        // below already skips it: it places right after the leading segment, glued, and its tail
-                        // simply overflows the line when the whole unit runs long — a mid-word run boundary is never a
-                        // line-break opportunity (CSS Text: no break within a word), and ONLY the unit's leading word is
-                        // fit-tested against the band.
+                        // below already skips it: it places right after the leading segment, glued — a mid-word run boundary
+                        // is never a line-break opportunity (CSS Text: no break within a word), and the unit's leading word
+                        // is fit-tested with all of it (`glued_width`).
                         // The collapsed space lands on the line as a fragment of ITS run — a whitespace-only inline in
                         // a larger font grows the line it sits on (Chrome: 47 for `a<span style="font-size:40px"> </span>b`
                         // in a 16px block). It grows the line only where the space STAYS, so the growth is applied once
@@ -3231,6 +3239,7 @@ fn line_layout(
                                         cw = measure_word(run, &text[u..u + ulen])?;
                                     }
                                     let ow_now: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
+                                    let glued = if u + ulen == text.len() && !per_char && !ends_word(text[u + ulen - 1]) { glued!(ri) } else { 0.0 };
                                     // A unit boundary is always an opportunity (`u > start`); the first unit breaks only
                                     // where one already preceded the word (a space / atomic / line start).
                                     let may_break = !first || preceded || !line_has_content || is_wide_unit(text[u]);
@@ -3276,7 +3285,7 @@ fn line_layout(
                                         }
                                         broke
                                     } else {
-                                        let broke = line_has_content && may_break && line_x + ow_now + cw > band_w(total) + LINE_FIT_EPS;
+                                        let broke = line_has_content && may_break && line_x + ow_now + cw + glued > band_w(total) + LINE_FIT_EPS;
                                         if broke {
                                             take_break!();
                                         }
@@ -3293,7 +3302,7 @@ fn line_layout(
                                         space_pending = false;
                                     }
                                     // An empty line still too narrow for even one character drops below the float.
-                                    drop_below_floats!(cw + ow_now);
+                                    drop_below_floats!(cw + glued + ow_now);
                                     settle_pending_oofs!();
                                     flush_open_edges!();
                                     flush_tail_gaps!();
@@ -3348,7 +3357,10 @@ fn line_layout(
                             // the unit loop above, and under `nowrap` — the one way one reaches this branch — the
                             // line never soft-wraps at all, so the whole test is moot.)
                             let may_break = space_breaks || atomic_break || ends_open;
-                            if !no_wrap && line_has_content && may_break && line_x + ow + width > band_w(total) + LINE_FIT_EPS {
+                            // (…asked of the whole unit, where the word goes on in the runs after it)
+                            let decides = !no_wrap && if line_has_content { may_break } else { !floats.borrow().is_empty() };
+                            let width_glued = width + if decides && i == text.len() && !ends_word(text[i - 1]) { glued!(ri) } else { 0.0 };
+                            if !no_wrap && line_has_content && may_break && line_x + ow + width_glued > band_w(total) + LINE_FIT_EPS {
                                 take_break!(); // break: close the line (the hanging space is dropped)
                                 broke = true;
                             }
@@ -3357,7 +3369,7 @@ fn line_layout(
                             // `nowrap` line is NOT shortened by a float and never drops — it overlaps it on one line,
                             // so skip this too.
                             if !no_wrap {
-                                drop_below_floats!(width + ow);
+                                drop_below_floats!(width_glued + ow);
                             }
                             // Flush the still-open edges onto this line (once), then place the word.
                             settle_pending_oofs!();
@@ -3624,6 +3636,65 @@ fn align_shift(align: u8, rtl: bool, free: f64) -> f64 {
         _ => 0.0,
     }
 }
+// How far the runs after a word, `runs` on, go on with no break opportunity: the rest of a word an inline box, a comment or
+// another font splits — `body text<!-- -->more` wraps before `text` — with the edges of the inline boxes between, a run that
+// does not wrap (`ws_modes`) whole.
+fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Option<(bool, bool, bool)>, content_w: f64, pct_h: f64) -> Option<f64> {
+    let mut width = 0.0;
+    for (run, text) in runs.iter().zip(run_texts) {
+        match run.kind {
+            RUN_OPEN => {
+                let ib = inline_box(run.font as usize).resolved(content_w, pct_h);
+                width += ib.ml + ib.left;
+            }
+            RUN_CLOSE => {
+                let ib = inline_box(run.font as usize).resolved(content_w, pct_h);
+                width += ib.right + ib.mr;
+            }
+            RUN_OOF | RUN_FLOAT => {}
+            RUN_TEXT => {
+                let text: &[u16] = text.as_ref()?;
+                let (no_wrap, preserve, break_nl) = ws_modes(run.ws_mode)?;
+                if no_wrap {
+                    let end = if break_nl { text.iter().position(|&u| u == 0x0A).unwrap_or(text.len()) } else { text.len() };
+                    if preserve {
+                        width += measure_at(run, &text[..end], 0.0)?;
+                    } else {
+                        let space_w = measure_word(run, &[0x20])?;
+                        let mut spaced = false;
+                        for piece in text[..end].chunk_by(|&a, &b| is_ws_u16(a) == is_ws_u16(b)) {
+                            if is_ws_u16(piece[0]) {
+                                spaced = true;
+                            } else {
+                                width += if std::mem::take(&mut spaced) { space_w } else { 0.0 } + measure_word(run, piece)?;
+                            }
+                        }
+                    }
+                    if end < text.len() || text.last().is_some_and(|&u| is_ws_u16(u)) {
+                        break;
+                    }
+                    continue;
+                }
+                // (…up to its first opportunity: white space, a hyphen, a wide character — or any character, under `word-break:
+                // break-all`)
+                let end = text.iter().position(|&u| is_ws_u16(u) || is_wide_unit(u)).unwrap_or(text.len());
+                if text.is_empty() {
+                    continue;
+                }
+                if end == 0 || matches!(run.metric as u8, 1 | 4..) {
+                    break;
+                }
+                let end = hyphen_piece_end(text, 0, end);
+                width += measure_word(run, &text[..end])?;
+                if end < text.len() || ends_word(text[end - 1]) {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    Some(width)
+}
 // An out-of-flow marker waiting on an inline's unplaced opening edge (`line_layout`): its record, the relative offset of
 // the inlines around it, how many inlines are open around it, the pen and line it was written at, and whether its box is
 // block-level.
@@ -3757,6 +3828,11 @@ fn ends_with_break(u: u16) -> bool {
     is_hyphen_unit(u)
         || is_wide_unit(u)
         || matches!(u, 0x09 | 0x0A | 0x0C | 0x0D | 0x20 | 0x1680 | 0x2000..=0x2006 | 0x2008..=0x200B | 0x2028 | 0x2029 | 0x205F | 0x3000)
+}
+// …or a soft hyphen, which its own line may break at too: the word ending in either is fitted to the line without the runs
+// after it.
+fn ends_word(u: u16) -> bool {
+    u == SOFT_HYPHEN || ends_with_break(u)
 }
 // Where the HYPHEN PIECE starting at `u` ends: after the first hyphen the word may break at, which the piece
 // keeps (`well-known` is `well-` then `known`), or at the word's end where there is none. Only hyphens cut here: a

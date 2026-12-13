@@ -5,6 +5,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 require_relative 'support/layout_golden'
 # …and the enumerator the Unicode drift check asks the engine with.
 require_relative 'support/unicode_classes'
@@ -885,14 +886,11 @@ RSpec.describe 'native layout L2 text-block' do
   it 'matches a glued mixed-font prefix followed by a real space and more words' do
     expect_layout('<div style="width:120px">pre<b>fix</b>ed words then more that keep wrapping onward past the edge here</div>')
   end
-  # The over-break guard: the glued unit's LEADING segment (`xx`) fits the current line but the WHOLE unit
-  # (`xx` + the long bold tail) does not. The greedy breaker commits the unit to the line on the
-  # leading segment alone and lets the tail OVERFLOW — a mid-word run boundary is never a break opportunity —
-  # so this is ONE line. Fit-testing the whole unit instead would wrap it to a second line (a silent-wrong).
-  it 'matches a glued unit whose leading segment fits but whose tail overflows the line (no extra break)' do
+  # …and when only its leading segment (`xx`) does: the unit is fitted whole, so it overflows a line of its own.
+  it 'matches a glued unit whose leading segment alone fits the line' do
     expect_layout('<div style="width:120px">x xx<b>xxxxxxxxxxxxxxxx</b></div>')
   end
-  it 'matches a subscript tail overflowing after a fitting leading segment' do
+  it 'matches a subscript tail too long for the line its leading segment fits' do
     expect_layout('<div style="width:90px">word H<sub>2222222222222</sub></div>')
   end
 
@@ -2098,5 +2096,27 @@ RSpec.describe 'native text unicode classes' do
         }
       end
     end
+  end
+
+  # A word split by inline boundaries, comments or a soft hyphen is one word still: no line breaks in it but where one
+  # of its characters lets it (CSS Text 3 §5).
+  it 'keeps a word split between elements on one line' do
+    expect_boxes(
+      '<div style="width:80px">body <b class=m>text</b><!-- --><i class=m>more</i> words</div>' => [[0, 22, 38, 22], [38, 22, 38, 22]],
+      '<div style="width:80px">body <b class=m>te</b><span style="padding:0 5px"><i class=m>mo</i></span>re x</div>' => [[0, 22, 19, 22], [24, 22, 19, 22]],
+      '<div style="width:80px">aa <b class=m>bb</b><b style="white-space:nowrap">cc dd</b><i class=m>e</i></div>' => [[0, 22, 19, 22], [67, 22, 10, 22]],
+      '<div style="width:80px">aa <b class=m>bbbb</b><b style="word-break:break-all">cccccc</b><i class=m>e</i></div>' => [[29, 0, 38, 22], [48, 22, 10, 22]],
+      '<div style="width:80px">aa <b class=m>bbb</b><i class=m>-cc</i> d</div>' => [[29, 0, 29, 22], [0, 0, 67, 44]],
+      '<div style="width:80px">aa <b class=m>bbb-</b><i class=m>cccc</i> d</div>' => [[29, 0, 38, 22], [0, 22, 38, 22]],
+      '<div style="width:80px">aa <b class=m>bbbb</b><i class=m>漢字</i> d</div>' => [[29, 0, 38, 22], [0, 22, 32, 22]],
+      '<div style="width:80px">aa <b class=m>bbbbbbbb</b><i class=m>cccc</i> d</div>' => [[0, 22, 77, 22], [77, 22, 38, 22]],
+      '<div style="width:80px"><u style="float:left;width:40px;height:22px"></u><b class=m>bb</b><i class=m>cccc</i> d</div>' => [[0, 22, 19, 22], [19, 22, 38, 22]],
+      '<div style="width:80px;overflow-wrap:anywhere">aa <b class=m>bbbb</b><i class=m>cccc</i> d</div>' => [[0, 22, 38, 22], [38, 22, 38, 22]],
+      '<div style="width:80px;white-space:pre-wrap">aa <b class=m>bbbb</b><i class=m>cccc</i> d</div>' => [[0, 22, 38, 22], [38, 22, 38, 22]],
+      '<div style="width:80px">aa <b class=m>bbb</b><img class=m style="width:20px;height:5px;vertical-align:top"> d</div>' => [[29, 0, 29, 22], [58, 0, 20, 5]],
+      '<div style="width:80px">aa <b class=m>bbbb</b><u></u><i class=m>cc</i>&shy;<b class=m>dd</b></div>' => [[0, 22, 38, 22], [38, 22, 19, 22], [58, 22, 19, 22]],
+      '<div style="width:80px">aa <b class=m>bb&shy;</b><i class=m>cccc</i></div>' => [[29, 0, 29, 22], [0, 22, 38, 22]],
+      '<div style="width:60px"><u style="float:left;width:8px;height:30px"></u>bbbb&shy;<i class=m>cccc</i></div>' => [[8, 22, 38, 22]]
+    )
   end
 end
