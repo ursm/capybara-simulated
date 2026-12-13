@@ -458,22 +458,9 @@ css/css-flexbox/balance/flex-wrap-valid.html:
 - e.style['flex-wrap'] = "balance" should set the property value
 - e.style['flex-wrap'] = "wrap balance" should set the property value
 - e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/canvas-dynamic-change-001.html:
-- ".flexbox 1"
 css/css-flexbox/dynamic-grid-flex-abspos.html:
 - ".relpos 4"
 - ".relpos 8"
-css/css-flexbox/flex-aspect-ratio-img-column-011.html:
-- ".flexbox 10"
-- ".flexbox 7"
-css/css-flexbox/flex-aspect-ratio-img-column-017.html:
-- img 1
-css/css-flexbox/flex-aspect-ratio-img-row-013.html:
-- img 1
-- img 2
-- img 3
-- img 4
-- img 5
 css/css-flexbox/flex-basis-009.html:
 - "#flexbox 1"
 css/css-flexbox/flex-basis-013.html:
@@ -528,8 +515,6 @@ css/css-flexbox/flex-minimum-size-001.html:
 - ".flexbox, .inline-flexbox 6"
 css/css-flexbox/flex-minimum-size-002.html:
 - ".flexbox 1"
-css/css-flexbox/flex-minimum-size-003.html:
-- img 2
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
@@ -552,8 +537,6 @@ css/css-flexbox/flex-wrap-column-grow.html:
 - Single flex-grow item fills multi-line column container height
 - flex-grow distributes space proportionally
 - flex-grow respects max-height on individual items
-css/css-flexbox/flexitem-stretch-image.html:
-- ".flexbox 1"
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_min-auto-size.html:
 - Computed min-width/min-height of specified auto with display:none which would otherwise
   have been a flex item.
@@ -561,54 +544,6 @@ css/css-flexbox/image-as-flexitem-size-002.html:
 - ".flexbox > img 4"
 css/css-flexbox/image-as-flexitem-size-002v.html:
 - ".flexbox > img 4"
-css/css-flexbox/image-as-flexitem-size-003.html:
-- ".flexbox > img 1"
-- ".flexbox > img 12"
-- ".flexbox > img 14"
-- ".flexbox > img 18"
-- ".flexbox > img 2"
-- ".flexbox > img 4"
-- ".flexbox > img 5"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-- ".flexbox > img 8"
-- ".flexbox > img 9"
-css/css-flexbox/image-as-flexitem-size-003v.html:
-- ".flexbox > img 1"
-- ".flexbox > img 12"
-- ".flexbox > img 14"
-- ".flexbox > img 18"
-- ".flexbox > img 2"
-- ".flexbox > img 4"
-- ".flexbox > img 5"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-- ".flexbox > img 8"
-- ".flexbox > img 9"
-css/css-flexbox/image-as-flexitem-size-004.html:
-- ".flexbox > img 1"
-- ".flexbox > img 10"
-- ".flexbox > img 11"
-- ".flexbox > img 13"
-- ".flexbox > img 15"
-- ".flexbox > img 3"
-- ".flexbox > img 4"
-- ".flexbox > img 5"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-- ".flexbox > img 8"
-css/css-flexbox/image-as-flexitem-size-004v.html:
-- ".flexbox > img 1"
-- ".flexbox > img 10"
-- ".flexbox > img 11"
-- ".flexbox > img 13"
-- ".flexbox > img 15"
-- ".flexbox > img 3"
-- ".flexbox > img 4"
-- ".flexbox > img 5"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-- ".flexbox > img 8"
 css/css-flexbox/image-as-flexitem-size-006.html:
 - ".flexbox > img 1"
 - ".flexbox > img 15"
@@ -686,9 +621,6 @@ css/css-flexbox/percentage-heights-003.html:
 - ".flexbox 3"
 - ".flexbox 4"
 - ".flexbox 5"
-css/css-flexbox/percentage-heights-012.html:
-- ".flexbox 4"
-- ".flexbox 9"
 css/css-flexbox/percentage-heights-013.html:
 - ".flexbox 4"
 css/css-flexbox/percentage-size-quirks-002.html:
@@ -897,10 +829,6 @@ css/css-sizing/aspect-ratio/flex-aspect-ratio-025.html:
 - "== css/reference/ref-filled-green-200px-square.html"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-026.html:
 - "== css/reference/ref-filled-green-200px-square.html"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-027.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-028.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-039.html:

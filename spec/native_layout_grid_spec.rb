@@ -945,4 +945,34 @@ RSpec.describe 'native layout grid' do
     expect_layout(body)
     expect(laid_out_rect(body)).to eq([0, 0, 200, 60])
   end
+
+  # A column is as wide as its items' MARGIN boxes: read without them, an item in an `auto` one was squeezed by its own.
+  it "sizes a column by its items' margins" do
+    {
+      'auto 1fr'        => ['<div style="margin:5px;width:30px">a</div>', 40],
+      'min-content 1fr' => ['<canvas width="100" height="50" style="margin:0 5px"></canvas>', 110],
+      'auto auto 1fr'   => ['<div style="margin:0 20px;width:30px;grid-column:span 2">a</div>', 70]
+    }.each do |columns, (item, chrome)|
+      body = %(<div style="display:grid;grid-template-columns:#{columns};width:300px">#{item}<div id="m">b</div></div>)
+      expect_layout(body)
+      expect(laid_out_rect(body)[0]).to eq(chrome), body
+    end
+  end
+
+  # Where an absolutely positioned child with no inset of its own sits: aligned in the content box as its only item (CSS
+  # Grid 2 §9.1), Chrome 159's and Firefox 162's alike.
+  it 'aligns an absolutely positioned child at its static position' do
+    {
+      ''                                                       => [0, 0],
+      'place-items:center'                                     => [90, 25],
+      'justify-items:end'                                      => [180, 0],
+      'place-items:center;padding:5px;width:190px;height:50px' => [90, 25],
+      'place-content:center'                                   => [0, 0]
+    }.each do |css, at|
+      body = %(<div style="display:grid;width:200px;height:60px;#{css}"><b id="m" style="position:absolute;width:20px;height:10px"></b><i>x</i></div>)
+      expect_layout(body)
+      expect(laid_out_rect(body)).to eq([*at, 20, 10]), body
+    end
+    expect(laid_out_rect('<div style="display:grid;width:200px;height:60px"><b id="m" style="position:absolute;width:20px;height:10px;place-self:end"></b></div>')).to eq([180, 50, 20, 10])
+  end
 end

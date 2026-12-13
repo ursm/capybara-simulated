@@ -363,9 +363,9 @@ pub(crate) struct Input {
     // `CLIP_SCROLLS`) — its overflow once the viewport has taken the root's, and the body's where the root has none
     // (`Walk::clip_flags`). No layout reads it: it rides to the box, for the geometry (geometry.rs).
     pub(crate) clip: u8,
-    // A `<button>`, or an image button that is its label: as wide as its CONTENT wants, whatever display it has and however much room it is given
-    // (HTML's button layout IS shrink-to-fit — `block_child_width` routes an auto-width one through the
-    // content-sized path), and its baseline is its content's however it scrolls (`child_baselines`).
+    // A `<button>`, or an image button that is its label: as wide as its CONTENT wants, whatever display it has and however
+    // much room it is given (HTML's button layout IS shrink-to-fit — `block_child_width` routes an auto-width one through
+    // the content-sized path), and its baseline is its content's however it scrolls (`child_baselines`).
     pub(crate) is_button: bool,
     // TABLE: whether the box is the table's OWN to size — an in-flow block-level table, whose auto width
     // shrink-to-fits its columns (§17.5.2). False where the parent handed it a box (a grid area, a flex item's
@@ -459,8 +459,6 @@ pub(crate) struct Input {
     pub(crate) lays_out_children: bool,
     pub(crate) ratio: bool,
     pub(crate) ratio_only: bool,
-    // The box has no content height to floor a flex column's automatic minimum at (an image, a ratio box).
-    pub(crate) shrinks_to_nothing: bool,
     // …and whether it is a FORM CONTROL — an `<input>`, a `<select>`, a `<textarea>`, a `<meter>`, a `<progress>` —
     // whose percentage max-width compresses nothing, where every other replaced box's does (CSS Sizing 3 §5.2.2 as
     // Chrome and Firefox read it).
@@ -587,7 +585,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, shrinks_to_nothing, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -715,7 +713,6 @@ impl Input {
             && lays_out_children.bit_eq(&o.lays_out_children)
             && ratio.bit_eq(&o.ratio)
             && ratio_only.bit_eq(&o.ratio_only)
-            && shrinks_to_nothing.bit_eq(&o.shrinks_to_nothing)
             && form_control.bit_eq(&o.form_control)
             && control_baseline.bit_eq(&o.control_baseline)
             && control_font_box.bit_eq(&o.control_font_box)
@@ -875,6 +872,10 @@ impl Input {
         n.height = if n.border_box { h } else { (h - n.edges_y()).max(0.0) };
         n.item_auto_height = false;
         n
+    }
+    // Whether a size it declares — by its place in `pct_sizes` — is a percentage.
+    fn pct_size(&self, k: usize) -> bool {
+        !self.pct_sizes[k].is_nan() || self.pct_math[k] != NO_MATH
     }
     // This record with its automatic height through its preferred aspect ratio from the border-box width `w` it is laid
     // out at (CSS Sizing 4 §5.2) — a non-replaced box's: a replaced one's is its intrinsic size's — the box-sizing box's
@@ -4481,11 +4482,7 @@ fn measure_uncached(
     // through `used_width` (or a flex size), the height derived here; no children, no baseline of its own
     // (a container synthesises its bottom edge), margins that never adjoin.
     if n.replaced && !n.lays_out_children {
-        // Its CONTENT height, when a flex column asks for it as the automatic minimum (MEASURE_AUTO_HEIGHT →
-        // `item_auto_height`): an image, or a box with an intrinsic RATIO, has none of its own to hold (Chrome:
-        // an img in a 20px column shrinks to 13.33); a ratio-less control keeps its intrinsic height (an input
-        // stays 21) — `shrinks_to_nothing`, decided where the intrinsic size is.
-        let h = if n.item_auto_height && n.shrinks_to_nothing { 0.0 } else { replaced_height(&n, w) };
+        let h = replaced_height(&n, w);
         boxes[i].nid = n.nid;
         boxes[i].w = w;
         boxes[i].h = h;
@@ -5516,15 +5513,15 @@ fn flex_column_sizes(
             shrink_to_fit_width(c, avail_w, inputs, runs, run_texts, grids, children)?
         };
         width[p] = used_width(&k, auto_w);
-        // STRETCH beats an intrinsic size: a replaced item with a size but no ratio (a control, an iframe) is the
-        // line's cross size; a ratio box keeps its own (nothing is re-derived through the ratio).
-        if k.replaced && !k.ratio && k.flex_stretch && !multiline {
+        // (STRETCH beats an intrinsic size: a replaced item is the line's cross size, its height through its ratio from
+        // that)
+        if k.replaced && k.flex_stretch && !multiline {
             let extra = if k.border_box { 0.0 } else { k.edges_x() };
             let to_border = |v: f64| if is_auto(v) { v } else { v + extra };
             width[p] = clamp_min_max(avail_w, to_border(k.min_w), to_border(k.max_w));
         }
         if k.replaced {
-            decl_h[p] = replaced_box(&k, auto_w).1; // a replaced item's height is definite (its size, at that width)
+            decl_h[p] = replaced_height(&k, width[p]); // a replaced item's height is definite (its size, at that width)
         } else if !is_auto(k.height) {
             let edges_y = k.edges_y();
             let h = if k.border_box { k.height.max(edges_y) } else { k.height + edges_y };
@@ -5798,7 +5795,21 @@ fn measure_flex(
             }
         }
     } else {
-        let widths = match flex_row_sizes(&kids, &flow, &mut lines, content_w, gap, n.flex_wrap, inputs, runs, run_texts, grids, children) {
+        // (…a stretched replaced item's cross size is definite in a single line of a definite one (§9.8), and its width is
+        // that through its ratio: Chrome and Firefox make a 100x50 canvas 160 wide in an 80px-tall row. Held for the sizing
+        // alone, the line it is then in stretching it)
+        let held: Vec<(usize, Input)> = match n.definite_content_h().filter(|_| !n.flex_wrap) {
+            Some(cross) => flow.iter().map(|&p| (kids[p], inputs[kids[p]].get())).filter(|(_, k)| k.replaced && k.ratio && k.flex_stretch).map(|(c, k)| {
+                inputs[c].set(k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
+                (c, k)
+            }).collect(),
+            None => Vec::new(),
+        };
+        let widths = flex_row_sizes(&kids, &flow, &mut lines, content_w, gap, n.flex_wrap, inputs, runs, run_texts, grids, children);
+        for (c, k) in held {
+            inputs[c].set(k);
+        }
+        let widths = match widths {
             Some(ws) => ws,
             None => {
                 failed.set(true);
@@ -7450,7 +7461,7 @@ pub(crate) fn grid_last_item_columns(places: &[f64], col_count: usize) -> (usize
     cells.last().map_or((0, 1), |cell| (cell.col, cell.span))
 }
 
-// Each column's (min, max) content contribution: the widest item placed in it — a spanning item's contribution
+// Each column's (min, max) content contribution: the widest item's margin box placed in it — a spanning item's contribution
 // divided EVENLY across its columns (coarser than §12.5's spanning-item distribution). `None` when an item's
 // intrinsic widths aren't measurable, which declines the pass rather than lay out a wrong column.
 fn grid_column_content(
@@ -7467,10 +7478,11 @@ fn grid_column_content(
     for (k, &c) in kids.iter().enumerate() {
         let cell = cells[k];
         let (min, max) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
+        let margins = inputs[c].get().decl_margin_x;
         let span = cell.span as f64;
         for col in cols.iter_mut().skip(cell.col).take(cell.span) {
-            col.0 = col.0.max(min / span);
-            col.1 = col.1.max(max / span);
+            col.0 = col.0.max((min + margins) / span);
+            col.1 = col.1.max((max + margins) / span);
         }
     }
     Some(cols)
@@ -7573,8 +7585,7 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     // width it declares (an image, a canvas, a video, a frame: Chrome and Firefox squeeze each to its room). Chrome and
     // Firefox: a `width: 100%` input in a `width: 50px` cell leaves the cell 52 wide, a `width: 300px; max-width: 100%`
     // image shrinks a float to its 100px room, and a `max-width: 100%` input does not (185 in that float).
-    let pct = |k: usize| !n.pct_sizes[k].is_nan() || n.pct_math[k] != NO_MATH;
-    let inner_min = if n.replaced && (pct(0) || (!n.form_control && pct(3))) { 0.0 } else { inner_min };
+    let inner_min = if n.replaced && (n.pct_size(0) || (!n.form_control && n.pct_size(3))) { 0.0 } else { inner_min };
     // `width: min-content` / `max-content` PIN the box to that one figure (CSS Sizing 3 §5) — the box asks for
     // the same width whatever room it is offered, so both of an ancestor's figures see it; `fit-content` leaves
     // the range, and the room decides between them. (A keyword is basis-independent, so the same bit that
@@ -7718,13 +7729,14 @@ fn runs_intrinsic(n: &Input, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[
 }
 
 // A box's min-content WIDTH as a flex item's automatic minimum (§4.5): the content's min-content plus the box's
-// RESOLVED edges (this is a floor on a used size, not an intrinsic contribution — see the body), capped by a declared
-// width (border-box per `box-sizing`; a percentage is auto, `decl_w`).
+// RESOLVED edges (this is a floor on a used size, not an intrinsic contribution — see the body), capped by the width it
+// declares (border-box per `box-sizing`).
 fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
     let n = inputs[i].get();
-    let declared = |n: &Input| if n.decl_border_box { n.decl_w } else { n.decl_w + n.edges_x() };
+    // (…the specified size suggestion, a percentage against the container resolved: its size is settled here)
+    let suggested = |content: f64| if is_auto(n.width) { content } else { content.min(n.width + if n.border_box { 0.0 } else { n.edges_x() }) };
     if let Some(w) = Some(&n).filter(|n| n.replaced && !n.lays_out_children).and_then(|n| replaced_own_width(n, None)) {
-        return Some(if is_auto(n.decl_w) { w } else { declared(&n).min(w) });
+        return Some(suggested(w));
     }
     // A TABLE answers for itself, and its figure is already a BORDER box (the frame included), so no edges go on
     // top of it — `intrinsic_widths` returns its own algorithm's, a declared width still pinning it.
@@ -7737,13 +7749,10 @@ fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     let content = content_intrinsic(i, inputs, runs, run_texts, grids, children)?.0 + n.edges_x();
     // (…a box whose preferred aspect ratio transfers a definite height across — its content size suggestion that width,
     // Flexbox §4.5: Chrome and Firefox keep a `height: 50px; aspect-ratio: 2` item 100 wide in a full row)
-    if let Some(transferred) = ratio_width(&n).filter(|_| is_auto(n.decl_w)) {
+    if let Some(transferred) = ratio_width(&n).filter(|_| is_auto(n.width)) {
         return Some(transferred.max(content));
     }
-    if is_auto(n.decl_w) {
-        return Some(content);
-    }
-    Some(declared(&n).min(content))
+    Some(suggested(content))
 }
 
 // A flex container's (min-content, max-content) CONTENT widths (CSS Flexbox §9.9.1, coarsely): its in-flow
@@ -8430,10 +8439,8 @@ fn measure_grid(
     for &c in &children[i] {
         let cn = inputs[c].get();
         if cn.out_of_flow != 0 {
-            // §4.1: its static position is the grid's content origin (the content's right edge where the inline
-            // axis runs from there), whatever precedes it; sized and placed by place_out_of_flow.
-            boxes[c].x = if n.from_right() { content_left + content_w } else { content_left };
-            boxes[c].y = content_top_rel;
+            // (…sized, and aligned in the content box, by `place_out_of_flow`)
+            [boxes[c].x, boxes[c].y] = [content_left, content_top_rel];
         }
     }
     // An intrinsic track (auto / min|max-content / fit-content / a minmax side) sizes from the items' content —
@@ -8687,31 +8694,6 @@ fn child_baselines(order: impl Iterator<Item = usize> + Clone, inputs: &[Cell<In
 // the other axis from a declared one (or from the room, for a ratio-only box); min/max clamp through the ratio
 // (the binding clamp scales the content box, the other axis follows) or plainly without one; a
 // border box is floored at its own edges. Never auto-height: a replaced box is definite.
-// …and the width, edges in, it wants of itself, whatever its own width is declared: its natural one, or what its height —
-// as declared, or as a `min-height` or `max-height` leaves it — gives it through its ratio. A ratio-only box with no
-// height of its own takes the `room` on offer; None where none is, and no `min-height` gives it one. (Chrome and Firefox:
-// a shrink-to-fit box around an icon of `height: 16px` and a square view box is 16px wide.)
-fn replaced_own_width(n: &Input, room: Option<f64>) -> Option<f64> {
-    let k = Input { width: f64::NAN, min_w: f64::NAN, max_w: f64::NAN, ..*n };
-    if !k.ratio_only || !is_auto(k.height) {
-        return Some(replaced_box(&k, 0.0).0);
-    }
-    match room {
-        Some(room) => Some(replaced_box(&k, room).0),
-        None if k.min_h > 0.0 => Some(replaced_box(&Input { height: k.min_h, ..k }, 0.0).0),
-        None => None,
-    }
-}
-// …and its height at the border-box width `w` it is laid out at: the one of its own size, or — squeezed or stretched to
-// another by its container — through its ratio from that width.
-fn replaced_height(n: &Input, w: f64) -> f64 {
-    let (own, h) = replaced_box(n, w);
-    if (own - w).abs() < 1e-6 || !n.ratio || !is_auto(n.height) {
-        return h;
-    }
-    let width = if n.border_box { w } else { (w - n.edges_x()).max(0.0) };
-    replaced_box(&Input { width, min_w: f64::NAN, max_w: f64::NAN, ..*n }, w).1
-}
 fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
     let (extra_w, extra_h) = (n.edges_x(), n.edges_y());
     let (w_decl, h_decl) = (!is_auto(n.width), !is_auto(n.height));
@@ -8781,6 +8763,32 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
         height = height.max(extra_h);
     }
     (width, height)
+}
+// …and the width, edges in, it wants of itself, whatever its own width is declared: its natural one, or what its height —
+// as declared, or as a `min-height` or `max-height` leaves it — gives it through its ratio. A ratio-only box with no
+// height of its own takes the `room` on offer; where none is, a percentage width's is the default object size's 300 (its
+// edges included), and None is any other's, but for a `min-height`. (Chrome and Firefox: a shrink-to-fit box around an
+// icon of `height: 16px` and a square view box is 16px wide, and one around an icon of `width: 100%` 300.)
+fn replaced_own_width(n: &Input, room: Option<f64>) -> Option<f64> {
+    let k = Input { width: f64::NAN, min_w: f64::NAN, max_w: f64::NAN, ..*n };
+    if !k.ratio_only || !is_auto(k.height) {
+        return Some(replaced_box(&k, 0.0).0);
+    }
+    match room {
+        Some(room) => Some(replaced_box(&k, room).0),
+        None if k.min_h > 0.0 => Some(replaced_box(&Input { height: k.min_h, ..k }, 0.0).0),
+        None => Some(300.0).filter(|_| n.pct_size(0)),
+    }
+}
+// …and its height at the border-box width `w` it is laid out at: the one of its own size, or — squeezed or stretched to
+// another by its container — through its ratio from that width.
+fn replaced_height(n: &Input, w: f64) -> f64 {
+    let (own, h) = replaced_box(n, w);
+    if (own - w).abs() < 1e-6 || !n.ratio || !is_auto(n.height) {
+        return h;
+    }
+    let width = if n.border_box { w } else { (w - n.edges_x()).max(0.0) };
+    replaced_box(&Input { width, min_w: f64::NAN, max_w: f64::NAN, ..*n }, w).1
 }
 
 // Convert the relative boxes to absolute document coordinates: add each node's absolute border-box
@@ -9064,6 +9072,14 @@ fn place_out_of_flow(
         } else {
             (ix + along(cross_far, inner_w, cross, w), iy + along(pn.flex_main_reverse, inner_h, main, main_box))
         }
+    } else if pn.display == DISPLAY_GRID {
+        // …or for a grid container the box aligned in its content box as its sole item (CSS Grid 2 §9.1: by its own
+        // `justify-self` and `align-self`, an inline axis from the right starting there).
+        let [across, down] = n.grid_self.map(grid_align_frac);
+        let across = if pn.from_right() { 1.0 - across } else { across };
+        let free_x = pn.content_w(boxes[parent].w) - w - ml - mr;
+        let free_y = (boxes[parent].h - pn.edges_y()).max(0.0) - h - mt - mb;
+        (px + pn.bl + pn.pl + ml + free_x * across, py + pn.bt + pn.pt + mt + free_y * down)
     } else if pn.from_right() && pn.display != DISPLAY_TABLE {
         // …and an inline axis running from the RIGHT puts the static corner at the content's right edge, less
         // the box (`from_right`, which asks for that physical side — a vertical mode's rtl has none).
@@ -9435,7 +9451,6 @@ mod tests {
             replaced: false,
             ratio: false,
             ratio_only: false,
-            shrinks_to_nothing: false,
             form_control: false,
             control_baseline: 0,
             control_font_box: 0.0,

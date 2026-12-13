@@ -94,6 +94,63 @@ RSpec.describe 'native layout replaced-leaf' do
     expect(session.evaluate_script("document.getElementById('squeezed').getBoundingClientRect().height")).to eq(15)
   end
 
+  # The boxes of shapes in a container 300px wide, `[width, height]` of the container's child and of its own: Chrome's and
+  # Firefox's alike.
+  def expect_sizes(shapes)
+    session = simulated_session(page(shapes.keys.map {|html| %(<div class="c" style="width:300px;height:200px;font:16px/22px monospace">#{html}</div>) }.join))
+    session.visit '/'
+
+    got = session.evaluate_script(<<~JS)
+      [...document.querySelectorAll('.c > div')].map((c) => [c, c.firstChild].map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }))
+    JS
+
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
+  # A percentage width is of the box the replaced one sizes: one of a ratio alone gives that box the default object size's
+  # 300 (CSS Sizing 3 §5.2.1's compressible box, whose max-content contribution is kept) — where none is declared, nothing.
+  it 'gives a box shrunk to fit a ratio alone the default object width under a percentage' do
+    svg = ->(css) { %(<svg viewBox="0 0 20 10" style="display:block;#{css}"></svg>) }
+
+    expect_sizes(
+      %(<div style="display:inline-block">#{svg['width:100%']}</div>)                                   => [[300, 150], [300, 150]],
+      %(<div style="display:inline-block">#{svg['width:50%']}</div>)                                    => [[300, 75], [150, 75]],
+      %(<div style="display:inline-flex">#{svg['width:100%']}</div>)                                    => [[300, 150], [300, 150]],
+      %(<div style="display:inline-grid">#{svg['width:50%']}</div>)                                     => [[300, 75], [150, 75]],
+      %(<div style="float:left">#{svg['width:calc(50% - 10px)']}</div>)                                 => [[300, 70], [140, 70]],
+      %(<div style="display:inline-block">#{svg['width:50%;padding:4px']}</div>)                        => [[300, 83], [158, 83]],
+      %(<div style="display:inline-block">#{svg['width:100%;padding:4px;box-sizing:border-box']}</div>) => [[300, 154], [300, 154]],
+      %(<div style="display:inline-block">#{svg['']}</div>)                                             => [[0, 0], [0, 0]]
+    )
+  end
+
+  # (…the specified size suggestion of its automatic minimum, Flexbox §4.5: a percentage of a definite container is definite)
+  it 'lets a flex item be as narrow as the percentage it declares' do
+    expect_sizes(
+      '<div style="display:flex;width:60px"><canvas width="100" height="50" style="width:50%"></canvas></div>'                    => [[60, 15], [30, 15]],
+      '<div style="display:flex;width:60px"><svg viewBox="0 0 20 10" width="100" style="width:calc(50% + 5px)"></svg></div>' => [[60, 17.5], [35, 17.5]],
+      '<div style="display:flex;width:60px"><div style="width:50%">aaaaaaaaaa bb</div></div>'                                      => [[60, 44], [30, 44]]
+    )
+  end
+
+  # `align-self: normal` stretches a flex item whatever its ratio, and a definite cross size gives the main one through it
+  # (Flexbox §9.4 step 11, §9.8).
+  it 'stretches a replaced flex item across its line' do
+    item = ->(container, css = '') { %(<div style="display:flex;#{container}"><canvas width="100" height="50" style="#{css}"></canvas></div>) }
+
+    expect_sizes(
+      item['height:80px']                                              => [[300, 80], [160, 80]],
+      item['min-height:80px']                                          => [[300, 80], [100, 80]],
+      item['height:80px', 'width:60px']                                => [[300, 80], [60, 80]],
+      item['height:80px', 'margin:5px']                                => [[300, 80], [140, 70]],
+      item['height:80px', 'align-self:center']                         => [[300, 80], [100, 50]],
+      item['flex-direction:column;width:180px']                        => [[180, 90], [180, 90]],
+      item['flex-direction:column;width:180px', 'height:20px']         => [[180, 20], [180, 20]],
+      item['flex-direction:column;width:180px', 'max-width:140px']     => [[180, 70], [140, 70]],
+      item['flex-direction:column;width:180px;align-items:flex-start'] => [[180, 50], [100, 50]]
+    )
+  end
+
   # An `<svg>`'s intrinsic size is its `width` / `height` attributes where they are absolute lengths, and its `viewBox`
   # its ratio (SVG 2 §8.2): what a flex item's basis reads. Read off the viewBox alone, every icon set's
   # `<svg width="16" height="16">` was 300 wide in a flex row — a Tailwind icon button 36 tall. Chrome's [w, h] for the

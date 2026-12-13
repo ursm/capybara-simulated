@@ -144,6 +144,8 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     alt = size(s2, 'alt')
     expect(alt).to eq([size(s2, 'text')[0], 15])
     expect(size(s2, 'title')).to eq(alt)
+    s2.execute_script("document.head.append(Object.assign(document.createElement('style'), {textContent: '#alt::before, #alt::after { content: \"zzzzzz\" }'}))")
+    expect(size(s2, 'alt')).to eq(alt)
     expect(size(s2, 'block')).to eq(alt)
     expect(size(s2, 'none')).to eq(size(s2, 'submit'))
     expect(size(s2, 'sized')).to eq([100, 40])

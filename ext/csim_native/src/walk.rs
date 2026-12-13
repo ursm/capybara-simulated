@@ -631,9 +631,10 @@ impl<'a> Generated<'a> {
 }
 // What `id`'s `::before` (0) or `::after` (1) renders as the style engine styled it: its text (empty for a box that
 // holds none), or None where it generates no box.
-// (…an `<img>` rendering its alt text, a non-replaced element, among those that do: Chrome draws both, Firefox `::after`)
+// (…an `<img>` rendering its alt text, a non-replaced element, among those that do: Chrome draws both, Firefox `::after`;
+// an image button rendering its is a control still, and neither draws one)
 pub(crate) fn generated_text_of(arena: &RealmArena, id: NodeId, which: usize) -> Option<Vec<u16>> {
-    let generates = |n: &crate::dom::NodeData| !NO_GENERATED_CONTENT.contains(&n.rendering_tag()) || fallback_text(arena, id, n).is_some();
+    let generates = |n: &crate::dom::NodeData| !NO_GENERATED_CONTENT.contains(&n.rendering_tag()) || (n.rendering_tag() == "img" && fallback_text(arena, id, n).is_some());
     let node = arena.get(id).filter(|n| n.kind == NodeKind::Element && generates(n))?;
     crate::style::eager_pseudo(arena, id, &PSEUDOS[which]).and_then(|style| generated_text(&style, node))
 }
@@ -2887,7 +2888,6 @@ impl<'a> Walk<'a> {
         r.replaced = true;
         r.ratio = intrinsic.ratio;
         r.ratio_only = intrinsic.ratio_only;
-        r.shrinks_to_nothing = intrinsic.ratio || tag == "img";
         // (…the controls a percentage max-width does not squeeze, as Chrome reads CSS Sizing 3 §5.2.2: a `<meter>` and a
         // `<progress>` too)
         r.form_control = matches!(tag, "input" | "select" | "textarea" | "meter" | "progress");
@@ -3254,10 +3254,7 @@ impl<'a> Walk<'a> {
                     let (_, auto) = edge_lps(&cs)?;
                     let cpos = cs.get_position();
                     use style::values::generics::length::GenericSize as Size;
-                    // (…across a ROW, a replaced item with a RATIO keeps it rather than stretching: an image, where a
-                    // control takes the line's height)
-                    let keeps_ratio = plan.main_is_x && self.intrinsic(c)?.is_some_and(|i| i.ratio);
-                    let cross_auto = !keeps_ratio && if plan.main_is_x { matches!(cpos.height, Size::Auto) } else { matches!(cpos.width, Size::Auto) };
+                    let cross_auto = if plan.main_is_x { matches!(cpos.height, Size::Auto) } else { matches!(cpos.width, Size::Auto) };
                     (align_kw(cpos.align_self.0), flow_sides(&cs), FlexBasisSpec::of(&cs)?, cross_auto, auto)
                 }
                 FlexItem::Anonymous(run, ordinal) => {
@@ -5167,7 +5164,6 @@ pub(crate) fn fresh_record() -> Input {
         lays_out_children: false,
         ratio: false,
         ratio_only: false,
-        shrinks_to_nothing: false,
         form_control: false,
         control_baseline: 0,
         control_font_box: 0.0,
