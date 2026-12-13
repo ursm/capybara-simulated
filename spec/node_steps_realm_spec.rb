@@ -110,6 +110,26 @@ RSpec.describe "a node's steps, by the realm they are of" do
     JS
   end
 
+  # …and what a document's factories make, its implementation's too: of the document's relevant realm, whichever realm's
+  # member is called (Chrome 158, 2026-12-13).
+  it "makes a frame's document's nodes in the frame, from a parent's factory" do
+    session.visit '/'
+    expect(session.evaluate_script("document.getElementById('fr').contentDocument.body.textContent")).to eq('frame')
+    expect(session.evaluate_script(<<~JS)).to eq([])
+      (() => {
+        const fw = document.getElementById('fr').contentWindow, fd = fw.document, D = Document.prototype;
+        const made = {
+          Text: D.createTextNode.call(fd, 'x'),
+          Comment: D.createComment.call(fd, 'x'),
+          Attr: D.createAttribute.call(fd, 'x'),
+          ProcessingInstruction: D.createProcessingInstruction.call(fd, 'x', 'y'),
+          DocumentType: DOMImplementation.prototype.createDocumentType.call(fd.implementation, 'x', '', '')
+        };
+        return Object.keys(made).filter((name) => !(made[name] instanceof fw[name]));
+      })()
+    JS
+  end
+
   it "focuses a frame's autofocus candidate in the frame" do
     session.visit '/af'
     expect(session).to have_css('#out', text: '[')
