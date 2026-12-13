@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 require_relative 'support/raster'
 require 'tmpdir'
 
@@ -98,5 +99,29 @@ RSpec.describe 'skipped content' do
       raster = Raster.read(path)
       expect(centres.map {|x, y| raster[x, y].first(3) }).to eq([[255, 255, 255]] * 2)
     end
+  end
+
+  # A `<details>` lays its summary out apart from its contents, whatever is written first and whatever `display` either has;
+  # and a box that skips its contents has no baseline of theirs.
+  it 'lays the contents of a details out in a box of their own' do
+    expect_boxes(
+      '<details class=m open>xx <summary class=m>s</summary> yy</details>' => [[0, 0, 300, 44], [0, 0, 300, 22]],
+      '<details class=m open><summary style="display:inline-block;width:20px;list-style:none" class=m></summary><b class=m>z</b></details>' => [[0, 0, 300, 44], [0, 17, 20, 0], [0, 22, 10, 22]],
+      '<details class=m open><summary style="display:inline;list-style:none" class=m>s</summary>w <b class=m>z</b></details>' => [[0, 0, 300, 44], [0, 0, 10, 22], [19, 22, 10, 22]],
+      '<style>.n::details-content{display:contents}</style><details class="m n" open><summary style="display:inline;list-style:none" class=m>s</summary>w <b class=m>z</b></details>' => [[0, 0, 300, 22], [0, 0, 10, 22], [29, 0, 10, 22]],
+      '<details class=m open style="display:flex"><summary class=m style="list-style:none">s</summary><p class=m>x</p>y</details>' => [[0, 0, 300, 76], [0, 0, 10, 76], [10, 16, 10, 22]],
+      '<details class=m style="display:flex"><summary class=m style="list-style:none">s</summary><p class=m>x</p>y</details>' => [[0, 0, 300, 22], [0, 0, 10, 22], [10, 16, 0, 22]],
+      '<details class=m open style="display:grid;grid-template-columns:100px 100px"><summary class=m style="list-style:none">s</summary><p class=m>x</p><p class=m>y</p></details>' => [[0, 0, 300, 92], [0, 0, 100, 92], [100, 16, 100, 22], [100, 54, 100, 22]],
+      '<details class=m style="float:left"><summary class=m style="list-style:none">s</summary><p class=m>xxxx</p></details>' => [[0, 0, 10, 22], [0, 0, 10, 22], [0, 38, 10, 22]],
+      '<details style="display:contents"><summary class=m style="list-style:none">s</summary><b>z</b></details><i class=m>q</i>' => [[0, 0, 300, 22], [0, 22, 10, 22]],
+      '<style>.b::before{content:"ab"}.b::after{content:"cd"}</style><details class="m b" open><summary class=m>s</summary><p class=m>x</p></details>' => [[0, 0, 300, 120], [0, 22, 300, 22], [0, 60, 300, 22]],
+      'a<div class=m style="content-visibility:hidden;display:inline-block;width:20px;height:20px">x</div><i class=m>b</i>' => [[10, 0, 20, 20], [30, 3, 10, 22]],
+      '<div style="display:flex;align-items:baseline"><div class=m style="content-visibility:hidden;width:20px;height:20px">x</div><i class=m>b</i></div>' => [[0, 0, 20, 20], [20, 3, 10, 22]],
+      '<div style="display:flex;align-items:baseline"><div class=m style="width:20px"><div style="content-visibility:hidden">x</div>y</div><i class=m>b</i></div>' => [[0, 0, 20, 22], [20, 0, 10, 22]],
+      '<img class=m width=30 height=20 style="content-visibility:hidden;vertical-align:top"><img class=m src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== style="content-visibility:hidden">' => [[0, 0, 30, 20], [30, 17, 0, 0]],
+      '<details class=m open style="display:grid">tt <p class=m></p></details>' => [[0, 0, 300, 60], [0, 60, 300, 0]],
+      '<details class=m open style="display:grid"><p class=m></p><p class=m></p></details>' => [[0, 0, 300, 38], [0, 38, 300, 0], [0, 38, 300, 0]],
+      '<div class=m style="display:grid;content-visibility:hidden"><div class=m>tt <p class=m></p><p class=m></p></div></div>' => [[0, 0, 300, 0], [0, 0, 300, 38], [0, 38, 300, 0], [0, 38, 300, 0]]
+    )
   end
 end

@@ -114,7 +114,7 @@ pub(crate) fn skips(arena: &RealmArena, el: NodeId, child: Option<NodeId>) -> bo
 pub(crate) enum Skips {
     None,
     All,
-    Details,
+    Details(NodeId),
 }
 impl Skips {
     pub(crate) fn skips(&self, arena: &RealmArena, child: NodeId) -> bool {
@@ -122,7 +122,10 @@ impl Skips {
             Skips::None => false,
             Skips::All => true,
             // (…its summary and its generated boxes, outside `::details-content`, apart)
-            Skips::Details => arena.get(child).is_some_and(|c| c.generated_of.is_none()) && !arena.is_details_summary(child),
+            Skips::Details(el) => {
+                let own = |c: &NodeData| c.generated_of.is_some_and(|(origin, _)| origin == *el) || (c.parent == Some(*el) && arena.is_details_summary(child));
+                arena.get(child).is_some_and(|c| !own(c))
+            }
         }
     }
 }
@@ -133,7 +136,7 @@ pub(crate) fn contents_skipped(arena: &RealmArena, el: NodeId) -> Skips {
 pub(crate) fn contents_skipped_in(arena: &RealmArena, el: NodeId, style: Option<&ComputedValues>) -> Skips {
     let Some(n) = arena.get(el).filter(|n| n.kind == NodeKind::Element) else { return Skips::None };
     if n.is_html_named("details") && n.plain_attr("open").is_none() {
-        return Skips::Details;
+        return Skips::Details(el);
     }
     if style.is_some_and(crate::style::skips_contents) { Skips::All } else { Skips::None }
 }

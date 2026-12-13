@@ -201,7 +201,13 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
       ['<div id=a>some text here</div><section><details><p>x</p></details></section><button id=b>go</button>', 'a.remove()'],
       ['<div id=a>some text <b>here</b> <i>more</i></div><section><details><p>x</p></details></section><button id=b>go</button>', "a.style.display='none'"],
       ['<div id=a>some text here</div><section><details open><p>x</p></details></section><button id=b>go</button>', "a.prepend('zz')"],
-      ['<div id=a>x</div><section><details><p>x</p></details></section><button id=b>go</button>', "a.innerHTML='<b>lots</b> <i>of</i> <u>runs</u>'"]
+      ['<div id=a>x</div><section><details><p>x</p></details></section><button id=b>go</button>', "a.innerHTML='<b>lots</b> <i>of</i> <u>runs</u>'"],
+      # …and a child of a box that lays its own out as items, or no longer does
+      ['<details open id=a>tt <p></p></details>', "a.style.display='grid'"],
+      ['<details open id=a>tt <p></p></details>', "a.style.display='flex'"],
+      ['<details id=a open><p></p></details>', "a.style.display='grid'"],
+      ['<div style="content-visibility:hidden" id=a><div>tt <p></p><p></p></div></div>', "a.style.display='grid'"],
+      ['<div style="display:flex;height:60px" id=a><p></p><summary>late</summary>tail</div>', "a.style.contentVisibility='hidden';document.body.offsetHeight;a.style.display='contents'"]
     ].each do |body, change|
       s = session(body)
       s.execute_script('RustyRacer.steps.verifyLayoutReuse(true)')

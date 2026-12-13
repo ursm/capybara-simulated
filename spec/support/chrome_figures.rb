@@ -9,6 +9,24 @@ module ChromeFigures
     session.evaluate_script("(r => [r.x, r.y, r.width, r.height])(document.getElementById('#{id}').getBoundingClientRect())")
   end
 
+  # The boxes of the `.m`s of shapes, each laid out in 300px of 16px/22px monospace: `[x, y, width, height]` from its top
+  # left corner, to a pixel — Chrome's and Firefox's alike, where nothing else is said.
+  def expect_boxes(shapes)
+    sections = shapes.keys.map {|html| "<section>#{html}</section>" }.join
+    html     = "<!doctype html><meta charset=utf-8><style>body { margin: 0 } section { width: 300px; font: 16px/22px monospace; overflow: hidden }</style>#{sections}"
+    session  = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+    session.visit '/'
+
+    got = session.evaluate_script(<<~JS)
+      [...document.querySelectorAll('section')].map((s) => {
+        const at = s.getBoundingClientRect();
+        return [...s.querySelectorAll('.m')].map((m) => { const r = m.getBoundingClientRect(); return [r.x - at.x, r.y - at.y, r.width, r.height].map(Math.round); });
+      })
+    JS
+
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
   # A figure the layout gives and Chrome does not — recorded rather than fixed, and pinned so it cannot drift
   # unnoticed.
   #

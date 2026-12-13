@@ -340,13 +340,15 @@ pub(crate) struct Extent {
 // What the walk of a block container's block child reads from outside the child's subtree — which splicing it back
 // from the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side
 // when it began (whether its `clear` separates it), the parent's `align` / `<center>` (`legacy_align`) and direction
-// (an inline-start float's side), the viewport (a fixed box's containing block) and the root font size (an `<svg>`'s em
-// attributes).
+// (an inline-start float's side), whether it makes its children items, each of a context of its own, though it skips them
+// and lays them out as blocks (`establishes_bfc`), the viewport (a fixed box's containing block) and the root font size
+// (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
     legacy_align: u8,
     parent_rtl: bool,
+    items: bool,
     basis: [u64; 2],
     root_font_size: u64,
 }
@@ -748,6 +750,11 @@ fn grid_self_code(kw: Kw, sized: bool) -> u8 {
         Kw::End | Kw::FlexEnd | Kw::SelfEnd | Kw::Right | Kw::LastBaseline => GRID_END,
         _ => GRID_START,
     }
+}
+// …a grid's anonymous item's, `auto` in both axes: its container's `justify-items` / `align-items`.
+fn anonymous_self(container: &ComputedValues) -> [u8; 2] {
+    let pos = container.get_position();
+    [grid_self_code(align_kw(pos.justify_items.computed.0 .0), false), grid_self_code(align_kw(pos.align_items.0), false)]
 }
 fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
     use style::values::specified::align::AlignFlags as F;
@@ -1443,12 +1450,15 @@ fn js_trim_empty(text: &[u16]) -> bool {
     text.iter().all(|&u| matches!(u, 0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 | 0xFEFF))
 }
 
-// A flex item: an element, or an anonymous one around a run of bare text.
+// A flex or grid item: an element, an anonymous one around a run of bare text, or one of the boxes of a `<details>`'s
+// UA shadow tree — its contents', and the line of the summary it lacks.
 enum FlexItem {
     Element(NodeId),
+    Contents(Vec<NodeId>),
+    SummaryLine,
     // (…and which of the container's anonymous items it is, counted in document order: what names it to the JS side,
     // whose `boxItems` counts the same one)
-    Anonymous(Vec<NodeId>, u32),
+    Text(Vec<NodeId>, u32),
 }
 
 // A resolved `vertical-align`: its mode and the shift it carries.
@@ -1886,7 +1896,13 @@ impl<'a> Walk<'a> {
                 continue;
             }
             if self.boxless(c) {
+                // (…what a closed `<details>` skips in a box of no size, where it has one of its own: none here)
+                let from = out.len();
                 self.push_children(c, out);
+                if self.node(c).is_html_named("details") && self.node(c).plain_attr("open").is_none() {
+                    let kept: Vec<NodeId> = out.drain(from..).filter(|&k| !Skips::Details(c).skips(self.arena, k)).collect();
+                    out.extend(kept);
+                }
             } else {
                 out.push(c);
             }
@@ -1925,11 +1941,7 @@ impl<'a> Walk<'a> {
     // a preferred aspect ratio, whose height its width gives it (Chrome: an `aspect-ratio: 1` item fills its 100px
     // column and is 100 tall); a baseline coarsely `start`; `left` / `right` the inline start and end.
     fn grid_self(&self, id: NodeId, style: &ComputedValues) -> [u8; 2] {
-        use crate::layout::GRID_STRETCH;
-        let Some(ps) = self.layout_parent(id).and_then(|p| self.style(p).ok()) else { return [GRID_STRETCH; 2] };
-        if !matches!(ps.get_box().clone_display().inside(), DisplayInside::Grid) {
-            return [GRID_STRETCH; 2];
-        }
+        let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [crate::layout::GRID_STRETCH; 2] };
         // (…a REPLACED element's, not a form control's, which stretches as any box does — Chrome's list box fills its row
         // — but for a `<progress>`, a `<meter>` and a colour well, which the UA style sizes as a replaced one is sized,
         // and an image button showing its image: Chrome's keeps its 50x30 at the start of a 200px area)
@@ -1951,10 +1963,7 @@ impl<'a> Walk<'a> {
     // container's `justify-items: stretch` (`Input::stretch_x`).
     fn grid_stretched_x(&self, id: NodeId, style: &ComputedValues) -> bool {
         use style::values::specified::align::AlignFlags;
-        let Some(ps) = self.layout_parent(id).and_then(|p| self.style(p).ok()) else { return false };
-        if !matches!(ps.get_box().clone_display().inside(), DisplayInside::Grid) {
-            return false;
-        }
+        let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return false };
         match style.get_position().justify_self.0.value() {
             AlignFlags::STRETCH => true,
             AlignFlags::AUTO => ps.get_position().justify_items.computed.0.0.value() == AlignFlags::STRETCH,
@@ -2101,7 +2110,7 @@ impl<'a> Walk<'a> {
         rec.flex_shrink = 1.0;
         // A FLEX ITEM's own sizing declarations (`flex_basis`, `flex_grow`, `flex_shrink`): its `flex-basis` as a length
         // (none at no basis), its factors.
-        if role == Role::Flow && self.flex_item(id)? {
+        if role == Role::Flow && self.items_container(id, DisplayInside::Flex).is_some() {
             let p = style.get_position();
             use style::values::generics::flex::GenericFlexBasis as FlexBasis;
             use style::values::generics::length::GenericSize as Size;
@@ -2264,11 +2273,10 @@ impl<'a> Walk<'a> {
         if let Some(intrinsic) = intrinsic {
             return self.replaced(id, idx, &style, intrinsic);
         }
-        // (…a closed `<details>` that is a flex or grid container lays its summary out as an item, and what it skips not at all:
-        // `box_items`)
+        // (…a `<details>` that is a flex or grid container lays those out as its items: `box_items`)
         let skips = crate::rendered::contents_skipped_in(self.arena, id, Some(&style));
         let items = matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
-        if matches!(skips, Skips::All) || (!items && (matches!(skips, Skips::Details) || self.lacks_summary(id))) {
+        if matches!(skips, Skips::All) || (!items && self.node(id).is_html_named("details") && self.details_apart(id, &skips)?) {
             return self.contents_apart(id, idx, &style, skips);
         }
         if matches!(display.inside(), DisplayInside::Flex) && !widget_block {
@@ -2439,6 +2447,7 @@ impl<'a> Walk<'a> {
             saw_in: self.saw_float,
             legacy_align: parent_node.map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
+            items: parent_style.get_box().clone_display().is_item_container(),
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
             root_font_size: root_font_size.to_bits(),
         })
@@ -2662,12 +2671,17 @@ impl<'a> Walk<'a> {
     }
     // …what its content gives it, before its `aspect-ratio` — none of it under size containment (CSS Contain 2 §3.2.1: a
     // replaced element's natural size its `contain-intrinsic-size`, 0 where it names none, and no natural ratio — the UA
-    // sheet's for an `<img sizes=auto>`, 300x150; a form control's likewise).
+    // sheet's for an `<img sizes=auto>`, 300x150; a form control's likewise), `content-visibility: hidden`'s included, but
+    // for a control, whose contents Chrome and Firefox both keep.
     fn natural_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let Some(content) = self.content_intrinsic(id)? else { return Ok(None) };
+        use style::computed_values::content_visibility::T as ContentVisibility;
         use style::values::computed::Contain;
         use style::values::generics::box_::ContainIntrinsicSize as Cis;
-        let Some(style) = crate::style::primary_style(self.arena, id).filter(|s| s.get_box().contain.contains(Contain::SIZE)) else { return Ok(Some(content)) };
+        let Some(style) = crate::style::primary_style(self.arena, id).filter(|s| {
+            let b = s.get_box();
+            b.contain.contains(Contain::SIZE) || (b.content_visibility == ContentVisibility::Hidden && !widget_tag(self.node(id).rendering_tag()))
+        }) else { return Ok(Some(content)) };
         let px = |c: &style::values::computed::ContainIntrinsicSize| match c {
             Cis::Length(l) | Cis::AutoLength(l) => f64::from(l.px()),
             Cis::None | Cis::AutoNone => 0.0,
@@ -2966,16 +2980,25 @@ impl<'a> Walk<'a> {
         Ok(false)
     }
 
-    // Is the element's parent a flex or grid container?
-    fn parent_is_item_container(&self, id: NodeId) -> Result<bool, &'static str> {
-        let Some(p) = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element) else { return Ok(false) };
-        Ok(self.laid_display(p, self.style(p)?.get_box()).is_item_container())
+    // The style of the flex or grid container whose item `id` is, where it is one's: a child of that box itself, not of the
+    // one a `<details>`'s contents are in of their own (`details_content`).
+    fn item_container(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
+        let parent = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element)?;
+        let style = self.style(parent).ok()?;
+        (self.laid_display(parent, style.get_box()).is_item_container() && !self.details_content(parent, id)).then_some(style)
     }
-
-    // Is the element an item of a flex container — its parent one, and itself in flow?
-    fn flex_item(&self, id: NodeId) -> Result<bool, &'static str> {
-        let Some(p) = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element) else { return Ok(false) };
-        Ok(matches!(self.laid_display(p, self.style(p)?.get_box()).inside(), DisplayInside::Flex))
+    // …and that of an `inside` one which lays it out as its item: a box that skips its contents lays none of them out so.
+    fn items_container(&self, id: NodeId, inside: DisplayInside) -> Option<Arc<ComputedValues>> {
+        self.item_container(id).filter(|style| style.get_box().clone_display().inside() == inside && !crate::style::skips_contents(style))
+    }
+    // Whether `child` is in the contents of the `<details>` `id` — any but its summary and its generated boxes — which are in
+    // a block of their own (HTML's `::details-content`, which a page may give no box).
+    fn details_content(&self, id: NodeId, child: NodeId) -> bool {
+        self.node(id).is_html_named("details") && Skips::Details(id).skips(self.arena, child) && self.details_content_box(id)
+    }
+    fn details_content_box(&self, id: NodeId) -> bool {
+        let style = self.engine.and_then(|engine| engine.details_content_style(self.arena, id));
+        !style.is_some_and(|s| s.get_box().clone_display().is_contents())
     }
 
     // A flex or grid container's items (`boxItems`), in document order with each one's `order`: every in-flow element
@@ -2993,12 +3016,22 @@ impl<'a> Walk<'a> {
             });
             let run = std::mem::take(run);
             if kept {
-                let ordinal = items.iter().filter(|(_, it)| matches!(it, FlexItem::Anonymous(..))).count() as u32;
-                items.push((0, FlexItem::Anonymous(run, ordinal)));
+                let ordinal = items.iter().filter(|(_, it)| matches!(it, FlexItem::Text(..))).count() as u32;
+                items.push((0, FlexItem::Text(run, ordinal)));
             }
         };
-        let skips = crate::rendered::contents_skipped_in(self.arena, id, None);
-        for c in self.children(id).filter(|&c| !skips.skips(self.arena, c)) {
+        if self.lacks_summary(id) {
+            items.push((0, FlexItem::SummaryLine));
+        }
+        for c in self.children(id) {
+            if self.details_content(id, c) {
+                flush(self, &mut run, &mut items);
+                match items.last_mut() {
+                    Some((_, FlexItem::Contents(contents))) => contents.push(c),
+                    _ => items.push((0, FlexItem::Contents(vec![c]))),
+                }
+                continue;
+            }
             let n = self.node(c);
             match n.kind {
                 NodeKind::Text => run.push(c),
@@ -3038,11 +3071,7 @@ impl<'a> Walk<'a> {
         if !matches!(pos.grid_template_columns, Template::Subgrid(_)) {
             return Ok(None);
         }
-        let Some(parent) = self.layout_parent(id) else { return Ok(None) };
-        let parent_style = self.style(parent)?;
-        if parent_style.get_box().display.inside() != DisplayInside::Grid {
-            return Ok(None);
-        }
+        let (Some(parent), Some(parent_style)) = (self.layout_parent(id), self.items_container(id, DisplayInside::Grid)) else { return Ok(None) };
         let (tracks, parent_gap) = match self.subgrid_columns(parent, &parent_style)? {
             Some(subgrid) => subgrid,
             None => (GridTemplate::of(&parent_style.get_position().grid_template_columns)?, gap(&parent_style.get_position().column_gap)?),
@@ -3056,7 +3085,7 @@ impl<'a> Walk<'a> {
         for (_, item) in &items {
             places.extend(match item {
                 FlexItem::Element(c) => grid_column_placement(&*self.style(*c)?),
-                FlexItem::Anonymous(..) => [0.0; 3],
+                _ => [0.0; 3],
             });
             if matches!(item, FlexItem::Element(c) if *c == id) {
                 break;
@@ -3160,7 +3189,7 @@ impl<'a> Walk<'a> {
         for (_, item) in &items {
             let [start, end, span] = match item {
                 FlexItem::Element(c) => grid_column_placement(&*self.style(*c)?),
-                FlexItem::Anonymous(..) => [0.0; 3],
+                _ => [0.0; 3],
             };
             self.grids.extend([start, end, span]);
         }
@@ -3173,7 +3202,7 @@ impl<'a> Walk<'a> {
             let at = self.inputs.len() as i32;
             match item {
                 FlexItem::Element(c) => self.record(*c, idx)?,
-                FlexItem::Anonymous(run, ordinal) => self.anonymous_item(id, idx, style, run, *ordinal)?,
+                item => self.anonymous_item(id, idx, style, item)?,
             }
             // Under `grid-auto-rows`, an AUTO-height item IS the row height: the layout imposes the row on it as a definite
             // border-box height (a replaced one keeps its own, and an anonymous one is auto).
@@ -3192,7 +3221,7 @@ impl<'a> Walk<'a> {
                     let auto_margin = m.margin_top.is_auto() || m.margin_bottom.is_auto();
                     (auto, !auto_margin && matches!(align, Kw::Normal | Kw::Stretch | Kw::Auto | Kw::Left | Kw::Right))
                 }
-                FlexItem::Anonymous(..) => (true, matches!(align_kw(pos.align_items.0), Kw::Normal | Kw::Stretch | Kw::Auto | Kw::Left | Kw::Right)),
+                _ => (true, matches!(align_kw(pos.align_items.0), Kw::Normal | Kw::Stretch | Kw::Auto | Kw::Left | Kw::Right)),
             };
             let fixed = row_h.is_some_and(|h| h != 0.0);
             if auto && stretches && (fixed || row_floor.is_some()) {
@@ -3257,8 +3286,8 @@ impl<'a> Walk<'a> {
                     let cross_auto = if plan.main_is_x { matches!(cpos.height, Size::Auto) } else { matches!(cpos.width, Size::Auto) };
                     (align_kw(cpos.align_self.0), flow_sides(&cs), FlexBasisSpec::of(&cs)?, cross_auto, auto)
                 }
-                FlexItem::Anonymous(run, ordinal) => {
-                    self.anonymous_item(id, idx, style, &run, ordinal)?;
+                item => {
+                    self.anonymous_item(id, idx, style, &item)?;
                     (Kw::Auto, flow_sides(style), FlexBasisSpec { px: f64::NAN, frac: f64::NAN, prog: None, keyword: 0 }, true, 0)
                 }
             };
@@ -3321,30 +3350,55 @@ impl<'a> Walk<'a> {
         rec.legacy_align = self.legacy_align(container);
         rec
     }
-    // A block container that SKIPS contents (`rendered::contents_skipped`), or a `<details>` of no summary: what it shows —
-    // of a closed `<details>`, its summary and its generated boxes — and then what it skips, laid out in a box that takes no
-    // room for it: size containment's, its contents' sizes none of its own (CSS Contain 2 §3.1, HTML's
-    // `::details-content`). A `<details>` with no summary has a line for the one its UA shadow tree holds.
+    // A box whose contents are in a block of their own: one that SKIPS them (`rendered::contents_skipped`), or a `<details>`
+    // `details_apart` says so of — its summary (a line for the one its UA shadow tree holds, where it has none) and its
+    // generated boxes around HTML's `::details-content`.
     fn contents_apart(&mut self, id: NodeId, idx: i32, style: &ComputedValues, skips: Skips) -> Step {
         let ws_mode = ws_mode_of(style)?;
-        let (skipped, shown): (Vec<NodeId>, Vec<NodeId>) = self.children(id).partition(|&c| skips.skips(self.arena, c));
         if self.lacks_summary(id) {
-            let line = Input { keeps_line: true, ..self.anonymous_record(id, idx, style) };
-            self.anonymous_block(line, &[], style)?;
+            self.summary_line(id, idx, style)?;
         }
-        if self.holds_flow(&shown)? {
-            self.block_contents(&shown, idx, style)?;
-        } else if !shown.is_empty() {
-            self.anonymous_block(self.anonymous_record(id, idx, style), &shown, style)?;
-        }
-        if !skipped.is_empty() {
-            // (…`scrolls_y`: with no baseline of its contents, either)
-            let contained = Input { height: 0.0, decl_w: 0.0, scrolls_y: true, ..self.anonymous_record(id, idx, style) };
-            self.anonymous_block(contained, &skipped, style)?;
+        let parts: Vec<(bool, NodeId)> = self.children(id).map(|c| (self.in_contents(id, &skips, c), c)).collect();
+        for part in parts.chunk_by(|a, b| a.0 == b.0) {
+            let (in_contents, part) = (part[0].0, &part.iter().map(|&(_, c)| c).collect::<Vec<_>>());
+            if in_contents {
+                self.contents_block(id, idx, style, part)?;
+            } else if self.holds_flow(part)? {
+                self.block_contents(part, idx, style)?;
+            } else {
+                self.anonymous_block(self.anonymous_record(id, idx, style), part, style)?;
+            }
         }
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
         self.inputs[idx as usize].ws_mode = ws_mode;
         Ok(())
+    }
+    fn in_contents(&self, id: NodeId, skips: &Skips, child: NodeId) -> bool {
+        skips.skips(self.arena, child) || self.details_content(id, child)
+    }
+    // Whether a `<details>` that is a block container lays its contents out apart from its summary: where it skips them, or
+    // the summary makes no block for them to follow — it has none, or an inline-level one.
+    fn details_apart(&self, id: NodeId, skips: &Skips) -> Result<bool, &'static str> {
+        if matches!(skips, Skips::Details(_)) || self.lacks_summary(id) {
+            return Ok(true);
+        }
+        let Some(summary) = self.children(id).find(|&c| self.arena.is_details_summary(c)) else { return Ok(false) };
+        let style = self.style(summary)?;
+        Ok(matches!(self.laid_display(summary, style.get_box()).outside(), DisplayOutside::Inline) && self.details_content_box(id))
+    }
+    // The block `kids`, the contents of `id` or a part of them, are in — which takes no room for the ones it skips: size
+    // containment's, its contents' sizes none of its own and no baseline theirs (CSS Contain 2 §3.1).
+    fn contents_block(&mut self, id: NodeId, parent: i32, style: &ComputedValues, kids: &[NodeId]) -> Step {
+        let rec = self.anonymous_record(id, parent, style);
+        let rec = if matches!(crate::rendered::contents_skipped_in(self.arena, id, Some(style)), Skips::None) {
+            Input { starts_bfc: false, height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..rec }
+        } else {
+            Input { height: 0.0, decl_w: 0.0, contained: true, ..rec }
+        };
+        self.anonymous_block(rec, kids, style)
+    }
+    fn summary_line(&mut self, id: NodeId, parent: i32, style: &ComputedValues) -> Step {
+        self.anonymous_block(Input { keeps_line: true, ..self.anonymous_record(id, parent, style) }, &[], style)
     }
     fn anonymous_block(&mut self, rec: Input, kids: &[NodeId], style: &ComputedValues) -> Step {
         let at = self.inputs.len() as i32;
@@ -4015,19 +4069,28 @@ impl<'a> Walk<'a> {
         spanned
     }
 
-    // An ANONYMOUS flex item (`anonBoxItem`): a block of no element around a run of the container's bare text, which
-    // takes the container's inherited style and every other property's initial value — its record (nid −1), and its
-    // lines.
-    fn anonymous_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], ordinal: u32) -> Step {
+    // An ANONYMOUS flex or grid item: a block of no element, which takes the container's inherited style and every other
+    // property's initial value — `auto` in both axes, so a grid's is aligned by its `justify-items` / `align-items`.
+    fn anonymous_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, item: &FlexItem) -> Step {
+        let at = self.inputs.len();
+        match item {
+            FlexItem::Text(run, ordinal) => self.text_item(container, parent, style, run, *ordinal)?,
+            FlexItem::Contents(kids) => self.contents_block(container, parent, style, kids)?,
+            FlexItem::SummaryLine => self.summary_line(container, parent, style)?,
+            FlexItem::Element(_) => unreachable!("an element's record is its own"),
+        }
+        let rec = &mut self.inputs[at];
+        rec.starts_bfc = true;
+        if matches!(style.get_box().clone_display().inside(), DisplayInside::Grid) {
+            rec.grid_self = anonymous_self(style);
+        }
+        Ok(())
+    }
+    // …the one around a run of the container's bare text: its record (nid −1), and its lines.
+    fn text_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], ordinal: u32) -> Step {
         let at = self.inputs.len() as i32;
         self.anon.push([at as f64, 2.0, container.to_f64(), ordinal as f64]);
-        let mut rec = Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) };
-        // (…a grid's anonymous item `auto` in both axes: its container's `justify-items` / `align-items`)
-        if matches!(style.get_box().clone_display().inside(), DisplayInside::Grid) {
-            let pos = style.get_position();
-            rec.grid_self = [grid_self_code(align_kw(pos.justify_items.computed.0 .0), false), grid_self_code(align_kw(pos.align_items.0), false)];
-        }
-        self.push_record(rec);
+        self.push_record(Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) });
         let ws_mode = ws_mode_of(style)?;
         let mut inline = false;
         for &k in run {
@@ -4496,7 +4559,7 @@ impl<'a> Walk<'a> {
         let d = self.laid_display(c, cs.get_box());
         // (…a `<br>` or a `<wbr>` a flex or grid container's run of bare text holds is still a line break, or a place for
         // one, in the anonymous item, though the style engine blockifies it as the container's child)
-        let blockified_break = matches!(tag, "br" | "wbr") && self.parent_is_item_container(c)?;
+        let blockified_break = matches!(tag, "br" | "wbr") && self.item_container(c).is_some();
         if !matches!(d.outside(), DisplayOutside::Inline) && !blockified_break {
             return Err("block-level-box-in-inline-content");
         }
@@ -4945,12 +5008,8 @@ impl<'a> Walk<'a> {
         if self.clip_flags(id, style) != 0 {
             return true;
         }
-        if let Some(p) = self.layout_parent(id) {
-            if let Ok(ps) = self.style(p) {
-                if self.laid_display(p, ps.get_box()).is_item_container() {
-                    return true;
-                }
-            }
+        if self.item_container(id).is_some() {
+            return true;
         }
         use style::values::computed::Contain;
         if b.contain.intersects(Contain::LAYOUT | Contain::PAINT) {
@@ -5104,6 +5163,7 @@ pub(crate) fn fresh_record() -> Input {
         text_align: 0,
         plaintext: false,
         keeps_line: false,
+        contained: false,
         ws_mode: 0,
         item_auto_height: false,
         grid_start: 0,

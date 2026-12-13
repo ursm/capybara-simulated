@@ -882,4 +882,13 @@ RSpec.describe 'native layout inline-atomic' do
       expect_shared_gap(laid_out_rect(body)[index], shared: shared, chrome: chrome, what: "#{body}: #m rect[#{index}]")
     end
   end
+
+  # A button holding no line sits on the bottom of its content box, where another inline-block would on its margin edge.
+  it 'sits a button with no text on its content box' do
+    expect_boxes(
+      '<button class=m style="width:50px;height:40px"></button><i class=m>after</i>' => [[0, 0, 50, 40], [50, 20, 48, 22]],
+      '<button class=m style="width:50px;height:40px;content-visibility:hidden">abc</button><i class=m>after</i>' => [[0, 0, 50, 40], [50, 20, 48, 22]],
+      '<button class=m style="width:50px;height:40px;padding-bottom:10px"></button><i class=m>after</i>' => [[0, 0, 50, 40], [50, 11, 48, 22]]
+    )
+  end
 end
