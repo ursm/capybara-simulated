@@ -186,4 +186,23 @@ RSpec.describe "another realm's animations and document's templates" do
     poll_until { session.evaluate_script('told.length >= 6') }
     expect(session.evaluate_script('told')).to match_array([true, true, true, true, true, 'finished'])
   end
+
+  it "puts an imported template's contents in the importing document's inert one" do
+    expect(session.evaluate_script(<<~JS)).to eq([[true, true, true, true, true]] * 2)
+      (() => {
+        const markup = '<div><template><p></p><template><b></b></template></template></div>';
+        const parsed = new DOMParser().parseFromString(markup, 'text/html').querySelector('div');
+        const holder = fw.document.createElement('div');
+        holder.innerHTML = markup;
+        const framed = holder.firstChild;
+        const inert = document.createElement('template').content.ownerDocument;
+        return [parsed, framed].map((source) => {
+          const theirs  = source.firstChild.content.ownerDocument;
+          const content = document.importNode(source, true).firstChild.content, nested = content.lastChild.content;
+          return [content.ownerDocument === inert, content.firstChild.ownerDocument === inert, nested.ownerDocument === inert,
+                  nested.firstChild.ownerDocument === inert, source.firstChild.content.ownerDocument === theirs && theirs !== inert];
+        });
+      })()
+    JS
+  end
 end

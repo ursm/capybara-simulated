@@ -132,7 +132,8 @@ fn adopt_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // document's window registry, else none set: an element with the null registry or the template contents' null, or none
 // set from a document without a browsing context (`sourceInert`), takes the fallback; one with a window's registry
 // tracks the document; a scoped one keeps it. A shadow root maps as an element does, and one with the null registry keeps
-// it and shields its tree from the fallback ("preserve null-ness").
+// it and shields its tree from the fallback ("preserve null-ness"). A template's contents are in the document's inert
+// template document, their associations as the clone made them.
 fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
     let doc = v8::Local::<v8::Object>::try_from(args.get(1)).ok();
@@ -140,10 +141,11 @@ fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let fallback = args.get(3).uint32_value(scope).unwrap_or(UNSET);
     let fallback_registry = v8::Local::<v8::Object>::try_from(args.get(4)).ok().filter(|_| fallback >= FIRST_REGISTRY);
     let cid = realm_id(scope, &args);
-    let (handles, mapped, named) = {
+    let (handles, contents, mapped, named) = {
         let arena = realm(scope, cid);
         let reactions = &arena.ce_reactions;
         let mut handles: Vec<*const NodeHandle> = Vec::new();
+        let mut contents: Vec<*const NodeHandle> = Vec::new();
         let mut mapped: Vec<(*const NodeHandle, u32)> = Vec::new();
         let mut named: Vec<NodeId> = Vec::new();
         let mut stack = vec![(root, false)];
@@ -171,9 +173,27 @@ fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
             if let Some(sr) = n.shadow_root {
                 stack.push((sr, shielded));
             }
+            // (…a template's contents, and those of the templates in them)
+            let mut inner: Vec<NodeId> = n.template_content.into_iter().collect();
+            while let Some(m) = inner.pop().and_then(|c| arena.get(c)) {
+                contents.extend(m.link.handle().map(std::ptr::from_ref));
+                inner.extend(m.children.iter().copied().chain(m.shadow_root).chain(m.template_content));
+            }
         }
-        (handles, mapped, named)
+        (handles, contents, mapped, named)
     };
+    // (…in the new document's inert template document, the bindings' to make: html_parse.rs `template_document`)
+    if !contents.is_empty() {
+        let inert = doc.zip(crate::dom::host_step(scope, "inertTemplateDocument")).and_then(|(doc, hook)| {
+            let recv = v8::undefined(scope).into();
+            hook.call(scope, recv, &[doc.into()])
+        });
+        let Some(inert) = inert.and_then(|d| v8::Local::<v8::Object>::try_from(d).ok()) else { return };
+        for h in contents {
+            // SAFETY: as below — the hook makes a document, and runs no script of a page's.
+            unsafe { &*h }.set_document(scope, Some(inert));
+        }
+    }
     for h in handles {
         // SAFETY: the clone's handles, which the arena holds while they are in its tree; nothing in between runs script.
         unsafe { &*h }.set_document(scope, doc);
