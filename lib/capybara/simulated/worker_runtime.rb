@@ -108,8 +108,9 @@ module Capybara
       private
 
       # The host steps of the worker's module map (subresource-host.js `H_MODULE_START` / `H_MODULE_TAKE`): a module's
-      # fetch made at once by `fetch_import` (`[source, response URL, content type, its server's ms]`; raising for none) — `seeded` the
-      # ones already in hand — and what came in made a record of the worker's (`@modules`), held to its module type's MIME
+      # fetch made at once by `fetch_import` (of its URL, its module type and its referrer, the base URL of the script that
+      # imports it: `[source, response URL, content type, its server's ms]`; raising for none) — `seeded` the ones already in
+      # hand — and what came in made a record of the worker's (`@modules`), held to its module type's MIME
       # type: `[record, requests, base URL]`, its parse error `[name, message, filename, lineno]`, nil for none.
       def module_steps(fetch_import, seeded = {})
         @modules ||= {records: {}, links: {}}
@@ -118,7 +119,7 @@ module Capybara
         @ctx.attach('@moduleFetchStart', ->(r) {
           id, url = r['id'].to_i, r['url'].to_s
           @fetched[id] = seeded.delete(url) || begin
-            fetch_import.call(url, r['type'].to_i)
+            fetch_import.call(url, r['type'].to_i, r['referrer'])
           rescue StandardError
             nil
           end

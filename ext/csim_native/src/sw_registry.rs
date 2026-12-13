@@ -190,8 +190,10 @@ pub(crate) struct Job {
     script_type: String,
     registration: u32,
     creator_key: String,
-    // (…the referrer policy of its client's policy container, '' for none — a Soft Update's, of no client: what its
-    // worker's module graph is fetched under where its script's response names none)
+    // (…the URL its client refers by and the referrer policy of its policy container, '' for none — a Soft Update's, of no
+    // client: what its script's requests refer by, and its worker's module graph is fetched under where its script's
+    // response names none)
+    client_referrer: String,
     client_policy: &'static str,
     queued: Option<u32>,
     waits: Option<JobWait>,
@@ -973,7 +975,7 @@ impl Registry {
 
 // Schedule Job: a job of `kind` ("register", "update" — of the registration `registration`, of its newest worker's
 // script, none for a registration with no worker: update()'s InvalidStateError — or "unregister") at `scope`, asked by
-// the client `realm` whose policy container's referrer policy is `client_policy` — its
+// the client `realm`, which refers by the URL `client_referrer` under its policy container's policy, `client_policy` — its
 // number, and what the host does: its run queued where no job is before it at the scope. A job equivalent to the last one
 // queued there (Register and Update jobs: the same script, type and mode; Unregister jobs: the same scope) whose promises
 // have not settled is that job: its number, not to run again.
@@ -989,6 +991,7 @@ pub(crate) fn schedule_job_for_ruby(
     registration: u32,
     realm: i64,
     creator_key: String,
+    client_referrer: String,
     client_policy: String,
 ) -> Option<(u32, Vec<Cmd>)> {
     let mut reg = lock();
@@ -1024,6 +1027,7 @@ pub(crate) fn schedule_job_for_ruby(
         script_type,
         registration: 0,
         creator_key,
+        client_referrer,
         client_policy: crate::url_ops::known_policy(&client_policy),
         queued: None,
         waits: None,
@@ -1051,7 +1055,7 @@ pub(crate) fn soft_update_for_ruby(partition: u64, handle: u32) -> Vec<Cmd> {
         (id, site, scope, origin)
     };
     let (id, site, scope, origin) = scheduled;
-    schedule_job_for_ruby(partition, "update".to_owned(), site, scope, String::new(), None, String::new(), id, NO_CLIENT, origin, String::new()).map_or_else(Vec::new, |(_, cmds)| cmds)
+    schedule_job_for_ruby(partition, "update".to_owned(), site, scope, String::new(), None, String::new(), id, NO_CLIENT, origin, String::new(), String::new()).map_or_else(Vec::new, |(_, cmds)| cmds)
 }
 // …and, a subresource request's, only that of a stale registration (a read every controlled request makes).
 pub(crate) fn soft_update_if_stale_for_ruby(partition: u64, handle: u32, now: f64) -> Vec<Cmd> {
@@ -1084,13 +1088,13 @@ pub(crate) fn update_check(partition: u64, id: u32, now: f64) -> Option<crate::s
     let stale = p.mapped(&site, &scope).is_some_and(|r| !r.workers().is_empty() && r.last_update_check.is_some_and(|at| now - at > STALE_AFTER_MS));
     Some(crate::service_worker::UpdateCheck { scope, script_url, update_via_cache, module, newest, stale })
 }
-// What the host spawns for it: `[scope, script URL, mode, type, creator key, the top-level site of its storage key, its
-// client's referrer policy]`, nil for one finished.
+// What the host spawns for it: `[scope, script URL, mode, type, creator key, the top-level site of its storage key, the URL
+// its client refers by, its client's referrer policy]`, nil for one finished.
 #[allow(clippy::type_complexity)]
-pub(crate) fn job_for_ruby(partition: u64, id: u32) -> Option<(String, String, Option<String>, String, String, String, &'static str)> {
+pub(crate) fn job_for_ruby(partition: u64, id: u32) -> Option<(String, String, Option<String>, String, String, String, String, &'static str)> {
     let mut reg = lock();
     let j = reg.existing(partition)?.job(id)?;
-    Some((j.scope.clone(), j.script_url.clone(), j.update_via_cache.clone(), j.script_type.clone(), j.creator_key.clone(), j.site.clone(), j.client_policy))
+    Some((j.scope.clone(), j.script_url.clone(), j.update_via_cache.clone(), j.script_type.clone(), j.creator_key.clone(), j.site.clone(), j.client_referrer.clone(), j.client_policy))
 }
 // …its script fetched (`job_fetched`): [the registration the host spawns its worker of, nil for none, what the host does].
 pub(crate) fn job_fetched_for_ruby(partition: u64, id: u32, error: Option<String>, changed: bool, checked: Option<f64>) -> (Option<u32>, Vec<Cmd>) {
@@ -1949,9 +1953,9 @@ mod tests {
     #[test]
     fn a_job_behind_another_at_its_scope_is_none_under_way() {
         let p = partition_new_for_ruby();
-        let schedule = |scope: &str| schedule_job_for_ruby(p, "register".into(), String::new(), scope.into(), format!("{scope}a.js"), Some("imports".into()), "classic".into(), 0, 0, String::new(), String::new()).unwrap().0;
+        let schedule = |scope: &str| schedule_job_for_ruby(p, "register".into(), String::new(), scope.into(), format!("{scope}a.js"), Some("imports".into()), "classic".into(), 0, 0, String::new(), String::new(), String::new()).unwrap().0;
         let first = schedule("s/");
-        let _behind = schedule_job_for_ruby(p, "unregister".into(), String::new(), "s/".into(), String::new(), None, String::new(), 0, 0, String::new(), String::new());
+        let _behind = schedule_job_for_ruby(p, "unregister".into(), String::new(), "s/".into(), String::new(), None, String::new(), 0, 0, String::new(), String::new(), String::new());
         assert!(job_under_way_for_ruby(p));
         part(p, |q| q.job(first).unwrap().settled = true);
         assert!(!job_under_way_for_ruby(p));
@@ -2201,7 +2205,7 @@ mod tests {
     fn queues_jobs_by_scope_and_joins_an_equivalent_one() {
         let p = partition_new_for_ruby();
         let schedule_as = |kind: &str, scope: &str, url: &str, registration: u32, realm: i64, policy: &str| {
-            schedule_job_for_ruby(p, kind.into(), String::new(), scope.into(), url.into(), Some("imports".into()), "classic".into(), registration, realm, String::new(), policy.into())
+            schedule_job_for_ruby(p, kind.into(), String::new(), scope.into(), url.into(), Some("imports".into()), "classic".into(), registration, realm, String::new(), "http://a.test/page".into(), policy.into())
         };
         let schedule = |kind: &str, scope: &str, url: &str, registration: u32, realm: i64| schedule_as(kind, scope, url, registration, realm, "no-referrer");
         let (a, cmds) = schedule("register", "s/", "s/a.js", 0, 0).expect("scheduled");
@@ -2220,7 +2224,7 @@ mod tests {
         assert!(job_for_ruby(p, c).is_none());
         // (…a Register job fetches its script, a changed one spawning its worker, which it waits on)
         assert_eq!(run_job_for_ruby(p, a), [Cmd::Fetch(a)]);
-        assert_eq!(job_for_ruby(p, a), Some(("s/".into(), "s/a.js".into(), Some("imports".into()), "classic".into(), String::new(), String::new(), "no-referrer")));
+        assert_eq!(job_for_ruby(p, a), Some(("s/".into(), "s/a.js".into(), Some("imports".into()), "classic".into(), String::new(), String::new(), "http://a.test/page".into(), "no-referrer")));
         let (made, cmds) = job_fetched_for_ruby(p, a, None, true, None);
         assert!(made.is_some_and(|id| id != 0));
         assert!(cmds.is_empty());

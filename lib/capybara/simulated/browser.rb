@@ -5398,10 +5398,10 @@ module Capybara
       # …a worker's request through its controller `sw_handle`, hop by hop (`Native::SwChain`, `params` its request's):
       # the answer its consumer takes, or nil where the worker let its first hop through — a later one's the network's,
       # the request as it stands at it fetched by the block.
-      # (…the worker `client_handle` the request's client, which it refers by: worker_records.rs `worker_request_client`)
+      # (…the worker `client_handle` the request's client, which it refers by where `params` names no other: worker_records.rs `worker_request_client`)
       private def sw_worker_chain(sw_handle, client_handle, **params)
         client = @worker_host.worker_request_client(client_handle.to_i) or return nil
-        chain  = Native::SwChain.new(params.merge(client_id: @worker_host.worker_client_id(client_handle.to_i), client: client, referrer_source: client[3]))
+        chain  = Native::SwChain.new({client_id: @worker_host.worker_client_id(client_handle.to_i), client: client, referrer_source: client[3], **params})
         step   = chain.wire
         step   = chain.take(sw_worker_client_fetch(sw_handle, step, client_handle)) while step.is_a?(String)
         return step if step
@@ -5929,13 +5929,12 @@ module Capybara
       # (`sw_run_here`).
       # (…`site` the top-level site of the caller's storage key, its registration's: sw_registry.rs)
       # (…the host's to run, the realm by the session's number for it: `sw_realm_key`)
-      # (…`client_policy` the referrer policy of the caller's policy container, its job's client's: asked of the window or
-      # worker that asks, before the host is)
-      def sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm_id, creator_key, site, client_policy = nil)
-        client_policy ||= client_for(realm_id)[:policy].to_s
+      # (…`client` the URL the caller, its job's client, refers by and the referrer policy of its policy container: asked of
+      # the window or worker that asks, before the host is)
+      def sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm_id, creator_key, site, client = client_for(realm_id).values_at(:referrer, :policy))
         unless sw_host?
           realm = sw_realm_key(realm_id)
-          return sw_host.sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm, creator_key, site, client_policy)
+          return sw_host.sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm, creator_key, site, client)
         end
 
         if kind == 'register'
@@ -5953,7 +5952,7 @@ module Capybara
           registration_id.to_i,
           realm_id.to_i,
           creator_key.to_s,
-          client_policy
+          *client.map(&:to_s)
         )
         return ['InvalidStateError', 'Failed to update a ServiceWorker: the registration has no worker, or the worker asking is installing.'] unless scheduled
 
@@ -6024,10 +6023,10 @@ module Capybara
       # …its script fetched and byte-checked (sw_update_fetch), and a changed one's worker spawned, the job
       # waiting for its evaluation (sw_job_evaluated).
       private def sw_fetch_job(id)
-        scope, script_url, update_via_cache, script_type, creator_key, site, client_policy = Native.sw_job(@sw_partition, id)
+        scope, script_url, update_via_cache, script_type, creator_key, site, client_referrer, client_policy = Native.sw_job(@sw_partition, id)
         return unless scope
 
-        fetched = sw_update_fetch(Native::ServiceWorkerUpdate.new(@sw_partition, id, cookie_now), script_url, client_policy)
+        fetched = sw_update_fetch(Native::ServiceWorkerUpdate.new(@sw_partition, id, cookie_now), script_url, script_type, client_referrer, client_policy)
         registration, cmds = Native.sw_job_fetched(@sw_partition, id, fetched['error'], !!fetched['changed'], (cookie_now if fetched['checked']))
         sw_run(cmds)
         return unless registration
@@ -6429,17 +6428,24 @@ module Capybara
       # `Service-Worker: script` — servers gate SW scripts on it; imported scripts must NOT (service-worker-header) — of
       # destination "serviceworker", mode "same-origin", the job's client of the script's origin, which a registration's
       # scope and script are; and, where it comes back byte-identical, each imported script the newest worker noted — each
-      # under the referrer policy of the job's client's policy container, `client_policy`. What they made of it,
+      # referred by the job's client (`client_referrer`, '' for a Soft Update's, of none) under the referrer policy of its
+      # policy container, `client_policy`, a module worker's imports by its script (KNOWN LIMIT: by the module that imports
+      # each, HTML's — the ones noted do not say which), in the credentials mode of its type. What they made of it,
       # `fetch.outcome`.
-      private def sw_update_fetch(fetch, script_url, client_policy)
+      private def sw_update_fetch(fetch, script_url, script_type, client_referrer, client_policy)
+        credentials = sw_script_credentials(script_type)
         fetch.script_response(rack_fetch('GET', script_url.to_s, '', {'Service-Worker' => 'script'}, 'manual', 'same-origin', cache_mode: fetch.cache_mode, client_origin: url_origin(script_url.to_s).to_s,
-                                                                                                                             referrer_policy: client_policy, dest: 'serviceworker'))
+                                                                                                                             referrer: client_referrer, referrer_policy: client_policy, credentials: credentials, dest: 'serviceworker'))
+        referrer = script_type.to_s == 'module' ? script_url.to_s : client_referrer
         while (import = fetch.next_import)
           url, cache_mode, cors, dest = import
-          fetch.import_response(rack_fetch('GET', url, '', {}, 'follow', cors, cache_mode: cache_mode, client_url: script_url.to_s, referrer_policy: client_policy, dest: dest))
+          fetch.import_response(rack_fetch('GET', url, '', {}, 'follow', cors, cache_mode: cache_mode, client_url: script_url.to_s, referrer: referrer, referrer_policy: client_policy, credentials: credentials, dest: dest))
         end
         fetch.outcome
       end
+      # The credentials mode a service worker's scripts of type `script_type` are requested in: a module one's graph is
+      # fetched in "omit" (Service Workers "Update": "fetch a module worker script graph given …, "omit""; Chrome alike).
+      private def sw_script_credentials(script_type) = script_type.to_s == 'module' ? 'omit' : 'same-origin'
       # A response's header `name`, as `rack_fetch` hands them over.
       private def response_field(response, name) = (response['headers'] || {}).find {|k, _| k.to_s.casecmp(name).zero? }&.last&.to_s
 
@@ -9395,7 +9401,8 @@ module Capybara
               # responses are consumed first (the fetch-once script resource map — a
               # changed import the probe saw must be the bytes this version runs,
               # update-bytecheck's time-varying imports).
-              sw_import_fetch = lambda do |abs, _type = 0|
+              # (…`referrer` the base URL of the module that imports it: HTML "fetch the descendants of a module script")
+              sw_import_fetch = lambda do |abs, _type, referrer|
                 rec  = sw_imports_map && sw_imports_map[abs]
                 if rec
                   raise "module import failed: #{abs} (#{rec['status']})" unless (200..299).cover?(rec['status'].to_i)
@@ -9406,8 +9413,8 @@ module Capybara
                   # (…of the worker's destination, a module script's CORS request: HTML's fetch of a module worker script graph)
                   # (…its server's sleeps counted: the time the worker's clock moves on by as its graph comes in)
                   r, slept = server_timed_sleeps {
-                    rack_fetch('GET', abs, '', {}, 'follow', 'cors', cache_mode: sw_uvc == 'none' ? 'no-cache' : 'default', client_url: url.to_s,
-                                                                    referrer_policy: @worker_host.worker_module_policy(handle), dest: 'serviceworker')
+                    rack_fetch('GET', abs, '', {}, 'follow', 'cors', cache_mode: sw_uvc == 'none' ? 'no-cache' : 'default', client_url: url.to_s, referrer: referrer,
+                                                                    referrer_policy: @worker_host.worker_module_policy(handle), credentials: sw_script_credentials('module'), dest: 'serviceworker')
                   }
                   raise "module import failed: #{abs}" unless resource_loaded?(r) && (200..299).cover?(r['status'].to_i)
 
@@ -9844,17 +9851,19 @@ module Capybara
       # against and its `import.meta.url` reports.
       # (…`credentials` the worker's credentials mode, its module scripts' — a classic worker's `same-origin`; `policy`
       # the referrer policy its requests are made under: an `import()`'s its global's, its module graph's
-      # `WorkerHost#worker_module_policy`, the graph's fetch client its creator's environment)
+      # `WorkerHost#worker_module_policy`, the graph's fetch client its creator's environment; `referrer` the base URL of the
+      # script that imports it)
       private def worker_module_fetch(handle, controller, worker_url, dest, credentials, policy)
         fetch = worker_module_fetch_leg(handle, controller, worker_url, dest, credentials, policy)
         # (…and how long its server took, its sleeps counted, run on no event loop: what the module lands after)
-        lambda do |abs, type = 0|
-          answer, slept = server_timed_sleeps { fetch.call(abs, type) }
+        lambda do |abs, type, referrer|
+          answer, slept = server_timed_sleeps { fetch.call(abs, type, referrer) }
           [*answer, slept]
         end
       end
       private def worker_module_fetch_leg(handle, controller, worker_url, dest, credentials, policy)
-        lambda do |abs, type = 0|
+        origin = @worker_host.worker_request_client(handle)&.[](1)
+        lambda do |abs, type, referrer|
           # (…a JSON, CSS or text module's of its type's destination: HTML "fetch destination from module type")
           destination = type.positive? ? MODULE_DESTINATIONS[type] : dest
           if abs.start_with?('blob:')
@@ -9872,15 +9881,15 @@ module Capybara
           # (…its controller's answer first, hop by hop — the engine's to judge: one of no ok status none to use — the
           # network's where it lets the first through)
           if controller.positive? && http_url?(abs)
-            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: destination, credentials: credentials) {|request| rack_fetch_request(request, '') }
+            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: destination, credentials: credentials, referrer_source: referrer, referrer_policy: policy) {|request| rack_fetch_request(request, '') }
           end
           if answer
             raise ModuleScriptUnavailable, abs if answer['blocked']
 
             next [answer['body'].to_s, answer['url'].to_s.empty? ? abs : answer['url'].to_s, answer['contentType'].to_s]
           end
-          r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', credentials: credentials, client_url: worker_url, client_origin: @worker_host.worker_request_client(handle)&.[](1),
-                                                               referrer_policy: policy, dest: destination)
+          r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', credentials: credentials, client_url: worker_url, client_origin: origin, initiator: origin,
+                                                               referrer: referrer, referrer_policy: policy, dest: destination)
           raise ModuleScriptUnavailable, abs unless resource_loaded?(r) && (200..299).cover?(r['status'].to_i)
 
           ct = r['headers'].find {|k, _| k.to_s.casecmp('content-type').zero? }&.last

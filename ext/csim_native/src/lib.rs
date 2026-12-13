@@ -451,7 +451,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_set_focus", magnus::function!(sw_registry::set_focus_for_ruby, 3))?;
     native.define_module_function("sw_client", magnus::function!(sw_registry::client_for_ruby, 4))?;
     native.define_module_function("sw_match_clients", magnus::function!(sw_registry::match_clients_for_ruby, 5))?;
-    native.define_module_function("sw_schedule_job", magnus::function!(sw_registry::schedule_job_for_ruby, 11))?;
+    native.define_module_function("sw_schedule_job", magnus::function!(sw_registry::schedule_job_for_ruby, 12))?;
     native.define_module_function("sw_run_job", magnus::function!(sw_registry::run_job_for_ruby, 2))?;
     native.define_module_function("sw_job", magnus::function!(sw_registry::job_for_ruby, 2))?;
     native.define_module_function("sw_job_fetched", magnus::function!(sw_registry::job_fetched_for_ruby, 5))?;

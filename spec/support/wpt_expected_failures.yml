@@ -57277,9 +57277,6 @@ service-workers/service-worker/clients-matchall-order.https.html:
 - Clients.matchAll() returns non-focused uncontrolled windows in creation order.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 1.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 2.
-service-workers/service-worker/credentials.https.html:
-- Module with an imported statement should not have credentials
-- Script with service worker served as modules should not have credentials
 service-workers/service-worker/detached-context.https.html:
 - accessing a ServiceWorker object from a removed iframe
 service-workers/service-worker/embed-and-object-are-not-intercepted.https.html:
