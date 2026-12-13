@@ -75,11 +75,11 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
 }
 
 // Whether the viewport point is outside the curve of `id`'s border edge, in the corner a `border-radius` rounds off, where
-// the box accepts no pointer event (CSS Backgrounds 3 §4.3) — not a native checkbox or radio button, which is drawn its own
-// shape whatever its corners declare, and takes a click all over its box (Chrome and Firefox).
+// the box accepts no pointer event (CSS Backgrounds 3 §4.3) — not a native checkbox, radio button or slider, which is drawn
+// its own shape whatever its corners declare, and takes a click all over its box (Chrome and Firefox).
 pub(crate) fn rounded_off(arena: &RealmArena, id: NodeId, s: &ComputedValues, x: f64, y: f64) -> bool {
     let native = s.get_box().clone_appearance() != Appearance::None
-        && arena.get(id).is_some_and(|n| n.rendering_tag() == "input" && matches!(n.input_type(), "checkbox" | "radio"));
+        && arena.get(id).is_some_and(|n| n.rendering_tag() == "input" && matches!(n.input_type(), "checkbox" | "radio" | "range"));
     !native && outside_corners(arena, id, s, Reference::StrokeBox, x, y)
 }
 // …or outside the curve of its padding edge, where it clips what overflows it (§4.3).

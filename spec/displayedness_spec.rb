@@ -135,6 +135,10 @@ RSpec.describe 'element displayedness' do
       session.find('#link').click
       expect(session.find('a')).to be_visible
     end
+
+    session = page_session("#{'<ul><li>' * deep}<a href='#' id='link'>link</a>#{'</li></ul>' * deep}")
+    Fiber.new { session.find('#link').click }.resume
+    expect(session.evaluate_script('location.hash + document.activeElement.id')).to eq('link')
   end
 
   it "is asked of a frame's own viewport" do

@@ -6,6 +6,7 @@
 // it. So the scroll shift is a paint-time offset taken here, at read time — as is a `position: sticky` box's, which
 // the layout places in flow like any other and which sticks only as the page scrolls past it.
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY};
 use crate::rendered::{contents_skipped, Skips};
@@ -1168,7 +1169,8 @@ pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     if is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style) {
         return None;
     }
-    let ext = extent(arena, id)?;
+    // (…measured from its deepest box up)
+    let ext = on_deep_stack(|| extent(arena, id))?;
     let [from_left, from_top] = scroll_origin(arena, id, &style);
     if Some(id) == arena.layout_root {
         let [vw, vh] = arena.viewport;

@@ -925,10 +925,10 @@ fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f
     })
 }
 // Whether the `<clipPath>` `clip` leaves the point `p` of what refers to it, whose user space `p` is in and whose
-// bounding box is `bbox` (CSS Masking 1 §6.2; its percentages of the viewport it is itself in): inside one of its children — a shape's fill by its
-// `clip-rule`, a text's box, or the one a `<use>` of it names — each clipped by its own `clip-path`, as the
-// `<clipPath>` is by its. One that comes back to itself clips nothing. Its content is never rendered, and styled as a
-// `<use>`'s instance is (`instance_style`).
+// bounding box is `bbox` (CSS Masking 1 §6.2; its percentages of the viewport it is itself in): inside one of its
+// children — a shape's fill by its `clip-rule`, a text's box, or the one a `<use>` of it names — each clipped by its own
+// `clip-path`, as the `<clipPath>` is by its. One that comes back to itself clips nothing. Its content is never rendered,
+// and styled as a `<use>`'s instance is (`instance_style`).
 pub(crate) fn clip_path_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64; 4]) -> bool {
     if EXPANDING.with_borrow(|stack| stack.contains(&clip)) {
         return true;

@@ -247,6 +247,28 @@ RSpec.describe 'clip and clip-path in hit-testing' do
     expect(map_of('<input type="checkbox" id="m" style="width:60px;height:60px;margin:0;border-radius:50%;appearance:none">')).to eq(corner)
   end
 
+  # (…and a slider its own, until it is given no appearance)
+  it 'rounds no native slider' do
+    slider = ->(css) { map_of(%(<input type="range" id="m" style="display:block;width:100px;height:60px;margin:0;border-radius:50%;#{css}">)) }
+    expect(slider['']).to eq(whole)
+    expect(slider['appearance:none']).to eq('..######... .########.. ##########. ##########. .########.. ..######... ...........')
+  end
+
+  # "The display property does not apply to the clipPath element; thus, […] clipPath elements are available for referencing
+  # even when the display property on the clipPath element or any of its ancestors is set to none" (CSS Masking 1 §7). Chrome
+  # and Firefox clip nothing by one that is `display: none` itself or in an `<svg>` that is; by one in a `<g>` that is, Chrome
+  # clips and Firefox doesn't.
+  it 'clips by a clipPath that is display: none, as the specification says' do
+    target = '<div id="m" style="width:100px;height:60px;clip-path:url(#c)"></div>'
+    path   = ->(css) { %(<clipPath id="c" style="#{css}"><rect width="50" height="60" /></clipPath>) }
+    [
+      %(<svg width="0" height="0" style="position:absolute">#{path['display:none']}</svg>#{target}),
+      %(<svg style="display:none">#{path['']}</svg>#{target}),
+      %(<svg width="0" height="0" style="position:absolute"><g style="display:none">#{path['']}</g></svg>#{target}),
+      %(<svg width="110" height="70" style="display:block">#{path['display:none']}<rect id="m" width="100" height="60" clip-path="url(#c)" /></svg>)
+    ].each {|body| expect(map_of(body)).to eq(left), body }
+  end
+
   describe 'the driver' do
     let(:clips) {
       [
@@ -281,6 +303,13 @@ RSpec.describe 'clip and clip-path in hit-testing' do
         session.find('#b').click
         expect(session.evaluate_script('log')).to eq(['mousedown b', 'click b'])
       end
+    end
+
+    it 'refuses a click in contents that are skipped' do
+      session = log('<div id="skips" style="content-visibility:hidden;width:200px;height:30px"><button id="b" style="width:200px;height:30px">go</button></div>')
+      expect {
+        session.using_wait_time(0.1) { session.find('#b').click }
+      }.to raise_error(Capybara::Simulated::ElementNotInteractable, /<button id="b"> is in contents that are skipped/)
     end
 
     it 'clicks one whose point shows' do

@@ -738,7 +738,7 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
         }
         &*engine
     });
-    Some(ask(&mut Painting::new(arena, engine)))
+    Some(crate::deep_stack::on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
 }
 
 // __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.
@@ -783,7 +783,6 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
-    let cid = crate::dom::realm_id(scope, &args);
     let at = painting(scope, &args, |p| {
         let hit = p.hit(x, y, false).first().copied()?;
         let inside = crate::geometry::flat_inclusive_ancestor(p.arena, target, hit);
@@ -796,7 +795,7 @@ fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set(crate::dom::node_value(scope, Some(at.unwrap_or(target))));
 }
 // __dom.clickRefusal(nid, x, y, sized, clipped) -> why an element click aimed at the element at the viewport point is
-// refused ("element not interactable"), or undefined where it is not: the part of its box in view (`sized`) has no area,
+// refused ("element not interactable"), or undefined where it is not: it is SKIPPED (`rendered::Skipped`), the part of its box in view (`sized`) has no area,
 // the boxes around it clip all of it (`clipped`), or a `clip` or a `clip-path` clips it away there (`ClippedOff`). (…an
 // `<option>` is picked in its `<select>`'s picker and an `<area>` in its image, neither by a box of its own)
 fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -807,6 +806,7 @@ fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         let boxless = p.arena.get(target).is_some_and(|n| ["option", "optgroup", "area"].iter().any(|tag| n.is_html_named(tag)));
         match () {
             () if boxless => None,
+            () if crate::rendered::Skipped::default().node(p.arena, target) => Some("is in contents that are skipped"),
             () if clipped || p.clipped_off(target, x, y) => Some("is clipped from view"),
             () if !sized => Some("has no size in view"),
             () => None,

@@ -1171,7 +1171,7 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgume
         // light child no rendered slot takes is not rendered (Chrome and Firefox: its textContent, "ab", where a
         // node-tree walk gave the rendered "a").
         let not_rendered = inner && !textarea && !rendered(engine, arena, id, true, false, None, now);
-        if not_rendered { arena.text_content(id) } else { visible_text(engine, arena, id, now) }.into()
+        if not_rendered { arena.text_content(id) } else { crate::deep_stack::on_deep_stack(|| visible_text(engine, arena, id, now)) }.into()
     })?;
     if !textarea {
         if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {

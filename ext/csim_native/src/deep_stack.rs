@@ -1,6 +1,6 @@
-// A stack of its own for what recurses as deep as the page's tree does. The layout takes some 12 KB of stack a level, and
-// the caller's may be any size: a Ruby Fiber's — which is what Capybara's lazy results are filtered on — is 512 KB, some
-// forty elements deep, and past it is the end of the process.
+// A stack of its own for what recurses as deep as the page's tree does: the layout, its painting order, the text a page
+// renders. The layout takes some 12 KB of stack a level, and the caller's may be any size: a Ruby Fiber's — which is what
+// Capybara's lazy results are filtered on — is 512 KB, some forty elements deep, and past it is the end of the process.
 
 use corosensei::stack::DefaultStack;
 use corosensei::{CoroutineResult, ScopedCoroutine, Yielder};
