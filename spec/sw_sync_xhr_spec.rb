@@ -84,15 +84,20 @@ RSpec.describe 'a controlled client’s synchronous XHR', engine_global: true do
     }
   }
 
+  # (…controlled by an ACTIVATED worker: it claims the page as it activates, and a request made before its `activate` event
+  # is over waits that out first, as Handle Fetch says — 100 ms of the clock where the event ran long)
   def controlled_session
     session = simulated_session(app)
     session.visit '/'
     session.execute_script(<<~JS)
       window.controlled = false;
-      navigator.serviceWorker.register('/sw.js').then(() => {
-        if (navigator.serviceWorker.controller) window.controlled = true;
-        else navigator.serviceWorker.addEventListener('controllerchange', () => { window.controlled = true; });
-      });
+      (async () => {
+        const sw = navigator.serviceWorker, changed = new Promise((res) => { sw.oncontrollerchange = res; });
+        await sw.register('/sw.js');
+        if (!sw.controller) await changed;
+        while (sw.controller.state !== 'activated') await new Promise((res) => { sw.controller.onstatechange = res; });
+        controlled = true;
+      })();
     JS
     poll_until { session.evaluate_script('window.controlled') }
     session

@@ -59,15 +59,20 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
     }
   }
 
+  # (…controlled by an ACTIVATED worker: it claims the page as it activates, and a request made before its `activate` event
+  # is over waits that out first, as Handle Fetch says — 100 ms of the clock where the event ran long)
   def controlled_session
     s = simulated_session(app)
     s.visit '/'
     s.execute_script(<<~JS)
       window.controlled = false;
-      navigator.serviceWorker.register('/sw.js').then(() => {
-        if (navigator.serviceWorker.controller) controlled = true;
-        else navigator.serviceWorker.oncontrollerchange = () => { controlled = true; };
-      });
+      (async () => {
+        const sw = navigator.serviceWorker, changed = new Promise((res) => { sw.oncontrollerchange = res; });
+        await sw.register('/sw.js');
+        if (!sw.controller) await changed;
+        while (sw.controller.state !== 'activated') await new Promise((res) => { sw.controller.onstatechange = res; });
+        controlled = true;
+      })();
     JS
     poll_until { s.evaluate_script('controlled') }
     s
@@ -263,6 +268,16 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
   it "resolves a dedicated worker's XHR when the service worker answers, before its timeout" do
     s = controlled_session
     s.execute_script("window.log = []; window.w = new Worker('/w.js'); w.onmessage = (e) => log.push(e.data)")
+    # (…a request's outcome, the `i`th's)
+    request = lambda do |query, timeout, i|
+      s.execute_script("w.postMessage(#{[query, timeout].to_json})")
+      poll_until(timeout: 20) { s.evaluate_script("log[#{i}]") }
+    end
+    # (…the two workers' code run before a case is timed: their script time counts against a timeout, and the first run of
+    # it alone takes a loaded machine more than the 50 ms the first case has to spare. The second, sent with the workers'
+    # `Date` still ahead of the virtual clock by the first's script time, takes up the lead — of 150 ms, not of 400)
+    warm_ups = Array.new(2) {|i| request.call('ms=0', 10_000, i) }
+    expect(warm_ups.map(&:first)).to eq(%w[load load]), warm_ups.inspect
     cases = [
       ['ms=50', 100, 'load', 50],
       ['ms=2000', 100, 'timeout', 100],
@@ -270,9 +285,7 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
       ['ms=80&hops=2', 500, 'load', 240]
     ]
     cases.each_with_index do |(query, timeout, outcome, at), i|
-      s.execute_script("w.postMessage(#{[query, timeout].to_json})")
-      poll_until(timeout: 20) { s.evaluate_script('log.length') > i }
-      got = s.evaluate_script("log[#{i}]")
+      got = request.call(query, timeout, warm_ups.size + i)
       expect(got[0]).to eq(outcome), "#{query} / #{timeout}: #{got.inspect}"
       expect_at(got, at, "#{query} / #{timeout}")
     end
