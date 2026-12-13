@@ -54,6 +54,7 @@ mod cssom_rule;
 mod document_encoding;
 mod document_init;
 mod document_lifecycle;
+mod document_members;
 mod document_state;
 mod dom;
 mod dom_matrix;

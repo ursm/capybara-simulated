@@ -1010,7 +1010,7 @@ fn read_press_text(scope: &mut v8::PinScope<'_, '_>, source: NodeId) {
 fn place_press_caret(scope: &mut v8::PinScope<'_, '_>, host: NodeId) {
     let mouse = &crate::dom::dom(scope).mouse;
     let (cid, (x, y)) = (mouse.cid, mouse.press_point);
-    let Some((node, offset)) = crate::text_geometry::caret_at_point(scope, cid, x, y, None) else { return };
+    let Some((node, offset)) = crate::text_geometry::caret_at_point(scope, cid, x, y) else { return };
     let arena = &crate::dom::dom(scope).arena;
     let element = if arena.is_element(node) { Some(node) } else { arena.parent_of(node) };
     if element.and_then(|el| arena.editing_host(el)) == Some(host) {

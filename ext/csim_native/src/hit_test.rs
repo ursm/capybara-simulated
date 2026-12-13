@@ -689,6 +689,7 @@ pub(crate) fn box_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "isInert", is_inert_op, context_id);
     crate::dom::register(scope, ns, "hitTest", hit_test_op, context_id);
+    crate::dom::register(scope, ns, "elementsFromPoint", elements_from_point_op, context_id);
     crate::dom::register(scope, ns, "pointerTarget", pointer_target_op, context_id);
     crate::dom::register(scope, ns, "clickObstructor", click_obstructor_op, context_id);
     crate::dom::register(scope, ns, "clickPoint", click_point_op, context_id);
@@ -720,15 +721,39 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
     Some(ask(&mut Painting::new(arena, engine)))
 }
 
-// __dom.hitTest(x, y, all) -> the elements a hit at the viewport point lands on, topmost first (only
-// the topmost unless `all`), as `nodes_value` answers them (`Painting::hit`).
+// __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.
 fn hit_test_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let x = args.get(0).number_value(scope).unwrap_or(f64::NAN);
-    let y = args.get(1).number_value(scope).unwrap_or(f64::NAN);
-    let all = args.get(2).is_true();
+    let [x, y] = [0, 1].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    let hit = painting(scope, &args, |p| p.hit(x, y, false)).and_then(|hits| hits.first().copied());
+    rv.set(crate::dom::node_value(scope, hit));
+}
+// Whether the viewport point is inside realm `cid`'s viewport: CSSOM View's point members answer nothing outside it,
+// however far a box reaches past it (Chrome: null at x = 900 over a 2000px-wide box in an 800px window).
+pub(crate) fn inside_viewport(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> bool {
+    let [w, h] = crate::viewport::of(scope, cid);
+    x >= 0.0 && y >= 0.0 && x < w && y < h
+}
+// __dom.elementsFromPoint(scope, x, y, all) -> CSSOM View's `elementsFromPoint` of a document or a shadow root, as
+// `nodes_value` answers: the elements painted at the viewport point, topmost first (only the topmost unless `all`), each
+// RETARGETED against the scope (DOM "retarget") — an element in a shadow tree the scope cannot see answers as its host,
+// which is what Chrome reports for a click landing inside a web component — and there once.
+fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let root = crate::node_handle::nid_of(scope, args.get(0));
+    let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    let all = args.get(3).is_true();
     let cid = crate::dom::realm_id(scope, &args);
-    let Some(hits) = painting(scope, &args, |p| p.hit(x, y, all)) else { return };
-    rv.set(crate::dom::nodes_value(scope, cid, &hits));
+    let mut out: Vec<NodeId> = Vec::new();
+    if let Some(root) = root.filter(|_| inside_viewport(scope, cid, x, y)) {
+        let hits = painting(scope, &args, |p| p.hit(x, y, all)).unwrap_or_default();
+        let arena = crate::dom::realm(scope, cid);
+        for hit in hits {
+            let el = crate::event_path::retarget_node(arena, hit, root);
+            if !out.contains(&el) {
+                out.push(el);
+            }
+        }
+    }
+    rv.set(crate::dom::nodes_value(scope, cid, &out));
 }
 
 // __dom.pointerTarget(nid, x, y) -> what the driver's pointer aimed at the element `nid` at the viewport point lands on —

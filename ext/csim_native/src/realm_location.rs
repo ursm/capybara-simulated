@@ -223,7 +223,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "realmOriginKey", realm_origin_key, context_id);
     register(scope, ns, "sameOriginRealm", same_origin_realm, context_id);
     register(scope, ns, "sameOriginDomainRealm", same_origin_domain_realm, context_id);
-    register(scope, ns, "renewOrigin", renew_origin, context_id);
     register(scope, ns, "originDomainSet", origin_domain_set, context_id);
     register(scope, ns, "forgetOrigins", forget_origins, context_id);
     register(scope, ns, "setOriginKey", set_origin_key, context_id);
@@ -415,11 +414,9 @@ fn sandboxed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     rv.set_bool(arena.sandboxed(realm, flag));
 }
 
-// __dom.renewOrigin() — the calling realm's document's origin a new record, with no domain set, and its agent to obtain
-// anew: the next document of a window, which a realm kept for it (dom-nodes.js `renewDocument`).
-fn renew_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
+// Realm `cid`'s document's origin a new record, with no domain set, and its agent to obtain anew: the next document of a
+// window, which a realm kept for it (document_lifecycle.rs `renewDocument`).
+pub(crate) fn renew_origin(arena: &mut RealmArena, cid: i32) {
     arena.location.origin_keyed = None;
     arena.give_origin_record(cid, new_origin_record(), None);
 }

@@ -847,7 +847,7 @@ fn source_at(sources: &[Source], at: u32) -> Option<&Source> {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "caretFromPoint", caret_from_point, context_id);
+    crate::dom::register(scope, ns, "caretPositionFromPoint", caret_position_from_point, context_id);
     crate::dom::register(scope, ns, "textCurrent", text_current, context_id);
     crate::dom::register(scope, ns, "caretRect", caret_rect, context_id);
     crate::dom::register(scope, ns, "caretMoveKeep", caret_move_keep, context_id);
@@ -864,23 +864,36 @@ pub(crate) fn with_text<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl
 }
 
 // The caret position at the viewport point (`x`, `y`) of realm `cid` (`caret_from_point`), in the element a hit there
-// lands on — none where it lands on none — or in `within`, wherever the point is.
-pub(crate) fn caret_at_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64, within: Option<NodeId>) -> Option<(NodeId, u32)> {
-    let hit = within.or_else(|| crate::hit_test::painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten())?;
+// lands on — none where it lands on none.
+pub(crate) fn caret_at_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> Option<(NodeId, u32)> {
+    let hit = crate::hit_test::painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten()?;
     Some(with_text(scope, cid, |arena, g| arena.caret_from_point(g, x, y, hit)).unwrap_or((hit, 0)))
 }
-// __dom.caretFromPoint(x, y, root) -> [[node], offset]: the caret position at the viewport point (`caret_from_point`),
-// in the element a hit there lands on — undefined where it lands on none — or, given `root`, in `root`, wherever the point
-// is: a line a scroller clipped away is no hit, and a caret moving a line in an editor goes to it all the same.
-fn caret_from_point(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let x = args.get(0).number_value(scope).unwrap_or(f64::NAN);
-    let y = args.get(1).number_value(scope).unwrap_or(f64::NAN);
+// __dom.caretPositionFromPoint(x, y, shadowRoots) -> [node, offset]: CSSOM View's `caretPositionFromPoint` of the calling
+// realm's document — the caret position at the viewport point (`caret_at_point`), out of each shadow tree `shadowRoots`
+// does not name: before its host, in the host's parent — undefined for a point outside the viewport, or where it lands on
+// nothing.
+fn caret_position_from_point(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let [x, y] = [0, 1].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
     let cid = crate::dom::realm_id(scope, &args);
-    let within = crate::dom::nid_arg(scope, &args, 2);
-    let Some((node, offset)) = caret_at_point(scope, cid, x, y, within) else { return };
-    let mut values = vec![crate::dom::nodes_value(scope, cid, &[node])];
-    values.push(v8::Integer::new_from_unsigned(scope, offset).into());
-    rv.set(v8::Array::new_with_elements(scope, &values).into());
+    if !crate::hit_test::inside_viewport(scope, cid, x, y) {
+        return;
+    }
+    let given = v8::Local::<v8::Array>::try_from(args.get(2)).map_or_else(
+        |_| Vec::new(),
+        |roots| (0..roots.length()).filter_map(|i| roots.get_index(scope, i).and_then(|r| crate::node_handle::nid_of(scope, r))).collect()
+    );
+    let Some((mut node, mut offset)) = caret_at_point(scope, cid, x, y) else { return };
+    let arena = crate::dom::realm(scope, cid);
+    loop {
+        let root = arena.root_of(node);
+        let Some(host) = arena.get(root).and_then(|r| r.host).filter(|_| !given.contains(&root)) else { break };
+        let Some(parent) = arena.get(host).and_then(|h| h.parent) else { return };
+        (node, offset) = (parent, arena.child_index(host) as u32);
+    }
+    let node = crate::dom::node_value(scope, Some(node));
+    let offset = v8::Integer::new_from_unsigned(scope, offset).into();
+    rv.set(v8::Array::new_with_elements(scope, &[node, offset]).into());
 }
 
 // __dom.textCurrent() -> whether the text geometry is the current layout's (`RealmArena::text_current`).

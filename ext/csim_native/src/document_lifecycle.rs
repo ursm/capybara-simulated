@@ -156,6 +156,7 @@ impl Lifecycle {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+    crate::dom::register(scope, ns, "renewDocument", renew_op, context_id);
     crate::dom::register(scope, ns, "docLoadBegin", load_begin, context_id);
     crate::dom::register(scope, ns, "docOpen", open, context_id);
     crate::dom::register(scope, ns, "docMarkupSteps", markup_steps_op, context_id);
@@ -200,6 +201,26 @@ pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referr
     };
     if let Some(state) = arena.realm_state_mut(cid) {
         state.pending_document = pending;
+    }
+}
+
+// __dom.renewDocument(docNid): the calling realm's document, which a realm kept for its window's next one of its origin
+// (v8_runtime.rb `reuse_window_realm`), left as a new Document is, what the engine holds of it: its origin a new one (no
+// `document.domain` written to it), the observers registered on it let go of, its design mode off, visible (the unload of
+// the initial one hid that), its initial about:blank one no more, and no credential request active for it.
+fn renew_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(doc) = nid_arg(scope, &args, 0) else { return };
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    crate::realm_location::renew_origin(arena, cid);
+    crate::mutation_observers::forget_targets_in(arena, doc);
+    let renewed = crate::dom::STATE_DESIGN_MODE | crate::dom::STATE_HIDDEN | crate::dom::STATE_INITIAL_ABOUT_BLANK;
+    let had = arena.get(doc).map_or(0, |n| n.state);
+    if had & renewed != 0 {
+        arena.set_state(doc, had & !renewed);
+    }
+    if let Some(state) = arena.realm_state_mut(cid) {
+        state.webauthn_request = None;
     }
 }
 

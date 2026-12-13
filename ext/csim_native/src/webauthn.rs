@@ -772,7 +772,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "webauthnAsk", ask_op, context_id);
     register(scope, ns, "webauthnExpire", expire_op, context_id);
     register(scope, ns, "webauthnCancel", cancel_op, context_id);
-    register(scope, ns, "webauthnForgetRequest", forget_request_op, context_id);
     register(scope, ns, "webauthnSignalUnknownCredential", signal_unknown_credential_op, context_id);
     register(scope, ns, "webauthnSignalAllAcceptedCredentials", signal_all_accepted_credentials_op, context_id);
     register(scope, ns, "webauthnSignalCurrentUserDetails", signal_current_user_details_op, context_id);
@@ -978,14 +977,6 @@ fn expire_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let number = args.get(0).number_value(scope).unwrap_or(0.0);
     if take_active(scope, &args, number).is_some() {
         throw(scope, Failure { name: "NotAllowedError", message: NOT_ALLOWED.to_owned() });
-    }
-}
-// __dom.webauthnForgetRequest(): the calling realm's Document renewed for a next document (dom-nodes.js
-// `renewDocument`), whose settings object has no active credential type.
-fn forget_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = realm_id(scope, &args);
-    if let Some(state) = crate::dom::dom(scope).arena.realm_state_mut(realm) {
-        state.webauthn_request = None;
     }
 }
 // __dom.webauthnAsk(partition, number) -> the authenticators' answer, as an object of the realm's own ArrayBuffers, null

@@ -2788,7 +2788,7 @@ impl RealmArena {
             RELATIVE_SHADOW_INCLUDING_ROOT => self.get(id).map(|_| self.shadow_including_root(id)),
             // (…the document element's first HTML `head` child; its first HTML `body` or `frameset` child, where it is an
             // HTML `html`)
-            RELATIVE_HEAD => self.document_part(id, false, &|n| n.is_html_named("head")),
+            RELATIVE_HEAD => self.head_element(id),
             RELATIVE_BODY => self.body_element(id),
             RELATIVE_SHADOW_ROOT => self.get(id)?.shadow_root.filter(|&s| self.get(s).is_some()),
             RELATIVE_HOST => self.get(id).and_then(|n| n.host.or(n.template_host)).filter(|&h| self.get(h).is_some()),
@@ -2802,6 +2802,10 @@ impl RealmArena {
     // `html`.
     pub(crate) fn body_element(&self, doc: NodeId) -> Option<NodeId> {
         self.document_part(doc, true, &|n| n.is_html_named("body") || n.is_html_named("frameset"))
+    }
+    // …and "the head element": the document element's first HTML `head` child.
+    pub(crate) fn head_element(&self, doc: NodeId) -> Option<NodeId> {
+        self.document_part(doc, false, &|n| n.is_html_named("head"))
     }
     fn document_part(&self, doc: NodeId, in_html: bool, is: &dyn Fn(&NodeData) -> bool) -> Option<NodeId> {
         let root = self.first_element_child(doc)?;
@@ -3406,6 +3410,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::load_gates::install(scope, ns, context_id);
     crate::document_state::install(scope, ns, context_id);
     crate::document_lifecycle::install(scope, ns, context_id);
+    crate::document_members::install(scope, ns, context_id);
     crate::toggle_tasks::install(scope, ns, context_id);
     crate::selected_coordinates::install(scope, ns, context_id);
     crate::realm_location::install(scope, ns, context_id);

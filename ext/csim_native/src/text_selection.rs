@@ -495,7 +495,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "childText", child_text_op, context_id);
     crate::dom::register(scope, ns, "wholeText", whole_text_op, context_id);
     crate::dom::register(scope, ns, "documentTitle", document_title_op, context_id);
-    crate::dom::register(scope, ns, "titleElement", title_element_op, context_id);
 }
 
 // __dom.relevantValue(control) -> the value the user edits (`relevant_value`): a dirty value as typed, a clean input's
@@ -522,8 +521,7 @@ fn child_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let units = id.map_or_else(Vec::new, |id| crate::dom::dom(scope).arena.child_text(id));
     rv.set(crate::dom::utf16_value(scope, &units));
 }
-// __dom.wholeText(text) -> `whole_text`; __dom.documentTitle(doc) -> `document_title`; __dom.titleElement(doc) -> its
-// title element, or null.
+// __dom.wholeText(text) -> `whole_text`; __dom.documentTitle(doc) -> `document_title`.
 fn whole_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = crate::node_handle::nid_of(scope, args.get(0));
     let units = id.map_or_else(Vec::new, |id| crate::dom::dom(scope).arena.whole_text(id));
@@ -533,11 +531,6 @@ fn document_title_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let id = crate::node_handle::nid_of(scope, args.get(0));
     let units = id.map_or_else(Vec::new, |id| crate::dom::dom(scope).arena.document_title(id));
     rv.set(crate::dom::utf16_value(scope, &units));
-}
-fn title_element_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let id = crate::node_handle::nid_of(scope, args.get(0));
-    let title = id.and_then(|id| crate::dom::dom(scope).arena.title_element(id));
-    rv.set(crate::dom::node_value(scope, title));
 }
 
 // __dom.selectionApplies(nid, forSelect) -> whether the selection APIs (`select()`, with `forSelect`) apply to the
