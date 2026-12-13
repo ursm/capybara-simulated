@@ -1189,9 +1189,8 @@ RSpec.describe 'table layout' do
   # The width a `width: 100%` table has past its columns' max-content goes to the columns given no width — equally where
   # none of them wants any, a `<col>` no cell is in none of it — then to those given a length, by max-content, then to
   # those given a percentage, by it (Chrome 158 and Firefox 162, measured 2026-12-11: 300 + 400, 300 + 200 + 200, 525 +
-  # 175, 560 + 140, 186.7 + 140 + 373.3 of 700; a `width: 0` column a length too; the percentages' 460 + 240 Chrome's
-  # alone, Firefox 451.7 + 248.3). Redmine's Gantt chart is such a table: its chart column holds nothing but a scroller
-  # of positioned bars.
+  # 175, 560 + 140, 186.7 + 140 + 373.3, 460 + 240 of 700; a `width: 0` column a length too). Redmine's Gantt chart is
+  # such a table: its chart column holds nothing but a scroller of positioned bars.
   it 'shares the width past max-content over the columns given none, then those given a length, then a percentage' do
     html = <<~HTML
       <!doctype html><meta charset="utf-8"><body style="margin:0;width:700px">
