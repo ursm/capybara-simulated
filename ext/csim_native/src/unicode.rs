@@ -101,6 +101,10 @@ pub(crate) fn segmented_by_dictionary(cp: u32) -> bool {
 pub(crate) fn is_extended_pictographic(cp: u32) -> bool {
     icu_properties::CodePointSetData::new::<icu_properties::props::ExtendedPictographic>().contains32(cp)
 }
+// …or a character that has an emoji presentation to ask for: those, and a keycap's (UTS #51 `emoji_keycap_sequence`).
+pub(crate) fn is_emoji_base(cp: u32) -> bool {
+    matches!(cp, 0x23 | 0x2A | 0x30..=0x39) || is_extended_pictographic(cp)
+}
 
 // Whether UAX #14 forbids a line break between `prev` and `next` even where `word-break: break-all` has made every
 // letter breakable (which it does by reading letters and digits as ideographs, CSS Text 3 §5.2 — the PUNCTUATION keeps

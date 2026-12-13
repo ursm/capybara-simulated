@@ -36,6 +36,18 @@ RSpec.describe 'glyph advances' do
     expect(widths('16px Arial', expected.keys)).to be_as_wide_as(expected)
   end
 
+  # (…an emoji sequence drawn in the colour emoji face even where the text's own face maps its first character, and the
+  # canvas's text measured as the layout's is)
+  it 'are the same for an emoji sequence in a canvas' do
+    sequences = ['❤️', '❤︎', '👍🏽', '👩‍❤️‍👨', '👨‍👩‍👧', '1️⃣', '👍🏽a']
+    session   = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, ['<!doctype html><canvas id="canvas"></canvas>']] })
+    session.visit '/'
+    measured = session.evaluate_script(<<~JS, sequences)
+      ((all) => { const x = canvas.getContext('2d'); x.font = '16px Arial'; return all.map((s) => x.measureText(s).width); })(arguments[0])
+    JS
+    expect(widths('16px Arial', sequences)).to be_as_wide_as(sequences.zip(measured).to_h)
+  end
+
   # (…a synthesized capital at Chrome's 0.7 of the size, Firefox's 0.8; a fallback face is not adjusted)
   it "are scaled by the face's size-adjust and its synthesized capitals" do
     expect(widths('small-caps 16px Arial', %w[É é Ω])).to be_as_wide_as('É' => 10.7, 'é' => 7.3, 'Ω' => 12)

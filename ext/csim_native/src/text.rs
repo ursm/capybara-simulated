@@ -97,7 +97,9 @@ fn fallback_for(own: &Face, c: char, presentation: &str) -> Option<Arc<Face>> {
     static WIDE: OnceLock<Mutex<HashMap<u32, Arc<Face>>>> = OnceLock::new();
     // (…what the shaper sets by another character the face has: a space of some width, a NON-BREAKING HYPHEN)
     let shaped = c.is_whitespace() || (c == '\u{2011}' && own.maps('\u{2010}'));
-    if own.maps(c) || shaped || c.is_control() || ignorable(c) {
+    // (…a pictograph in its emoji presentation is the colour emoji face's, whatever the text's own maps: Chrome and Firefox)
+    let emoji = presentation == EMOJI && crate::unicode::is_emoji_base(u32::from(c));
+    if (own.maps(c) && !emoji) || shaped || c.is_control() || ignorable(c) {
         return None;
     }
     let cp = u32::from(c);
@@ -105,7 +107,9 @@ fn fallback_for(own: &Face, c: char, presentation: &str) -> Option<Arc<Face>> {
     if let Some(face) = Some(cp >> 8).filter(|_| wide).and_then(|block| WIDE.get_or_init(Default::default).lock().ok()?.get(&block).cloned()).filter(|f| f.maps(c)) {
         return Some(face);
     }
-    let found = fallback(format!("{presentation}:charset={cp:x}")).filter(|f| f.maps(c))?;
+    let found = |presentation: &str| fallback(format!("{presentation}:charset={cp:x}")).filter(|f| f.maps(c));
+    // (…whichever face has it where none has it in that presentation, and the text's own does not)
+    let found = found(presentation).or_else(|| found("").filter(|_| !own.maps(c)))?;
     if wide {
         WIDE.get_or_init(Default::default).lock().ok()?.insert(cp >> 8, found.clone());
     }
@@ -247,8 +251,41 @@ fn face_of_handle(handle: i32, c: char) -> Option<(Arc<Face>, f64, Synthesis)> {
     Some((face(&name)?, scale, synthesis))
 }
 
-// What a character is asked a fallback face for in its emoji presentation.
-pub(crate) const EMOJI: &str = "emoji:color=true";
+// What a character is asked a fallback face for in its emoji presentation, and in its text one.
+const EMOJI: &str = "emoji:color=true";
+const TEXT: &str = ":color=false";
+// …by what is after it: VARIATION SELECTOR-16, an emoji modifier or a joiner ask for the one, VARIATION SELECTOR-15 for the
+// other.
+pub(crate) fn presentation(next: Option<u32>) -> &'static str {
+    match next {
+        Some(0xFE0F | 0x200D | 0x1F3FB..=0x1F3FF) => EMOJI,
+        Some(0xFE0E) => TEXT,
+        _ => "",
+    }
+}
+// …what `rest` starts with that is drawn as one with `c`, taken off it (UTS #51's emoji sequences): a variation selector,
+// a modifier, a keycap's enclosing mark, and each pictograph a ZERO WIDTH JOINER joins, with its own.
+fn sequence_after(c: char, rest: &mut std::iter::Peekable<std::str::Chars>) -> String {
+    let pictograph = |c: char| crate::unicode::is_extended_pictographic(u32::from(c));
+    let mut out = String::new();
+    let mut joins = pictograph(c);
+    while let Some(&next) = rest.peek() {
+        let taken = match next {
+            '\u{FE0E}' | '\u{FE0F}' => out.is_empty() || out.contains('\u{200D}'),
+            '\u{1F3FB}'..='\u{1F3FF}' => joins,
+            '\u{20E3}' => out == "\u{FE0F}" && !joins,
+            '\u{200D}' => joins && rest.clone().nth(1).is_some_and(pictograph),
+            _ => out.ends_with('\u{200D}'),
+        };
+        if !taken {
+            break;
+        }
+        joins |= pictograph(next);
+        out.push(next);
+        rest.next();
+    }
+    out
+}
 
 // The line split into runs by the face each character is set in: the line's own (`face_of_handle`), else — for a
 // character it does not map — fontconfig's face for that character (the first face that has it, as Chrome asks
@@ -262,26 +299,15 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         let Some((own, scale, synthesis)) = face_of_handle(handle, c) else { continue };
-        // (…a variation selector after a character asks for its emoji presentation — VS16, the colour emoji face — or
-        // its text one, VS15, as Chrome picks the face by it; the selector itself goes with the character)
-        let next = chars.peek().copied();
-        let presentation = match next {
-            Some('\u{FE0F}') => EMOJI,
-            Some('\u{FE0E}') => ":color=false",
-            _ => "",
-        };
-        // (…the line's own face where it maps the character: its variation sequences pick the presentation, as the
-        // shaper reads them)
-        let (face, scale) = fallback_for(&own, c, presentation).map_or((own, scale), |f| (f, 1.0));
+        // (…with what is after it and drawn as one with it, which picks its presentation, as Chrome picks the face by it)
+        let sequence = sequence_after(c, &mut chars);
+        let (face, scale) = fallback_for(&own, c, presentation(sequence.chars().next().map(u32::from))).map_or((own, scale), |f| (f, 1.0));
         if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
             plan = Some((face.clone(), caps_plan(&face, caps)));
         }
         let (mut set, at, features) = set_as(&plan.as_ref().expect("planned above").1, c);
         let size = scale * at;
-        if let Some(vs @ ('\u{FE0E}' | '\u{FE0F}')) = next {
-            set.push(vs);
-            chars.next();
-        }
+        set.push_str(&sequence);
         match out.last_mut() {
             Some(run) if Arc::ptr_eq(&run.face, &face) && run.size == size && run.features == features && run.synthesis == synthesis => run.text.push_str(&set),
             _ => out.push(Run { text: set, face, size, features, synthesis }),

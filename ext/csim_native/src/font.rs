@@ -483,18 +483,19 @@ fn zero_width(cp: u32) -> bool {
 }
 
 // One character's advance in em-fractions: none for one drawn as one glyph with what is before it (`joined`), a NBSP and
-// the line and paragraph separators (Chrome) a space's, and what VARIATION SELECTOR-16 adds to a pictograph the face does
-// not map — it picks the colour emoji one's (text.rs `fallback_for`).
+// the line and paragraph separators (Chrome) a space's, and, of a variation selector or an emoji modifier, what it adds to the
+// pictograph before it, which is another face's glyph in the presentation it asks for (text.rs `presentation`).
 fn unit_of(cp: u32, prev: i64, fm: &FontMetrics) -> f64 {
     if let Some(a) = fm.ascii.get(cp as usize).copied().flatten() {
         return a;
     }
     match cp {
+        0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF if prev >= 0 && crate::unicode::is_emoji_base(prev as u32) => {
+            let own = unit_of(prev as u32, -1, fm);
+            fm.set(prev as u32, crate::text::presentation(Some(cp))).map_or(0.0, |presented| presented - own)
+        }
         _ if joined(cp, prev) => 0.0,
         0xA0 | 0x2028 | 0x2029 => fm.ascii[0x20].unwrap_or(fm.avg),
-        0xFE0F if prev > 0xA0 && crate::unicode::is_extended_pictographic(prev as u32) => {
-            fm.set(prev as u32, crate::text::EMOJI).map_or(0.0, |emoji| emoji - fm.advance(prev as u32))
-        }
         _ => fm.advance(cp),
     }
 }
@@ -509,14 +510,19 @@ fn takes_spacing(cp: u32, prev: i64) -> bool {
 // second REGIONAL INDICATOR of a flag.
 fn joined(cp: u32, prev: i64) -> bool {
     let pict = crate::unicode::is_extended_pictographic;
-    (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && prev >= 0 && pict(prev as u32)) || flag(cp, prev)
+    (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && pict(prev.unsigned_abs() as u32)) || flag(cp, prev)
 }
 fn flag(cp: u32, prev: i64) -> bool {
     (0x1F1E6..=0x1F1FF).contains(&cp) && (0x1F1E6..=0x1F1FF).contains(&prev)
 }
-// What the character after `cp` has before it: `cp`, or nothing it joins where `cp` ended a flag.
+// What the character after `cp` has before it: `cp` — negated where it is drawn with the one before it, whose glyph what
+// comes next adds nothing to — or nothing it joins where `cp` ended a flag.
 fn after(cp: u32, prev: i64) -> i64 {
-    if flag(cp, prev) { -1 } else { i64::from(cp) }
+    match () {
+        _ if flag(cp, prev) => -1,
+        _ if joined(cp, prev) => -i64::from(cp),
+        _ => i64::from(cp),
+    }
 }
 
 // The isolate-level font registry: parsed metrics keyed by an integer handle, deduped by source. A
