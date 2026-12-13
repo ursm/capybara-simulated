@@ -77,6 +77,8 @@ zstd-safe = { version = "7", default-features = false, features = ["std"] }
 # The URL Standard's percent-decode (url_ops.rs: a `javascript:` URL's script).
 percent-encoding = "2"
 bitflags = "2"
+# A stack of the layout's own (deep_stack.rs), whatever its caller's is: pure Rust.
+corosensei = "0.3"
 
 # An `<input>`'s `pattern` is an ECMAScript regular expression (compiled with the `v` flag): regress is a JS-syntax
 # engine in pure Rust (Boa's), matched over UTF-16 as a page's string is (validity.rs).

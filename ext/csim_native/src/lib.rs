@@ -47,6 +47,7 @@ mod css;
 mod css_animations;
 mod css_transitions;
 mod custom_elements;
+mod deep_stack;
 mod details;
 mod dialogs;
 mod displayed;

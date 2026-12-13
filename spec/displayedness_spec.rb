@@ -118,6 +118,16 @@ RSpec.describe 'element displayedness' do
     expect(displayed(session)).to eq('T')
   end
 
+  # (…asked on a Fiber's small stack, where Capybara filters what it finds as it is taken)
+  it 'is asked of an element however deep' do
+    deep = 3000
+    ['display:block', 'display:flex', 'display:grid', 'display:inline-block', 'float:left', 'position:absolute;transform:translateX(0)'].each do |css|
+      session = page_session("<style>div { #{css} }</style>#{'<div>' * deep}<a href='#' id='link'>link</a>#{'</div>' * deep}")
+      session.find('#link').click
+      expect(session.find('a')).to be_visible
+    end
+  end
+
   it "is asked of a frame's own viewport" do
     session = page_session('<iframe style="width:100px;height:50px" srcdoc="<p class=m>x</p><p class=m style=position:fixed;left:150px>y</p>"></iframe>')
     session.within_frame(0) { expect(displayed(session)).to eq('Tf') }

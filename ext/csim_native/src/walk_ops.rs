@@ -1,6 +1,7 @@
 // The Rust walk's ops: `layoutBuild`, the layout pass the Rust walk builds from the style engine's values, the faces it
 // asks for resolved on the way (font_resolve.rs).
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{dom, realm, realm_id, register, NodeId, GEN_CASCADE, GEN_DIRTY, GEN_SCROLL, GEN_SETTLE};
 use crate::walk::{self, Basis, Face, Outcome};
 use crate::walk_reuse;
@@ -113,8 +114,8 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let (maths, prior) = d.walk_reuse.entry(cid).or_default().for_walk(generation);
     let (built, whole) = loop {
         arena.faces.with(|faces| faces.at_generation(generation));
-        let built = walk::build(arena, engine, root, basis, &arena.faces, maths, prior, texts);
-        let whole = (check && prior.is_some()).then(|| walk::build(arena, engine, root, basis, &arena.faces, maths, None, texts));
+        let built = on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, prior, texts));
+        let whole = (check && prior.is_some()).then(|| on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, None, texts)));
         // (…the generated boxes it met that render with no slot to name them by: made, and the pass walked again)
         let Outcome::NeedsBoxes(boxes) = &built else { break (built, whole) };
         for &(el, which) in boxes {
@@ -147,7 +148,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let mut measure = std::mem::take(&mut reuse.measure);
     let maths = std::mem::take(&mut reuse.maths);
     let cache = Some((&mut measure, roots, check));
-    let out = crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl, cache, texts);
+    let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl, cache, texts));
     // (…and a pass that paints answers each text piece as the painter draws it — beside the rows that index the runs, which
     // only this side has: its row, its text and its pen steps, the baseline's run shift taken back off and a hyphen's owner
     // the character's before it)

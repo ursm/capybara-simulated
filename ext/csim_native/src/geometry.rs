@@ -166,18 +166,28 @@ fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
 // …the shift of the boxes `p` holds: its own scroll where it is the root or a scroll container, less what it has stuck
 // if it is sticky, and its ancestors' — none past a FIXED one, whose own scroll still moves its content.
 pub(crate) fn shift_below(arena: &RealmArena, p: NodeId) -> [f64; 2] {
-    if let Some(&shift) = memo(arena).below.get(&p) {
-        return shift;
+    // (…walked up and summed back down, as `transform_chain` is)
+    let mut pending = Vec::new();
+    let mut next = Some(p);
+    let mut shift = [0.0; 2];
+    while let Some(of) = next {
+        if let Some(&known) = memo(arena).below.get(&of) {
+            shift = known;
+            break;
+        }
+        let Some(node) = arena.get(of) else { break };
+        let b = laid(arena, node);
+        pending.push((of, node, b.is_some_and(|b| b.clip & CLIP_SCROLLS != 0)));
+        next = if b.is_some_and(is_fixed) { None } else { scrolled_by(arena, of) };
     }
-    let Some(pn) = arena.get(p) else { return [0.0; 2] };
-    let b = laid(arena, pn);
-    let mut shift = if b.is_some_and(is_fixed) { [0.0; 2] } else { scrolled_by(arena, p).map_or([0.0; 2], |up| shift_below(arena, up)) };
-    if Some(p) == arena.layout_root || b.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
-        shift[0] += pn.scroll[0];
-        shift[1] += pn.scroll[1];
+    for (of, node, scrolls) in pending.into_iter().rev() {
+        if scrolls || Some(of) == arena.layout_root {
+            shift[0] += node.scroll[0];
+            shift[1] += node.scroll[1];
+        }
+        unstick(&mut shift, sticky_delta(arena, of));
+        memo(arena).below.insert(of, shift);
     }
-    unstick(&mut shift, sticky_delta(arena, p));
-    memo(arena).below.insert(p, shift);
     shift
 }
 fn unstick(shift: &mut [f64; 2], delta: Option<[f64; 2]>) {
@@ -566,28 +576,40 @@ fn flatten(m: &M4) -> M4 {
 // crossing that FLATTENS (or that carries no map at all): `flatten(A · B)` is `flatten(A) · B` only where B is flat,
 // so across a `preserve-3d` boundary the steps are composed one by one.
 pub(crate) fn transform_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
-    if let Some(&chain) = memo(arena).chains.get(&id) {
-        return chain;
-    }
-    let mut m = transform_step(arena, id);
-    let mut at = id;
-    let chain = loop {
-        let Some(up) = flat_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) else { break m };
-        if m.is_none() || !shares_context(arena, up) {
-            let crossed = cross_into(arena, up, m);
-            break match (transform_chain(arena, up), crossed) {
-                (Some(outer), Some(inner)) => Some(multiply(&outer, &inner)),
-                (outer, inner) => outer.or(inner),
-            };
-        }
-        let crossed = cross_into(arena, up, m);
-        m = match (transform_step(arena, up), crossed) {
-            (Some(t), Some(inner)) => Some(multiply(&t, &inner)),
-            (t, inner) => t.or(inner),
-        };
-        at = up;
+    let composed = |outer: Option<M4>, inner: Option<M4>| match (outer, inner) {
+        (Some(outer), Some(inner)) => Some(multiply(&outer, &inner)),
+        (outer, inner) => outer.or(inner),
     };
-    memo(arena).chains.insert(id, chain);
+    // (…walked up to the first ancestor whose own is known, and composed back down: a page's tree may be deeper than a
+    // stack. Each box on the way with its map into the ancestor after it)
+    let mut pending = Vec::new();
+    let mut of = id;
+    let mut chain = loop {
+        if let Some(&known) = memo(arena).chains.get(&of) {
+            break known;
+        }
+        let mut m = transform_step(arena, of);
+        let mut at = of;
+        let flattened = loop {
+            let Some(up) = flat_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) else { break None };
+            let crossed = cross_into(arena, up, m);
+            if m.is_none() || !shares_context(arena, up) {
+                break Some((up, crossed));
+            }
+            m = composed(transform_step(arena, up), crossed);
+            at = up;
+        };
+        let Some((up, crossed)) = flattened else {
+            memo(arena).chains.insert(of, m);
+            break m;
+        };
+        pending.push((of, crossed));
+        of = up;
+    };
+    for (below, inner) in pending.into_iter().rev() {
+        chain = composed(chain, inner);
+        memo(arena).chains.insert(below, chain);
+    }
     chain
 }
 // …and the same map UNFLATTENED — each step and each perspective composed as it is, no z dropped at a crossing — which
