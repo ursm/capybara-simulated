@@ -85,3 +85,102 @@ RSpec.describe 'the static position of an abspos flex child' do
     expect(offsets('flex-flow:row-reverse;justify-content:right')).to  eq([10, 1])
   end
 end
+
+# CSS 2.1 §10.3.7 / §10.6.4: the static position is the one the box would have had in flow, by the `display` it had
+# before its position made a block of it. A BLOCK-level one ends the line before it, so it is at the content's start edge
+# under whatever the flow has put on that line — an inline box's edge counts — and an INLINE-level one is at the pen. Its
+# margins are its own, on either. The figures are Chrome 159's and Firefox 162's, which agree but where a comment says.
+RSpec.describe 'the static position of an abspos box in inline content' do
+  # `#m`'s left and top within a 300px block of 16px/22px monospace, a character 9.6 wide.
+  def static_position(body)
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [%(<!doctype html><body style="margin:0"><div style="position:relative;width:300px;font:16px/22px monospace">#{body}</div>)]] })
+    s.visit '/'
+    s.evaluate_script("(r => [r.x, r.y])(document.getElementById('m').getBoundingClientRect())").map { _1.round(1) }
+  end
+
+  block  = '<div id="m" style="position:absolute">X</div>'
+  inline = '<span id="m" style="position:absolute">X</span>'
+
+  {
+    'block-level: under the line it is written on' => {
+      "lead#{block}tail"                                                                                => [0, 22],
+      "lead #{block}tail"                                                                               => [0, 22],
+      "lead<span>#{block}tail</span>"                                                                   => [0, 22],
+      %(lead<span style="font-size:30px">big#{block}</span>)                                            => [0, 27],
+      %(<div style="width:60px">aaaa bbbb #{block}cccc</div>)                                           => [0, 44],
+      %(<div style="line-height:40px">lead#{block}</div>)                                               => [0, 40],
+      %(<b style="display:inline-block;width:20px;height:30px"></b>#{block})                            => [0, 35],
+      %(lead<span style="display:contents">#{block}</span>)                                             => [0, 22],
+      %(<div style="text-align:center">lead#{block}tail</div>)                                          => [0, 22],
+      %(<div style="text-indent:30px">lead#{block}tail</div>)                                           => [0, 22],
+      %(<b style="float:left;width:40px;height:50px"></b>lead#{block})                                  => [0, 22],
+      %(<b style="float:left;width:290px;height:50px"></b>tail#{block})                                 => [0, 72],
+      %(<div dir="rtl">lead#{block}</div>)                                                              => [290.4, 22],
+      %(<div style="white-space:pre">  #{block}</div>)                                                  => [0, 22],
+      # (…moved by a relative inline around it, §9.4.2: Chrome; Firefox leaves it at 0, 22)
+      %(<span style="position:relative;left:3px;top:5px">a#{block}tail</span>)                          => [3, 27]
+    },
+    'block-level: under an inline box\'s start edge, placed or not' => {
+      %(<span style="padding-left:9px">#{block}</span>)                                                 => [0, 22],
+      %(<span style="margin-left:9px">#{block}tail</span>)                                              => [0, 22],
+      %(<span style="border-left:9px solid">#{block}tail</span>)                                        => [0, 22],
+      %(<span style="padding-left:9px"><span>#{block}</span></span>)                                    => [0, 22],
+      %(<span style="padding-left:9px"><span style="margin-left:-9px">#{block}</span></span>)           => [0, 22],
+      %(<div>b</div><span style="padding-left:9px">#{block}tail</span>)                                 => [0, 44],
+      %(<div style="width:40px">aaaa <span style="padding-left:9px">#{block}cccc</span></div>)          => [0, 44]
+    },
+    'block-level: at the content edge where nothing is on the line' => {
+      "#{block}tail"                                                                                    => [0, 0],
+      "<span>#{block}tail</span>"                                                                       => [0, 0],
+      "lead<br>#{block}tail"                                                                            => [0, 22],
+      # (…an inline box's END edge is after it: Chrome; Firefox counts it, 0, 22)
+      %(<span style="padding-right:9px">#{block}</span>)                                                => [0, 0],
+      %(<div style="text-align:center">#{block}tail</div>)                                              => [0, 0],
+      %(<div style="text-indent:30px">#{block}</div>)                                                   => [0, 0],
+      %(<b style="float:left;width:40px;height:50px"></b>#{block})                                      => [0, 0],
+      %(<b style="float:left;width:40px;height:50px"></b><div>b</div>#{block})                          => [0, 22]
+    },
+    'by the display it declares' => {
+      %(lead<span id="m" style="position:absolute;display:block">X</span>)                              => [0, 22],
+      %(lead<span id="m" style="position:absolute;display:flex">X</span>)                               => [0, 22],
+      %(lead<span id="m" style="position:absolute;display:table-cell">X</span>)                         => [0, 22],
+      %(lead<div id="m" style="position:absolute;display:inline-block">X</div>)                         => [38.4, 0],
+      %(lead<div id="m" style="position:absolute;display:inline;float:left">X</div>)                    => [38.4, 0],
+      'lead<img id="m" style="position:absolute" width="10" height="10">'                               => [38.4, 0]
+    },
+    'inline-level: at the pen' => {
+      "lead#{inline}tail"                                                                               => [38.4, 0],
+      %(<span style="padding-left:9px"><span>#{inline}tail</span></span>)                               => [9, 0],
+      # (…and down with the relative inline too: Chrome; Firefox leaves it at 12, 0)
+      %(<span style="position:relative;left:3px;top:5px;padding-left:9px">#{inline}tail</span>)         => [12, 5],
+      %(<div dir="rtl">lead#{inline}</div>)                                                             => [252, 0],
+      %(<div dir="rtl" style="text-align:left">lead#{inline}</div>)                                     => [-9.6, 0],
+      %(<div dir="rtl" style="text-align:center">#{inline}tail</div>)                                   => [159.6, 0]
+    },
+    'inline-level: where the alignment puts an empty line' => {
+      %(<div style="text-align:center">#{inline}</div>)                                                 => [150, 0],
+      %(<div style="text-align:center"><span>#{inline}</span></div>)                                    => [150, 0],
+      %(<div style="text-align:center">#{inline}<br>text</div>)                                         => [150, 0],
+      %(<div style="text-align:center"><div>b</div>#{inline}</div>)                                     => [150, 22],
+      %(<div style="text-align:right">#{inline}</div>)                                                  => [300, 0],
+      %(<div dir="rtl" style="text-align:center">#{inline}</div>)                                       => [140.4, 0],
+      # (…past the indent: Firefox; Chrome centres it in the whole block past it, 180)
+      %(<div style="text-align:center;text-indent:30px">#{inline.sub('absolute', 'absolute;text-indent:0')}</div>) => [165, 0]
+    },
+    'with its own margins' => {
+      %(<div id="m" style="position:absolute;margin:7px 0 0 3px">X</div>tail)                           => [3, 7],
+      %(lead<div id="m" style="position:absolute;margin:7px 0 0 3px">X</div>)                           => [3, 29],
+      %(<p style="margin:16px 0">b</p><div id="m" style="position:absolute;margin:7px 0 0 3px">X</div>) => [3, 61],
+      %(lead<div id="m" style="position:absolute;margin:10% 0 0 10%">X</div>)                           => [30, 52],
+      %(lead<div id="m" style="position:absolute;margin:auto">X</div>)                                  => [0, 22],
+      %(<div dir="rtl"><div id="m" style="position:absolute;margin:7px 4px 0 3px">X</div></div>)        => [286.4, 7],
+      %(<div style="display:grid"><div id="m" style="position:absolute;margin:7px 0 0 3px">X</div></div>) => [3, 7]
+    }
+  }.each do |name, shapes|
+    it "places it #{name}" do
+      aggregate_failures do
+        shapes.each {|body, at| expect(static_position(body)).to eq(at), "#{body}: #{static_position(body)}, Chrome #{at}" }
+      end
+    end
+  end
+end

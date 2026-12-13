@@ -162,18 +162,19 @@ RSpec.describe 'native layout float' do
       '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both"></div><p id="m" style="margin:16px 0">after</p></div>' => [0, 66, 200, 18],
       # …and the line after it takes the band there, past the float (not the band beside it: x 50)
       '<div style="width:200px;position:relative"><div><div style="float:left;width:50px;height:50px"></div><div style="clear:both"></div>' \
-      '<div id="m" style="position:absolute;width:5px;height:5px"></div></div></div>'                                                                               => [0, 50, 5, 5]
+      '<span id="m" style="position:absolute;width:5px;height:5px"></span></div></div>'                                                                             => [0, 50, 5, 5]
     }.each do |body, rect|
       expect_layout(body)
       expect(laid_out_rect(body)).to eq(rect)
     end
     # …which it takes after a box collapsing through that held a FLOAT too — the band beside the float it placed,
-    # where Chrome puts a block-level out-of-flow box at the content edge whatever the floats (50, Chrome 0; the
-    # same gap as after a `height: 49px` sibling).
-    body = '<div style="width:200px;position:relative"><div><div><div style="float:left;width:50px;height:50px"></div></div>' \
-           '<div id="m" style="position:absolute;width:5px;height:5px"></div></div></div>'
-    expect_layout(body)
-    expect_shared_gap(laid_out_rect(body)[0], shared: 50, chrome: 0, what: "#{body}: #m x")
+    # where a block-level out-of-flow box is at the content edge whatever the floats.
+    {'span' => 50, 'div' => 0}.each do |tag, x|
+      body = '<div style="width:200px;position:relative"><div><div><div style="float:left;width:50px;height:50px"></div></div>' \
+             "<#{tag} id=\"m\" style=\"position:absolute;width:5px;height:5px\"></#{tag}></div></div>"
+      expect_layout(body)
+      expect(laid_out_rect(body)[0]).to eq(x), body
+    end
   end
 
   # …and where the clearfix has MARGINS of its own, or a margin is still open above it, Chrome lets the clearance

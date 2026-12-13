@@ -1067,11 +1067,6 @@ css/css-sizing/aspect-ratio/select-element-001.html:
 - "== css/css-sizing/aspect-ratio/select-element-001-ref.html"
 css/css-transforms/2d-rotate-001.html:
 - "== css/css-transforms/2d-rotate-ref.html"
-css/css-transforms/3d-point-mapping-3.html:
-- Point mapping through 3D transform hierarchies, hittesting card)
-css/css-transforms/3d-point-mapping-4.html:
-- Point mapping through 3D transform hierarchies, hittesting card
-- Point mapping through 3D transform hierarchies, hittesting card2
 css/css-transforms/3d-point-mapping-deep.html:
 - Point mapping through deeply nested 3D transforms, hittesting box8
 css/css-transforms/3d-point-mapping-origins.html:
@@ -1531,10 +1526,6 @@ css/css-transforms/scale/svg-scale-016.html:
 - "== css/css-transforms/scale/reference/svg-scale-ref.html"
 css/css-transforms/scale/svg-scale-017.html:
 - "== css/css-transforms/scale/reference/svg-scale-ref.html"
-css/css-transforms/scalex.html:
-- "== css/css-transforms/scalex-ref.html"
-css/css-transforms/scaley.html:
-- "== css/css-transforms/scaley-ref.html"
 css/css-transforms/scroll-preserve-3d.html:
 - Element is scrollable over preserve-3d descendant
 - "[harness] TIMEOUT"
@@ -57333,10 +57324,6 @@ shadow-dom/offsetParent-across-shadow-boundaries.html:
 - offsetParent must return the fixed position containing block of a fixed element
   when the context object is assigned to a slot within a fixed containing block in
   shadow tree of open mode
-- offsetParent must skip offset parents of an element when the context object is assigned
-  to a slot in nested shadow trees of closed mode
-- offsetParent must skip offset parents of an element when the context object is assigned
-  to a slot in nested shadow trees of open mode
 shadow-dom/scroll-to-the-fragment-in-shadow-tree.html:
 - The user agent scroll to the fragment when there is an anchor element with a name
   attribute exactly equal to the decoded fragid

@@ -2329,7 +2329,8 @@ impl<'a> Walk<'a> {
         }
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
         self.inputs[idx as usize].ws_mode = ws_mode;
-        // The cursor an out-of-flow child reads is a LINE cursor: the block's first-line indent and its line height.
+        // The cursor an out-of-flow child reads is a LINE cursor: the block's first-line indent, its line height and its
+        // alignment.
         if blocks.iter().any(|&(_, kid)| kid == Kid::OutOfFlow) {
             let (indent, bits) = indent(style)?;
             let math = self.math(indent.prog.as_deref());
@@ -2341,6 +2342,7 @@ impl<'a> Walk<'a> {
             rec.indent_hanging = bits & 256 != 0;
             rec.indent_each_line = bits & 512 != 0;
             rec.strut_lh = lh;
+            rec.text_align = line_align(style);
         }
         for (c, kid) in blocks {
             match kid {
@@ -4033,6 +4035,7 @@ impl<'a> Walk<'a> {
         }
         let r = &mut self.inputs[at as usize];
         r.out_of_flow = if fixed { crate::layout::OOF_FIXED } else { 1 };
+        r.block_level = !matches!(style.get_box().original_display.outside(), DisplayOutside::Inline);
         r.item_auto_height = false;
         match cb {
             Some(cb) => match self.rec_index.get(&cb) {
@@ -4201,6 +4204,7 @@ impl<'a> Walk<'a> {
                         lands: false,
                         plain: 0.0,
                         isolated,
+                        block_level: false,
                     }
                 }
                 Pending::Open { plain, ws, entry } => {
@@ -4240,6 +4244,7 @@ impl<'a> Walk<'a> {
                         asc: rel.yf,
                         tab_px: xm,
                         tab_min: ym,
+                        block_level: self.inputs[rec as usize].block_level,
                         ..edge_run(RUN_OOF, rec as usize, 0.0, ws)
                     }
                 }
@@ -5012,6 +5017,7 @@ pub(crate) fn fresh_record() -> Input {
         rel_math: [NO_MATH; 3],
         flex_item_auto: 0,
         out_of_flow: 0,
+        block_level: false,
         sp_x: 0.0,
         sp_y: 0.0,
         cell_col: 0,
@@ -5170,6 +5176,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         lands: false,
         plain: if kind == RUN_OPEN || kind == RUN_CLOSE { plain } else { 0.0 },
         isolated: false,
+        block_level: false,
     }
 }
 // Two runs' fonts one run can hold.

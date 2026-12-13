@@ -225,6 +225,10 @@ pub(crate) struct Input {
     // the flow and from flex / grid sizing, and positioned against its containing block (`cb_index`, its
     // insets) by `place_out_of_flow`. 0 = an ordinary in-flow box.
     pub(crate) out_of_flow: u8,
+    // …and whether it was BLOCK-LEVEL before its position made a block of it (the `display` it declares: CSS 2.1
+    // §10.3.7's hypothetical box): its static position is a block box's — the content's start edge, under the line where
+    // one is open — and an inline-level one's is the pen's.
+    pub(crate) block_level: bool,
     // TABLE border-spacing (§17.6.1), set only on a DISPLAY_TABLE node (0 elsewhere). `measure_table` sizes the
     // columns and rows and prefix-sums the tracks with this spacing to position every cell, row, row-group,
     // and the table box itself.
@@ -557,11 +561,12 @@ impl<T: BitEq, const N: usize> BitEq for [T; N] {
 impl Run {
     // Bit for bit, the NaNs a run carries included (`walk_reuse` holds a pass's runs against the last pass's).
     pub(crate) fn same(&self, o: &Run) -> bool {
-        let Run { kind, font, size, ls, ws, line_height, asc, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated } = self;
+        let Run { kind, font, size, ls, ws, line_height, asc, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level } = self;
         kind.bit_eq(&o.kind) && font.bit_eq(&o.font) && size.bit_eq(&o.size) && ls.bit_eq(&o.ls) && ws.bit_eq(&o.ws)
             && line_height.bit_eq(&o.line_height) && asc.bit_eq(&o.asc) && metric.bit_eq(&o.metric)
             && ws_mode.bit_eq(&o.ws_mode) && tab_px.bit_eq(&o.tab_px) && tab_min.bit_eq(&o.tab_min)
             && line_mode.bit_eq(&o.line_mode) && lands.bit_eq(&o.lands) && plain.bit_eq(&o.plain) && isolated.bit_eq(&o.isolated)
+            && block_level.bit_eq(&o.block_level)
     }
 }
 impl InlineBox {
@@ -580,7 +585,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, shrinks_to_nothing, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, shrinks_to_nothing, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -636,6 +641,7 @@ impl Input {
             && rel_math.bit_eq(&o.rel_math)
             && flex_item_auto.bit_eq(&o.flex_item_auto)
             && out_of_flow.bit_eq(&o.out_of_flow)
+            && block_level.bit_eq(&o.block_level)
             && sp_x.bit_eq(&o.sp_x)
             && sp_y.bit_eq(&o.sp_y)
             && cell_col.bit_eq(&o.cell_col)
@@ -843,6 +849,8 @@ pub(crate) struct Run {
     // A TEXT run inside an inline box that isolates its content (`unicode-bidi: isolate`, `isolate-override`,
     // `plaintext`): a neutral to the paragraph around it, whose direction it never decides (`paragraph_rtl`).
     pub(crate) isolated: bool,
+    // An OUT-OF-FLOW run's box, as its record says (`Input::block_level`).
+    pub(crate) block_level: bool,
 }
 
 impl Input {
@@ -1894,6 +1902,8 @@ fn line_layout(
         let takes = if indent_each_line && forced { !indent_hanging } else { indent_hanging };
         indent_now.set(if takes { indent_px } else { 0.0 });
     };
+    // The start edge of the block's content, where a block box in it starts.
+    let start_edge = if rtl { content_w } else { 0.0 };
     let mut line_x = 0.0f64;
     // The trailing white space on `line_x` since the last content — a collapsed space placed ahead of the word
     // that may then wrap away from it, or preserved spaces — which HANGS at a soft wrap: the line ends before it
@@ -2162,18 +2172,20 @@ fn line_layout(
     let mut line_atomics: Vec<(usize, f64, usize)> = Vec::new();
     let mut atomics: Vec<PlacedAtomic> = Vec::new();
     // …and the same for the OUT-OF-FLOW markers on the line (record index, x from the content edge, the relative
-    // offset of the inlines around it, y): their static position is the inline offset the flow had reached and
-    // the line's TOP, both settled at close so the line's alignment moves them exactly as it moves the atomics —
-    // by the gaps before the FLOW's x, which the relative offset is no part of (it moves the content at paint
+    // offset of the inlines around it, y): an inline-level box's static position is the inline offset the flow had
+    // reached and the line's TOP, both settled at close so the line's alignment moves them exactly as it moves the
+    // atomics — by the gaps before the FLOW's x, which the relative offset is no part of (it moves the content at paint
     // time, after the line is laid out): counted with it, a `left: 3px` inline gave a marker glued to a word the
     // justification gap right after that word (64.2 where Chrome says 57.6).
     let mut line_oofs: Vec<(usize, f64, f64, f64)> = Vec::new();
+    // …a BLOCK-LEVEL box's written after something on the line (record index, the relative offset across and down): the
+    // line ends before a block, so its static position is the content's start edge UNDER the line, which its close knows.
+    let mut under_line: Vec<(usize, f64, f64)> = Vec::new();
     let mut oofs: Vec<(usize, f64, f64)> = Vec::new();
     // …and the markers that cannot know that yet, because an inline box around them still holds an UNPLACED
-    // opening edge: (record index, the inlines' relative offset x / y, the cursor and line to fall back on).
-    // Where the flow has reached is then wherever that edge turns out to be placed — which may be a later line
-    // — settled from the inline's first fragment.
-    let mut pending_oofs: Vec<(usize, f64, f64, usize, f64, usize)> = Vec::new();
+    // opening edge. Where the flow has reached is then wherever that edge turns out to be placed — which may be a
+    // later line — settled from the inline's first fragment.
+    let mut pending_oofs: Vec<PendingMarker> = Vec::new();
     // Where each inline FLOAT landed: (record index, border-box x, border-box y), in the float context's frame.
     let mut placed_floats: Vec<(usize, f64, f64)> = Vec::new();
     let mut next_float = 0usize;
@@ -2260,27 +2272,7 @@ fn line_layout(
                 Vec::new()
             };
             let extra = if gaps.is_empty() { 0.0 } else { free / gaps.len() as f64 };
-            // A line the flow never put anything on is not aligned at all: a `<br>` closing a line that holds
-            // nothing but an out-of-flow marker leaves that marker at the start edge, not at the far one.
-            let dx = if !line_placed {
-                0.0
-            } else {
-                // (…`start` / `end` resolved against the paragraph's direction where its block keeps them logical)
-                let rtl = line_rtl.get();
-                let align = match align {
-                    4 => if rtl { 1 } else { 0 },
-                    5 => if rtl { 0 } else { 1 },
-                    a => a,
-                };
-                match align {
-                    1 => if rtl { free } else { free.max(0.0) },
-                    2 => if rtl { (free / 2.0).min(free) } else { (free / 2.0).max(0.0) },
-                    // …a `justify` line the spread leaves alone starts at the inline-start edge, which in rtl is
-                    // the far one.
-                    3 => if extra > 0.0 { 0.0 } else if rtl { free } else { 0.0 },
-                    _ => 0.0,
-                }
-            };
+            let dx = if extra > 0.0 { 0.0 } else { align_shift(align, line_rtl.get(), free) };
             // What moves an item on a justified line is how many gaps lie BEFORE it, each widened by `extra` —
             // counted when it was placed, because nothing later can recover it from a coordinate: the box's own
             // horizontal margin and its `position: relative` offset both carry its x across gap boundaries
@@ -2302,8 +2294,18 @@ fn line_layout(
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
             // does not go with it. Only the alignment reaches it here.
+            // …and in an rtl paragraph the pen runs from the line's right end, so the corner it names is as far from there.
             for (ci, x, rx, y) in line_oofs.drain(..) {
-                oofs.push((ci, x + shift_at(x) + rx, y));
+                let at = if line_rtl.get() {
+                    let left = band_l(total);
+                    left + dx + end + extra * gaps.len() as f64 - (x - left + if extra > 0.0 { shift_at(x) } else { 0.0 })
+                } else {
+                    x + shift_at(x)
+                };
+                oofs.push((ci, at + rx, y));
+            }
+            for (ci, rx, ry) in under_line.drain(..) {
+                oofs.push((ci, start_edge + rx, total + line_h + ry));
             }
             // …and the text pieces, by the coordinate rule too: a piece with a gap INSIDE it —
             // a no-break space — widens by that gap's share, which the painter spreads over it; every piece sits on the
@@ -2370,10 +2372,7 @@ fn line_layout(
         }};
     }
     // The opening edges just went onto the line, so every marker waiting on them now knows where the flow had
-    // reached: the cursor that follows them, on the line they landed on. The RELATIVE offset of the inlines
-    // around it is NOT re-applied here — the corner is read back off the inline's own fragment (its `min_x`
-    // plus its opening edge, on its line's top), which carries no offset. (KNOWN GAP: Chrome splits a
-    // block-level box out of the inline it is written in, and puts its static position on a line of its own.)
+    // reached: the cursor that follows them, on the line they landed on — or, a block-level box's, under that line.
     // An inline's opening edge is PLACED: it goes onto the line at the cursor and makes the line a placed one
     // (`line_placed`, which an alignment then reads). Every pending edge goes down, one fragment at a time, each
     // asked of its own width (a zero one places nothing). A pair that cancels still places BOTH — the pen ends
@@ -2429,20 +2428,17 @@ fn line_layout(
                 // inline's own opening edge, and not one px more. Not the whole open stack: an inline that opened AFTER
                 // the marker has its edge past the marker, not before it, so only the first `depth` entries count. A
                 // wrap since then throws the recorded cursor away — the fragment starts the new line.
-                for (ci, rx, _, depth, at, was) in pending_oofs.drain(..) {
+                for m in pending_oofs.drain(..) {
+                    if m.block_level {
+                        under_line.push((m.ci, m.rx, m.ry));
+                        continue;
+                    }
                     // …measured from the BAND, not from the content edge: a line too narrow for its first word
                     // DROPS below the float (`total` moves with no line closing), and the fragment then starts
                     // in the wider band it landed in. Only the offset along the line survives the drop.
-                    let base = band_l(total) + if was == line_no { at } else { 0.0 };
-                    let edges: f64 = open.iter().take(depth).filter(|o| !o.placed).map(|o| o.w).sum();
-                    if line_rtl.get() {
-                        // …an rtl corner included. Its x is the container's edge and never was the cursor's,
-                        // but its y IS the static position — which for a marker that waited is the line the
-                        // inline's edge landed on, the relative offset dropped with it, exactly as in ltr.
-                        oofs.push((ci, content_w + rx, total));
-                    } else {
-                        line_oofs.push((ci, base + edges, 0.0, total));
-                    }
+                    let base = band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 };
+                    let edges: f64 = open.iter().take(m.depth).filter(|o| !o.placed).map(|o| o.w).sum();
+                    line_oofs.push((m.ci, base + edges, m.rx, total + m.ry));
                 }
             }
         }};
@@ -3460,11 +3456,12 @@ fn line_layout(
                 // only PEEKED: the space has not been placed, and the next real content still places it (and
                 // may still wrap away from it), which an out-of-flow box neither prevents nor consumes.
                 //
-                // An inline axis running from the RIGHT has no cursor to read at all: its static corner is the
-                // content's right edge less the box, so the position is final the moment it
-                // is taken — nothing on the line, and no alignment shift, moves it. `place_out_of_flow` reads
-                // this the same way block flow's rtl static does (the content's far edge, the box subtracted
-                // once its width is known), so what is recorded here is that edge.
+                // An rtl paragraph's pen runs from the right, and the line's close turns the figure round; `place_out_of_flow`
+                // reads an rtl container's corner as the box's right one, as it does block flow's.
+                //
+                // A BLOCK-LEVEL box's hypothetical box is a block, which the line ends before: under the line, at the
+                // content's start edge, where the flow has put anything on it — an inline box's edge included — and at
+                // its top where it has not (Chrome and Firefox).
                 //
                 // `size` / `ls` carry the `position: relative` offset of the inline boxes around it, which
                 // moves the content this position is a reading of (§9.4.3) and so moves the reading too — its lengths,
@@ -3478,25 +3475,19 @@ fn line_layout(
                 } else {
                     run.ls + run.asc * pct_h + bounded(0.0, math_ref(run.tab_min), pct_h)
                 };
-                // The inline box it sits DIRECTLY in — the innermost one open, since every inline opens one — if that
-                // box has an opening edge of its own still unplaced, and the edges around it have not been placed —
-                // asked of their SUM, as the flush is, so a pair that CANCELS is never "unplaced" to wait for — has
-                // not told the flow where it reaches: the edge goes down when the box's first content does, which
-                // may be a later line than this one.
-                // (The SUM is the content sites' question, never the close's — see the two macros above.)
-                // Wait for it, keeping the cursor as the fallback for an edge that never lands. An edge further
-                // OUT is not waited on — only the innermost open box is asked, so a plain inner inline reads the
-                // cursor however edged the boxes around it are.
-                let unplaced: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
-                if unplaced != 0.0 && open.last().is_some_and(|o| o.w != 0.0 && !o.placed) {
+                // An inline box around it with an opening edge still unplaced has not told the flow where it reaches: the
+                // edge goes down when the box's first content does, which may be a later line than this one. Wait for
+                // it, keeping the cursor as the fallback for an edge that never lands.
+                let pen = line_x + pending_space.map_or(0.0, |p| p.w);
+                if open.iter().any(|o| !o.placed && o.w != 0.0) {
                     // (`open.len()` is its own inline's depth.)
-                    let pending_w = pending_space.map_or(0.0, |p| p.w);
-                    pending_oofs.push((ci, rx, ry, open.len(), line_x + pending_w, line_no));
-                } else if line_rtl.get() {
-                    oofs.push((ci, content_w + rx, total + ry));
+                    pending_oofs.push(PendingMarker { ci, rx, ry, depth: open.len(), pen, line_no, block_level: run.block_level });
+                } else if !run.block_level {
+                    line_oofs.push((ci, band_l(total) + pen, rx, total + ry));
+                } else if line_placed {
+                    under_line.push((ci, rx, ry));
                 } else {
-                    let pending_w = pending_space.map_or(0.0, |p| p.w);
-                    line_oofs.push((ci, band_l(total) + line_x + pending_w, rx, total + ry));
+                    oofs.push((ci, start_edge + rx, total + ry));
                 }
             }
             RUN_FLOAT => {
@@ -3517,8 +3508,8 @@ fn line_layout(
                     // …and a marker waiting on an opening edge stood at a cursor in that same frame, so it steps
                     // back with the pen (one recorded on an earlier line is not read against this band at all).
                     for p in pending_oofs.iter_mut() {
-                        if p.5 == line_no {
-                            p.4 -= shift;
+                        if p.line_no == line_no {
+                            p.pen -= shift;
                         }
                     }
                 }
@@ -3551,24 +3542,22 @@ fn line_layout(
     }
     // An opening edge that never landed (its inline closed holding nothing the flow placed) leaves the cursor
     // read at the marker standing, the fallback for an inline that has no fragment. Believed UNREACHABLE: an
-    // inline with a non-zero opening edge settles its waiting markers and flushes at its CLOSE, so a marker can
-    // only still be pending if the edge it waited on was zero, and the queueing condition (the innermost open
-    // box's edge `o.w != 0.0`) never records one of those. Kept because the alternative to a wrong answer here
-    // is no answer at all — and if it ever does fire, note that it is not moved by the line's alignment.
-    for (ci, rx, ry, _, at, was) in pending_oofs.drain(..) {
-        let x = if line_rtl.get() {
-            content_w + rx
+    // inline with a non-zero opening edge settles its waiting markers and flushes at its CLOSE. Kept because the
+    // alternative to a wrong answer here is no answer at all.
+    for m in pending_oofs.drain(..) {
+        if m.block_level {
+            oofs.push((m.ci, start_edge + m.rx, total + m.ry));
         } else {
-            band_l(total) + rx + if was == line_no { at } else { 0.0 }
-        };
-        oofs.push((ci, x, total + ry));
+            line_oofs.push((m.ci, band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 }, m.rx, total + m.ry));
+        }
     }
     // …and a line that never OPENED never closed, so the markers on it are still waiting: a block whose only
     // children are out-of-flow has no content to close a line with, and the cursor those boxes read is the one
-    // an empty line starts at — the indent, the band a float leaves. No line means no alignment, either (the
-    // alignment runs at a close that does not happen here), so they settle where they stand.
+    // an empty line starts at — the indent, the band a float leaves, and where the alignment puts a line of nothing
+    // (Chrome and Firefox: the middle of a centred block).
+    let empty = align_shift(align, line_rtl.get(), band_w(total));
     for (ci, x, rx, y) in line_oofs.drain(..) {
-        oofs.push((ci, x + rx, y));
+        oofs.push((ci, x + empty + rx, y));
     }
     // The inline boxes' fragments: a rect per line the box's content
     // reached — from its leftmost extent to the furthest of what it placed and what still hangs there, hung from the
@@ -3603,6 +3592,31 @@ fn line_layout(
     }
     let reach = (reach[0] <= reach[1]).then_some(reach);
     Some(LineLayout { height: total, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, frags: inline_frags, texts })
+}
+// How far a line's alignment (`Input::text_align`) moves it along the `free` width its content leaves: `right` by all
+// of it and `center` by half — clamped at zero in ltr, where an overflowing line stays at the start edge; in rtl the
+// overflow hangs off the LEFT, so the shift goes negative. `start` / `end` (4 / 5) are resolved against the paragraph's
+// direction, and a `justify` line whose gaps do not spread starts at the inline-start edge, which in rtl is the far one.
+fn align_shift(align: u8, rtl: bool, free: f64) -> f64 {
+    match (align, rtl) {
+        (1 | 3 | 4, true) => free,
+        (1 | 5, false) => free.max(0.0),
+        (2, true) => (free / 2.0).min(free),
+        (2, false) => (free / 2.0).max(0.0),
+        _ => 0.0,
+    }
+}
+// An out-of-flow marker waiting on an inline's unplaced opening edge (`line_layout`): its record, the relative offset of
+// the inlines around it, how many inlines are open around it, the pen and line it was written at, and whether its box is
+// block-level.
+struct PendingMarker {
+    ci: usize,
+    rx: f64,
+    ry: f64,
+    depth: usize,
+    pen: f64,
+    line_no: usize,
+    block_level: bool,
 }
 // Where one ATOMIC run landed on its line, in the frame the text arm places boxes in. `x` is its margin box
 // from the content edge, with its float band and the line's alignment already applied. The three line figures
@@ -4759,20 +4773,20 @@ fn measure_uncached(
             // flow, and a box in flow there sits past it: the same `cursor + pending` a FLOAT is placed at a
             // few lines up. Measured: `<p>block</p><div abspos></div><p>tail</p>` puts the box at 50 in
             // Chrome and at 34 without this, the `<p>`'s 16px bottom margin missing.
-            // (Its OWN margins are still dropped on this path — §10.6.4's static position is the MARGIN
-            // edge, and Chrome puts a `margin-top: 7px; margin-left: 3px` box at 3/57 where this says 0/50. The
-            // inset path applies them correctly. A KNOWN GAP, recorded rather than fixed here.)
-            // It touches none of the cursor / margin / has_child state. The cursor it records is a LINE cursor: it
+            // It touches none of the cursor / margin / has_child state. A block-level box is at the content's start edge
+            // (the right one in an rtl flow). The cursor an inline-level one records is a LINE cursor: it
             // starts in the band a float leaves at this y — asked over a LINE BOX's height, as `line_layout` asks it,
-            // so a float whose band starts just below the cursor is not missed — and it carries the block's FIRST-LINE
-            // INDENT until an in-flow child spends it (an out-of-flow box is not a child that does). An rtl flow reads
-            // neither: its corner is the content's right edge.
+            // so a float whose band starts just below the cursor is not missed — carries the block's FIRST-LINE
+            // INDENT until an in-flow child spends it (an out-of-flow box is not a child that does), and stands where
+            // the block's alignment puts a line of nothing.
             let at = cursor + pending.value();
-            boxes[c].x = if n.from_right() {
-                content_left_rel + content_w
+            let rtl = n.from_right();
+            boxes[c].x = if cn.block_level {
+                content_left_rel + if rtl { content_w } else { 0.0 }
             } else {
                 let indent = if !has_child != n.indent_hanging { bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w) } else { 0.0 };
-                float_band(&ctx.items, at, n.strut_lh, cl, cr).0 + indent
+                let (left, right) = float_band(&ctx.items, at, n.strut_lh, cl, cr);
+                left + if rtl { 0.0 } else { indent } + align_shift(n.text_align, rtl, right - left - indent)
             };
             boxes[c].y = at;
             continue;
@@ -8973,7 +8987,8 @@ fn place_out_of_flow(
     let am = n.auto_margins;
     let (mx_lead, mx_trail) = if stretched { auto_margin_split(am & 1 != 0, am & 2 != 0, ml, mr, avail_w, w) } else { (ml, mr) };
     let (my_lead, my_trail) = if stretched_v { auto_margin_split(am & 4 != 0, am & 8 != 0, mt, mb, avail_h, h) } else { (mt, mb) };
-    // The static position, in absolute coordinates: the parent's origin plus what it recorded — or, for a flex
+    // The static position, in absolute coordinates: the parent's origin plus what it recorded, where the box's MARGIN
+    // edge goes (§10.6.4) — or, for a flex
     // container, the box aligned as the line's sole item (§4.1: justify-content along the main axis, its own
     // align-self across, its MARGIN box being what is aligned).
     let pn = inputs[parent].get();
@@ -9017,9 +9032,9 @@ fn place_out_of_flow(
         // the box (`from_right`, which asks for that physical side — a vertical mode's rtl has none).
         // KNOWN GAP: a TABLE is the one container that does NOT — an rtl table leaves an out-of-flow child at its
         // content's LEFT edge, where Chrome puts it at the right, like every other rtl container.
-        (px + static_rx - w, py + static_ry)
+        (px + static_rx - w - mx_trail, py + static_ry + my_lead)
     } else {
-        (px + static_rx, py + static_ry)
+        (px + static_rx + mx_lead, py + static_ry + my_lead)
     };
     let x = if !is_auto(left) {
         cb_x + left + mx_lead
@@ -9310,6 +9325,7 @@ mod tests {
             rel_math: [NO_MATH; 3],
             flex_item_auto: 0,
             out_of_flow: 0,
+            block_level: false,
             sp_x: 0.0,
             sp_y: 0.0,
             cell_col: 0,

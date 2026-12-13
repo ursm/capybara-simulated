@@ -468,16 +468,6 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
   # An OUT-OF-FLOW child of a mixed block is inline-level content of the anonymous group it sits in, so it
   # takes the same hook a text block's does: its record is emitted where the runs reach it and the marker
   # carries the index. It used to decline the whole pass (`abspos-in-mixed-block`, 1,393 shapes).
-  #
-  # Where native does NOT agree with Chrome: an
-  # out-of-flow box is BLOCKIFIED (§9.7), so its static position is the one a block-level box would have had
-  # — the containing block's content edge, below the line it interrupts. Native gives it the INLINE
-  # cursor instead: `text<div abspos></div>` is at x 23.99 / y 0 here and at 0 / 18 in Chrome. Native
-  # also drops the box's OWN margins there (§10.6.4's static position is the margin edge — Chrome puts a
-  # `margin-top: 7px; margin-left: 3px` box at 3/57 against our 0/50; the INSET path applies them), and
-  # puts it in the band a float leaves where Chrome, blockifying, does not. Pre-existing, all of it, so it is
-  # recorded rather than fixed during the port — and it is why these assert only the golden. The one figure
-  # below that IS Chrome's is one the layout had wrong.
   it 'places an absolutely-positioned child of a mixed block' do
     expect_layout('<div style="position:relative;width:300px">text<div style="position:absolute;top:5px;width:20px;height:20px"></div><div style="height:20px">block</div>more</div>')
     expect_layout('<div style="position:relative;width:300px">text<div style="position:absolute;width:20px;height:20px"></div><div style="height:20px">block</div>more</div>')
@@ -505,13 +495,8 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
   # container's cursor and neither.
   #
   # So such a group is KEPT — a text block of no line, as a block of its own with only an out-of-flow child is —
-  # whatever the block's alignment: an empty line moves nothing that waits on it, as in a text block of no line.
-  # The JS layout once left the box waiting until SOME later line closed and moved it by that line's alignment
-  # (80.8 in a centred 200px block, the centring of a `text` line after the next block child, where the same box
-  # with nothing after it stayed at 0), which is why every alignment is held below. Chrome agrees for a
-  # block-level box — x 0 below — and centres an INLINE-level one (150 in a 300px block): it tells the two apart by
-  # the display the box had before it was blockified, which native does not ask yet (the cascade still has it).
-  # A gap, and pinned.
+  # whatever the block's alignment. A block-level box is at its start edge, and an INLINE-level one where the
+  # alignment puts an empty line (Chrome and Firefox: 150 in a centred 300px block).
   #
   # THE REFUSAL WAS LIFTED ON 2026-09-23 AND PUT BACK THE SAME DAY. An audit re-measured it, read "342 shapes lay
   # out, 0 mismatch" and called the gate stale — but the rollback that preceded it had already spliced those records
@@ -524,21 +509,21 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
   # ALONE after the last block, which is where a positioned dropdown or tooltip is written.
   it 'keeps the group an out-of-flow child of a mixed block sits in, whatever its alignment' do
     {
-      '<div style="position:relative;width:300px;ALIGN"><p>a</p> <div id="m" style="position:absolute;width:20px;height:20px"></div> <p>b</p>text<p>c</p></div>' => [0, 50],
-      '<div style="position:relative;width:300px;ALIGN"><p>a</p>text<p>b</p><div id="m" style="position:absolute;width:20px;height:20px"></div></div>'          => [0, 118]
-    }.each do |body, xy|
-      ['', 'text-align:center', 'text-align:right', 'text-align:justify'].each do |align|
-        expect_layout(body.sub('ALIGN', align))
-        expect(laid_out_rect(body.sub('ALIGN', align)).first(2)).to eq(xy)
+      '<div style="position:relative;width:300px;ALIGN"><p>a</p> <TAG id="m" style="position:absolute;width:20px;height:20px"></TAG> <p>b</p>text<p>c</p></div>' => 50,
+      '<div style="position:relative;width:300px;ALIGN"><p>a</p>text<p>b</p><TAG id="m" style="position:absolute;width:20px;height:20px"></TAG></div>'          => 118
+    }.each do |shape, y|
+      {'' => 0, 'text-align:center' => 150, 'text-align:right' => 300, 'text-align:justify' => 0}.each do |align, x|
+        {'div' => 0, 'span' => x}.each do |tag, left|
+          body = shape.gsub('TAG', tag).sub('ALIGN', align)
+          expect_layout(body)
+          expect(laid_out_rect(body).first(2)).to eq([left, y]), body
+        end
       end
-      expect_layout(body.sub('ALIGN', 'direction:rtl'))
+      expect_layout(shape.gsub('TAG', 'div').sub('ALIGN', 'direction:rtl'))
     end
     # …the containing block with a PERCENTAGE edge, and the group kept all the same.
     expect_layout('<div style="width:300px"><div style="position:relative;padding:10%;text-align:center"><p>a</p> ' \
                   '<div style="position:absolute;width:2px;height:2px"></div> <p>b</p>text</div></div>')
-    span = '<div style="position:relative;width:300px;text-align:center"><p>a</p> <span id="m" style="position:absolute;width:20px;height:20px"></span> <p>b</p>text<p>c</p></div>'
-    expect_layout(span)
-    expect_shared_gap(laid_out_rect(span)[0], shared: 0, chrome: 150, what: "#{span}: #m x")
   end
   # …where Chrome agrees on the plain line (x 0, below the block before it) and a float band (20), and native
   # has two gaps from it: a `hanging` indent re-arms past a block child (12, Chrome 0), and a plain one
@@ -797,10 +782,11 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
     # An out-of-flow child of a TEXT block is not content the flow skips: where the flow had REACHED it is a
     # position on a line — the inline offset, the line's alignment applied, and that line's top. It rides the
     # run stream as a marker (RUN_OOF) that neither sizes nor shifts the line, and the line layout settles it
-    # at the same close that settles the line's atomic inlines.
+    # at the same close that settles the line's atomic inlines. (An INLINE-level box's: a block-level one's is under
+    # the line, `layout_abspos_static_position_spec.rb`.)
     describe 'a static position taken off a line' do
       let(:tb) { 'position:relative;width:200px;font:16px monospace' }
-      let(:mark) { '<div style="position:absolute;width:10px;height:10px"></div>' }
+      let(:mark) { '<span style="position:absolute;width:10px;height:10px"></span>' }
 
       it 'reads the inline offset, the line it fell on, and the line\'s alignment' do
         expect_layout(%(<div style="#{tb}">hello #{mark}</div>))
@@ -811,9 +797,8 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
         expect_layout(%(<div style="#{tb}">#{mark}hello</div>))
       end
       # The collapsed space before it is part of where the flow has reached — it is only PEEKED, so the word
-      # after may still wrap away from it — and an rtl flow reads no cursor at all: its corner is the content's
-      # right edge less the box, wherever the line's text sits.
-      it 'counts the collapsed space it interrupts, and takes the content edge in rtl' do
+      # after may still wrap away from it — and an rtl line's cursor runs from its right end, the box's right edge on it.
+      it 'counts the collapsed space it interrupts, and runs from the right end of an rtl line' do
         expect_layout(%(<div style="#{tb}">hello #{mark}world</div>))
         expect_layout(%(<div style="#{tb}">hello#{mark}world</div>))
         expect_layout(%(<div style="#{tb};direction:rtl">hello #{mark}</div>))
@@ -830,8 +815,8 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
         expect_layout(%(<div style="#{tb}">a long stretch of words that must wrap onto a second line <span style="padding-left:9px"><span style="padding-left:5px">#{mark}x</span></span></div>))
       end
       # A block whose only line content is out of flow holds nothing to open a line WITH — but the line the flow
-      # never opened is still where those boxes sit, and it starts at the indent and in the band a float leaves.
-      # (Nothing closes it, so no alignment moves them, and the block is still an empty one.)
+      # never opened is still where those boxes sit: it starts at the indent and in the band a float leaves, and the
+      # alignment moves it as it does any line. (The block is still an empty one.)
       it 'gives a block whose only line content is out of flow the line that never opened' do
         expect_layout(%(<div style="#{tb};text-indent:12px"><span>   #{mark}   </span></div>))
         expect_layout(%(<div style="#{tb};text-align:right"><span>   #{mark}   </span></div>))
@@ -856,9 +841,9 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
         expect_layout(%(<div style="#{tb};text-align:justify;direction:rtl">a long stretch of words that must wrap onto a second line #{mark} tail</div>))
       end
       # ── Review findings (adversarial round, 2026-09-15): each was a SILENT WRONG ANSWER ────────────────
-      # A line the flow never put anything on is not aligned: alignment applies only to a line that was
-      # PLACED, so a `<br>` closing a marker-only line leaves the marker at the start edge.
-      it 'does not align a line that holds nothing but a marker' do
+      # A line that holds nothing but a marker is aligned as any other: a `<br>` closing it leaves the marker where
+      # the alignment puts an empty line (Chrome and Firefox).
+      it 'aligns a line that holds nothing but a marker' do
         expect_layout(%(<div style="#{tb};text-align:right">#{mark}<br>x</div>))
         expect_layout(%(<div style="#{tb};text-align:center">a<br>#{mark}<br>b</div>))
         expect_layout(%(<div style="#{tb};white-space:pre;text-align:right">#{mark}
@@ -866,10 +851,9 @@ x</div>))
         # …inside a natively laid-out atomic too, whose own line is aligned in its own width
         expect_layout(%(<div style="position:relative;width:300px">x <span style="display:inline-block;width:100px;text-align:right">#{mark}<br>y</span> z</div>))
       end
-      # The edge a marker waits for is the one belonging to the inline it sits DIRECTLY in (the innermost
-      # open one) — a plain inner inline waits for nothing, however edged the
-      # boxes around it are, and an inline whose only edge is on the END side has no opening edge to wait for.
-      it 'waits only on its own inline\'s opening edge' do
+      # The edge a marker waits for is any around it that is still unplaced, however plain the inline it sits
+      # directly in — and an inline whose only edge is on the END side has no opening edge to wait for.
+      it 'waits on the opening edge of any inline around it' do
         expect_layout(%(<div style="position:relative;width:400px"><span style="padding-left:12px"><span>#{mark} Menu</span></span></div>))
         expect_layout(%(<div style="#{tb}">lead <span style="padding-left:9px"><span style="padding-right:5px">#{mark} x</span></span></div>))
         expect_layout(%(<div style="#{tb}"><span style="padding-left:12px"><span>Menu #{mark}</span></span></div>))
@@ -910,33 +894,28 @@ x</div>))
         expect_layout(%(<div style="position:relative;width:100px;text-align:right"><div style="float:left;width:80px;height:20px"></div><div style="font:16px monospace"><span style="padding-left:9px">#{mark}aa</span></div></div>))
       end
       # A COLLAPSED space inside the marker's own inline puts that inline's edge down where the space is
-      # placed — so a marker written after it is waiting on nothing, and keeps its own inline's relative
-      # offset. And edges that CANCEL (a negative margin outside a padding) are never placed at all, because
-      # the flush is asked of their sum: the fragment then starts where its content does.
+      # placed — so a marker written after it is waiting on nothing. And edges that CANCEL (a negative margin outside
+      # a padding) are never placed at all, because the flush is asked of their sum: the fragment then starts where its
+      # content does.
       it 'is not waiting once a collapsed space has put the edge down, and not fooled by cancelling edges' do
         expect_layout(%(<div style="#{tb}">zz<span style="padding-left:9px;position:relative;left:2px"> #{mark}a</span></div>))
         expect_layout(%(<div style="#{tb}">zz<span style="padding-left:9px;position:relative;top:3px"> #{mark}a</span></div>))
         expect_layout(%(<div style="#{tb};direction:rtl">zz<span style="padding-left:9px;position:relative;top:3px"> #{mark}a</span></div>))
         expect_layout(%(<div style="#{tb}"><span style="margin-left:-6px"><span style="padding-left:6px">#{mark}aa</span></span></div>))
         expect_layout(%(<div style="#{tb}"><span style="margin-left:-6px"><span style="padding-left:7px">#{mark}aa</span></span></div>))
-        # …and an edge that cancels is never placed AT ALL, so nothing in that inline is ever waiting: a
-        # marker written AFTER its content reads the cursor, where holding it back would have put it at the
-        # fragment's start. (Chrome's 38.41 is the cursor for an INLINE-level marker; this block-level one Chrome and
-        # Firefox put at the next line's start, 0 / 22 — the family pinned at 'puts a block-level abspos …'.)
+        # …and a marker written AFTER content reads the cursor (38.41 in Chrome).
         expect_layout(%(<div style="#{tb}"><span style="margin-left:-6px"><span style="padding-left:6px">word#{mark}more</span></span></div>))
         expect_layout(%(<div style="#{tb}"><span style="margin-left:-6px"><span style="padding-left:6px">word #{mark}more</span></span></div>))
       end
       # What a held-back marker reads is where its fragment OPENED, which is not the fragment's leftmost
-      # extent: content further along the line can reach further left than the box's own start: 6. (An INLINE-level marker's
-      # place; this block-level one Chrome and Firefox put at the next line's start, 0 / 22, as above.)
+      # extent: content further along the line can reach further left than the box's own start: 6.
       it 'reads where its fragment opened, not how far left the fragment reaches' do
         expect_layout(%(<div style="#{tb}"><span style="padding-left:6px">#{mark}alpha<span style="margin-left:-90px">beta</span></span></div>))
         expect_layout(%(<div style="#{tb}"><span style="margin-left:6px"><span style="padding-left:6px">#{mark}alpha<span style="margin-left:-5px">beta</span></span></span></div>))
         expect_layout(%(<div style="#{tb}"><span style="padding-left:6px">#{mark}alpha<span style="margin-left:-9px">beta</span></span></div>))
       end
-      # An rtl corner is the container's, so the alignment never moves it and the cursor never reaches it —
-      # but its BLOCK axis is the static position like any other, relative inlines included.
-      it 'moves an rtl corner in the block axis only' do
+      # …and relative inlines around an rtl marker move it on both axes.
+      it 'moves an rtl marker with the relative inlines around it' do
         expect_layout(%(<div style="#{tb};direction:rtl"><span style="position:relative;top:3px;left:4px">#{mark} x</span></div>))
         expect_layout(%(<div style="#{tb};direction:rtl"><span style="position:relative;top:3px;padding-left:9px">#{mark} x</span></div>))
         expect_layout(%(<div style="#{tb};direction:rtl"><span style="position:relative;top:5px"><span style="position:relative;top:2px">x #{mark}</span></span></div>))
@@ -946,7 +925,7 @@ x</div>))
     # …and in BLOCK flow the same cursor is a LINE cursor: it starts in the band a float leaves at that y, and
     # it carries the block's first-line indent until an in-flow child spends it.
     describe 'a static position taken off the block-flow cursor' do
-      let(:mark) { '<div style="position:absolute;width:10px;height:10px"></div>' }
+      let(:mark) { '<span style="position:absolute;width:10px;height:10px"></span>' }
 
       it 'starts at the unspent indent and in the float\'s band' do
         expect_layout(%(<div style="position:relative;width:200px;text-indent:12px">#{mark}<div style="height:10px">b</div></div>))
@@ -1543,17 +1522,6 @@ x</div>))
         '<div style="display:flex;width:50px;height:20px;align-items:flex-end"><i style="position:absolute;width:5px;height:5px"></i></div></span></span></div>',
       '<div id="r" style="width:max-content">aa bb cc</div>'
     ].each {|body| expect_layout(body) }
-  end
-  # A BLOCK-level abspos box written in inline content takes its static position at the inline cursor, beside `hello`
-  # (57.6, 0), where Chrome and Firefox put it at the start of the next line (0, 22) — as if it closed the line, which
-  # a block-level box in inline content does. Every static-position golden of a block-level marker on a line holds
-  # the cursor.
-  it 'puts a block-level abspos in inline content at the inline cursor (Chrome, Firefox: the next line)' do
-    body = '<div style="position:relative;width:200px;font:16px monospace">hello <div id="m" style="position:absolute;width:10px;height:10px"></div>world</div>'
-    expect_layout(body)
-    x, y = laid_out_rect(body)
-    expect_shared_gap(x, shared: 57.6, chrome: 0, what: "#{body}: #m x")
-    expect_shared_gap(y, shared: 0, chrome: 22, what: "#{body}: #m y")
   end
   # A multi-column container lays its content out in ONE column as wide as itself: `column-count: 2` in 400px is a
   # 400px column, where the spec's (and Chrome's) is 192 — the room less one 1em gap, halved.

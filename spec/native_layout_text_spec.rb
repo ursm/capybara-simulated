@@ -1131,28 +1131,24 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 13.5
     )
   end
-  # …and what native still does differently from Chrome there, recorded. In an rtl block with LTR text the
-  # figure is BIDI — Chrome reorders the trailing ` t` (the inline-block lands at 50 where native puts it at
-  # 30.8) and puts the marker before the LTR run `cc` at 80.8, two divergences that nearly cancel — which is the
-  # excluded subsystem, not a box rule. And a held box does not follow a `position: relative` inline it waits
-  # in (22; Chrome 24 — the same without the inline-block around it; where an rtl CORNER decides x, the offset
-  # does reach it, natively and in Chrome).
+  # …and a held box follows a `position: relative` inline it waits in. In an rtl block with LTR text what differs is
+  # BIDI — Chrome reorders the trailing ` t` (the inline-block lands at 50 where native puts it at 30.8) and puts the
+  # marker before the LTR run `cc`, at 80.8 — which is the excluded subsystem, not a box rule.
   it 'places a held marker in an rtl inline-block by native\'s bidi-less order (shared)' do
     expect_layout(
       '<div style="position:relative;width:100px;font:16px monospace;direction:rtl"><span style="padding-left:6px">' \
       '<span style="display:inline-block;width:50px">bb <span style="padding-left:4px"><i id="m" style="position:absolute;width:3px;height:3px"></i>cc</span></span></span> t</div>',
       chrome_y:        22,
-      shared_x:        77.8,
+      shared_x:        73.8,
       shared_x_chrome: 80.796875
     )
   end
-  it 'leaves a held marker where it was held, not where its relative inline moves (shared)' do
+  it 'moves a held marker with the relative inline around it' do
     expect_layout(
       '<div style="position:relative;width:100px;font:16px monospace"><span style="padding-left:6px">' \
       '<span style="display:inline-block;width:50px">bb <span style="padding-left:4px;position:relative;top:2px"><i id="m" style="position:absolute;width:3px;height:3px"></i>cc</span></span></span> t</div>',
       10,
-      shared_y:        22,
-      shared_y_chrome: 24
+      chrome_y: 24
     )
   end
   # A held marker is aligned by where it STANDS, past the edges still waiting: at the bare cursor, a NEGATIVE
