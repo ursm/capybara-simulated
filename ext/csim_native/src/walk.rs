@@ -16,6 +16,7 @@
 // the whole page: layout.js lays the root box out alone and counts the reason. So a shape it takes is one whose
 // records say only what the page declares.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use style::computed_values::{
@@ -484,6 +485,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         attempts: 0,
         spliced: Vec::new(),
         root_font_size: None,
+        holds_block: RefCell::new(HashMap::new()),
     };
     let done = walk.root(root).and_then(|()| walk.resolve_inline_cbs());
     // (…the generated boxes it met that render with no node to name them by: made, and the pass walked again)
@@ -715,6 +717,8 @@ struct Walk<'a> {
     attempts: u32,
     spliced: Vec<Splice>,
     root_font_size: Option<f64>,
+    // Which inline boxes hold a block-level one (`holds_block_level`), asked of each by every box up and down from it.
+    holds_block: RefCell<HashMap<NodeId, bool>>,
 }
 
 // An alignment keyword as the walk reads it: `safe` / `unsafe` dropped, `first baseline` the baseline.
@@ -4977,7 +4981,12 @@ impl<'a> Walk<'a> {
         if replaced_or_control(self.arena, id, self.node(id)) {
             return Ok(false);
         }
-        self.holds_flow(&self.children(id).collect::<Vec<_>>())
+        if let Some(&holds) = self.holds_block.borrow().get(&id) {
+            return Ok(holds);
+        }
+        let holds = self.holds_flow(&self.children(id).collect::<Vec<_>>())?;
+        self.holds_block.borrow_mut().insert(id, holds);
+        Ok(holds)
     }
     // …a block-level box in flow (`isBlockLevelChild`): not an inline-level one, not a float, not out of flow — an
     // inline box that itself holds one among them.
