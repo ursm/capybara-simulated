@@ -130,10 +130,10 @@ impl FetchPlan {
     // answered a hop with a redirect: referrer.rs `RedirectTaint::name`, nil none), `redirected` (whether that list has
     // more than one URL), `redirects` (how many redirects it followed already, which count towards the 20 a chain
     // follows: nil none), `cors_preflight` (its use-CORS-preflight flag), `client_url`, `client_origin`,
-    // `ancestors`, `cookie_cross_site`, `navigation_cross_site`, `nav_dest`,
-    // `dest`, `top_url` (the page's document's URL), `worker` ([its site for cookies], nil
-    // for none), `ua_headers` (the names of headers the user agent set itself that no CORS-preflight asks about, nil for
-    // none); `sessions` [preflight cache, authentication entries].
+    // `ancestors`, `cookie_cross_site`, `navigation_cross_site`, `nav_dest`, `dest`, `top_url` (the page's document's URL,
+    // which a load whose `ancestors` are nil, not known, is under), `worker` ([its site for cookies], nil for none),
+    // `ua_headers` (the names of headers the user agent set itself that no CORS-preflight asks about, nil for none);
+    // `sessions` [preflight cache, authentication entries].
     fn new(ruby: &Ruby, request: RHash, sessions: (u64, u64)) -> Result<Option<Self>, Error> {
         let get = |key: &str| request.aref::<_, Value>(ruby.to_symbol(key));
         let text = |key: &str| -> Result<Option<String>, Error> { Option::<String>::try_convert(get(key)?) };
@@ -166,7 +166,9 @@ impl FetchPlan {
         let sec_initiator = initiator.or_else(|| ref_source.as_deref().and_then(http_origin)).or_else(|| client_origin.clone());
         let worker: Option<RArray> = Option::try_convert(get("worker")?)?;
         let worker_site = worker.map(|w| w.entry::<Option<String>>(0)).transpose()?;
+        // (…its ancestors known, a pop-up's document with none among them, the page's document is none of them)
         let ancestors: Option<RArray> = Option::try_convert(get("ancestors")?)?;
+        let top_document = if ancestors.is_some() { None } else { text("top_url")? };
         let ancestors = ancestors.map_or(Ok(Vec::new()), |a| a.into_iter().map(Option::<String>::try_convert).collect::<Result<Vec<_>, _>>())?;
         let mut headers = header_pairs(RArray::try_convert(get("headers")?)?)?;
         // (…an EventSource reconnection's `Last-Event-ID`, the one header a user agent sets that it sends cross-origin
@@ -198,7 +200,7 @@ impl FetchPlan {
             client_origin: client_origin.clone(),
             sec_initiator,
             client_url,
-            top_document: text("top_url")?,
+            top_document,
             ancestors,
             worker_site,
             cross_site_frame: flag("cookie_cross_site")?,

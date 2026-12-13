@@ -234,17 +234,20 @@ fn referrer_source(arena: &mut RealmArena, r: i32) -> (String, &'static str) {
     (doc.url, doc.policy)
 }
 // The URL whose site a request of realm `r`'s document is judged by (Sec-Fetch-Site, cookies) and whose origin its Origin
-// carries — `url` the document's own: one of an http(s) URL its own, a `blob:` one's its blob URL's origin's, a local
-// one's (about:blank, srcdoc) its container document's, up to the page's. (KNOWN LIMIT: a popup's about:blank the
-// page's, not its opener's; a frame another document navigated to about:blank its parent's, not that document's.)
+// carries — `url` the document's own: one of an http(s) URL its own, a local one's (about:blank, srcdoc, blob:) its
+// document's origin's, which it took of whoever made it — its container's, its opener's, the document that navigated it
+// there — or, of an opaque one, its blob URL's origin's, else its container document's, up to the page's.
 fn creator_url(arena: &mut RealmArena, mut r: i32, mut url: String) -> String {
     loop {
-        if url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:")) {
-            if let Some(origin) = http_origin(&url[5..]) {
-                return origin + "/";
-            }
+        if http_origin(&url).is_some() {
+            return url;
         }
-        if r == 0 || http_origin(&url).is_some() {
+        let own = http_origin(arena.enter(r).location.origin());
+        let blob = || url.get(..5).filter(|s| s.eq_ignore_ascii_case("blob:")).and_then(|_| http_origin(&url[5..]));
+        if let Some(origin) = own.or_else(blob) {
+            return origin + "/";
+        }
+        if r == 0 {
             return url;
         }
         r = parent(arena, r);

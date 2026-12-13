@@ -266,5 +266,49 @@ RSpec.describe 'a subresource request', :https do
     s.visit '/'
     expect(poll_until { s.evaluate_script('1') && sites.slice('/own.css', '/away.css').then {|got| got.size == 2 && got } }).to eq('/own.css' => 'same-origin', '/away.css' => 'cross-site')
   end
+  # …an about:blank document's, whose origin its creator's is, its creator's: a pop-up's that another origin's frame opened
+  # not the page's — its cookies a top-level document's of that origin (Chrome and Firefox alike, measured 2026-12-14).
+  # (…the other origin served in-process)
+  it "judges an about:blank pop-up's subresources by its opener's origin", :every_host_local do
+    sent = {}
+    loads = {'img' => 'src', 'script' => 'src', 'link' => 'href'}
+    s = simulated_session(lambda {|env|
+      sent[env['PATH_INFO']] = [env['HTTP_SEC_FETCH_SITE'], env['HTTP_COOKIE']]
+      case env['PATH_INFO']
+      when '/set' then [200, {'content-type' => 'text/plain', 'set-cookie' => 'lax=1; SameSite=Lax; Path=/'}, ['']]
+      when %r{\A/own/} then [200, {'content-type' => 'text/css'}, ['']]
+      when '/frame'
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!DOCTYPE html><script>
+            const w = open('about:blank');
+            w.fetch('https://other.test/set').then(() => {
+              for (const [name, attr] of Object.entries(#{loads.to_json})) {
+                const el = w.document.createElement(name);
+                el.rel = 'stylesheet';
+                el[attr] = 'https://other.test/own/' + name;
+                w.document.body.append(el);
+              }
+            });
+          </script>
+        HTML
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body><iframe src="https://other.test/frame"></iframe>']]
+      end
+    })
+    s.visit '/'
+    paths = loads.keys.map {|name| "/own/#{name}" }
+    expect(poll_until { s.evaluate_script('1') && sent.slice(*paths).then {|got| got.size == 3 && got } }).to eq(paths.to_h {|path| [path, ['same-origin', 'lax=1']] })
+  end
+  # …and the page's own, navigated to one, its origin's.
+  it "judges the page's about:blank document's subresources by its own origin" do
+    sites = {}
+    s = simulated_session(lambda {|env|
+      sites[env['PATH_INFO']] = env['HTTP_SEC_FETCH_SITE']
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body>']]
+    })
+    s.visit '/'
+    s.execute_script("location = 'about:blank'")
+    poll_until { s.evaluate_script('location.href') == 'about:blank' }
+    s.execute_script("new Image().src = 'https://www.example.com/i.png'")
+    expect(poll_until { s.evaluate_script('1') && sites['/i.png'] }).to eq('same-origin')
+  end
 end
-

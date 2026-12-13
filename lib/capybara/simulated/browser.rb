@@ -10123,7 +10123,7 @@ module Capybara
             client_origin:         client_origin,
             # (…the page's realm asked where the caller names the client's realm rather than its ancestors; none where it
             # cannot answer: a context being torn down)
-            ancestors:             ancestors || (client_realm.to_i.positive? && @runtime.realm_direct_call(0, 'ancestorDocuments', client_realm.to_i)) || [],
+            ancestors:             ancestors || (@runtime.realm_direct_call(0, 'ancestorDocuments', client_realm.to_i) if client_realm.to_i.positive?),
             cookie_cross_site:     cookie_cross_site == true,
             navigation_cross_site: navigation_cross_site == true,
             nav_dest:              nav_dest,

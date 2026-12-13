@@ -28,10 +28,11 @@ struct Client {
     client_origin: Option<String>,
     sec_initiator: Option<String>,
     // What its cookies' site is judged by (RFC 6265bis "site for cookies"): its client — a document or an origin, None
-    // for a load with no client — and, cross-site wherever any of them is: the top-level document a mode-less load's is
-    // under, every ancestor of the frame whose document made it (its origin, None for one not known) — that document's
-    // own too where the caller names it (an image's or a video's: its client the page, so a gone realm's is None) — and
-    // the worker's site for cookies (Some(None): of none, cross-site to every site).
+    // for a load with no client — and, cross-site wherever any of them is: every ancestor of the frame whose document made
+    // it (its origin, None for one not known) — that document's own too where the caller names it (an image's or a
+    // video's: its client the page, so a gone realm's is None) — or, a mode-less load's whose caller knows
+    // none, the page's document — and the worker's site for cookies (Some(None): of none,
+    // cross-site to every site).
     cookie_client: Option<String>,
     top_document: Option<String>,
     ancestors: Vec<Option<String>>,

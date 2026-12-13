@@ -474,6 +474,20 @@ RSpec.describe "a navigation response's cross-origin opener policy", :every_host
     end
   end
 
+  # (…an about:blank document is of its initiator's origin and policy, HTML "navigate": a page back from one at a document
+  # of both stays in its group)
+  it 'keeps the group through an about:blank document of the page' do
+    session.visit('https://a.test/coi')
+    session.execute_script("window.name = 'kept'")
+    window = popup('https://a.test/coi')
+    ["'about:blank'", "'https://a.test/coi'"].each do |url|
+      session.execute_script("location = #{url}")
+      await_window("location.href === #{url}")
+    end
+    expect(session.evaluate_script('[origin, name]')).to eq(['https://a.test', 'kept'])
+    session.within_window(window) { expect(session.evaluate_script('[opener === null, opener?.closed]')).to eq([false, false]) }
+  end
+
   # (…a session's next test begins of no policy, whatever the last left)
   it 'forgets the policy across a session reset' do
     session.visit('https://a.test/coi')
