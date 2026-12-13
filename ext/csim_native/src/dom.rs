@@ -3499,6 +3499,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "closest", closest, context_id);
     register(scope, ns, "selectorValid", selector_valid, context_id);
     register(scope, ns, "pseudoElementSelector", pseudo_element_selector, context_id);
+    register(scope, ns, "effectPseudoElement", effect_pseudo_element, context_id);
     register(scope, ns, "xpathPrefixes", xpath_prefixes, context_id);
     register(scope, ns, "xpathEvaluate", xpath_evaluate, context_id);
     register(scope, ns, "nodePath", node_path_op, context_id);
@@ -5064,6 +5065,15 @@ fn pseudo_element_selector(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let text = args.get(0).to_rust_string_lossy(scope);
     match crate::selector::pseudo_element_selector(&text).and_then(|n| v8::String::new(scope, &n)) {
         Some(name) => rv.set(name.into()),
+        None => rv.set_null(),
+    }
+}
+// __dom.effectPseudoElement(text) -> the pseudo-element `text` names an animation effect's target by, as it reads back
+// (`selector::effect_pseudo_element`), or null.
+fn effect_pseudo_element(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let text = args.get(0).to_rust_string_lossy(scope);
+    match crate::selector::effect_pseudo_element(&text).and_then(|n| v8::String::new(scope, &n)) {
+        Some(pseudo) => rv.set(pseudo.into()),
         None => rv.set_null(),
     }
 }

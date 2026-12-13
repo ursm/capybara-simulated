@@ -47,6 +47,30 @@ RSpec.describe 'style engine animations', engine_global: true do
 
   # A frame's events go transitions first, then animations, each in tree order — and a time is the one written
   # (`0.3`), not the single-precision float the engine keeps it as.
+  # A target's pseudo-element is a <pseudo-element-selector>, a legacy one read back with its two colons (web-animations
+  # §6.5.3; Chrome 158).
+  it 'refuses a pseudo-element that is none' do
+    s = page('<div id="a"></div>')
+    read = s.evaluate_script(<<~JS)
+      (() => {
+        const a = document.getElementById('a');
+        const of = (pseudoElement) => { try { return new KeyframeEffect(a, null, {pseudoElement}).pseudoElement; } catch (e) { return e.name; } };
+        const effect = new KeyframeEffect(a, null, {pseudoElement: ':after'}), caught = [];
+        try { effect.pseudoElement = 'foo'; } catch (e) { caught.push(e.name, effect.pseudoElement); }
+        try { a.animate(null, {pseudoElement: 'before'}); } catch (e) { caught.push(e.name); }
+        const refused = ['foo', '', '::abc', ' ::before', '::part(x)', '::picker(div)'];
+        // (…one that no selector of this driver's matches among them: Chrome 159 takes each)
+        const taken = [':before', '::BEFORE', '::highlight(x)', '::checkmark', '::picker(select)', '::scroll-button(up)'];
+        return [refused.map(of), taken.map(of), caught];
+      })()
+    JS
+    expect(read).to eq([
+      ['SyntaxError'] * 6,
+      ['::before', '::before', '::highlight(x)', '::checkmark', '::picker(select)', '::scroll-button(up)'],
+      ['SyntaxError', '::after', 'SyntaxError']
+    ])
+  end
+
   it 'fires the events of a frame in composite order, with the times written' do
     s = page('<div id="a"></div><div id="b" style="transition: opacity 300ms linear"></div>')
     s.execute_script(<<~JS)

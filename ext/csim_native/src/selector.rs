@@ -644,6 +644,27 @@ pub fn pseudo_element_selector(text: &str) -> Option<String> {
     })?;
     standalone_argument(text, name.starts_with("view-transition-")).then_some(name)
 }
+// A pseudo-element a page names an animation effect's target by, as it reads back — lowercase, a legacy `:before` with
+// its two colons — where `text` is a <pseudo-element-selector> (web-animations §6.5.3), and None where it is not: one
+// `pseudo_element_selector` takes, or one the CSS specifications define (CSS Forms 1, Overflow 5, Multicol 2,
+// Pseudo-Elements 4) that no selector here matches, which an effect names all the same (Chrome 159 takes each).
+pub fn effect_pseudo_element(text: &str) -> Option<String> {
+    if let Some(name) = pseudo_element_selector(text) {
+        // (…a functional one's argument as written)
+        let argument = text.trim_start_matches(':').get(name.len()..).filter(|rest| rest.starts_with('('));
+        return Some(format!("::{name}{}", argument.unwrap_or("")));
+    }
+    let lower = text.to_ascii_lowercase();
+    let known = match lower.strip_prefix("::")?.split_once('(') {
+        None => matches!(&lower[2..], "checkmark" | "picker-icon" | "column" | "scroll-marker" | "scroll-marker-group" | "search-text"),
+        Some(("picker", argument)) => argument == "select)",
+        Some(("scroll-button", argument)) => argument.strip_suffix(')').is_some_and(|direction| {
+            matches!(direction, "up" | "down" | "left" | "right" | "block-start" | "block-end" | "inline-start" | "inline-end")
+        }),
+        Some(_) => false,
+    };
+    known.then_some(lower)
+}
 // …its tokens: no white space first or last at the top level (comments none of them), and — `one_name` — its function's
 // argument one identifier.
 fn standalone_argument(text: &str, one_name: bool) -> bool {
@@ -839,7 +860,28 @@ pub fn matches_text(
 
 #[cfg(test)]
 mod pseudo_argument_tests {
-    use super::pseudo_element_selector;
+    use super::{effect_pseudo_element, pseudo_element_selector};
+
+    #[test]
+    fn an_effect_names_any_pseudo_element_css_defines() {
+        for (text, want) in [
+            (":BEFORE", Some("::before")),
+            ("::before/*(*/", Some("::before")),
+            ("::highlight(Name)", Some("::highlight(Name)")),
+            ("::checkmark", Some("::checkmark")),
+            ("::Picker(select)", Some("::picker(select)")),
+            ("::picker(div)", None),
+            ("::scroll-button(up)", Some("::scroll-button(up)")),
+            ("::scroll-button(sideways)", None),
+            (":checkmark", None),
+            ("::checkmark ", None),
+            ("::part(x)", None),
+            ("::abc", None),
+            ("", None),
+        ] {
+            assert_eq!(effect_pseudo_element(text).as_deref(), want, "{text:?}");
+        }
+    }
 
     #[test]
     fn a_get_computed_style_argument_is_one_pseudo_element() {
