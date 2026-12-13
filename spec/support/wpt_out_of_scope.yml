@@ -34441,19 +34441,20 @@ dom/observable/tentative/observable-toArray.any.js:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 dom/processing-instruction-attributes.html:
-- name: 'Processing instruction attribute mutation from xml-parser'
-  reason: 'Parses `<?target data?>` alone as XML and reads the processing instruction as the
-    document''s first child. That source has no element, so it is not well-formed
-    (XML 1.0 [1] `document ::= prolog element Misc*`), and HTML''s parseFromString says
-    what its document then is: ''If the previous step resulted in an XML well-formedness
+- name: Processing instruction attribute mutation from xml-parser
+  reason: 'Parses `<?target data?>` alone as XML and reads the processing instruction
+    as the document''s first child. That source has no element, so it is not well-formed
+    (XML 1.0 [1] `document ::= prolog element Misc*`), and HTML''s parseFromString
+    says what its document then is: ''If the previous step resulted in an XML well-formedness
     or XML namespace well-formedness error, then: ... Let root be the result of creating
     an element given "parsererror" ... Append root to document.'' Firefox 162 makes
     that document (measured); Chrome 159 keeps the nodes before the error.'
-- name: 'Processing instruction attribute parsing allows _ in attribute names from xml-parser'
+- name: Processing instruction attribute parsing allows _ in attribute names from
+    xml-parser
   reason: 'As above: the source has no element, so its document is a parsererror one.'
-- name: 'Processing instruction attributes with xml-stylesheet from xml-parser'
+- name: Processing instruction attributes with xml-stylesheet from xml-parser
   reason: 'As above: the source has no element, so its document is a parsererror one.'
-- name: 'Processing instruction toggleAttribute from xml-parser'
+- name: Processing instruction toggleAttribute from xml-parser
   reason: 'As above: the source has no element, so its document is a parsererror one.'
 - name: 'check attribute value: "''""''" (source: "xml-parser")'
   reason: 'As above: the source has no element, so its document is a parsererror one.'
@@ -71261,6 +71262,181 @@ wasm/serialization/module/share-module-cross-origin-fails.sub.html:
     be a site'' (obtain a similar-origin window agent), so the module is shared, as
     the WebAssembly JS API''s deserialization steps have it; spec over Blink. Re-check
     if HTML adopts the origin-keyed default.'
+wasm/webapi/esm-integration/execute-start.tentative.html:
+- name: Importing a WebAssembly module should execute the start function.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/exported-names.tentative.html:
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/invalid-bytecode.tentative.html:
+- name: Test that imports of invalid WebAssembly modules leads to WebAssembly.CompileError
+    on window.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/js-wasm-cycle-errors.tentative.html:
+- name: Check cyclic linking between JavaScript and WebAssembly where JavaScript is
+    higher in the module graph.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/js-wasm-cycle.tentative.html:
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/module-parse-error.tentative.html:
+- name: Test that imports of invalid WebAssembly modules leads to WebAssembly.CompileError
+    on window.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/resolve-export.tentative.html:
+- name: Re-export of missing Wasm export should result in SyntaxError.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/reuse-wasm-loaded-as-classic-script.tentative.html:
+- name: Reuse Wasm loaded as classic script
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/script-src-allows-source-phase-wasm.tentative.html:
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/script-src-allows-wasm.tentative.html:
+- name: Importing a WebAssembly module should be allowed by script-src CSP.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/script-src-blocks-wasm.tentative.sub.html:
+- name: Importing a WebAssembly module should be guarded by script-src CSP.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/source-phase-blocked-by-csp.tentative.html:
+- name: Importing a WebAssembly module should be guarded by script-src CSP.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/source-phase-import-non-UTF8.tentative.html:
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/source-phase-js-string.tentative.html:
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/source-phase-preload.tentative.html:
+- name: Dynamic source phase import.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: Static source phase import.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/source-phase.tentative.html:
+- name: "[harness] ERROR"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/wasm-import-wasm-export.tentative.html:
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/wasm-import.tentative.html:
+- name: Invalid imports for WebAssembly modules should error.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/wasm-js-cycle.tentative.html:
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] no subtests"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/wasm-to-wasm-link-error.tentative.html:
+- name: Link errors for imports between WebAssembly modules should be reported.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/worker-import-source-phase.tentative.html:
+- name: Testing import of WebAssembly source phase from JavaScript worker
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/worker-import.tentative.html:
+- name: Testing import of WebAssembly from JavaScript worker
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/worker.tentative.html:
+- name: Testing WebAssembly worker
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+wasm/webapi/esm-integration/worklet-import-source-phase.tentative.https.html:
+- name: Import a source phase module to a worklet
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 web-animations/animation-trigger/event-trigger-before-handlers.tentative.html:
 - name: Animation triggers are handled before registered event listeners
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

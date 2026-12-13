@@ -302,6 +302,8 @@ const TREES = [
                                        // its agent cluster, a `messageerror` in another, refused for storage
                                        // (clone.rs `ModuleRule`) — what a worker pool (emscripten pthreads)
                                        // posts its module by. No layout.
+  'wasm/webapi',                       // compileStreaming / instantiateStreaming: the response they take and its body
+                                       // (wasm.rs). No layout.
 ];
 
 // Trees vendored HARNESS-ONLY: everything under `support/` plus the `.html` tests that actually
@@ -339,7 +341,8 @@ const SUPPORT_TREES = [
   'fonts',
   'cookies/resources',
   'cookies/samesite/resources',
-  'interfaces'
+  'interfaces',
+  'wasm/jsapi'                         // wasm/webapi's module builder and its instance assertions
 ];
 // Individual support files (outside the vendored trees) that tests include via
 // `<script src>`. Kept across re-vendoring so local includes resolve.
@@ -355,6 +358,7 @@ const SUPPORT_TREES = [
 // FileAPI/BlobURL/cross-partition* tests pull in by absolute path on top of
 // the vendored common/dispatcher framework; neither tree is in TREES.
 const SUPPORT_FILES = [
+  'wasm/incrementer.wasm',            // the module wasm/webapi fetches
   'html/resources/common.js',
   'html/semantics/interfaces.js',     // the element interfaces by name: html/editing/dnd's `draggable` reflection
   // The module script trees' handlers in their parent directory (whose classic script tests we don't vendor): a module
