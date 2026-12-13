@@ -6590,11 +6590,16 @@ module Capybara
 
         return sw_navigate_reply(handle, nav_id, '', '', nil) if @runtime.mixed_content_navigation?(realm_id, url)
 
-        # Identify the browsing CONTEXT before navigating — a frame navigation rebuilds its realm,
-        # so the realm id is not stable across it, but its navigable is (navigables.rs).
-        nav = realm_id.zero? ? 0 : @runtime.frame_realm_navigable(realm_id)
-        navigate_client_realm(realm_id, url)
-        landed_realm = realm_id.zero? ? 0 : ((navigable_realm(nav) unless nav.zero?) || realm_id)
+        # A `data:` URL's document is of an opaque origin, no client of the worker's wherever it lands, which is a task
+        # later; a top-level traversable is navigated to none (Chrome 159 alike, 2026-12-14).
+        if url.start_with?('data:')
+          return sw_navigate_reply(handle, nav_id, '', '', "cannot navigate a top-level client to #{url}") if realm_id.zero? || @runtime.window_key(realm_id)
+
+          navigate_client_realm(realm_id, url)
+          return sw_navigate_reply(handle, nav_id, '', '', nil)
+        end
+
+        landed_realm = navigate_client_realm(realm_id, url)
         landed       = client_realm_url(landed_realm)
         # A document of another origin than the worker's — an opaque one a sandbox makes too — is reported as "no client":
         # the spec resolves navigate() with null rather than handing back a client this worker has no business seeing
@@ -6624,11 +6629,21 @@ module Capybara
       end
 
       # Re-navigate the browsing context behind a client id — the main window or a frame realm — its request carrying
-      # the transient activation its document has (no driver `visit`'s: no address bar began it).
+      # the transient activation its document has (no driver `visit`'s: no address bar began it) — and the realm of the
+      # document it is at then, a navigation's another than it was at.
       private def navigate_client_realm(realm_id, url)
-        return navigate(url, referer: nil, initiator: nil, user_activated: source_activated?(0)) if realm_id.zero?
+        if realm_id.zero?
+          navigate url, referer: nil, initiator: nil, user_activated: source_activated?(0)
+          return 0
+        end
 
-        navigate_frame_realm(realm_id, url, handling: :replace)
+        # (…HTML "navigate": an entry of its own, but for the URL its document is at already)
+        replace = client_realm_url(realm_id) == url
+        return navigate_window_realm(realm_id, 'location', [url, replace]) || realm_id if @runtime.window_key(realm_id)
+
+        nav = @runtime.frame_realm_navigable(realm_id)
+        navigate_frame_realm realm_id, url, handling: replace ? :replace : :push
+        (navigable_realm(nav) unless nav.zero?) || realm_id
       end
 
       # Drop a client whose realm was disposed (frame navigated away / removed) so

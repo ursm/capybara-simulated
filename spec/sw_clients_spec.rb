@@ -589,6 +589,16 @@ RSpec.describe 'Service Worker client enumeration' do
     expect(session.evaluate_script("document.getElementById('a').contentWindow.location.search")).to eq('?navigated')
   end
 
+  # …an entry of the session history, as any navigation to another URL makes (Chrome, Firefox).
+  it 'makes a history entry of the navigation, but not of one to where the client is' do
+    session = session_with_frames({'a' => '/scope/page.html#a', 'b' => '/scope/page.html#b'})
+    before  = session.evaluate_script('history.length')
+    navigate_report session, via: 'b', on: '#a', to: '/scope/page.html?navigated'
+    navigate_report session, via: 'b', on: '?navigated', to: '/scope/page.html?navigated'
+
+    expect(session.evaluate_script('history.length')).to eq(before + 1)
+  end
+
   # The navigation REBUILDS the frame's realm, and client ids are realm-derived — so the client the
   # promise resolves with must be the context as it is NOW. Resolving with the pre-navigation id
   # hands the worker a client whose postMessage goes nowhere and whose focus() would aim the focus
@@ -635,6 +645,54 @@ RSpec.describe 'Service Worker client enumeration' do
     poll_until { session.evaluate_script('!!window.went') }
 
     expect(session.evaluate_script('went')).to eq(['TypeError', '?after'])
+  end
+
+  # A frame goes to a `data:` URL, whose document is no client of the worker's.
+  it 'navigates a frame to a data: URL and resolves with null' do
+    session = session_with_frames({'a' => '/scope/page.html#a', 'b' => '/scope/page.html#b'})
+    report  = navigate_report(session, via: 'b', on: '#a', to: 'data:text/html,<p>elsewhere')
+
+    expect(report).to include('found' => true, 'resolved' => true, 'isNull' => true)
+    session.within_frame('a') { expect(session).to have_css('p', text: 'elsewhere') }
+  end
+
+  # …but no top-level client does, a page or a window it opened (Chrome 159) — which another URL navigates.
+  it 'navigates a page and a window it opened, but to no data: URL' do
+    script = <<~JS
+      self.onmessage = (e) => e.waitUntil((async () => {
+        await clients.claim();
+        const went = [];
+        for (const on of ['/', '/popup']) {
+          const client = (await clients.matchAll()).find((c) => new URL(c.url).pathname === on);
+          went.push(await client.navigate('data:text/html,hi').then(() => 'went', (err) => err.name));
+          if (on === '/popup') went.push(await client.navigate('/popup?next').then((c) => new URL(c.url).search));
+        }
+        e.source.postMessage(went);
+      })());
+    JS
+    page = <<~HTML
+      <!doctype html><script>
+        onload = async () => {
+          window.popup = open('/popup');
+          await new Promise((resolve) => popup.addEventListener('load', resolve));
+          navigator.serviceWorker.onmessage = (e) => { window.went = e.data; };
+          await navigator.serviceWorker.register('/sw.js');
+          (await navigator.serviceWorker.ready).active.postMessage(null);
+        };
+      </script>
+    HTML
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [script]]
+      when '/'      then [200, {'content-type' => 'text/html'}, [page]]
+      else               [200, {'content-type' => 'text/html'}, ['<!doctype html><p>popup']]
+      end
+    })
+    session.visit '/'
+    poll_until { session.evaluate_script('!!window.went') }
+
+    expect(session.evaluate_script('went')).to eq(['TypeError', 'TypeError', '?next'])
+    expect(session.evaluate_script('popup.location.search')).to eq('?next')
   end
 
   # …a client whose URL had no origin of its own — a srcdoc frame's — handed back all the same where it landed in the
