@@ -38,7 +38,7 @@ RSpec.describe 'multi-window' do
             <iframe id="inner" src="/other"></iframe>
             <button id="back" onclick="window.opener && window.opener.postMessage('pong','*')">reply</button>
             <script>
-              if (window.opener) { var d = document.createElement('div'); d.id = 'has-opener'; document.body.appendChild(d); }
+              if (window.opener) { var d = document.createElement('div'); d.id = d.textContent = 'has-opener'; document.body.appendChild(d); }
               window.addEventListener('message', e => {
                 if (e.data instanceof ArrayBuffer) {
                   const b = new Uint8Array(e.data);

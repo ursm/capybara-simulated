@@ -109,7 +109,25 @@ RSpec.describe 'element displayedness' do
     ['<button style="height:10px;display:block;margin-top:0"><div class=m>a</div><div style="height:500px"></div></button>', 'T'],
     ['<div style="height:10px;align-content:end"><b class=m>x</b><p style="height:200px"></p></div>', 'T'],
     ['<div style="width:300px;text-align:right;white-space:nowrap"><b class=m>x</b><i style="display:inline-block;width:900px"></i></div>', 'T'],
-    ['<div style="width:40px;height:0;line-height:0"><b class=m>x</b></div>', 'T']
+    ['<div style="width:40px;height:0;line-height:0"><b class=m>x</b></div>', 'T'],
+    # …and what is of no size: its own box has no area, and nothing in it has one, or text, that its overflow does not hide
+    ['<a class=m href=#></a>', 'f'],
+    ['<a class=m href=#><!--c--></a>', 'f'],
+    ['<div class=m></div>', 'f'],
+    ['<div class=m style="height:5px;width:0;overflow:hidden">x</div>', 'f'],
+    ['<div class=m style="height:0"><p class=m style="margin:0"><b class=m></b></p></div>', 'fff'],
+    ['<div class=m style="height:0;overflow:hidden"><p class=m style="position:absolute;width:9px;height:9px"></p></div>', 'fT'],
+    ['<div class=m style="height:0;overflow:hidden"><p class=m style="position:absolute;width:9px;height:9px">x</p></div>', 'fT'],
+    ['<div class=m style="display:contents"></div>', 'f'],
+    ['<p class=m style="transform:scale(0);height:10px"></p>', 'f'],
+    ['<p class=m style="transform:scale(0);overflow:hidden">x</p>', 'f'],
+    ['<input class=m style="display:block;width:0;height:0;padding:0;border:0"><input class=m type=checkbox style="width:0;height:0;margin:0"><input type=file class=m style="width:0">', 'fff'],
+    ['<svg class=m width=20 height=20><symbol class=m id=s><rect class=m width=5 height=5 /></symbol><use class=m href="#s"/></svg><svg class=m><use class=m href="#nope"/></svg>', 'TffTTf'],
+    ['<svg class=m width=0 height=0><rect class=m width=5 height=5 /></svg>', 'fT'],
+    ['<img class=m src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width=0>', 'f'],
+    ['<div class=m style="overflow:hidden;height:0;width:100px"><b class=m style="position:absolute">x</b></div>', 'fT'],
+    ['<style>.q:before{content:"x"}</style><i class="m q"></i><i class="m q" style="display:block;height:0"></i>', 'Tf'],
+    ['<div id=h class=m style="height:0"></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<i>zz</i>\'</script>', 'f']
   ].freeze
 
   def page_session(body)

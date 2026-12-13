@@ -14,7 +14,7 @@ RSpec.describe 'node[name]' do
         <ol id="ol" start="5"><li id="li" value=" 7x">a</li></ol>
         <table><tr><td id="zero" colspan="0" rowspan="70000">a</td><td id="plain">b</td></tr></table>
         <input id="input" maxlength="-3" size="20" data-n="4">
-        <constructor id="ctor" name="x" length="7"></constructor>
+        <constructor id="ctor" name="x" length="7">c</constructor>
       HTML
     end
   }
@@ -86,7 +86,7 @@ RSpec.describe 'node[name]' do
   it "reads what a custom element's author defines off the element" do
     page = <<~HTML
       <!doctype html><meta charset="utf-8">
-      <x-field id="x" value="xv" href="/h"></x-field><x-face id="f" value="fv"></x-face><x-plain id="p" value="pv"></x-plain>
+      <x-field id="x" value="xv" href="/h">x</x-field><x-face id="f" value="fv">f</x-face><x-plain id="p" value="pv">p</x-plain>
       <a is="x-a" id="a" href="/q">q</a><input is="x-in" id="i" value="iv">
       <script>
         customElements.define('x-field', class extends HTMLElement {
@@ -120,7 +120,7 @@ RSpec.describe 'node[name]' do
         Object.setPrototypeOf(Behind.prototype, base);
         customElements.define('x-behind', Behind);
       </script>
-      <x-fallback id="fb" value="uv" title="T" href="/h"></x-fallback><x-behind id="bh" value="bv"></x-behind>
+      <x-fallback id="fb" value="uv" title="T" href="/h">fb</x-fallback><x-behind id="bh" value="bv">bh</x-behind>
     HTML
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
     session.visit '/'
@@ -150,7 +150,7 @@ RSpec.describe 'node[name]' do
       if env['PATH_INFO'] == '/x'
         [200, {'content-type' => 'application/xhtml+xml'}, [xhtml]]
       else
-        [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><img id="i" width="30"><textarea id="t" minlength="4"></textarea>']]
+        [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><img id="i" width="30" height="5"><textarea id="t" minlength="4"></textarea>']]
       end
     end
     session = simulated_session(app)

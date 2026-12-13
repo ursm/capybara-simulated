@@ -1,8 +1,8 @@
 // Whether a person looking at the page would say an element is DISPLAYED, as a WebDriver answers it ("element
 // displayedness"): Selenium's `isDisplayed` atom, which WebDriver's appendix asks an implementation to behave as, and
 // which ChromeDriver's endpoint, geckodriver's sessions and Capybara's own copy of it all run. It is what Capybara's
-// `visible?` filters every find by. It asks more than `rendered` does — of an element's opacity and the boxes that
-// clip it — and at places less: an `<option>` is displayed as its `<select>` is, and what a `content-visibility:
+// `visible?` filters every find by. It asks more than `rendered` does — of an element's size, its opacity and the boxes
+// that clip it — and at places less: an `<option>` is displayed as its `<select>` is, and what a `content-visibility:
 // hidden` skips is. A `clip` or a `clip-path` is none of its business: an element of either is displayed, and refuses its
 // click (`hit_test::ClippedOff`).
 
@@ -103,7 +103,7 @@ impl Displayedness<'_> {
         }
         match self.by {
             By::Styles => self.engine.shown(self.arena, id, self.now) == 1 && self.composed(id) && (ignore_opacity || !self.transparent(id)),
-            By::Layout => !self.hidden_by_overflow(id, n),
+            By::Layout => self.sized(id, n) && !self.hidden_by_overflow(id, n),
         }
     }
     // The elements around `id` in its own tree: a shadow tree's end at its root.
@@ -141,7 +141,16 @@ impl Displayedness<'_> {
     // changes of it. (…an option or an image map's area is asked of another element)
     fn shown_wherever_laid(&mut self, id: NodeId, kept: &mut Kept) -> bool {
         let Some(n) = self.arena.get(id) else { return false };
-        !["option", "optgroup", "area", "map"].iter().any(|tag| named(n, tag)) && self.in_flow(id, kept)
+        !["option", "optgroup", "area", "map"].iter().any(|tag| named(n, tag)) && self.holds_text(id, n) && self.in_flow(id, kept)
+    }
+    // …of some size whatever its box's: it holds text, its overflow not hidden.
+    fn holds_text(&mut self, id: NodeId, n: &NodeData) -> bool {
+        self.own_overflow(id) != [Overflow::Hidden; 2]
+            && n.children.iter().any(|&c| match self.arena.get(c) {
+                Some(cn) if cn.kind == NodeKind::Element => self.holds_text(c, cn),
+                Some(cn) => cn.kind == NodeKind::Text,
+                None => false,
+            })
     }
     // Whether the boxes around `id` hide none of it wherever the layout puts it: none of them has an overflow, and all of it
     // is laid out from the page's top left corner on — no box of it, nor one beside it, set back past where it starts.

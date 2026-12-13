@@ -64,7 +64,7 @@ RSpec.describe 'scroll event', engine_global: true do
     s.execute_script(<<~JS)
       window.addEventListener('scroll', () => {
         const d = document.createElement('div');
-        d.id = 'added';
+        d.id = d.textContent = 'added';
         document.body.appendChild(d);
       });
       window.scrollTo(0, 500);

@@ -296,7 +296,7 @@ RSpec.describe 'update the image data' do
     s.visit '/'
     s.execute_script(<<~'JS')
       const f = document.createElement('iframe');
-      f.onload = () => { const p = document.createElement('p'); p.id = 'loaded'; document.body.append(p); };
+      f.onload = () => { const p = document.createElement('p'); p.id = p.textContent = 'loaded'; document.body.append(p); };
       f.src = '/f';
       document.body.append(f);
     JS

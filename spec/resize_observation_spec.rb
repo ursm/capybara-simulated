@@ -17,7 +17,7 @@ RSpec.describe 'Resize observations' do
         new ResizeObserver(() => calls++).observe(cv);
         window.devicePixelRatio = -2;
         new ResizeObserver(() => calls++).observe(a, {box: 'device-pixel-content-box'});
-        let frames = 0; const f = () => { if (++frames < 10) requestAnimationFrame(f); else document.body.append(Object.assign(document.createElement('p'), {id: 'done'})); }; requestAnimationFrame(f);
+        let frames = 0; const f = () => { if (++frames < 10) requestAnimationFrame(f); else document.body.append(Object.assign(document.createElement('p'), {id: 'done', textContent: 'done'})); }; requestAnimationFrame(f);
       </script>
     HTML
   }
