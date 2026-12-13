@@ -131,6 +131,27 @@ RSpec.describe 'container queries' do
     expect(session.evaluate_script("(box.style.width = '200px', [getComputedStyle(t).opacity, t.getAnimations().length])")).to eq(['1', 1])
   end
 
+  # (…a lazy one as a `::before`; and one of an element a style hides, or an ancestor of it, only until the layout is settled
+  # keeps what it runs)
+  it 'starts a pseudo-element\'s transitions and animations from the settled styles' do
+    session = visit(<<~CSS, '<div id=box><ul><li id=l>a</ul><p id=p>b</p><p id=q>c</p><p id=r>d</p><ol><li id=m>e</ol></div>')
+      #box { container-type: inline-size; width: 400px }
+      #p::before, #q::before, #r::before { content: 'x' }
+      #l::marker, #m::marker, #p::before, #q::before { color: rgb(0, 0, 0); transition: color 100s }
+      @container (width >= 300px) { #l::marker, #p::before { color: green } }
+      .on #q::before, .on #m::marker { color: green }
+      .off #q, .off ol { display: none }
+      #r { display: none }
+      #r::before { animation: k 100s }
+      @keyframes k { from { color: red } }
+      @container (width < 250px) { .off #q, .off ol, #r { display: block } }
+    CSS
+    running = '[l, p, q, r, m].map((e) => e.getAnimations({subtree: true}).map((a) => a.transitionProperty ?? a.animationName).join())'
+    expect(session.evaluate_script("[getComputedStyle(l, '::marker').color, #{running}]")).to eq([green, ['', '', '', '', '']])
+    expect(session.evaluate_script("(box.className = 'on', #{running})")).to eq(['', '', 'color', '', 'color'])
+    expect(session.evaluate_script("(box.className = 'on off', box.style.width = '200px', #{running})")).to eq(%w[color color color k color])
+  end
+
   it 'lays out a generated box a rule restyles' do
     session = visit(<<~CSS, '<div id=box><p id=p>text</p><div id=c><i></i></div></div>')
       body { font: 16px/20px monospace }

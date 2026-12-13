@@ -264,6 +264,15 @@ pub(crate) struct StyleEngine {
     pub(crate) containers: crate::container_queries::Containers,
     // The pseudo-elements whose style has animated values in it, as it was last made (`pseudo_animation_declarations`).
     animated_pseudos: RefCell<std::collections::HashSet<waapi::Target>>,
+    // The lazy pseudo-elements a rule of the page's names, of those its style can animate (`STYLE_ANIMATED`), as of the last
+    // flush; the elements the traversal came to while any could be animated, with the style each had before it; and the
+    // style of each that can be (`style_lazy_pseudos`).
+    lazy_ruled: Vec<PseudoElement>,
+    lazy_visited: RefCell<Vec<(NodeId, Option<Arc<ComputedValues>>)>>,
+    lazy_styles: LazyStyles,
+    // The elements the traversal found rendered that were `display: none`: their pseudo-elements' styles before it are no
+    // before-change styles, there having been none to see.
+    redisplayed: RefCell<std::collections::HashSet<NodeId>>,
     // A change hook panicked (a bug): what the engine holds may be half-updated, so the next style op throws it and
     // everything it styled away (`poisoned`).
     poisoned: bool,
@@ -618,6 +627,10 @@ impl StyleEngine {
             animation_tasks: RefCell::new(Vec::new()),
             containers: Default::default(),
             animated_pseudos: Default::default(),
+            lazy_ruled: Vec::new(),
+            lazy_visited: Default::default(),
+            lazy_styles: Default::default(),
+            redisplayed: Default::default(),
         };
         engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
         engine.set_quirks(quirks);
@@ -686,6 +699,9 @@ impl StyleEngine {
         self.animation_tasks.borrow_mut().clear();
         self.containers = Default::default();
         self.animated_pseudos.borrow_mut().clear();
+        self.lazy_visited.borrow_mut().clear();
+        self.lazy_styles.clear();
+        self.redisplayed.borrow_mut().clear();
         self.snapshots.clear();
         self.shadow_styles.clear();
         self.hint_blocks.borrow_mut().clear();
@@ -998,6 +1014,15 @@ impl StyleEngine {
             };
             self.has_relative = self.stylist.iter_origins().any(|(data, _)| relative(data))
                 || self.shadow_styles.values().any(|s| s.host_has || relative(&s.styles.data));
+            let page = self.stylist.iter_origins().filter(|(_, origin)| *origin == Origin::Author).map(|(data, _)| data);
+            let data: Vec<&style::stylist::CascadeData> = page.chain(self.shadow_styles.values().map(|s| &*s.styles.data)).collect();
+            self.lazy_ruled = STYLE_ANIMATED
+                .into_iter()
+                .filter(|pseudo| {
+                    let pseudo = std::slice::from_ref(pseudo);
+                    data.iter().any(|d| d.normal_rules(pseudo).is_some() || d.slotted_rules(pseudo).is_some() || d.part_rules(pseudo).is_some())
+                })
+                .collect();
         }
         self.snapshot_moved_states(arena);
         let restyle_all = std::mem::take(&mut self.restyle_all);
@@ -1006,6 +1031,7 @@ impl StyleEngine {
             false => TraversalFlags::empty(),
         };
         self.traverse(arena, doc, restyle_all, flags);
+        self.style_lazy_pseudos(arena, false);
         for opaque in self.snapshots.keys() {
             if let Some(slot) = arena.style_slot(node_of(opaque.0)) {
                 slot.has_snapshot.set(false);
@@ -1860,11 +1886,11 @@ impl StyleEngine {
     // Animations origins" — an animation whose keyframe makes it `display: none` terminates none of them; WPT
     // display-none-to-display-block-dont-cancel). Both are asked: one its animated style renders terminates none.
     fn rendered_unanimated(&self, arena: &RealmArena, target: &waapi::Target) -> bool {
-        if is_rendered(arena, target) {
+        if is_rendered(arena, &self.lazy_styles, target) {
             return true;
         }
         let shown = |target: &waapi::Target| {
-            target_style(arena, target).is_some_and(|style| !self.base_style(arena, target, &style).get_box().clone_display().is_none())
+            target_style(arena, &self.lazy_styles, target).is_some_and(|style| !self.base_style(arena, target, &style).get_box().clone_display().is_none())
         };
         let element = waapi::Target { node: target.node, pseudo: None };
         shown(&element) && (target.pseudo.is_none() || shown(target))
@@ -1921,7 +1947,7 @@ impl StyleEngine {
     // (logical properties).
     fn keyframe_inputs_hold(&self, arena: &RealmArena, effect: &waapi::Effect) -> bool {
         let (Some(inputs), Some(target)) = (&effect.computed_from, &effect.target) else { return false };
-        let Some(style) = target_style(arena, target).filter(|_| !inputs.contextual) else { return false };
+        let Some(style) = self.effect_target_style(arena, target).filter(|_| !inputs.contextual) else { return false };
         let same_parent = match (&inputs.parent, self.target_parent_style(arena, target)) {
             (Some(was), Some(now)) => Arc::ptr_eq(was, &now),
             (was, now) => was.is_none() && now.is_none(),
@@ -1945,7 +1971,7 @@ impl StyleEngine {
         effect: &waapi::Effect,
     ) -> Option<(waapi::ComputedKeyframes, waapi::KeyframeInputs)> {
         let target = effect.target.as_ref()?;
-        let style = target_style(arena, target)?;
+        let style = self.effect_target_style(arena, target)?;
         let base = self.base_style(arena, target, &style);
         let parent = self.target_parent_style(arena, target);
         let guard = self.lock.read();
@@ -1991,6 +2017,16 @@ impl StyleEngine {
             *base_value = AnimationValue::from_computed_values(id.as_borrowed(), &base);
         }
         Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual }))
+    }
+
+    // The style an effect's target has: what the traversal gave it — or, for a lazy pseudo-element nothing had animated yet,
+    // the one it has now.
+    fn effect_target_style(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
+        target_style(arena, &self.lazy_styles, target).or_else(|| {
+            let originating = primary_style(arena, target.node)?;
+            let pseudo = target.pseudo.as_ref().filter(|pseudo| generates_lazily(arena, target.node, pseudo, &originating))?;
+            self.lazy_pseudo_style(arena, target.node, pseudo, &originating, true)
+        })
     }
 
     // The style an effect's target inherits from: its parent's in the flat tree — a pseudo-element's, its originating
@@ -2042,6 +2078,12 @@ impl StyleEngine {
         });
         let _layout = LayoutThreadState::enter();
         self.traverse(arena, doc, false, TraversalFlags::AnimationOnly);
+        self.style_lazy_pseudos(arena, true);
+    }
+
+    // `task` left to do once the styles it comes of are settled (container_queries.rs).
+    fn owe_animation_task(&self, task: AnimationTask) {
+        self.animation_tasks.borrow_mut().push(self.containers.interim_task(task));
     }
 
     // What the traversal left the animations to do (`StyleNode::update_animations`, Gecko's `UpdateAnimations` tasks):
@@ -2051,6 +2093,7 @@ impl StyleEngine {
     // rendered — `display: none` on an ancestor, which leaves the owner's style as it was, or gone from the document —
     // goes as though its style had listed none.
     fn update_animations(&mut self, arena: &RealmArena) {
+        self.redisplayed.borrow_mut().clear();
         let tasks = std::mem::take(&mut *self.animation_tasks.borrow_mut());
         for task in crate::container_queries::joined(tasks) {
             let target = task.target();
@@ -2061,7 +2104,7 @@ impl StyleEngine {
             if task.tasks.contains(UpdateAnimationsTasks::CSS_TRANSITIONS) {
                 let running = self.web_animations.transitioning_properties(&target);
                 let (listed, changes) = match (&task.before_change_style, &task.after_change_style) {
-                    (Some(before), Some(after)) if rendered_style(arena, &target).is_some() => {
+                    (Some(before), Some(after)) if is_rendered(arena, &self.lazy_styles, &target) => {
                         transition_changes(before, after, &running)
                     },
                     _ => (Vec::new(), Vec::new()),
@@ -2084,7 +2127,7 @@ impl StyleEngine {
         for id in unrendered {
             self.web_animations.unrendered(id);
         }
-        self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, owner));
+        self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, &self.lazy_styles, owner));
     }
 
     // What `target`'s style says of its CSS animations (css-animations-1 §3): one for each `animation-name` a
@@ -2093,7 +2136,9 @@ impl StyleEngine {
     // and composites by the `animation-composition` it declares, else the effect's — the animation's; the effect
     // itself is linear. None where the target is not rendered.
     fn css_animation_styles(&self, arena: &RealmArena, target: &waapi::Target) -> Vec<CssAnimationStyle> {
-        let Some(style) = rendered_style(arena, target) else { return Vec::new() };
+        let Some(style) = target_style(arena, &self.lazy_styles, target).filter(|_| is_rendered(arena, &self.lazy_styles, target)) else {
+            return Vec::new();
+        };
         let ui = style.get_ui();
         let guard = self.lock.read();
         let guards = StylesheetGuards::same(&guard);
@@ -2306,66 +2351,212 @@ impl StyleEngine {
         });
         let _layout = LayoutThreadState::enter();
         self.traverse(arena, doc, false, TraversalFlags::AnimationOnly);
+        self.style_lazy_pseudos(arena, true);
     }
 
-    // `id`'s pseudo-element `pseudo` (`before`, `placeholder`, …): its style as `getComputedStyle(el, "::before")`
-    // reads it — whether or not it generates a box, as Firefox computes it (`lazily_compute_pseudo_element_style`) where
-    // the traversal did not.
-    fn pseudo_style(&self, arena: &RealmArena, id: NodeId, pseudo: &str, originating: &ComputedValues) -> Option<Arc<ComputedValues>> {
-        let pseudo = match pseudo.to_ascii_lowercase().as_str() {
-            "before" => PseudoElement::Before,
-            "after" => PseudoElement::After,
-            "marker" => PseudoElement::Marker,
-            "placeholder" => PseudoElement::Placeholder,
-            "selection" => PseudoElement::Selection,
-            "first-letter" => PseudoElement::FirstLetter,
-            "first-line" => PseudoElement::FirstLine,
-            "backdrop" => PseudoElement::Backdrop,
-            "file-selector-button" => PseudoElement::FileSelectorButton,
-            "details-content" => PseudoElement::DetailsContent,
-            _ => return None,
-        };
-        // An eager one the traversal styled is read as it left it — its animations and transitions applied.
-        let slot = arena.existing_style_slot(id)?;
-        let styled = unsafe { &*slot.data.get() }.as_ref().and_then(|data| eager_style(&data.borrow(), &pseudo));
-        if styled.is_some() {
-            return styled;
+    // `id`'s pseudo-element `pseudo`: its style as `getComputedStyle(el, "::before")` reads it — whether or not it generates
+    // a box, as Firefox computes it (`lazily_compute_pseudo_element_style`) where the traversal did not — and its animations
+    // and transitions applied where it does.
+    fn pseudo_style(&self, arena: &RealmArena, id: NodeId, pseudo: PseudoElement, originating: &ComputedValues) -> Option<Arc<ComputedValues>> {
+        let target = waapi::Target { node: id, pseudo: Some(pseudo) };
+        match target_style(arena, &self.lazy_styles, &target) {
+            // (…an element that is `display: none` has the styles its pseudo-elements were last given)
+            Some(style) if originating.get_box().clone_display().is_none() => Some(self.base_style(arena, &target, &style)),
+            Some(style) => Some(style),
+            None => self.lazy_pseudo_style(arena, id, target.pseudo.as_ref()?, originating, false),
         }
+    }
+    // The style of a pseudo-element the traversal does not style — what `animated` says whether to add its animations' and
+    // transitions' values to.
+    fn lazy_pseudo_style(&self, arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, originating: &ComputedValues, animated: bool) -> Option<Arc<ComputedValues>> {
+        let origins: &[_] = if animated { LAZY_ORIGINS } else { &[] };
+        self.lazy_pseudo_style_with(arena, id, pseudo, originating, origins)
+    }
+    fn lazy_pseudo_style_with(
+        &self,
+        arena: &RealmArena,
+        id: NodeId,
+        pseudo: &PseudoElement,
+        originating: &ComputedValues,
+        origins: &[(waapi::AnimationOrigin, CascadeOrigin)],
+    ) -> Option<Arc<ComputedValues>> {
         in_arena(arena, self, || {
             let guard = self.lock.read();
             let guards = StylesheetGuards::same(&guard);
-            self.stylist.lazily_compute_pseudo_element_style(
-                &guards,
-                StyleNode::new(arena, id),
-                &pseudo,
-                RuleInclusion::All,
-                originating,
-                false,
-                None,
-            )
+            let element = StyleNode::new(arena, id);
+            let style = self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, false, None)?;
+            if origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
+                return Some(style);
+            }
+            Some(self.lazy_pseudo_style_of(arena, id, pseudo, originating, &style, origins))
         })
+    }
+    // …the style it has by the rules of `style`, those of `origins` as they are now.
+    fn lazy_pseudo_style_of(
+        &self,
+        arena: &RealmArena,
+        id: NodeId,
+        pseudo: &PseudoElement,
+        originating: &ComputedValues,
+        style: &ComputedValues,
+        origins: &[(waapi::AnimationOrigin, CascadeOrigin)],
+    ) -> Arc<ComputedValues> {
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let guards = StylesheetGuards::same(&guard);
+            let element = StyleNode::new(arena, id);
+            let mut rules = style.rules().clone();
+            for &(origin, level) in origins {
+                let block = element.composed_animations(Some(pseudo.clone()), origin);
+                let tree = self.stylist.rule_tree();
+                rules = tree
+                    .update_rule_at_level(CascadeLevel::new(level), LayerOrder::root(), block.as_ref().map(|b| b.borrow_arc()), &rules, &guards, &mut false)
+                    .unwrap_or(rules);
+            }
+            let inputs = CascadeInputs {
+                rules: Some(rules),
+                visited_rules: None,
+                flags: style.flags.for_cascade_inputs(),
+                included_cascade_flags: RuleCascadeFlags::empty(),
+            };
+            self.stylist.compute_pseudo_element_style_with_inputs(inputs, pseudo, &guards, Some(originating), Some(element))
+        })
+    }
+
+    // Style the lazy pseudo-elements that can be animated (`LAZY_ANIMATED`) of the elements the traversal just came to: one a
+    // rule of the page's names, which may animate it, or an effect targets. The traversal styles the eager ones, and leaves
+    // what their CSS animations and transitions are to do (`StyleNode::update_animations`); this leaves the lazy ones' — but
+    // for a traversal of animated values alone (`values`).
+    fn style_lazy_pseudos(&mut self, arena: &RealmArena, values: bool) {
+        use style::computed_value_flags::ComputedValueFlags;
+        let visited = std::mem::take(&mut *self.lazy_visited.borrow_mut());
+        // (…one whose element is no longer rendered is gone, and begins again where it is)
+        self.lazy_styles.retain(|&node, _| primary_style(arena, node).is_some());
+        let same = |node: NodeId, was: &Option<Arc<ComputedValues>>| {
+            was.as_ref().zip(primary_style(arena, node)).is_some_and(|(was, is)| inherits_same(was, &is))
+        };
+        // (…the root's font and line height among what reaches one, whichever its element's are: `rem`, `rlh`)
+        let root = self.doc.and_then(|doc| crate::scroll_boxes::document_element(arena, doc));
+        let held = values && visited.iter().find(|(node, _)| Some(*node) == root).is_none_or(|(root, was)| same(*root, was));
+        let ruled = LAZY_ANIMATED.map(|pseudo| self.lazy_ruled.contains(&pseudo));
+        for (node, was) in visited {
+            let Some(originating) = primary_style(arena, node) else { continue };
+            let mut styles = self.lazy_styles.remove(&node).unwrap_or_default();
+            let animated = self.web_animations.concerns(node);
+            let had_style = was.is_some();
+            let held = held && same(node, &was);
+            for (pseudo, ruled) in LAZY_ANIMATED.into_iter().zip(ruled) {
+                let generated = generates_lazily(arena, node, &pseudo, &originating);
+                // (…nor does one of an element that had none itself, taken from the document and put back since)
+                let at = styles.iter().position(|(of, _)| *of == pseudo);
+                let old = at.map(|at| styles.swap_remove(at).1).filter(|_| had_style);
+                let first = old.is_none();
+                // (…what most elements have: none, before or now)
+                if first && !animated && !(ruled && generated) {
+                    continue;
+                }
+                let target = waapi::Target { node, pseudo: Some(pseudo.clone()) };
+                let targeted = self.web_animations.effects_targeting(node).any(|e| e.target.as_ref() == Some(&target));
+                // (…the one it has where no animated value reaches it: none of its own, now or before, and none its element hands
+                // it, inherited or by a declared `inherit`)
+                let reached = |old: &ComputedValues| {
+                    !held || targeted || old.flags.contains(ComputedValueFlags::INHERITS_RESET_STYLE) || old.rules().has_animation_or_transition_rules()
+                };
+                if let Some(old) = old.as_ref().filter(|old| generated && !reached(old)) {
+                    styles.push((pseudo, old.clone()));
+                    continue;
+                }
+                let new = ((targeted || ruled) && generated)
+                    .then(|| match &old {
+                        // (…its animated values alone: the rules a change of the document gives it are for the traversal of
+                        // all its styles to find, which its transitions start from)
+                        Some(old) if values => Some(self.lazy_pseudo_style_of(arena, node, &pseudo, &originating, old, LAZY_ORIGINS)),
+                        _ => self.lazy_pseudo_style(arena, node, &pseudo, &originating, true),
+                    })
+                    .flatten();
+                // (…a control's placeholder is laid out in it: walk.rs `control_text`)
+                if pseudo == PseudoElement::Placeholder && (old.is_some() || new.is_some()) {
+                    let was = old.clone().or_else(|| self.lazy_pseudo_style(arena, node, &pseudo, &originating, false));
+                    let is = new.clone().or_else(|| self.lazy_pseudo_style(arena, node, &pseudo, &originating, false));
+                    if was.zip(is).is_some_and(|(was, is)| layout_relevant_change(&was, &is)) {
+                        arena.note_restyled(node);
+                    }
+                }
+                if !values {
+                    self.lazy_animation_task(arena, &target, targeted, had_style, old, new.as_ref(), &originating);
+                }
+                if let Some(new) = new {
+                    if first {
+                        self.containers.pseudo_styled(target);
+                    }
+                    styles.push((pseudo, new));
+                }
+            }
+            if !styles.is_empty() {
+                self.lazy_styles.insert(node, styles);
+            }
+        }
+    }
+    // …what its CSS animations and transitions are to do for its style becoming `new` from `old`.
+    fn lazy_animation_task(
+        &self,
+        arena: &RealmArena,
+        target: &waapi::Target,
+        targeted: bool,
+        had_style: bool,
+        old: Option<Arc<ComputedValues>>,
+        new: Option<&Arc<ComputedValues>>,
+        originating: &ComputedValues,
+    ) {
+        let animates = |style: &Arc<ComputedValues>| style.get_ui().specifies_animations();
+        let transitions = |style: &Arc<ComputedValues>| style.get_ui().specifies_transitions();
+        let mut tasks = UpdateAnimationsTasks::empty();
+        if new.is_some_and(animates) || self.web_animations.has_css_animations(target) {
+            tasks |= UpdateAnimationsTasks::CSS_ANIMATIONS;
+        }
+        // (…one whose element had no style ends none, as that element does)
+        if old.is_some() && new.is_some_and(transitions) || had_style && self.web_animations.has_css_transitions(target) {
+            tasks |= UpdateAnimationsTasks::CSS_TRANSITIONS;
+        }
+        if targeted {
+            tasks |= UpdateAnimationsTasks::EFFECT_PROPERTIES;
+        }
+        if tasks.is_empty() {
+            return;
+        }
+        // (…the after-change style has no transition's values: css-transitions-1 §3)
+        let after = target.pseudo.as_ref().filter(|_| tasks.contains(UpdateAnimationsTasks::CSS_TRANSITIONS) && new.is_some()).and_then(|pseudo| {
+            self.lazy_pseudo_style_with(arena, target.node, pseudo, originating, &[(waapi::AnimationOrigin::Animations, CascadeOrigin::Animations)])
+        });
+        self.owe_animation_task(AnimationTask {
+            node: target.node,
+            pseudo: target.pseudo.clone(),
+            before_change_style: old,
+            after_change_style: after,
+            tasks,
+        });
     }
 
     // Whether `id`'s pseudo-element `pseudo` generates a box as the document is styled now: its `display` other than
     // `none`.
     pub(crate) fn pseudo_generates_box(&self, arena: &RealmArena, id: NodeId, pseudo: &str) -> bool {
         primary_style(arena, id)
-            .and_then(|originating| self.pseudo_style(arena, id, pseudo, &originating))
+            .and_then(|originating| self.pseudo_style(arena, id, pseudo_named(pseudo), &originating))
             .is_some_and(|values| values.get_box().clone_display() != style::values::computed::Display::None)
     }
 
     // `id`'s `::placeholder` as the walk lays its text out (walk.rs `control_text`), the style its originating element has
     // now.
     pub(crate) fn placeholder_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.pseudo_style(arena, id, "placeholder", &*primary_style(arena, id)?)
+        self.pseudo_style(arena, id, PseudoElement::Placeholder, &*primary_style(arena, id)?)
     }
     // …and a list item's `::marker`.
     pub(crate) fn marker_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.pseudo_style(arena, id, "marker", &*primary_style(arena, id)?)
+        self.pseudo_style(arena, id, PseudoElement::Marker, &*primary_style(arena, id)?)
     }
     // …and a `<details>`'s `::details-content`.
     pub(crate) fn details_content_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.pseudo_style(arena, id, "details-content", &*primary_style(arena, id)?)
+        self.pseudo_style(arena, id, PseudoElement::DetailsContent, &*primary_style(arena, id)?)
     }
 
     // Whether `id` is SHOWN, as the engine styled it: 0 where no box is — it has no style (an ancestor is `display:
@@ -2432,7 +2623,7 @@ impl StyleEngine {
         let primary = primary_style(arena, id).or_else(|| self.undisplayed_style(arena, id))?;
         match pseudo {
             None => Some(primary),
-            Some(pseudo) => self.pseudo_style(arena, id, pseudo, &primary),
+            Some(pseudo) => self.pseudo_style(arena, id, pseudo_named(pseudo), &primary),
         }
     }
     // …and a longhand's computed value in it, serialized.
@@ -2687,13 +2878,77 @@ fn tree_order(arena: &RealmArena, a: NodeId, b: NodeId) -> std::cmp::Ordering {
     tree_path(arena, a).cmp(&tree_path(arena, b))
 }
 
-// The style an effect's target has: its element's, or the pseudo-element's the traversal made for it.
-fn target_style(arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
-    let Some(pseudo) = &target.pseudo else { return primary_style(arena, target.node) };
-    let slot = arena.style_slot(target.node)?;
-    // SAFETY: no traversal runs while a style is read.
-    let data = unsafe { &*slot.data.get() }.as_ref()?.borrow();
-    eager_style(&data, pseudo)
+// The styles the lazy pseudo-elements that can be animated were last given (`StyleEngine::style_lazy_pseudos`), by element.
+type LazyStyles = std::collections::HashMap<NodeId, Vec<(PseudoElement, Arc<ComputedValues>)>>;
+
+fn lazy_style<'a>(lazy: &'a LazyStyles, node: NodeId, pseudo: &PseudoElement) -> Option<&'a Arc<ComputedValues>> {
+    lazy.get(&node)?.iter().find(|(of, _)| of == pseudo).map(|(_, style)| style)
+}
+
+// Whether `a` and `b`, two styles of one element, hand its pseudo-elements the same: what inherits of each.
+fn inherits_same(a: &ComputedValues, b: &ComputedValues) -> bool {
+    macro_rules! same {
+        ($($get:ident)+) => { true $( && (std::ptr::eq(a.$get(), b.$get()) || a.$get() == b.$get()) )+ };
+    }
+    a.writing_mode == b.writing_mode
+        && a.effective_zoom == b.effective_zoom
+        && same!(get_font get_inherited_box get_inherited_svg get_inherited_table get_inherited_text get_inherited_ui get_list)
+        && a.custom_properties() == b.custom_properties()
+}
+
+// The origins their animations' and transitions' values are in.
+const LAZY_ORIGINS: &[(waapi::AnimationOrigin, CascadeOrigin)] =
+    &[(waapi::AnimationOrigin::Transitions, CascadeOrigin::Transitions), (waapi::AnimationOrigin::Animations, CascadeOrigin::Animations)];
+
+// The lazy pseudo-elements — which the traversal gives no style — animations may run on: every tree-abiding one a style may
+// animate, and `::placeholder`, whose style may not (CSS Pseudo-Elements 4 §4.3: it takes `::first-line`'s properties) but
+// a script can. An effect of any other (`::first-letter`, `::selection`, `::highlight()`) shows nothing, as in Chrome.
+const STYLE_ANIMATED: [PseudoElement; 4] =
+    [PseudoElement::Marker, PseudoElement::Backdrop, PseudoElement::FileSelectorButton, PseudoElement::DetailsContent];
+const LAZY_ANIMATED: [PseudoElement; 5] =
+    [PseudoElement::Marker, PseudoElement::Backdrop, PseudoElement::FileSelectorButton, PseudoElement::DetailsContent, PseudoElement::Placeholder];
+
+// Whether `id`, of style `originating`, has a box of its lazy pseudo-element `pseudo`: what there is to animate.
+fn generates_lazily(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, originating: &ComputedValues) -> bool {
+    let display = originating.get_box().clone_display();
+    let html = |name: &str| arena.get(id).is_some_and(|n| n.is_html_named(name));
+    !display.is_none()
+        && match pseudo {
+            PseudoElement::Marker => display.is_list_item(),
+            PseudoElement::Backdrop => arena.is_modal(id) || arena.is_popover_open(id),
+            PseudoElement::FileSelectorButton => html("input") && arena.get(id).is_some_and(|n| n.input_type() == "file"),
+            PseudoElement::DetailsContent => html("details"),
+            PseudoElement::Placeholder => html("input") || html("textarea"),
+            _ => false,
+        }
+}
+
+// The pseudo-element `name` — lowercase, without its colons — names: where no rule here can style one (`spelling-error`,
+// `view-transition`, `column`, `-webkit-…`), one no rule matches, which inherits what it can.
+pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
+    match name {
+        "before" => PseudoElement::Before,
+        "after" => PseudoElement::After,
+        "marker" => PseudoElement::Marker,
+        "placeholder" => PseudoElement::Placeholder,
+        "selection" => PseudoElement::Selection,
+        "first-letter" => PseudoElement::FirstLetter,
+        "first-line" => PseudoElement::FirstLine,
+        "backdrop" => PseudoElement::Backdrop,
+        "file-selector-button" => PseudoElement::FileSelectorButton,
+        "details-content" => PseudoElement::DetailsContent,
+        _ => PseudoElement::UnknownWebkit(Atom::from(name)),
+    }
+}
+
+// The style an effect's target has: its element's, or the pseudo-element's the traversal made for it — or, of a lazy one,
+// `style_lazy_pseudos`.
+fn target_style(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
+    match &target.pseudo {
+        None => primary_style(arena, target.node),
+        Some(pseudo) if pseudo.is_eager() => eager_pseudo(arena, target.node, pseudo),
+        Some(pseudo) => lazy_style(lazy, target.node, pseudo).cloned(),
+    }
 }
 
 // The style an element's data holds for its pseudo-element `pseudo` — one the traversal styles with it, an EAGER one
@@ -2706,24 +2961,21 @@ fn eager_style(data: &style::data::ElementData, pseudo: &PseudoElement) -> Optio
     data.styles.pseudos.get(pseudo).cloned()
 }
 
-// The style an effect's target has where it is rendered: neither it nor — a pseudo-element's — its originating element
-// `display: none` (whose pseudo-elements generate no box, whatever styles they were last given).
-fn rendered_style(arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
-    is_rendered(arena, target).then(|| target_style(arena, target)).flatten()
-}
-
-// …asked without taking the style, as a sweep over every completed transition asks it on every flush.
-fn is_rendered(arena: &RealmArena, target: &waapi::Target) -> bool {
+// Whether an effect's target is rendered: neither it nor — a pseudo-element's — its originating element `display: none`
+// (whose pseudo-elements generate no box, whatever styles they were last given). Asked without taking the style, as a sweep
+// over every completed transition asks it on every flush.
+fn is_rendered(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -> bool {
     let Some(slot) = arena.style_slot(target.node) else { return false };
     // SAFETY: no traversal runs while a style is read.
     let Some(data) = unsafe { &*slot.data.get() }.as_ref() else { return false };
     let data = data.borrow();
-    let shown = |style: &ComputedValues| !style.get_box().clone_display().is_none();
-    match (&target.pseudo, data.styles.get_primary()) {
-        (_, None) => false,
-        (None, Some(primary)) => shown(primary),
-        (Some(pseudo), Some(primary)) => shown(primary) && eager_style(&data, pseudo).is_some_and(|s| shown(&s)),
-    }
+    let shown = |style: &Arc<ComputedValues>| !style.get_box().clone_display().is_none();
+    data.styles.get_primary().is_some_and(shown)
+        && match &target.pseudo {
+            None => true,
+            Some(pseudo) if pseudo.is_eager() => data.styles.pseudos.get(pseudo).is_some_and(shown),
+            Some(pseudo) => lazy_style(lazy, target.node, pseudo).is_some_and(shown),
+        }
 }
 
 // An `animation-composition` as the model composites.
@@ -2735,12 +2987,16 @@ fn composite_of(composition: AnimationComposition) -> waapi::CompositeOperation 
     }
 }
 
-// A pseudo-element's name in an event (`::before`), for the ones an animation can run on.
-fn pseudo_name(pseudo: &PseudoElement) -> Option<&'static str> {
+// A pseudo-element's name in an event, and as `KeyframeEffect.pseudoElement` names it (`::before`), for the ones a style's
+// animations can run on.
+pub(crate) fn pseudo_name(pseudo: &PseudoElement) -> Option<&'static str> {
     match pseudo {
         PseudoElement::Before => Some("::before"),
         PseudoElement::After => Some("::after"),
         PseudoElement::Marker => Some("::marker"),
+        PseudoElement::Backdrop => Some("::backdrop"),
+        PseudoElement::FileSelectorButton => Some("::file-selector-button"),
+        PseudoElement::DetailsContent => Some("::details-content"),
         _ => None,
     }
 }
@@ -3026,11 +3282,28 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 el.arena().faces.with(|faces| faces.styled_root(own, read));
             }
             let after = styles_of(&data);
-            let containers = &el.engine().containers;
-            containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
+            let engine = el.engine();
+            engine.containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
             for (pseudo, (o, n)) in PSEUDOS_GENERATED.iter().zip(before.iter().zip(&after).skip(1)) {
                 if o.is_none() && n.is_some() {
-                    containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });
+                    engine.containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });
+                }
+            }
+            if !engine.lazy_ruled.is_empty() || !engine.lazy_styles.is_empty() || engine.web_animations.animates(el.id) {
+                engine.lazy_visited.borrow_mut().push((el.id, before[0].clone()));
+            }
+            let hidden = |style: &Option<Arc<ComputedValues>>| style.as_ref().is_some_and(|s| s.get_box().clone_display().is_none());
+            if hidden(&before[0]) && !hidden(&after[0]) {
+                engine.redisplayed.borrow_mut().insert(el.id);
+                // (…its pseudo-elements' animations start, whatever styles those had while it was hidden: stylo looks for a
+                // change of theirs alone)
+                for (pseudo, style) in PSEUDOS_GENERATED.iter().zip(&after[1..]) {
+                    if style.as_ref().is_some_and(|s| s.get_ui().specifies_animations()) {
+                        let pseudo = Some(pseudo.clone());
+                        let (before_change_style, after_change_style) = (None, None);
+                        let task = AnimationTask { node: el.id, pseudo, before_change_style, after_change_style, tasks: UpdateAnimationsTasks::CSS_ANIMATIONS };
+                        engine.owe_animation_task(task);
+                    }
                 }
             }
             let replaced = |o: &Option<Arc<ComputedValues>>, n: &Option<Arc<ComputedValues>>| match (o, n) {
@@ -3114,27 +3387,37 @@ pub(crate) struct StyleNode<'a> {
     arena: std::marker::PhantomData<&'a RealmArena>,
 }
 
+// (…`#[inline]`, which each codegen unit of the crate compiles for itself: stylo's loops over elements, spread over several,
+// read through these at every step, and compiled in one unit alone they came to 10% of the instructions of a restyle of many
+// siblings)
 impl<'a> StyleNode<'a> {
+    #[inline]
     fn new(_arena: &'a RealmArena, id: NodeId) -> Self {
         StyleNode { id, arena: std::marker::PhantomData }
     }
+    #[inline]
     fn at(&self, id: NodeId) -> Self {
         StyleNode { id, arena: std::marker::PhantomData }
     }
+    #[inline]
     fn arena(&self) -> &'a RealmArena {
         // SAFETY: a handle exists only inside `in_arena` for the arena its lifetime borrows, which set the pointer.
         unsafe { &*CONTEXT.with(Cell::get).0 }
     }
+    #[inline]
     fn engine(&self) -> &'a StyleEngine {
         // SAFETY: as `arena`.
         unsafe { &*CONTEXT.with(Cell::get).1 }
     }
+    #[inline]
     fn node(&self) -> &'a crate::dom::NodeData {
         self.arena().get(self.id).expect("StyleNode points at a live node")
     }
+    #[inline]
     fn slot(&self) -> &'a StyleSlot {
         self.arena().style_slot(self.id).expect("a styled element has a style slot")
     }
+    #[inline]
     fn data_cell(&self) -> &'a UnsafeCell<Option<ElementDataWrapper>> {
         &self.slot().data
     }
@@ -3665,7 +3948,6 @@ impl<'a> TElement for StyleNode<'a> {
     fn may_have_animations(&self) -> bool {
         true
     }
-    // (…the model's included: an element one animates shares no style with its siblings.)
     // (…the model's: an element one animates shares no style with its siblings.)
     fn has_animations(&self, _context: &SharedStyleContext) -> bool {
         self.engine().web_animations.animates(self.id)
@@ -3682,8 +3964,10 @@ impl<'a> TElement for StyleNode<'a> {
         after_change_style: Option<Arc<ComputedValues>>,
         tasks: UpdateAnimationsTasks,
     ) {
+        let redisplayed = pseudo.is_some() && self.engine().redisplayed.borrow().contains(&self.id);
+        let before_change_style = before_change_style.filter(|_| !redisplayed);
         let task = AnimationTask { node: self.id, pseudo, before_change_style, after_change_style, tasks };
-        self.engine().animation_tasks.borrow_mut().push(self.engine().containers.interim_task(task));
+        self.engine().owe_animation_task(task);
     }
     fn has_css_animations(&self, _context: &SharedStyleContext, pseudo: Option<PseudoElement>) -> bool {
         self.engine().web_animations.has_css_animations(&waapi::Target { node: self.id, pseudo })

@@ -55,6 +55,8 @@ dialog:modal {
   max-width: calc(100% - 6px - 2em);
   max-height: calc(100% - 6px - 2em);
 }
+/* (CSS Positioned Layout 4 §4.2) */
+::backdrop { position: fixed; inset: 0; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
 
 [popover]:not(:popover-open):not(dialog[open]) { display: none; }
@@ -72,8 +74,6 @@ dialog:popover-open { display: block; }
   background-color: Canvas;
 }
 :popover-open::backdrop {
-  position: fixed;
-  inset: 0;
   pointer-events: none !important;
   background-color: transparent;
 }
@@ -165,6 +165,13 @@ ol { list-style-type: decimal; }
 dir, menu, ul { list-style-type: disc; }
 :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
 :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
+/* (CSS Lists 3 §3.1.1) */
+::marker {
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+  text-transform: none;
+}
 
 ol[type="1"], li[type="1"] { list-style-type: decimal; }
 ol[type=a s], li[type=a s] { list-style-type: lower-alpha; }
@@ -342,6 +349,7 @@ select:-servo-list-box {
   overflow-y: scroll;
 }
 ::placeholder { color: rgb(117, 117, 117); }
+::file-selector-button { display: inline-block; text-align: center; }
 
 /* 15.3.11 The hr element */
 hr {
@@ -375,6 +383,8 @@ marquee { display: inline-block; text-align: initial; overflow: hidden !importan
 details, summary { display: block; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+details::details-content { display: block; }
+details:not([open])::details-content { content-visibility: hidden; }
 center { text-align: -moz-center; }
 body { margin: 8px; }
 

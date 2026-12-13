@@ -5853,9 +5853,8 @@ fn sheet_drop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
 }
 
-// __dom.styleValue(nid, property, pseudo) — at the event loop's clock, where its animations are — the element's (or, with `pseudo` — `before`, `placeholder`, … — its
-// pseudo-element's) computed value of that longhand, or undefined (a shorthand, an unknown property, an element the
-// style engine did not style).
+// __dom.styleValue(nid, property) — at the event loop's clock, where its animations are — the element's computed value of
+// that longhand, or undefined (a shorthand, an unknown property, an element the style engine did not style).
 fn style_value(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments<'_>,
@@ -5871,13 +5870,12 @@ fn style_value_unguarded(
 ) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let name = args.get(1).to_rust_string_lossy(scope);
-    let pseudo = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
     let cid = realm_id(scope, &args);
     let now = realm_clock(scope, &args);
     let read = |scope: &mut v8::PinScope<'_, '_>| {
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return Err(()) };
-        let value = engine.value(arena, id, &name, pseudo.as_deref(), now);
+        let value = engine.value(arena, id, &name, None, now);
         let failures = engine.take_verify_failures();
         if threw_verify_failures(scope, failures) {
             return Err(());

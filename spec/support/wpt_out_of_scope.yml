@@ -29626,12 +29626,6 @@ css/css-animations/CSSAnimation-effect.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-css/css-animations/Document-getAnimations.tentative.html:
-- name: CSS Animations targetting (pseudo-)elements should have correct order after
-    sorting (::marker)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/css-animations/KeyframeEffect-getKeyframes.tentative.html:
 - name: KeyframeEffect.getKeyframes() returns expected frames for an animation with
     a 0% keyframe and no 100% keyframe
@@ -29748,11 +29742,6 @@ css/css-animations/event-dispatch.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Negative playbackRate sanity test(Before -> Active -> Before)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/css-animations/event-order.tentative.html:
-- name: Same events on pseudo-elements follow the prescribed order (::marker)
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -30074,12 +30063,6 @@ css/css-transitions/CSSTransition-not-canceling.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-css/css-transitions/Document-getAnimations.tentative.html:
-- name: CSS Transitions targetting (pseudo-)elements should have correct order after
-    sorting (::marker)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/css-transitions/KeyframeEffect-getKeyframes.tentative.html:
 - name: KeyframeEffect.getKeyframes() returns expected frames for a custom property
     transition
@@ -30111,16 +30094,6 @@ css/css-transitions/event-dispatch.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: Cancel the transition after clearing the target effect
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/css-transitions/non-rendered-element-004.tentative.html:
-- name: Transitions on ::marker pseudo-elements are canceled when the parent display
-    type is no longer list-item
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] TIMEOUT"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

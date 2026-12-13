@@ -323,4 +323,155 @@ RSpec.describe 'Web Animations' do
     s.execute_script('canceled.cancel(); moved.effect.pseudoElement = null')
     expect(s.evaluate_script('shown()')).to eq(['1'] * 4)
   end
+
+  # Chrome 159 and Firefox 162 agree on every figure of these.
+  describe 'of a pseudo-element' do
+    def stylesheet(css, markup)
+      page("<style>@keyframes k { from { color: rgb(0, 0, 0) } to { color: rgb(100, 200, 0) } } .none { display: none } #{css}</style>#{markup}")
+    end
+
+    it 'shows nothing of one whose element generates no box, and starts its CSS animation again as it does' do
+      s = stylesheet('#a::before { content: "x"; color: rgb(9, 9, 9); animation: k 100s linear -50s }', '<div id="a">a</div>')
+      expect(s.evaluate_script(<<~JS)).to eq([['rgb(50, 100, 0)', 1], ['rgb(9, 9, 9)', 0], ['rgb(50, 100, 0)', 1]])
+        (function () {
+          const a = document.getElementById('a');
+          const read = () => [getComputedStyle(a, '::before').color, a.getAnimations({ subtree: true }).length];
+          const shown = read();
+          a.className = 'none';
+          const hidden = read();
+          a.className = '';
+          return [shown, hidden, read()];
+        })()
+      JS
+    end
+
+    it 'starts no transition of one from the style it had before its element was hidden' do
+      s = stylesheet('#a::before { content: "x"; color: rgb(1, 1, 1); transition: color 100s linear -50s } #a.x::before { color: rgb(101, 1, 1) }', '<div id="a">a</div>')
+      expect(s.evaluate_script(<<~JS)).to eq(['rgb(1, 1, 1)', 'rgb(101, 1, 1)', 0])
+        (function () {
+          const a = document.getElementById('a'), color = () => getComputedStyle(a, '::before').color;
+          const before = color();
+          a.className = 'none';
+          color();
+          a.className = 'x';
+          return [before, color(), a.getAnimations({ subtree: true }).length];
+        })()
+      JS
+    end
+
+    it 'starts no transition of one from the style it had before its element was taken out of the document' do
+      s = stylesheet('#a::before { content: "x" } #a::before, #a::marker { color: rgb(1, 1, 1); transition: color 100s } .x #a::before, .x #a::marker { color: rgb(101, 1, 1) }', '<ul id="u"><li id="a">a</ul>')
+      expect(s.evaluate_script(<<~JS)).to eq(['rgb(1, 1, 1)', 'rgb(1, 1, 1)', 'rgb(101, 1, 1)', 'rgb(101, 1, 1)', 0])
+        (function () {
+          const a = document.getElementById('a'), u = document.getElementById('u');
+          const colors = () => ['::before', '::marker'].map((pseudo) => getComputedStyle(a, pseudo).color);
+          const before = colors();
+          u.remove();
+          u.className = 'x';
+          document.body.append(u);
+          return [...before, ...colors(), a.getAnimations({ subtree: true }).length];
+        })()
+      JS
+    end
+
+    it 'starts a transition of one while an ancestor animates' do
+      s = stylesheet('#a::before { content: "x" } #a::before, #a::marker { color: rgb(1, 1, 1); transition: color 100s } .x #a::before, .x #a::marker { color: rgb(101, 1, 1) }', '<ul id="u"><li id="a">a</ul>')
+      expect(s.evaluate_async_script(<<~JS)).to contain_exactly('::before', '::marker')
+        const done = arguments[0], a = document.getElementById('a'), u = document.getElementById('u');
+        u.animate({ opacity: [0, 1] }, 100000);
+        a.getAnimations({ subtree: true });
+        setTimeout(() => {
+          u.className = 'x';
+          done(a.getAnimations({ subtree: true }).map((animation) => animation.effect.pseudoElement));
+        }, 50);
+      JS
+    end
+
+    it 'animates a marker and a backdrop, by a script and by the style sheet' do
+      s = stylesheet('#m::marker, #d::backdrop { color: rgb(9, 9, 9); animation: k 100s linear -50s }', '<ul><li id="m">m</li><li id="w">w</li></ul><dialog id="d">d</dialog>')
+      expect(s.evaluate_script(<<~JS)).to eq(['rgb(50, 100, 0)', 'rgb(50, 100, 0)', 'rgb(50, 100, 0)', 'rgb(0, 0, 0)'])
+        (function () {
+          const $ = (id) => document.getElementById(id);
+          $('d').showModal();
+          $('w').animate([{ color: 'rgb(0, 0, 0)' }, { color: 'rgb(100, 200, 0)' }], { duration: 100000, delay: -50000, pseudoElement: '::marker' });
+          return [getComputedStyle($('m'), '::marker').color, getComputedStyle($('d'), '::backdrop').color, getComputedStyle($('w'), '::marker').color, getComputedStyle($('w')).color];
+        })()
+      JS
+    end
+
+    # (…nothing its element hands it moves: the root's font and line height reach it past the element's own)
+    it 'resolves the rem and rlh of a marker and a backdrop by the root an animation moves' do
+      s = stylesheet(<<~CSS, '<ul><li id="m">m</li></ul><dialog id="d">d</dialog>')
+        html { font-size: 10px; line-height: 12px }
+        body { font: inherit !important }
+        #m, #d { font-size: 10px; line-height: 12px }
+        #m::marker { --w: 2rem; font-size: var(--w) }
+        #d::backdrop { font-size: 2rlh; margin-left: 1rem }
+      CSS
+      expect(s.evaluate_async_script(<<~JS)).to eq([['20px', '24px', '10px'], ['60px', '80px', '30px']])
+        const done = arguments[0], $ = (id) => document.getElementById(id);
+        $('d').showModal();
+        const read = () => {
+          const backdrop = getComputedStyle($('d'), '::backdrop');
+          return [getComputedStyle($('m'), '::marker').fontSize, backdrop.fontSize, backdrop.marginLeft];
+        };
+        const before = read();
+        document.documentElement.animate({ fontSize: ['30px', '30px'], lineHeight: ['40px', '40px'] }, { duration: 100000, delay: 50 });
+        setTimeout(() => done([before, read()]), 200);
+      JS
+    end
+
+    # (Chrome's; Firefox refuses to animate these two)
+    it 'shows an effect on a placeholder, and nothing on the element for one on a first letter' do
+      s = page('<input id="i" placeholder="p"><p id="p">p</p>')
+      expect(s.evaluate_script(<<~JS)).to eq(['rgb(50, 100, 0)', 'rgb(0, 0, 0)', 'rgb(0, 0, 0)'])
+        (function () {
+          const $ = (id) => document.getElementById(id);
+          const animate = (el, pseudoElement) => el.animate([{ color: 'rgb(0, 0, 0)' }, { color: 'rgb(100, 200, 0)' }], { duration: 100000, delay: -50000, pseudoElement });
+          animate($('i'), '::placeholder');
+          animate($('p'), '::first-letter');
+          return [getComputedStyle($('i'), '::placeholder').color, getComputedStyle($('p'), '::first-letter').color, getComputedStyle($('p')).color];
+        })()
+      JS
+    end
+
+    # Selectors 4 §3.6.4: a `::-webkit-` name is a valid pseudo-element at parse time, whatever the browser renders.
+    it 'takes a ::-webkit- name, as the selector it is' do
+      s = page
+      expect(s.evaluate_script(<<~JS)).to eq(['::-webkit-slider-thumb', nil, 'SyntaxError'])
+        (function () {
+          const a = document.getElementById('a');
+          const named = (pseudoElement) => { try { return a.animate({ opacity: [0, 1] }, { duration: 1, pseudoElement }).effect.pseudoElement; } catch (e) { return e.name; } };
+          return [named('::-webkit-slider-thumb'), document.querySelector('::-webkit-slider-thumb'), named('::-moz-range-thumb')];
+        })()
+      JS
+    end
+  end
+
+  # An element adopted as it animates is shown by the document it is in now: its window's getComputedStyle and its
+  # getAnimations() — the animation the same one, which its pause, seek and cancel still reach (Firefox's; Chrome's the same
+  # but for the seek and the cancel of one adopted out of a frame).
+  it 'goes on showing an element adopted into another document, and back' do
+    s = page('<div id="a">a</div><iframe id="f" srcdoc="<!DOCTYPE html><body>f"></iframe>')
+    s.within_frame('f') { s.find('body', text: 'f') }
+    expect(s.evaluate_script(<<~JS)).to eq(['50px', '50px', 'running', [true, false], '50px', [false, true], '75px', '0px'])
+      (function () {
+        const el = document.getElementById('a'), frame = document.getElementById('f').contentWindow;
+        const margin = (w) => w.getComputedStyle(el).marginLeft;
+        const a = el.animate([{ marginLeft: '0px' }, { marginLeft: '100px' }], { duration: 100000, delay: -50000 });
+        const listed = () => [frame.document.getAnimations().includes(a), document.getAnimations().includes(a)];
+        const out = [margin(window)];
+        frame.document.body.append(el);
+        out.push(margin(frame), a.playState, listed());
+        document.body.append(el);
+        out.push(margin(window), listed());
+        a.pause();
+        a.currentTime = 25000;
+        out.push(margin(window));
+        a.cancel();
+        out.push(margin(window));
+        return out;
+      })()
+    JS
+  end
 end

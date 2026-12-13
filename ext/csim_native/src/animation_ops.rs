@@ -4,7 +4,6 @@
 // document's pending animation event queue (`styleTakeAnimationEvents`).
 
 use crate::numbers::to_js_string;
-use style::selector_parser::PseudoElement;
 use style::properties::animated_properties::AnimationValue;
 
 use crate::animations::{
@@ -27,6 +26,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "animSignals", anim_signals, context_id);
     register(scope, ns, "animHeld", anim_held, context_id);
     register(scope, ns, "animDrop", anim_drop, context_id);
+    register(scope, ns, "animStrayed", anim_strayed, context_id);
     register(scope, ns, "animCommitValues", anim_commit_values, context_id);
     register(scope, ns, "animNextFrameDelay", anim_next_frame_delay, context_id);
     register(scope, ns, "animList", anim_list, context_id);
@@ -274,7 +274,7 @@ fn refusal_value<'s>(scope: &mut v8::PinScope<'s, '_>, refusal: &crate::keyframe
     string_value(scope, &refusal.message())
 }
 
-// A target: an element (its node id, or -1 for none) and its pseudo-element (`::before`, `::after`, `::marker`).
+// A target: an element (its node id, or -1 for none) and its pseudo-element (`::before`, `::marker`, …).
 fn target_arg(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments<'_>,
@@ -282,12 +282,7 @@ fn target_arg(
     pseudo: i32,
 ) -> Option<Target> {
     let node = nid_arg(scope, args, node)?;
-    let pseudo = match string_arg(scope, args.get(pseudo)).as_deref() {
-        Some("::before") => Some(PseudoElement::Before),
-        Some("::after") => Some(PseudoElement::After),
-        Some("::marker") => Some(PseudoElement::Marker),
-        _ => None,
-    };
+    let pseudo = string_arg(scope, args.get(pseudo)).map(|text| crate::style::pseudo_named(text.trim_start_matches(':')));
     Some(Target { node, pseudo })
 }
 
@@ -751,6 +746,23 @@ fn anim_held(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     });
 }
 
+// __dom.animStrayed() -> [effect, …]: the effects whose target is another realm's now, an adoption having taken it — but a
+// CSS animation's or transition's, which goes as its owner's style does.
+fn anim_strayed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope, &args);
+    with_engine(scope, &args, |scope, engine, arena| {
+        let model = &engine.web_animations;
+        let strayed = model.effects.iter().filter(|(_, e)| {
+            e.target.as_ref().is_some_and(|t| arena.get(t.node).is_some_and(|n| n.realm != cid))
+                && e.animation.and_then(|a| model.animations.get(&a)).is_none_or(|a| a.css.is_none())
+        });
+        let mut ids: Vec<EffectId> = strayed.map(|(&id, _)| id).collect();
+        ids.sort_unstable();
+        let items: Vec<v8::Local<v8::Value>> = ids.into_iter().map(|id| v8::Integer::new_from_unsigned(scope, id).into()).collect();
+        rv.set(v8::Array::new_with_elements(scope, &items).into());
+    });
+}
+
 // __dom.animList(nid, subtree) -> [animation, …]: what `element.getAnimations({subtree})` (an element) or a document's
 // or shadow root's `getAnimations()` (subtree) reports — the relevant animations, in composite order.
 fn anim_list(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -802,7 +814,7 @@ fn anim_effect_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     with_engine(scope, &args, |scope, engine, _arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         let Some(e) = engine.web_animations.effects.get(&id) else { return };
-        let pseudo = e.pseudo_element.clone().or_else(|| e.target.as_ref()?.pseudo.as_ref().and_then(pseudo_text).map(str::to_owned));
+        let pseudo = e.pseudo_element.clone().or_else(|| e.target.as_ref()?.pseudo.as_ref().and_then(crate::style::pseudo_name).map(str::to_owned));
         let composite = match e.composite {
             CompositeOperation::Replace => "replace",
             CompositeOperation::Add => "add",
@@ -819,16 +831,6 @@ fn anim_effect_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         ];
         rv.set(v8::Array::new_with_elements(scope, &items).into());
     });
-}
-
-// A pseudo-element as `KeyframeEffect.pseudoElement` names it.
-fn pseudo_text(pseudo: &PseudoElement) -> Option<&'static str> {
-    match pseudo {
-        PseudoElement::Before => Some("::before"),
-        PseudoElement::After => Some("::after"),
-        PseudoElement::Marker => Some("::marker"),
-        _ => None,
-    }
 }
 
 // __dom.animEffectTiming(effect) -> [delay, endDelay, fill, iterationStart, iterations, duration, direction, easing]:

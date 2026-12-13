@@ -592,9 +592,14 @@ impl Animations {
         out
     }
 
-    // Does any effect animate `node`?
+    // Does any effect animate `node`, or one of its pseudo-elements?
     pub(crate) fn animates(&self, node: NodeId) -> bool {
         self.by_target.contains_key(&node)
+    }
+
+    // …or is one of its CSS animations and transitions, or of theirs, whatever its effect targets by now?
+    pub(crate) fn concerns(&self, node: NodeId) -> bool {
+        self.animates(node) || self.css_by_owner.contains_key(&node)
     }
 
     // The effects targeting `node` or one of its pseudo-elements.

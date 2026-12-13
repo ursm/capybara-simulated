@@ -127,6 +127,9 @@ impl ToCss for PseudoEl {
 }
 impl PseudoElement for PseudoEl {
     type Impl = CsimImpl;
+    fn accepts_state_pseudo_classes(&self) -> bool {
+        self.0.starts_with("-webkit-")
+    }
     // A tree-abiding pseudo-element may follow `::slotted()` (CSS Scoping): `::slotted(p)::before`.
     fn valid_after_slotted(&self) -> bool {
         matches!(self.0.as_str(), "before" | "after" | "marker" | "placeholder" | "file-selector-button")
@@ -248,7 +251,9 @@ impl<'i> Parser<'i> for CsimParser<'_> {
 
     // A pseudo-element is no element, so a selector naming one matches none (`querySelector('div::before')` is null) —
     // but only one the CSS specifications define parses; any other is a SyntaxError. The set Chrome and Firefox both
-    // accept, and `::spelling-error` / `::grammar-error`, which CSS Pseudo-Elements 4 defines (Firefox has neither).
+    // accept, and `::spelling-error` / `::grammar-error`, which CSS Pseudo-Elements 4 defines (Firefox has neither) — and
+    // any `::-webkit-…`, "valid at parse time" and matching nothing (Selectors 4, "Pseudo-elements … `-webkit-`"; Chrome
+    // and Firefox).
     fn parse_pseudo_element(
         &self,
         location: SourceLocation,
@@ -260,7 +265,8 @@ impl<'i> Parser<'i> for CsimParser<'_> {
             "before" | "after" | "marker" | "placeholder" | "selection" | "backdrop" | "target-text" | "cue"
                 | "file-selector-button" | "spelling-error" | "grammar-error" | "first-line" | "first-letter"
                 | "details-content" | "view-transition"
-        ) {
+        ) && !lower.starts_with("-webkit-")
+        {
             return Err(location.new_custom_error(SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name)));
         }
         Ok(PseudoEl(lower))
@@ -627,8 +633,13 @@ fn parse(text: &str, namespaces: Option<&Namespaces>) -> Option<SelectorList<Csi
 // (lowercase, a functional one's alone) where `text` is one — `::before`, a legacy `:before`, `::highlight(x)`,
 // nothing before or after it, white space included (inside a function its end closes, it is the function's) — and None
 // where it is not: `::slotted()` and `::part()`, and a view transition pseudo-element of anything but one name (`*`, a
-// class), which names no one pseudo-element (the WPT's getComputedStyle-pseudo-with-argument, Chrome and Firefox alike).
+// class), which names no one pseudo-element (the WPT's getComputedStyle-pseudo-with-argument, Chrome and Firefox alike);
+// nor one of a `::-webkit-…`, a name no pseudo-element here has (getComputedStyle-pseudo, Firefox).
 pub fn pseudo_element_selector(text: &str) -> Option<String> {
+    lone_pseudo_element(text).filter(|name| !name.starts_with("-webkit-"))
+}
+// …and the name of whatever pseudo-element that parses `text` is alone.
+fn lone_pseudo_element(text: &str) -> Option<String> {
     use selectors::parser::{Combinator, Component};
     let name = with_parsed(text, None, |list| {
         let [selector] = list?.slice() else { return None };
@@ -640,11 +651,11 @@ pub fn pseudo_element_selector(text: &str) -> Option<String> {
     standalone_argument(text, name.starts_with("view-transition-")).then_some(name)
 }
 // A pseudo-element a page names an animation effect's target by, as it reads back — lowercase, a legacy `:before` with
-// its two colons — where `text` is a <pseudo-element-selector> (web-animations §6.5.3), and None where it is not: one
-// `pseudo_element_selector` takes, or one the CSS specifications define (CSS Forms 1, Overflow 5, Multicol 2,
+// its two colons — where `text` is a <pseudo-element-selector> (web-animations §6.5.3), and None where it is not: one a
+// selector names alone (`lone_pseudo_element`), or one the CSS specifications define (CSS Forms 1, Overflow 5, Multicol 2,
 // Pseudo-Elements 4) that no selector here matches, which an effect names all the same (Chrome 159 takes each).
 pub fn effect_pseudo_element(text: &str) -> Option<String> {
-    if let Some(name) = pseudo_element_selector(text) {
+    if let Some(name) = lone_pseudo_element(text) {
         // (…a functional one's argument as written)
         let argument = text.trim_start_matches(':').get(name.len()..).filter(|rest| rest.starts_with('('));
         return Some(format!("::{name}{}", argument.unwrap_or("")));
@@ -872,6 +883,9 @@ mod pseudo_argument_tests {
             ("::checkmark ", None),
             ("::part(x)", None),
             ("::abc", None),
+            ("::-WebKit-Meter-Bar", Some("::-webkit-meter-bar")),
+            ("::-webkit-meter-bar()", None),
+            ("::-moz-progress-bar", None),
             ("", None),
         ] {
             assert_eq!(effect_pseudo_element(text).as_deref(), want, "{text:?}");
@@ -896,6 +910,7 @@ mod pseudo_argument_tests {
             ("::view-transition-new(a.b)", None),
             ("::view-transition-group(.b)", None),
             ("::slotted(*)", None),
+            ("::-webkit-meter-bar", None),
             (":placeholder", None),
         ] {
             assert_eq!(pseudo_element_selector(text).as_deref(), want, "{text:?}");

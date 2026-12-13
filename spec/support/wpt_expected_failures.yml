@@ -148,12 +148,6 @@ css/css-animations/animation-important-002.html:
 - "== css/css-animations/animation-important-002-ref.html"
 css/css-animations/animation-pseudo-dynamic-001.html:
 - "== css/css-animations/animation-pseudo-dynamic-001-ref.html (both renderings blank)"
-css/css-animations/animationevent-marker-pseudoelement.html:
-- AnimationEvent should have the correct pseudoElement memeber
-- "[harness] TIMEOUT"
-css/css-animations/dialog-backdrop-animation.html:
-- CSS Animations on a <dialog> ::backdrop are canceled and restarted as the dialog
-  is hidden and shown
 css/css-animations/display-interpolation.html:
 - 'CSS Transitions with transition: all: property <display> from [block] to [none]
   at (-1) should be [block]'
@@ -197,8 +191,6 @@ css/css-animations/svg-use-transform-keyframes-custom-property-override.html:
   (both renderings blank)"
 css/css-animations/translation-animation-subpixel-offset.html:
 - "== css/css-animations/translation-animation-subpixel-offset-ref.html"
-css/css-conditional/container-queries/backdrop-invalidation.html:
-- Pseudo-element ::backdrop responds to container size changes
 css/css-conditional/container-queries/column-spanner-in-container.html:
 - 'Reducing #multicol width means #spanner no longer gets column-span:all'
 css/css-conditional/container-queries/container-for-cue.html:
@@ -420,26 +412,8 @@ css/css-conditional/container-queries/percentage-padding-orthogonal.html:
 - "#container height measured with 500px width. Both container children visible"
 - "#container width 399px after padding is applied. #second is removed from the rendering"
 - "#container width 400px after padding is applied."
-css/css-conditional/container-queries/pseudo-elements-001.html:
-- Pseudo-element ::marker responds to container size changes
 css/css-conditional/container-queries/pseudo-elements-002b.html:
 - "== css/css-conditional/container-queries/pseudo-elements-002b-ref.html"
-css/css-conditional/container-queries/pseudo-elements-003.html:
-- Originating element container for ::backdrop
-- Originating element container for ::first-letter
-- Originating element container for ::first-line
-- Originating element container for ::marker
-- Originating element container for outer ::first-letter
-- Originating element container for outer ::first-line
-css/css-conditional/container-queries/pseudo-elements-004.html:
-- Color for ::backdrop depending on container
-- Color for ::first-letter depending on container
-- Color for ::first-line depending on container
-- Color for ::marker depending on container
-- Initial color for ::backdrop
-- Initial color for ::first-letter
-- Initial color for ::first-line
-- Initial color for ::marker
 css/css-conditional/container-queries/pseudo-elements-006.html:
 - Originating element container for ::after
 - Originating element container for ::backdrop
@@ -450,10 +424,6 @@ css/css-conditional/container-queries/pseudo-elements-006.html:
 - Originating element container for outer ::first-letter
 - Originating element container for outer ::first-line
 css/css-conditional/container-queries/pseudo-elements-007.html:
-- Initial font-size for ::backdrop
-- Initial font-size for ::first-letter
-- Initial font-size for ::first-line
-- Initial font-size for ::marker
 - font-size for ::after depending on container
 - font-size for ::backdrop depending on container
 - font-size for ::before depending on container
@@ -1197,18 +1167,8 @@ css/css-font-loading/idlharness.https.html:
 - 'FontFaceVariations interface: setlike<FontFaceVariationAxis>'
 css/css-shadow/part/exportparts-layered.html:
 - "== css/css-shadow/part/exportparts-layered.ref.html"
-css/css-shadow/part/interaction-with-pseudo-elements.html:
-- "::first-letter in selected host is styled"
-- "::first-line in selected host is styled"
-- "::selection in selected host is styled"
 css/css-shadow/part/multiple-scopes.html:
-- correct part selector matches from middle scope
-- exported part selector (for outer scope) does not match from middle scope
-- exported part selector matches from outer scope
-- pseudo-element selector alone does not match from middle scope
-- pseudo-element selector alone does not match from outer scope
-- pseudo-element selector alone matches from inner scope
-- selector with ::part(exported name) does not match from inner scope that exports
+- selector with ::part(original name) does not match from inner scope that exports
   the part
 css/css-shadow/part/pseudo-classes-after-part.html:
 - '"::part(mypart):active-view-transition" should be a valid selector'
@@ -1263,15 +1223,9 @@ css/css-shadow/part/pseudo-elements-after-part.html:
                     font: 63px/1.0 Ahem;
                     content: "X";
                   } and <li style="list-style-position: inside" part="mypart"></li>
-- computed style for ::part()::backdrop
-- computed style for ::part()::details-content
-- computed style for ::part()::file-selector-button
-- computed style for ::part()::first-letter
-- computed style for ::part()::first-line
 - computed style for ::part()::grammar-error
 - computed style for ::part()::highlight(myhighlight)
 - computed style for ::part()::search-text
-- computed style for ::part()::selection
 - computed style for ::part()::spelling-error
 - computed style for ::part()::target-text
 css/css-sizing/aspect-ratio/abspos-008.html:
@@ -2236,12 +2190,8 @@ css/cssom/getComputedStyle-pseudo-with-argument.html:
 - "This pseudo-element should parse: ::highlight(name\t"
 - 'This pseudo-element should parse: ::highlight(name)'
 css/cssom/getComputedStyle-pseudo.html:
-- "::file-selector-button resolves to the file input button element"
-- 'Unknown pseudo-element with a known identifier: backdrop'
-- 'Unknown pseudo-element with a known identifier: file-selector-button'
 - 'Unknown pseudo-element with a known identifier: grammar-error'
 - 'Unknown pseudo-element with a known identifier: highlight(name)'
-- 'Unknown pseudo-element with a known identifier: marker'
 - 'Unknown pseudo-element with a known identifier: spelling-error'
 - 'Unknown pseudo-element with a known identifier: view-transition'
 - 'Unknown pseudo-element with a known identifier: view-transition-group(name)'

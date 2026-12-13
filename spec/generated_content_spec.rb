@@ -229,23 +229,33 @@ RSpec.describe 'generated content', engine_global: true do
     expect(s).not_to have_text('hidden-')
   end
 
-  # An element's first style read can be its pseudo-element's, which makes its generated content's holder, kept in its
-  # rare data (style-proxy.js `pseudoNodeFor`): read again, the same one — when the memos an element gains once styled
-  # were declared after it was written, the slot was reset and the holder built a second time, the first one orphaned.
-  it 'keeps the generated node made by the first style read of a new element' do
-    s = page('<div id=h></div>', '.a::before { content: "xx" }')
-    got = s.evaluate_script(<<~JS)
-      (() => {
-        const e = document.createElement('div');
-        e.className = 'a';
-        document.getElementById('h').appendChild(e);
-        const content = getComputedStyle(e, '::before').content;
-        const holder = __dom.rareData(e, false).beforeHolder;
-        getComputedStyle(e, '::before').content;
-        return [content, holder !== undefined && __dom.rareData(e, false).beforeHolder === holder];
+  # `getComputedStyle(el, pseudo)` is the pseudo-element's own style, whichever it is — not its element's.
+  it 'answers the rules of a pseudo-element that generates no box of its own' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8">
+      <style>
+        #m::marker { color: rgb(1, 2, 3) }
+        #p::first-letter { color: rgb(1, 2, 4); float: left }
+        #p::first-line { color: rgb(1, 2, 5); text-decoration: underline }
+        #p::selection { color: rgb(1, 2, 6) }
+      </style>
+      <ul><li id="m">m</li></ul><p id="p">p</p><dialog id="d">d</dialog><details id="t"><summary>s</summary>x</details>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script(<<~JS)).to eq(['rgb(1, 2, 3)', 'isolate', 'rgb(1, 2, 4)', 'left', 'rgb(1, 2, 5)', 'underline', 'rgb(1, 2, 6)', 'fixed', 'block', 'hidden'])
+      (function () {
+        const style = (id, pseudo) => getComputedStyle(document.getElementById(id), pseudo);
+        document.getElementById('d').showModal();
+        return [
+          style('m', '::marker').color, style('m', '::marker').unicodeBidi,
+          style('p', '::first-letter').color, style('p', '::first-letter').float,
+          style('p', '::first-line').color, style('p', '::first-line').textDecorationLine,
+          style('p', '::selection').color,
+          style('d', '::backdrop').position,
+          style('t', '::details-content').display, style('t', '::details-content').contentVisibility
+        ];
       })()
     JS
-    expect(got).to eq(['"xx"', true])
   end
 
   # (…each figure Chrome's)
