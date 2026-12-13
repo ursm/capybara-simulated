@@ -456,7 +456,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_queued_jobs", magnus::function!(sw_registry::queued_jobs_for_ruby, 1))?;
     native.define_module_function("sw_registrations_of_origin", magnus::function!(sw_registry::registrations_of_origin_for_ruby, 3))?;
     native.define_module_function("sw_match_registration", magnus::function!(sw_registry::match_registration_for_ruby, 4))?;
-    native.define_module_function("sw_registered_at", magnus::function!(sw_registry::registered_at_for_ruby, 3))?;
     native.define_module_function("sw_note_phase", magnus::function!(sw_registry::note_phase_for_ruby, 4))?;
     native.define_module_function("sw_hold", magnus::function!(sw_registry::hold_for_ruby, 4))?;
     native.define_module_function("sw_worker_unmade", magnus::function!(sw_registry::worker_unmade_for_ruby, 3))?;
@@ -477,7 +476,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_forget_activating", magnus::function!(sw_registry::forget_activating_for_ruby, 2))?;
     native.define_module_function("sw_update_via_cache", magnus::function!(sw_registry::update_via_cache_for_ruby, 3))?;
     native.define_module_function("sw_navigation_preload", magnus::function!(sw_registry::navigation_preload_for_ruby, 3))?;
-    native.define_module_function("sw_set_navigation_preload", magnus::function!(sw_registry::set_navigation_preload_for_ruby, 5))?;
+    native.define_module_function("sw_set_navigation_preload", magnus::function!(sw_registry::set_navigation_preload_for_ruby, 4))?;
+    native.define_module_function("sw_registration_settings", magnus::function!(sw_registry::registration_settings_for_ruby, 2))?;
     native.define_module_function("cors_safelisted_request_header", magnus::function!(fetch_rules::cors_safelisted_request_header_for_ruby, 2))?;
     native.define_module_function("cors_safelisted_response_header", magnus::function!(fetch_rules::cors_safelisted_response_header_for_ruby, 1))?;
     native.define_module_function("http_token", magnus::function!(fetch_rules::http_token_for_ruby, 1))?;

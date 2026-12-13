@@ -40,11 +40,24 @@ pub(crate) struct Registration {
     active: Option<u32>,
     activating: Option<u32>,
     serving: Option<u32>,
-    update_via_cache: Option<String>,
-    preload_enabled: Option<bool>,
-    preload_header: Option<String>,
+    settings: Settings,
     // Its last update check time (ms), none before the first: a day past it, it is stale.
     last_update_check: Option<f64>,
+}
+
+// What a registration's objects read of it whether the map holds it or not: its updateViaCache mode, none before a job
+// committed one, and its navigation preload state (the enabled flag, and the header value where one was set).
+#[derive(Default)]
+struct Settings {
+    update_via_cache: Option<String>,
+    preload_enabled: bool,
+    preload_header: Option<String>,
+}
+
+impl Settings {
+    fn preload(&self) -> (bool, String) {
+        (self.preload_enabled, self.preload_header.clone().unwrap_or_else(|| "true".to_owned()))
+    }
 }
 
 impl Registration {
@@ -226,6 +239,8 @@ pub(crate) struct Client {
 #[derive(Default)]
 struct Partition {
     registrations: Vec<Registration>,
+    // (…the settings of one cleared, by its number: a realm's object of it outlives it)
+    cleared: HashMap<u32, Settings>,
     workers: HashMap<u32, Worker>,
     jobs: Vec<Job>,
     // (…in the order they were made: Query Service Worker Client Objects lists them so)
@@ -277,6 +292,16 @@ impl Partition {
     }
     fn by_id(&mut self, id: u32) -> Option<&mut Registration> {
         self.registrations.iter_mut().find(|r| r.id == id)
+    }
+    fn settings(&mut self, id: u32) -> Option<&mut Settings> {
+        self.registrations.iter_mut().find(|r| r.id == id).map(|r| &mut r.settings).or_else(|| self.cleared.get_mut(&id))
+    }
+    // Clear Registration: the registration at `i` of the list gone, its settings kept. Its workers.
+    fn clear(&mut self, i: usize) -> Vec<u32> {
+        let r = self.registrations.remove(i);
+        let workers = r.workers();
+        self.cleared.insert(r.id, r.settings);
+        workers
     }
     // …the one a Register job made there: its number, 0 for none.
     fn registered_at(&mut self, site: &str, scope: &str) -> u32 {
@@ -850,7 +875,7 @@ impl Partition {
         let dead = newest.and_then(|h| self.workers.get(&h)).is_some_and(|w| w.life.ended());
         let same_script = !dead && script.as_ref().is_some_and(|(url, ty)| *url == script_url && *ty == script_type);
         if kind == "register" && same_script {
-            let current = self.mapped(&site, &scope).and_then(|r| r.update_via_cache.clone());
+            let current = self.mapped(&site, &scope).and_then(|r| r.settings.update_via_cache.clone());
             if mode.is_some() && current.or_else(|| Some("imports".to_owned())) == mode {
                 return self.conclude(id, Outcome { registration, ..Outcome::default() }, out);
             }
@@ -912,7 +937,7 @@ impl Registry {
             Some(_) => p.fail(id, "TypeError", "the script fetch failed.", out),
             None if !changed => {
                 if let Some(mode) = mode {
-                    self.at(partition, &site, &scope).update_via_cache = Some(mode);
+                    self.at(partition, &site, &scope).settings.update_via_cache = Some(mode);
                 }
                 self.partition(partition).conclude(id, Outcome { registration, ..Outcome::default() }, out);
             }
@@ -938,7 +963,7 @@ impl Registry {
         j.waits = Some(JobWait::Install(handle));
         let registration = if kind == "register" { self.registered(partition, &site, &scope).id } else { registration };
         if let Some(mode) = mode {
-            self.at(partition, &site, &scope).update_via_cache = Some(mode);
+            self.at(partition, &site, &scope).settings.update_via_cache = Some(mode);
         }
         let p = self.partition(partition);
         p.install(registration, handle, out);
@@ -1054,7 +1079,7 @@ pub(crate) fn update_check(partition: u64, id: u32, now: f64) -> Option<crate::s
     let p = reg.existing(partition)?;
     let j = p.job(id)?;
     let (scope, script_url, own, module, site, against) = (j.scope.clone(), j.script_url.clone(), j.update_via_cache.clone(), j.script_type == "module", j.site.clone(), j.against);
-    let update_via_cache = own.or_else(|| p.mapped(&site, &scope).and_then(|r| r.update_via_cache.clone())).unwrap_or_else(|| "imports".to_owned());
+    let update_via_cache = own.or_else(|| p.mapped(&site, &scope).and_then(|r| r.settings.update_via_cache.clone())).unwrap_or_else(|| "imports".to_owned());
     let newest = p.workers.get(&against).map(|w| w.resources.clone());
     let stale = p.mapped(&site, &scope).is_some_and(|r| !r.workers().is_empty() && r.last_update_check.is_some_and(|at| now - at > STALE_AFTER_MS));
     Some(crate::service_worker::UpdateCheck { scope, script_url, update_via_cache, module, newest, stale })
@@ -1131,10 +1156,6 @@ pub(crate) fn match_registration_for_ruby(partition: u64, site: String, origin: 
 fn of_key<'a>(p: &'a Partition, site: &'a str, origin: &'a str) -> impl Iterator<Item = &'a Registration> {
     let same = move |scope: &str| origin != "null" && ada_url::Url::parse(scope, None).is_ok_and(|u| u.origin() == origin);
     p.registrations.iter().filter(move |r| r.mapped && r.registered && r.site == site && same(&r.scope))
-}
-// The registration a Register job made at `scope` that the map holds for top-level site `site`: its number, 0 for none.
-pub(crate) fn registered_at_for_ruby(partition: u64, site: String, scope: String) -> u32 {
-    lock().existing(partition).map_or(0, |p| p.registered_at(&site, &scope))
 }
 
 // The worker `handle` finished a phase of its own: its install ('install', `ok` whether every `waitUntil` fulfilled) or
@@ -1305,7 +1326,7 @@ impl Partition {
         self.uninstalling = waiting;
         for id in ready {
             let Some(i) = self.registrations.iter().position(|r| r.id == id) else { continue };
-            let handles = self.registrations.remove(i).workers();
+            let handles = self.clear(i);
             for &h in &handles {
                 Self::tell_state(h, "redundant", out);
             }
@@ -1314,18 +1335,18 @@ impl Partition {
             }
         }
     }
-    // The Unregister job at `scope`: the registration out of the map (its mode and navigation preload state with it: one
-    // made at the scope later is a new one), which every realm's registration object of it sees at once — one with no
+    // The Unregister job at `scope`: the registration out of the map (one made at the scope later is a new one, its mode
+    // and navigation preload state its own), which every realm's registration object of it sees at once — one with no
     // version left gone at once, another's Clear Registration waiting (`try_clear`) — and a navigation parked on its
     // activation, which now never comes, replayed against the network. Whether the map held one.
     fn unregister(&mut self, site: &str, scope: &str, out: &mut Vec<Cmd>) -> bool {
-        let Some(r) = self.mapped(site, scope) else { return false };
+        let Some(i) = self.registrations.iter().position(|r| r.mapped && r.site == site && r.scope == scope) else { return false };
+        let r = &mut self.registrations[i];
         r.mapped = false;
-        let id = r.id;
         if r.workers().is_empty() {
-            self.registrations.retain(|r| r.id != id);
+            self.clear(i);
         } else {
-            self.uninstalling.push(id);
+            self.uninstalling.push(r.id);
         }
         self.try_clear(out);
         self.retry_navs(out);
@@ -1722,25 +1743,25 @@ pub(crate) fn forget_activating_for_ruby(partition: u64, handle: u32) {
 }
 // The mapped registration's updateViaCache mode — nil where none was set — and setting it.
 pub(crate) fn update_via_cache_for_ruby(partition: u64, site: String, scope: String) -> Option<String> {
-    lock().existing(partition).and_then(|p| p.mapped(&site, &scope)).and_then(|r| r.update_via_cache.clone())
+    lock().existing(partition).and_then(|p| p.mapped(&site, &scope)).and_then(|r| r.settings.update_via_cache.clone())
 }
-// Its navigation preload state: `[enabled, header value]`, the spec's default (false, "true") where none was set — and
-// setting either (a nil one left as it is).
-pub(crate) fn navigation_preload_for_ruby(partition: u64, site: String, scope: String) -> (bool, String) {
-    let mut reg = lock();
-    let r = reg.existing(partition).and_then(|p| p.mapped(&site, &scope));
-    let r = r.as_deref();
-    (r.and_then(|r| r.preload_enabled).unwrap_or(false), r.and_then(|r| r.preload_header.clone()).unwrap_or_else(|| "true".to_owned()))
+// Its navigation preload state, `[enabled, header value]`: none where the map holds no registration there.
+pub(crate) fn navigation_preload_for_ruby(partition: u64, site: String, scope: String) -> Option<(bool, String)> {
+    lock().existing(partition).and_then(|p| p.mapped(&site, &scope)).map(|r| r.settings.preload())
 }
-pub(crate) fn set_navigation_preload_for_ruby(partition: u64, site: String, scope: String, enabled: Option<bool>, header: Option<String>) {
+// What an object of the registration `id` reads of it: `[updateViaCache mode, preload enabled, preload header value]`,
+// none for no registration of the session's — and its navigation preload state set, a nil one left as it is.
+pub(crate) fn registration_settings_for_ruby(partition: u64, id: u32) -> Option<(Option<String>, bool, String)> {
+    lock().existing(partition)?.settings(id).map(|s| {
+        let (enabled, header) = s.preload();
+        (s.update_via_cache.clone(), enabled, header)
+    })
+}
+pub(crate) fn set_navigation_preload_for_ruby(partition: u64, id: u32, enabled: Option<bool>, header: Option<String>) {
     let mut reg = lock();
-    let r = reg.at(partition, &site, &scope);
-    if enabled.is_some() {
-        r.preload_enabled = enabled;
-    }
-    if header.is_some() {
-        r.preload_header = header;
-    }
+    let Some(s) = reg.existing(partition).and_then(|p| p.settings(id)) else { return };
+    s.preload_enabled = enabled.unwrap_or(s.preload_enabled);
+    s.preload_header = header.or_else(|| s.preload_header.take());
 }
 
 #[cfg(test)]
@@ -1761,6 +1782,9 @@ mod tests {
         part(p, |q| q.install(id, handle, &mut out));
         out
     }
+    fn registered_at_for_ruby(p: u64, site: String, scope: String) -> u32 {
+        lock().existing(p).map_or(0, |q| q.registered_at(&site, &scope))
+    }
     // (…the Unregister job at `scope`: whether the map held one)
     fn unregister(p: u64, scope: String) -> (bool, Vec<Cmd>) {
         let mut out = Vec::new();
@@ -1768,7 +1792,7 @@ mod tests {
         (had, out)
     }
     fn set_update_via_cache(p: u64, scope: String, mode: String) {
-        lock().at(p, "", &scope).update_via_cache = Some(mode);
+        lock().at(p, "", &scope).settings.update_via_cache = Some(mode);
     }
     fn set_version(p: u64, id: u32, slot: String, handle: Option<u32>) {
         part(p, |q| q.set_version(id, &slot, handle));
@@ -2312,8 +2336,8 @@ mod tests {
         assert_eq!(registrations_for_ruby(p), [("a/".into(), true, Some(7), None, id, String::new())]);
         activated(p, "a/".into(), 7);
         activated(p, "b/".into(), 7);
-        set_navigation_preload_for_ruby(p, String::new(), "a/".into(), Some(true), None);
-        assert_eq!(navigation_preload_for_ruby(p, String::new(), "a/".into()), (true, "true".into()));
+        set_navigation_preload_for_ruby(p, id, Some(true), None);
+        assert_eq!(navigation_preload_for_ruby(p, String::new(), "a/".into()), Some((true, "true".into())));
         note_activating(p, "a/".into(), 8);
         forget_worker_for_ruby(p, 7);
         forget_worker_for_ruby(p, 8);
@@ -2331,10 +2355,13 @@ mod tests {
         assert!(had);
         assert_eq!(cmds, [Cmd::State(7, "redundant"), Cmd::Terminate(7)]);
         assert_eq!(unregister(p, "a/".into()), (false, Vec::new()));
-        assert_eq!(navigation_preload_for_ruby(p, String::new(), "a/".into()), (false, "true".into()));
+        assert_eq!(navigation_preload_for_ruby(p, String::new(), "a/".into()), None);
         assert_eq!(versions_for_ruby(p, id), (None, None, None));
         let again = note_registered(p, "a/".into());
         assert_ne!(again, id);
+        // …its settings its objects' still, the one's made at the scope since its own.
+        assert_eq!(registration_settings_for_ruby(p, id), Some((None, true, "true".into())));
+        assert_eq!(registration_settings_for_ruby(p, again), Some((None, false, "true".into())));
         assert!(set_worker_state_for_ruby(p, 7, "redundant".into()));
         assert_eq!(worker_for_ruby(p, 7), Some(("a/sw.js".into(), "classic".into(), "redundant".into(), id)));
         clear_for_ruby(p);

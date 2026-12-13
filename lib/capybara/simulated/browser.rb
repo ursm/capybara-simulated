@@ -5028,7 +5028,7 @@ module Capybara
           else site_for_cookies
           end
         creator_client = parent_worker ? @worker_host.worker_client_id(parent_worker.to_i) : @worker_host.client_id(realm_id.to_i)
-        uvc            = service ? update_via_cache || sw_scope_update_via_cache(sw_scope, site) : nil
+        uvc            = service ? update_via_cache || Native.sw_update_via_cache(@sw_partition, site.to_s, sw_scope.to_s) : nil
         window_now     = @runtime.clock
         # Made at once or not at all: its records, its registry entry and its thread with no interrupt between them
         # (Timeout, Thread#raise), and on a raise among them none of it left — a record with no thread is a worker a window's
@@ -5865,12 +5865,10 @@ module Capybara
 
 
       # The registration map as a client of `origin` reads it — `[id, scope]` of each registration, in the order made —
-      # the registration `url` matches there (its longest scope covering it), `[id, scope]` or nil, and the number of the
-      # one the map holds at `scope` (0 for none).
+      # the registration `url` matches there (its longest scope covering it), `[id, scope]` or nil.
       # (…each of the storage key of `origin` and top-level site `site`, the client's: sw_registry.rs)
       def sw_registrations_of(origin, site) = Native.sw_registrations_of_origin(@sw_partition, site.to_s, origin.to_s)
       def sw_match_registration(origin, url, site) = Native.sw_match_registration(@sw_partition, site.to_s, origin.to_s, url.to_s)
-      def sw_registered_at(scope, site) = Native.sw_registered_at(@sw_partition, site.to_s, scope.to_s)
 
       # The registration `id`'s versions, `[installing, waiting, active]` (each a worker's handle, nil for none).
       def sw_versions(id) = Native.sw_versions(@sw_partition, id.to_i).to_a
@@ -6412,39 +6410,14 @@ module Capybara
         nil
       end
 
-      # Navigation Preload state of the registration at `scope`. Returns the spec default
-      # {enabled:false, headerValue:'true'} when never set. Read by the client- and worker-side
-      # NavigationPreloadManager (getState) and at navigation time (nav_preload_enabled?).
-      def nav_preload_state(scope, site)
-        enabled, header = Native.sw_navigation_preload(@sw_partition, site.to_s, scope.to_s)
-        {'enabled' => enabled, 'headerValue' => header}
-      end
+      # What an object of the registration `id` reads of it: `[updateViaCache mode, preload enabled, preload header
+      # value]` (sw_registry.rs `Settings`) — and its navigation preload state set, a nil one left as it is.
+      def sw_registration_settings(id) = Native.sw_registration_settings(@sw_partition, id.to_i)
 
-      # Update the state of the registration at `scope`. A nil `enabled` / `header` leaves that field
-      # unchanged (enable/disable set only enabled; setHeaderValue sets only the header — the JS side has
-      # already validated the header value). The InvalidStateError "no active worker" gate lives in the
-      # JS manager.
-      def nav_preload_set(scope, enabled, header, site)
-        Native.sw_set_navigation_preload(@sw_partition, site.to_s, scope.to_s, enabled.nil? ? nil : !!enabled, header&.to_s)
-        nil
-      end
-
-      # Whether the registration at `scope` has navigation preload enabled — gates the parallel preload
-      # request during a navigation.
-      def nav_preload_enabled?(scope, site)
-        scope ? Native.sw_navigation_preload(@sw_partition, site.to_s, scope.to_s).first : false
-      end
+      def nav_preload_set(id, enabled, header) = Native.sw_set_navigation_preload(@sw_partition, id.to_i, enabled, header)
 
       # Try Clear Registration for each registration unregistered (sw_registry.rs `try_clear`).
       private def try_clear_uninstalls = sw_run(Native.sw_try_clear(@sw_partition))
-
-      # ── Registration update (registration.update() / re-register with a changed
-      # updateViaCache) ──
-
-      # The registration's updateViaCache mode, or nil when the scope holds none (never
-      # set, or unregistered — the CLIENT defaults to 'imports' and keeps its last echo
-      # on a dead registration, so the host must not synthesize a default here).
-      def sw_scope_update_via_cache(scope, site) = Native.sw_update_via_cache(@sw_partition, site.to_s, scope.to_s)
 
       # A SERVICE worker's importScripts and module graph, noted as it evaluates in its script resource map (sw_registry.rs
       # `ScriptResources`), which an update is byte-checked against. Called from the WORKER's thread: host fns run on their
@@ -7249,14 +7222,8 @@ module Capybara
         # `dest` distinguishes a TOP-LEVEL navigation ('document') from a frame's ('iframe'):
         # the preload request must report the navigation's own Sec-Fetch-Dest; its cookies are
         # the navigation hop's (`cookie_context`).
-        preload = if method.to_s.upcase == 'GET' && nav_preload_enabled?(preload_scope, site)
-          navigation_preload_response(
-            url,
-            network_headers,
-            nav_preload_state(preload_scope, site)['headerValue'],
-            cookie_context: cookie_context
-          )
-        end
+        enabled, header = Native.sw_navigation_preload(@sw_partition, site.to_s, preload_scope) if preload_scope && method.to_s.upcase == 'GET'
+        preload         = navigation_preload_response(url, network_headers, header, cookie_context: cookie_context) if enabled
         # A form submission navigates with the form's method + encoded body (a POST nav the SW reads via
         # `event.request.text()`); the Content-Type the form's enctype implies rides its headers.
         req = Native.sw_request(

@@ -126,7 +126,6 @@ module Capybara
           b.sw_schedule_job(r['kind'], r['scriptURL'], r['scope'], r['updateViaCache'], r['type'], r['registration'], r['base'], r['origin'], r['realm'], r['creatorKey'], r['site'])
         },
         'swRunJob'                     => ->(b, job) { b.sw_run_job(job); nil },
-        'swScopeUpdateViaCache'        => ->(b, scope, site) { b.sw_scope_update_via_cache(scope, site.to_s) },
         'swNoteImport'                 => ->(b, handle, url, body) { b.sw_note_import(handle.to_i, url, body) },
         'workerPostToWorker'           => ->(b, handle, data) { b.worker_post_to_worker(handle, data); nil },
         # ServiceWorker.postMessage from a client, or a service worker → the SW's `message` event (source = the sender).
@@ -170,11 +169,10 @@ module Capybara
         # registration a URL matches, and the one at a scope (see sw_registrations_of).
         'swRegistrations'              => ->(b, origin, site) { b.sw_registrations_of(origin, site.to_s) },
         'swMatchRegistration'          => ->(b, origin, url, site) { b.sw_match_registration(origin, url, site.to_s) },
-        'swRegisteredAt'               => ->(b, scope, site) { b.sw_registered_at(scope, site.to_s) },
         # Navigation Preload state (NavigationPreloadManager), keyed by the registration's scope — reached identically from
         # the client's registration and the worker's own. Get returns {enabled, headerValue}; set leaves a nil field as-is.
-        'swNavPreloadState'            => ->(b, scope, site) { b.nav_preload_state(scope, site.to_s) },
-        'swNavPreloadSet'              => ->(b, scope, enabled, header, site) { b.nav_preload_set(scope, enabled, header, site.to_s); nil },
+        'swRegistrationSettings'       => ->(b, id) { b.sw_registration_settings(id) },
+        'swNavPreloadSet'              => ->(b, id, enabled, header) { b.nav_preload_set(id, enabled, header); nil },
         # A frame's navigation (iframe/document load) → its controlling SW's `fetch` event, awaited synchronously — the
         # engine's request of it (frame_response.rs `navigate`), made inside the frame's build, which can't block for a
         # worker still activating (`defer_ok`). Returns the response wire hash, or nil to load from the network. (…its

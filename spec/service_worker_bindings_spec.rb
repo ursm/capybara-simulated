@@ -263,4 +263,36 @@ RSpec.describe 'Service Worker bindings' do
     probe = '[self.origin, (() => { try { navigator.serviceWorker; return "none"; } catch (e) { return e.name; } })()]'
     expect(session.evaluate_script(probe)).to eq(['null', 'SecurityError'])
   end
+
+  # What a registration holds of its own — its updateViaCache mode, its navigation preload state — its objects read once
+  # it is unregistered too, whichever realm's, and another registered at its scope since has its own (Chrome 158).
+  it 'keeps its settings past its unregistering, and gives none to the next one at its scope' do
+    session = simulated_session(app)
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.out = null;
+      (async () => {
+        const activated = async (reg) => {
+          const w = reg.installing || reg.waiting || reg.active;
+          while (w.state !== 'activated') await new Promise((res) => w.addEventListener('statechange', res, {once: true}));
+          return reg;
+        };
+        const state = async (reg) => [reg.updateViaCache, ...Object.values(await reg.navigationPreload.getState())];
+        const frame = document.body.appendChild(document.createElement('iframe'));
+        await new Promise((res) => { frame.onload = res; frame.src = '/frame'; });
+
+        const old    = await activated(await navigator.serviceWorker.register('/sw.js', {scope: '/scope/', updateViaCache: 'all'}));
+        const theirs = await frame.contentWindow.navigator.serviceWorker.getRegistration('/scope/');
+        await old.navigationPreload.enable();
+        await old.navigationPreload.setHeaderValue('x');
+        await old.unregister();
+        const next = await activated(await navigator.serviceWorker.register('/sw.js', {scope: '/scope/'}));
+        await next.navigationPreload.setHeaderValue('y');
+        window.out = [await state(old), await state(theirs), await state(next)];
+      })();
+    JS
+    poll_until { session.evaluate_script('!!window.out') }
+
+    expect(session.evaluate_script('out')).to eq([['all', true, 'x'], ['all', true, 'x'], ['imports', false, 'y']])
+  end
 end
