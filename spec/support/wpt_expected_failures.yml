@@ -56236,9 +56236,6 @@ html/semantics/popovers/popover-alignment-002.html:
 - "== html/semantics/popovers/popover-alignment-002-ref.html"
 html/semantics/popovers/popover-anchor-multicol-display.html:
 - ".target 1"
-html/semantics/popovers/popover-attribute-all-elements.html:
-- A <col> element without popover attr should *not* behave as a popover.
-- A <colgroup> element without popover attr should *not* behave as a popover.
 html/semantics/popovers/popover-backdrop-appearance.html:
 - "== html/semantics/popovers/popover-backdrop-appearance-ref.html"
 html/semantics/popovers/popover-checkbox-backdrop.html:

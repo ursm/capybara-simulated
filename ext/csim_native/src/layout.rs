@@ -58,6 +58,9 @@ pub(crate) const DISPLAY_FLEX: u8 = 3;
 pub(crate) const DISPLAY_TABLE: u8 = 4;
 pub(crate) const DISPLAY_TABLE_ROW_GROUP: u8 = 5;
 pub(crate) const DISPLAY_TABLE_ROW: u8 = 6;
+// (…a column or a column group: a child of its table that sizes nothing itself, its declarations in the table's grid
+// stream, from the column `cell_col` on over `cell_colspan` of them)
+pub(crate) const DISPLAY_TABLE_COLUMN: u8 = 8;
 // CSS Grid (§12): the container's `grid_start` indexes the parallel `grids` buffer, which holds the parsed
 // column template + gaps + row height + per-item placement. measure_grid sizes the columns (fixed / % / fr /
 // intrinsic — measuring the items' min/max-content itself, `intrinsic_widths`) and lays out each item at its
@@ -1558,6 +1561,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
                         | DISPLAY_TABLE
                         | DISPLAY_TABLE_ROW_GROUP
                         | DISPLAY_TABLE_ROW
+                        | DISPLAY_TABLE_COLUMN
                         | DISPLAY_GRID
                 )
             {
@@ -1688,7 +1692,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     for (b, n) in boxes.iter_mut().zip(inputs) {
         let n = n.get();
         b.cb_w = if n.basis_w.is_nan() { None } else { Some(n.basis_w) };
-        b.edges = (!matches!(n.display, DISPLAY_TABLE_ROW | DISPLAY_TABLE_ROW_GROUP))
+        b.edges = (!matches!(n.display, DISPLAY_TABLE_ROW | DISPLAY_TABLE_ROW_GROUP | DISPLAY_TABLE_COLUMN))
             .then(|| [n.pt, n.pr, n.pb, n.pl, n.bt, n.br, n.bb, n.bl, Input::m(n.mt), Input::m(n.mr), Input::m(n.mb), Input::m(n.ml)]);
         b.out_of_flow = n.out_of_flow;
         if n.out_of_flow != 0 {
@@ -6372,7 +6376,7 @@ fn flex_distribution(code: u8, free: f64, n: usize) -> (f64, f64) {
 // and its caption.
 // A table's ROW / COLUMN structure, recovered from the record tree the walk emitted (the walk's `table_grid`
 // resolved the anonymous boxes and the render order): every row in render order with the row GROUP it belongs
-// to, the captions (the table's non-row / non-group children), and the column count: `declared_cols` (the
+// to, the captions (the table's other children, its columns apart), and the column count: `declared_cols` (the
 // walk's, which a `<col>` / `<colgroup span>` raises past the cells' own reach) or the last column any cell
 // reaches, whichever is larger. `None` for a table that can't be read (no columns over rows that have cells, a
 // malformed span).
@@ -6383,13 +6387,13 @@ struct TableGrid {
     captions: Vec<usize>,
     c_count: usize,
 }
-// Whether record `i` is a table with a CAPTION — a child that is neither a row, a row group nor out of flow, as
+// Whether record `i` is a table with a CAPTION — a child that is no row, row group or column, nor out of flow, as
 // `table_grid` classifies them.
 fn table_has_caption(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>]) -> bool {
     inputs[i].get().display == DISPLAY_TABLE &&
         children[i].iter().any(|&ch| {
             let k = inputs[ch].get();
-            k.out_of_flow == 0 && k.display != DISPLAY_TABLE_ROW_GROUP && k.display != DISPLAY_TABLE_ROW
+            k.out_of_flow == 0 && !matches!(k.display, DISPLAY_TABLE_ROW_GROUP | DISPLAY_TABLE_ROW | DISPLAY_TABLE_COLUMN)
         })
 }
 fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], declared_cols: usize) -> Option<TableGrid> {
@@ -6413,6 +6417,7 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], declare
                 rows.push(ch);
                 row_group.push(None);
             }
+            DISPLAY_TABLE_COLUMN => {}
             _ => captions.push(ch),
         }
     }
@@ -7122,6 +7127,19 @@ fn measure_table(
         if cn.out_of_flow != 0 {
             boxes[ch].x = content_left;
             boxes[ch].y = content_top;
+            continue;
+        }
+        // (…and its columns, each as wide as the ones it spans and as tall as the rows)
+        if cn.display == DISPLAY_TABLE_COLUMN {
+            let last = cn.cell_col + cn.cell_colspan - 1;
+            let x = col_x[cn.cell_col];
+            boxes[ch].w = col_x[last] + col_w[last] - x;
+            boxes[ch].x = if n.rtl != 0 { 2.0 * row_x + row_w - x - boxes[ch].w } else { x };
+            boxes[ch].y = content_top + if r_count > 0 { sy } else { 0.0 };
+            boxes[ch].h = match r_count {
+                0 => 0.0,
+                _ => row_top[r_count - 1] + row_h[r_count - 1] - row_top[0],
+            };
             continue;
         }
         if cn.display != DISPLAY_TABLE_ROW_GROUP {

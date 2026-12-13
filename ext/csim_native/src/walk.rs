@@ -3550,6 +3550,19 @@ impl<'a> Walk<'a> {
         for g in grid.groups.iter().filter(|g| g.first < 0) {
             self.table_part(g.el, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
         }
+        let mut starts = HashMap::new();
+        let mut at = 0;
+        for &col in &grid.columns {
+            let end = at + span_attr(self.node(col).get_attr("span"), 1);
+            starts.insert(col, (at, end));
+            self.table_column(col, idx, at..end.min(n))?;
+            at = end;
+        }
+        for (group, cols) in &grid.column_groups {
+            if let (Some(&(first, _)), Some(&(_, end))) = (cols.first().and_then(|c| starts.get(c)), cols.last().and_then(|c| starts.get(c))) {
+                self.table_column(*group, idx, first..end.min(n))?;
+            }
+        }
         for &cap in &grid.captions {
             let at = self.inputs.len() as i32;
             self.record_as(cap, idx, Role::Caption)?;
@@ -3733,8 +3746,7 @@ impl<'a> Walk<'a> {
         }
         Ok([out_t, out_r, out_b, out_l])
     }
-    // A row group's or a row's record: its element, its parent, its display, whether it
-    // scrolls.
+    // A row group's, a row's or a column's record: its element, its parent, its display, whether it scrolls.
     fn table_part(&mut self, el: NodeId, parent: i32, display: u8) -> Result<i32, &'static str> {
         let at = self.inputs.len() as i32;
         let style = self.style(el)?;
@@ -3748,6 +3760,15 @@ impl<'a> Walk<'a> {
         // (…indexed as any element's record: a transformed row or group is an out-of-flow descendant's containing block)
         self.rec_index.insert(el, at);
         Ok(at)
+    }
+    // A column's or a column group's record, over the table's `columns`.
+    fn table_column(&mut self, el: NodeId, table: i32, columns: std::ops::Range<usize>) -> Step {
+        if !columns.is_empty() {
+            let at = self.table_part(el, table, crate::layout::DISPLAY_TABLE_COLUMN)?;
+            let r = &mut self.inputs[at as usize];
+            [r.cell_col, r.cell_colspan] = [columns.start, columns.len()];
+        }
+        Ok(())
     }
     // A row and its cells.
     fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues, anon_cells: &mut u32) -> Step {

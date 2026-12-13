@@ -1591,17 +1591,25 @@ RSpec.describe 'native layout table' do
     expect(laid_out_rect(body)[3]).to eq(98)
     expect_layout(body)
   end
-  # A `<col>` and a `<colgroup>` have no box: every one is 0 by 0 at the origin, where Chrome gives a column the rect
-  # of the cells it spans (40 by 20 here). And an inline-table holding nothing but a column is as wide as that column
-  # (34) under a min-content width, where Chrome makes it 7.11, the width of the `a` beside it; with room to spare
-  # both say 34.
-  it 'gives a column no box (Chrome: its cells\' rect), and a column-only inline-table its column under min-content' do
-    [
-      [2, 0, 40, '<table style="border-spacing:0"><colgroup><col id="m" style="width:40px"></colgroup><tr><td>a</td></tr></table>'],
-      [2, 34, 7.11, '<div style="width:min-content">a<table id="m" style="display:inline-table"><colgroup><col style="width:30px"></colgroup></table></div>']
-    ].each do |index, shared, chrome, body|
-      expect_layout(body)
-      expect_shared_gap(laid_out_rect(body)[index], shared: shared, chrome: chrome, what: "#{body}: #m rect[#{index}]")
-    end
+  # An inline-table holding nothing but a column is as wide as that column (34) under a min-content width, where Chrome
+  # makes it 7.11, the width of the `a` beside it; with room to spare both say 34.
+  it 'gives a column-only inline-table its column under min-content' do
+    body = '<div style="width:min-content">a<table id="m" style="display:inline-table"><colgroup><col style="width:30px"></colgroup></table></div>'
+    expect_layout(body)
+    expect_shared_gap(laid_out_rect(body)[2], shared: 34, chrome: 7.11, what: "#{body}: #m's width")
+  end
+
+  # …and takes no hit: what is in the cells does.
+  it 'gives a column the rect of the cells it spans' do
+    expect_boxes(
+      '<table style="border-spacing:3px"><col class=m><col class=m span=2><tr><td>a<td>bb<td>ccc<tr><td>a</table>' => [[3, 3, 12, 51], [18, 3, 55, 51]],
+      '<table style="border-spacing:3px"><colgroup class=m><col class=m><col class=m></colgroup><colgroup class=m></colgroup><tr><td>a<td>bb<td>ccc</table>' => [[3, 3, 36, 24], [3, 3, 12, 24], [18, 3, 21, 24], [42, 3, 31, 24]],
+      '<table dir=rtl style="border-spacing:3px"><col class=m><col class=m><tr><td>a<td>bb</table>' => [[27, 3, 12, 24], [3, 3, 21, 24]],
+      '<table style="border-collapse:collapse"><col class=m><col class=m style="border:4px solid"><tr><td>a<td>bb</table>' => [[0, 2, 14, 28], [14, 2, 25, 28]],
+      '<table style="border-spacing:3px"><col class=m style="visibility:hidden"><tr><td>a</table>' => [[3, 3, 12, 24]]
+    )
+    session = simulated_session(page('<table style="border-spacing:20px"><col id="m" style="width:60px;background:red"><tr><td style="height:20px;padding:0">a</table>'))
+    session.visit '/'
+    expect(session.evaluate_script("(r => document.elementFromPoint(r.x + 50, r.y + 10).localName)(m.getBoundingClientRect())")).to eq('td')
   end
 end

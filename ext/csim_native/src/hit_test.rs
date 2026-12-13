@@ -511,6 +511,10 @@ impl<'a> Painting<'a> {
         if s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible {
             return false;
         }
+        // (…a table's column is under its rows, and takes no hit between them either: Chrome and Firefox)
+        if matches!(self.display(id, &s).inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup) {
+            return false;
+        }
         // (…and not inert: as if absent to a hit, HTML §6.6.2 — asked of a box around the point alone)
         contains_point(self.arena, id, x, y) && !crate::clip_path::rounded_off(self.arena, id, &s, x, y) && !clipped_at(self.arena, id, x, y) && !clipped.from(self.arena, id) && !self.arena.is_inert(id)
     }
