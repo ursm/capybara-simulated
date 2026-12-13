@@ -1673,10 +1673,13 @@ impl RealmArena {
 impl RealmArena {
     // `id` changed in a way a layout walk reads: it and every node its flat subtree is part of — its parent, a shadow
     // root's host, a slotted node's slot, and theirs — are stamped with the current layout epoch, up to the first
-    // stamped already, whose own ancestors are too.
+    // stamped already, whose own ancestors are too. (…and its `::before` / `::after` boxes, whose styles and text are its
+    // to give: a box of an earlier layout's was put back as it had been, whatever its height became)
     pub(crate) fn stamp_change(&self, id: NodeId) {
         self.boxes_moved();
         let epoch = self.layout_epoch.get();
+        let generated = self.get(id).into_iter().flat_map(|n| n.pseudo_boxes).flatten();
+        generated.filter_map(|b| self.get(b)).for_each(|b| b.stamp.set(epoch));
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             let Some(node) = self.get(n) else { continue };

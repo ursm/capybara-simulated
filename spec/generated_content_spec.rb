@@ -247,4 +247,35 @@ RSpec.describe 'generated content', engine_global: true do
     JS
     expect(got).to eq(['"xx"', true])
   end
+
+  # (…each figure Chrome's)
+  it 'is laid out again where only its own box changes' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8">
+      <style>
+        body { font: 10px/20px monospace }
+        #a::before { content: "x"; display: block; height: 10px }
+        #a.x::before { height: 50px }
+        #b::after { content: "x"; display: table; height: 3px }
+        #b.x::after { height: 30px }
+        #c::before { content: attr(data-x); display: block; white-space: pre }
+        @keyframes grow { to { height: 50px } }
+        #d::before { content: "x"; display: block; height: 10px }
+        #d.x::before { animation: grow 1s linear -500ms paused }
+      </style>
+      <div id="a">t</div><div id="b">t</div><div id="c" data-x="p">t</div><div id="d">t</div>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script(<<~JS)).to eq([[30, 70], [40, 50], [40, 60], [30, 50]])
+      (function () {
+        return ['a', 'b', 'c', 'd'].map(id => {
+          const el     = document.getElementById(id);
+          const before = el.offsetHeight;
+          if (id === 'c') el.dataset.x = 'p\\nq';
+          else el.classList.add('x');
+          return [before, el.offsetHeight];
+        });
+      })()
+    JS
+  end
 end
