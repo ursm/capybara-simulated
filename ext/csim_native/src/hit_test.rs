@@ -93,11 +93,7 @@ impl<'a> Painting<'a> {
             _ => crate::rendered::Skips::None,
         };
         for c in self.box_children_in(id, style.as_deref()) {
-            let skipped = match skips {
-                crate::rendered::Skips::None => false,
-                crate::rendered::Skips::All => true,
-                crate::rendered::Skips::Details => crate::rendered::details_skips(self.arena, c),
-            };
+            let skipped = skips.skips(self.arena, c);
             self.visit(c, skipped);
         }
         self.ends[at] = self.preorder.len();

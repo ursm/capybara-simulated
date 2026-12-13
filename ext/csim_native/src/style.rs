@@ -2337,6 +2337,10 @@ impl StyleEngine {
     pub(crate) fn placeholder_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.pseudo_style(arena, id, "placeholder", &*primary_style(arena, id)?)
     }
+    // …and a list item's `::marker`.
+    pub(crate) fn marker_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_style(arena, id, "marker", &*primary_style(arena, id)?)
+    }
 
     // Whether `id` is SHOWN, as the engine styled it: 0 where no box is — it has no style (an ancestor is `display:
     // none`, which styles none of its descendants, or no slot takes it into the flat tree) or its own `display` is

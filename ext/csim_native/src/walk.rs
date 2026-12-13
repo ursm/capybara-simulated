@@ -23,9 +23,10 @@ use style::computed_values::{
     overflow_wrap::T as OverflowWrap, position::T as Position, text_align::T as TextAlign,
     white_space_collapse::T as WhiteSpaceCollapse, word_break::T as WordBreak,
 };
+use style::counter_style::CounterStyle;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
-use style::values::computed::{Image, Length, LengthPercentage, ListStyleType};
+use style::values::computed::{Image, Length, LengthPercentage};
 use style::values::specified::box_::Overflow;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
@@ -62,6 +63,7 @@ impl WalkDisplay for style::properties::style_structs::Box {
 use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 use crate::geometry::flat_children;
+use crate::rendered::Skips;
 use crate::layout::{MATH_LINE, MATH_MAX, MATH_MIN, MATH_NEG, MATH_SCALE, MATH_SUM};
 use crate::layout::{InlineBox, Input, Run, RunText, DISPLAY_BLOCK, DISPLAY_TEXT_BLOCK, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, RUN_WBR};
 
@@ -1870,7 +1872,10 @@ impl<'a> Walk<'a> {
         };
         // (…an image's alt text, its content where it renders it)
         let alt = self.generated.alt_text(id, self.node(id));
-        for c in first.into_iter().chain(alt).chain(kids.iter().copied().filter(|&c| self.arena.get(c).is_some())).chain(last) {
+        // (…a `<details>`'s summary before the rest, wherever it is: HTML's UA shadow tree slots it first)
+        let summary = kids.iter().copied().find(|&c| self.arena.is_details_summary(c)).filter(|&c| kids[0] != c);
+        let kids = summary.into_iter().chain(kids.iter().copied().filter(|&c| Some(c) != summary));
+        for c in first.into_iter().chain(alt).chain(kids.filter(|&c| self.arena.get(c).is_some())).chain(last) {
             if self.not_rendered(c) {
                 continue;
             }
@@ -2258,6 +2263,13 @@ impl<'a> Walk<'a> {
         if let Some(intrinsic) = intrinsic {
             return self.replaced(id, idx, &style, intrinsic);
         }
+        // (…a closed `<details>` that is a flex or grid container lays its summary out as an item, and what it skips not at all:
+        // `box_items`)
+        let skips = crate::rendered::contents_skipped_in(self.arena, id, Some(&style));
+        let items = matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
+        if matches!(skips, Skips::All) || (!items && (matches!(skips, Skips::Details) || self.lacks_summary(id))) {
+            return self.contents_apart(id, idx, &style, skips);
+        }
         if matches!(display.inside(), DisplayInside::Flex) && !widget_block {
             return self.flex(id, idx, &style);
         }
@@ -2268,8 +2280,38 @@ impl<'a> Walk<'a> {
             return self.table(id, idx, &style, role, parent);
         }
         let kids: Vec<NodeId> = self.children(id).collect();
-        self.inputs[idx as usize].keeps_line = keeps_line(self.node(id), &style);
+        self.inputs[idx as usize].keeps_line = self.keeps_line(id, &kids, &style)?;
         self.block_contents(&kids, idx, &style)
+    }
+
+    // Whether a block of inline content has a line with nothing on it: an editing host, whose caret is there, and a list item,
+    // whose marker is (Chrome and Firefox).
+    fn keeps_line(&self, id: NodeId, kids: &[NodeId], style: &ComputedValues) -> Result<bool, &'static str> {
+        if self.node(id).contenteditable_state() == Some(true) {
+            return Ok(true);
+        }
+        if !style.get_box().clone_display().is_list_item() {
+            return Ok(false);
+        }
+        let list = style.get_list();
+        let inside = list.list_style_position == style::computed_values::list_style_position::T::Inside;
+        let drawn = match &list.list_style_type.0 {
+            CounterStyle::None => false,
+            // (…an `inside` marker that is an empty string is a line's content, and none)
+            CounterStyle::String(text) => !inside || !text.is_empty(),
+            _ => true,
+        } || !matches!(list.list_style_image, Image::None);
+        // (…its `::marker`'s own `content`, computed for an item that may have nothing else on its line alone)
+        if kids.iter().any(|&c| self.node(c).kind != NodeKind::Text || has_content(&self.node(c).data)) {
+            return Ok(drawn);
+        }
+        use style::values::generics::counters::GenericContent;
+        let marker = self.engine.and_then(|engine| engine.marker_style(self.arena, id));
+        Ok(match marker.as_deref().map(|m| &m.get_counters().content) {
+            Some(GenericContent::None) => false,
+            Some(GenericContent::Items(_)) => true,
+            _ => drawn,
+        })
     }
 
     // A block container's children: block-level boxes, floats, out-of-flow boxes, or inline content.
@@ -2955,7 +2997,8 @@ impl<'a> Walk<'a> {
                 items.push((0, FlexItem::Anonymous(run, ordinal)));
             }
         };
-        for c in self.children(id).collect::<Vec<_>>() {
+        let skips = crate::rendered::contents_skipped_in(self.arena, id, None);
+        for c in self.children(id).filter(|&c| !skips.skips(self.arena, c)) {
             let n = self.node(c);
             match n.kind {
                 NodeKind::Text => run.push(c),
@@ -3266,15 +3309,9 @@ impl<'a> Walk<'a> {
         let kids: Vec<NodeId> = self.children(id).collect();
         self.table_of(Some(id), id, &kids, idx, style, role, parent)
     }
-    // An ANONYMOUS table (CSS 2.1 §17.2.1) around a run of `kids` — consecutive table boxes a block holds with no table
-    // around them: a row, a row group, a cell, a column or a caption — in the block at record `parent` whose style it
-    // inherits: no element, no box of its own beyond the table's (no border, no padding, an `auto` width and
-    // `table-layout`), its cells and rows as a table's. Chrome makes one table of a block's consecutive orphan rows,
-    // sharing their columns (three rows of 38.4, 48 and 19.2-wide pieces are one 105.6-wide table).
-    fn anonymous_table(&mut self, kids: &[NodeId], parent: i32, style: &ComputedValues) -> Step {
-        // (…the element it is in by the flat tree, which the record it hangs from may not be: an anonymous cell's has none)
-        let container = self.layout_parent(kids[0]).ok_or("anonymous table in no element")?;
-        let at = self.inputs.len() as i32;
+    // The record of an ANONYMOUS box in `container`, a formatting context of its own: no element, no edges, every size
+    // `auto`, in its container's direction.
+    fn anonymous_record(&self, container: NodeId, parent: i32, style: &ComputedValues) -> Input {
         let mut rec = fresh_record();
         rec.nid = -1.0;
         rec.parent = parent;
@@ -3285,6 +3322,62 @@ impl<'a> Walk<'a> {
         rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
         rec.block_axis_is_x = !style.writing_mode.is_horizontal();
         rec.legacy_align = self.legacy_align(container);
+        rec
+    }
+    // A block container that SKIPS contents (`rendered::contents_skipped`), or a `<details>` of no summary: what it shows —
+    // of a closed `<details>`, its summary and its generated boxes — and then what it skips, laid out in a box that takes no
+    // room for it: size containment's, its contents' sizes none of its own (CSS Contain 2 §3.1, HTML's
+    // `::details-content`). A `<details>` with no summary has a line for the one its UA shadow tree holds.
+    fn contents_apart(&mut self, id: NodeId, idx: i32, style: &ComputedValues, skips: Skips) -> Step {
+        let ws_mode = ws_mode_of(style)?;
+        let (skipped, shown): (Vec<NodeId>, Vec<NodeId>) = self.children(id).partition(|&c| skips.skips(self.arena, c));
+        if self.lacks_summary(id) {
+            let line = Input { keeps_line: true, ..self.anonymous_record(id, idx, style) };
+            self.anonymous_block(line, &[], style)?;
+        }
+        if self.holds_flow(&shown)? {
+            self.block_contents(&shown, idx, style)?;
+        } else if !shown.is_empty() {
+            self.anonymous_block(self.anonymous_record(id, idx, style), &shown, style)?;
+        }
+        if !skipped.is_empty() {
+            // (…`scrolls_y`: with no baseline of its contents, either)
+            let contained = Input { height: 0.0, decl_w: 0.0, scrolls_y: true, ..self.anonymous_record(id, idx, style) };
+            self.anonymous_block(contained, &skipped, style)?;
+        }
+        self.inputs[idx as usize].display = DISPLAY_BLOCK;
+        self.inputs[idx as usize].ws_mode = ws_mode;
+        Ok(())
+    }
+    fn anonymous_block(&mut self, rec: Input, kids: &[NodeId], style: &ComputedValues) -> Step {
+        let at = self.inputs.len() as i32;
+        self.push_record(rec);
+        self.block_contents(kids, at, style)
+    }
+    // Is `id` a `<details>` with no `<summary>` child?
+    fn lacks_summary(&self, id: NodeId) -> bool {
+        self.node(id).is_html_named("details") && !self.node(id).children.iter().any(|&c| self.arena.get(c).is_some_and(|c| c.is_html_named("summary")))
+    }
+    // Is one of `kids` a block-level box in flow?
+    fn holds_flow(&self, kids: &[NodeId]) -> Result<bool, &'static str> {
+        for &c in kids {
+            if self.node(c).kind == NodeKind::Element && self.is_block_level_child(c)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    // An ANONYMOUS table (CSS 2.1 §17.2.1) around a run of `kids` — consecutive table boxes a block holds with no table
+    // around them: a row, a row group, a cell, a column or a caption — in the block at record `parent` whose style it
+    // inherits: no element, no box of its own beyond the table's (no border, no padding, an `auto` width and
+    // `table-layout`), its cells and rows as a table's. Chrome makes one table of a block's consecutive orphan rows,
+    // sharing their columns (three rows of 38.4, 48 and 19.2-wide pieces are one 105.6-wide table).
+    fn anonymous_table(&mut self, kids: &[NodeId], parent: i32, style: &ComputedValues) -> Step {
+        // (…the element it is in by the flat tree, which the record it hangs from may not be: an anonymous cell's has none)
+        let container = self.layout_parent(kids[0]).ok_or("anonymous table in no element")?;
+        let at = self.inputs.len() as i32;
+        let rec = self.anonymous_record(container, parent, style);
         self.push_record(rec);
         self.table_of(None, container, kids, at, style, Role::Flow, parent)
     }
@@ -3655,19 +3748,7 @@ impl<'a> Walk<'a> {
         if let Some(table) = table {
             self.anon.push([at as f64, 1.0, table.to_f64(), ordinal as f64]);
         }
-        let mut rec = fresh_record();
-        rec.nid = -1.0;
-        rec.parent = parent;
-        rec.run_start = -1;
-        rec.flex_shrink = 1.0;
-        [rec.width, rec.height, rec.min_w, rec.max_w, rec.min_h, rec.max_h] = [f64::NAN; 6];
-        rec.height_adjoins = true;
-        rec.minh_adjoins = true;
-        rec.bottom_adjoins = true;
-        rec.starts_bfc = true;
-        rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
-        rec.block_axis_is_x = !style.writing_mode.is_horizontal();
-        rec.legacy_align = self.legacy_align(container);
+        let mut rec = Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) };
         if let Some(halves) = halves {
             [rec.bt, rec.br, rec.bb, rec.bl] = halves;
             rec.decl_edges_x = rec.bl + rec.br;
@@ -3943,19 +4024,7 @@ impl<'a> Walk<'a> {
     fn anonymous_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], ordinal: u32) -> Step {
         let at = self.inputs.len() as i32;
         self.anon.push([at as f64, 2.0, container.to_f64(), ordinal as f64]);
-        let mut rec = fresh_record();
-        rec.nid = -1.0;
-        rec.parent = parent;
-        rec.run_start = -1;
-        rec.flex_shrink = 1.0;
-        [rec.width, rec.height, rec.min_w, rec.max_w, rec.min_h, rec.max_h] = [f64::NAN; 6];
-        rec.height_adjoins = true;
-        rec.minh_adjoins = true;
-        rec.bottom_adjoins = true;
-        rec.starts_bfc = true;
-        rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
-        rec.block_axis_is_x = !style.writing_mode.is_horizontal();
-        rec.legacy_align = self.legacy_align(container);
+        let mut rec = Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) };
         // (…a grid's anonymous item `auto` in both axes: its container's `justify-items` / `align-items`)
         if matches!(style.get_box().clone_display().inside(), DisplayInside::Grid) {
             let pos = style.get_position();
@@ -4794,12 +4863,7 @@ impl<'a> Walk<'a> {
         if replaced_or_control(self.arena, id, self.node(id)) {
             return Ok(false);
         }
-        for c in self.children(id) {
-            if self.node(c).kind == NodeKind::Element && self.is_block_level_child(c)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        self.holds_flow(&self.children(id).collect::<Vec<_>>())
     }
     // …a block-level box in flow (`isBlockLevelChild`): not an inline-level one, not a float, not out of flow — an
     // inline box that itself holds one among them.
@@ -5774,13 +5838,6 @@ fn line_align(style: &ComputedValues) -> u8 {
         TextAlign::Start => start,
         TextAlign::End => end,
     }
-}
-// Whether a block of inline content has a line with nothing on it: an editing host, whose caret is there, and a list item,
-// whose marker is (Chrome and Firefox).
-fn keeps_line(n: &crate::dom::NodeData, style: &ComputedValues) -> bool {
-    let list = style.get_list();
-    let marked = style.get_box().clone_display().is_list_item() && (list.list_style_type != ListStyleType::none() || !matches!(list.list_style_image, Image::None));
-    marked || n.contenteditable_state() == Some(true)
 }
 // Whether a block's bidi paragraphs each take the direction of their first strong character (`unicode-bidi:
 // plaintext`, CSS Writing Modes 3 §2.4.2).

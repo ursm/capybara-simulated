@@ -31,6 +31,55 @@ RSpec.describe 'skipped content' do
     expect(session.has_css?('#p', wait: 0)).to be(true)
   end
 
+  # What is skipped takes no room: size containment. [x, y, w, h] of each `.m`, Chrome's and Firefox's alike.
+  it 'gives what it skips no room' do
+    shapes = {
+      '<details class=m><summary class=m>s</summary><p class=m>x</p></details>'                                    => [[0, 0, 300, 22], [0, 0, 300, 22], [0, 38, 300, 22]],
+      '<details class=m open><summary class=m>s</summary><p class=m>x</p></details>'                               => [[0, 0, 300, 60], [0, 0, 300, 22], [0, 38, 300, 22]],
+      '<details class=m><summary class=m>s</summary>text</details>'                                                => [[0, 0, 300, 22], [0, 0, 300, 22]],
+      '<details class=m style="padding:3px"><summary class=m style="margin:4px">s</summary><p class=m>x</p></details>' => [[0, 0, 300, 36], [7, 7, 286, 22], [3, 49, 294, 22]],
+      '<details class=m style="display:grid"><summary class=m>s</summary><p>x</p></details>'                       => [[0, 0, 300, 22], [0, 0, 300, 22]],
+      # …its summary first wherever it is, and a line of the UA's own where it has none
+      '<details class=m open><p class=m>x</p><summary class=m>s</summary></details>'                               => [[0, 0, 300, 60], [0, 38, 300, 22], [0, 0, 300, 22]],
+      '<details class=m open><p class=m>x</p></details>'                                                           => [[0, 0, 300, 60], [0, 38, 300, 22]],
+      '<details class=m>text</details>'                                                                            => [[0, 0, 300, 22]],
+      '<div class=m style="content-visibility:hidden"><p class=m>x</p></div>'                                      => [[0, 0, 300, 0], [0, 16, 300, 22]],
+      '<div class=m style="content-visibility:hidden;float:left;padding:2px">xxxx</div>'                           => [[0, 0, 4, 4]],
+      '<div class=m style="content-visibility:hidden;display:inline-block"><p class=m>x</p></div>'                 => [[0, 17, 0, 0], [0, 33, 0, 22]],
+      '<div class=m hidden=until-found>xxxx</div><div class=m>after</div>'                                         => [[0, 0, 300, 0], [0, 0, 300, 22]]
+    }
+    html    = '<!doctype html><meta charset="utf-8"><style>body { margin: 0 } section { width: 300px; font: 16px/22px monospace; overflow: hidden }</style>'
+    html   += shapes.keys.map {|s| "<section>#{s}</section>" }.join
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    session.visit '/'
+
+    got = session.evaluate_script(<<~JS)
+      [...document.querySelectorAll('section')].map((s) => {
+        const o = s.getBoundingClientRect();
+        return [...s.querySelectorAll('.m')].map((m) => { const r = m.getBoundingClientRect(); return [r.x - o.x, r.y - o.y, r.width, r.height].map(Math.round); });
+      })
+    JS
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
+  it 'scrolls to nothing it skips, and gives it its room as it opens' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset="utf-8"><body style="margin:0;font:16px/22px monospace">
+      <div id="box" style="overflow:auto;width:80px;height:50px"><details id="d"><summary>s</summary><div style="width:300px;height:80px">x</div></details></div>
+      <details id="menu"><summary>menu</summary><div style="height:300px">x</div></details>
+    HTML
+    session.visit '/'
+    size = -> { session.evaluate_script('[box.scrollWidth, box.scrollHeight]') }
+    expect(size.()).to eq([80, 50])
+    session.execute_script('d.open = true')
+    expect(size.()).to eq([300, 102])
+    session.execute_script('d.open = false')
+    expect(size.()).to eq([80, 50])
+    # (…a click on its middle is on the summary, which opens it)
+    session.find('#menu').click
+    expect(session.evaluate_script('menu.open')).to be(true)
+  end
+
   it 'neither hits nor paints skipped content' do
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
     session.visit '/'

@@ -8,6 +8,7 @@
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY};
+use crate::rendered::{contents_skipped, Skips};
 use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
 use style::properties::ComputedValues;
@@ -1072,8 +1073,14 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         union(&mut e.kids, reach);
         union(&mut e.inflow, reach);
     }
-    for c in box_children(arena, id) {
+    let children = box_children(arena, id);
+    // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.3)
+    let skips = if children.is_empty() { Skips::None } else { contents_skipped(arena, id) };
+    for c in children {
         let Some(cn) = arena.get(c) else { continue };
+        if skips.skips(arena, c) {
+            continue;
+        }
         let b = laid(arena, cn);
         // (…a FIXED box is anchored to the viewport, no scrollable content of anything: Chrome reports a page holding
         // one at `top: 900px` exactly one viewport tall)

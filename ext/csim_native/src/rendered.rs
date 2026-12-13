@@ -106,18 +106,25 @@ impl Skipped {
 // Whether `el` skips `child` among its contents — any of them for none: one whose `content-visibility` is `hidden`, or a
 // closed `<details>`, every child of which but its summary (and its generated boxes, outside `::details-content`).
 pub(crate) fn skips(arena: &RealmArena, el: NodeId, child: Option<NodeId>) -> bool {
-    match contents_skipped(arena, el) {
-        Skips::None => false,
-        Skips::All => true,
-        Skips::Details => child.is_none_or(|c| details_skips(arena, c)),
-    }
+    let skips = contents_skipped(arena, el);
+    child.map_or(!matches!(skips, Skips::None), |c| skips.skips(arena, c))
 }
-// …what of its contents `el` skips: none, all, or — a closed `<details>` — all but its summary (`details_skips`), asked
+// …what of its contents `el` skips: none, all, or — a closed `<details>` — all but its summary, asked
 // once of an element whose children are asked one by one.
 pub(crate) enum Skips {
     None,
     All,
     Details,
+}
+impl Skips {
+    pub(crate) fn skips(&self, arena: &RealmArena, child: NodeId) -> bool {
+        match self {
+            Skips::None => false,
+            Skips::All => true,
+            // (…its summary and its generated boxes, outside `::details-content`, apart)
+            Skips::Details => arena.get(child).is_some_and(|c| c.generated_of.is_none()) && !arena.is_details_summary(child),
+        }
+    }
 }
 pub(crate) fn contents_skipped(arena: &RealmArena, el: NodeId) -> Skips {
     contents_skipped_in(arena, el, primary_style(arena, el).as_deref())
@@ -129,9 +136,6 @@ pub(crate) fn contents_skipped_in(arena: &RealmArena, el: NodeId, style: Option<
         return Skips::Details;
     }
     if style.is_some_and(crate::style::skips_contents) { Skips::All } else { Skips::None }
-}
-pub(crate) fn details_skips(arena: &RealmArena, child: NodeId) -> bool {
-    arena.get(child).is_some_and(|c| c.generated_of.is_none()) && !arena.is_details_summary(child)
 }
 
 // Is `id` RENDERED — an element of a connected document with a box: no `display: none` up its flat tree (the engine's

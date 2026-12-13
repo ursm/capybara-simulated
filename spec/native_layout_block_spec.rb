@@ -1545,4 +1545,23 @@ x</div>))
       %(<div style="display:grid;grid-template-columns:200px;width:400px"><div><div style="writing-mode:vertical-lr">a #{STICKY_ATOMIC}</div></div></div>)
     ].each {|body| expect_layout(body) }
   end
+
+  # An empty list item is a line tall for its marker: its `::marker`'s `content`, else its `list-style`'s — an outside one
+  # whatever it is, an inside one where it is not an empty string (Chrome and Firefox).
+  it 'keeps a line for the marker an empty list item has' do
+    items = {
+      '<li></li>'                                    => 22,
+      '<li style="list-style: none"></li>'           => 0,
+      %(<li style="list-style-type: ''"></li>)       => 22,
+      %(<li style="list-style: inside ''"></li>)     => 0,
+      '<li style="list-style: inside"></li>'         => 22,
+      '<li class="no"></li>'                         => 0,
+      '<li class="empty"></li>'                      => 22,
+      '<li class="z" style="list-style: none"></li>' => 22
+    }
+    style   = '<style>.no::marker { content: none } .empty::marker { content: "" } .z::marker { content: "z" }</style>'
+    session = session_for(%(#{style}<ul style="margin:0;font:16px/22px monospace">#{items.keys.join}</ul>))
+    heights = session.evaluate_script("[...document.querySelectorAll('li')].map((li) => li.getBoundingClientRect().height)")
+    expect(items.keys.zip(heights).to_h).to eq(items)
+  end
 end
