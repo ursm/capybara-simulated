@@ -52,6 +52,8 @@ const STRING_METHODS = new Set(['charAt', 'charCodeAt', 'codePointAt', 'endsWith
   'matchAll', 'normalize', 'padEnd', 'padStart', 'repeat', 'replace', 'replaceAll', 'search', 'split', 'startsWith',
   'substr', 'substring', 'toLocaleLowerCase', 'toLocaleUpperCase', 'toLowerCase', 'toUpperCase', 'toWellFormed', 'trim',
   'trimEnd', 'trimStart', 'exec', 'test']);
+// (…and Function.prototype's, each handed the function it is called on: `reflectApply`)
+const FUNCTION_METHODS = new Set(['apply', 'bind', 'call']);
 // (…and an ArrayBufferView's or an ArrayBuffer's accessors, and a WeakRef's `deref`, each a page's to replace on its
 // prototype and so handed what the bindings read: intrinsics.js's `viewBuffer`, `viewByteLength`, `byteLengthOf`,
 // `weakRefDeref`, …)
@@ -102,6 +104,11 @@ for (const entry of sources) {
     if (inFunction && receiver && !node.callee.computed && STRING_METHODS.has(node.callee.property.name)
         && !(receiver.type === 'Identifier' && (receiver.name === 'impl' || receiver.name === 'dom'))) {
       console.error(`${at}: \`.${node.callee.property.name}(…)\` — a page's String.prototype / RegExp.prototype method: call intrinsics.js's`);
+      failures++;
+    }
+    if (inFunction && receiver && !node.callee.computed && FUNCTION_METHODS.has(node.callee.property.name)
+        && !(receiver.type === 'Identifier' && receiver.name === 'impl')) {
+      console.error(`${at}: \`.${node.callee.property.name}(…)\` — a page's Function.prototype method: call through intrinsics.js's \`reflectApply\``);
       failures++;
     }
     if (inFunction && node.type === 'MemberExpression' && !node.computed && ACCESSORS.has(node.property.name)) {

@@ -528,4 +528,18 @@ RSpec.describe 'members a page overrides', engine_global: true do
     JS
     expect(got).to eq('TypeError')
   end
+
+  # …and of a function: a buffer is asked whether it is resizable with no `call` of the page's.
+  it "converts a buffer without the page's Function.prototype.call" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8">']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const call = Function.prototype.call;
+        Function.prototype.call = function () { return true; };
+        try { return new ImageData(new Uint8ClampedArray(4), 1).height; } catch (e) { return e.message; } finally { Function.prototype.call = call; }
+      })()
+    JS
+    expect(got).to eq(1)
+  end
 end

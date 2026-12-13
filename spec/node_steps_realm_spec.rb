@@ -137,10 +137,12 @@ RSpec.describe "a node's steps, by the realm they are of" do
     expect(session.evaluate_script(<<~JS)).to eq([])
       (() => {
         const fw = document.getElementById('fr').contentWindow, fd = fw.document, D = Document.prototype, I = DOMImplementation.prototype;
+        const implementation = Object.getOwnPropertyDescriptor(D, 'implementation').get.call(fd);
         const doctype = fd.implementation.createDocumentType('r', '', '');
         const xml = I.createDocument.call(fd.implementation, 'urn:x', 'a:r', doctype);
         const html = I.createHTMLDocument.call(fd.implementation, 't');
         const is = {
+          implementation: implementation instanceof fw.DOMImplementation,
           xml: xml instanceof fw.XMLDocument && xml.firstChild === doctype && xml.documentElement instanceof fw.Element && xml.documentElement.prefix === 'a',
           html: html instanceof fw.Document && html.body instanceof fw.HTMLBodyElement && html.title === 't' && html.doctype instanceof fw.DocumentType,
           range: D.createRange.call(fd) instanceof fw.Range,

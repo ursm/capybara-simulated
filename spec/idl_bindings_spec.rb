@@ -1198,4 +1198,10 @@ RSpec.describe 'IDL bindings' do
     JS
     expect(got).to eq([0, 0, 7, 8, true])
   end
+
+  # A dimension past the longest an `unsigned long` attribute holds is 0, as `width` and `height` set it (Chrome, Firefox).
+  it "gives `new Image()`'s dimensions as its attributes hold them" do
+    expect(outcome('[new Image(5, -1).outerHTML, new Image(2 ** 31, "7").outerHTML]'))
+      .to eq(['<img width="5" height="0">', '<img width="0" height="7">'])
+  end
 end
