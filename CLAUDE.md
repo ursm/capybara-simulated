@@ -292,8 +292,10 @@ Blink quirk is not a contract (e.g. Chrome keeps a `<br>` a line break
 whatever `display` / `float` / `position` it declares; the spec, and
 Firefox, apply them). Check a second engine before calling a behavior
 "what browsers do" — Firefox is at `/usr/bin/firefox-bin` (headless
-`--screenshot`; it has no `--dump-dom`). A behavior real browsers *do*
-have, that an app depends on, is in scope and must work.
+`--screenshot`; it has no `--dump-dom`). Measure either one's figures for a
+spec with `FONTCONFIG_FILE=spec/fonts/fonts.conf` (its absolute path): the
+specs run in those vendored fonts, not the machine's. A behavior real browsers
+*do* have, that an app depends on, is in scope and must work.
 
 ## 2. No library-shaped hacks
 
