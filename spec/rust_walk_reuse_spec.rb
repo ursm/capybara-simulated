@@ -183,4 +183,42 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     fresh.execute_script('RustyRacer.steps.verifyLayoutReuse(true)')
     expect(fresh.evaluate_script(script)).to eq(edited)
   end
+
+  # …and so does what is put back of a list item, a `<details>` or a skipped box whose only run is the engine's own, after a
+  # text written before it is gone, or is another (the runs it names begin where the text's did).
+  it 'puts back a run of its own where the runs before it moved' do
+    [
+      ['<div id=a>some text here</div><details>x</details><p id=p>a</p>', 'a.remove()'],
+      ['<div id=a>some text here</div><details>x</details><p id=p>a</p>', 'a.hidden=true'],
+      ['<div id=a>some text here</div><details open>x</details><p id=p>a</p>', "a.style.display='none'"],
+      ['<div id=a>some text here</div><details><summary>s</summary>x</details><p id=p>a</p>', 'a.remove()'],
+      ['<div id=a>some text here</div><ul><li></li></ul><p id=p>a</p>', 'a.remove()'],
+      ['<div id=a>some text here</div><ul><li></li><li>x</li></ul><p id=p>a</p>', "a.textContent=''"],
+      ['<div id=a>some text here</div><div contenteditable></div><p id=p>a</p>', 'a.remove()'],
+      ['<div id=a>some text here</div><div><div contenteditable></div></div>', 'a.remove()'],
+      ['<div id=a>some text here</div><div style="content-visibility:hidden">zz</div><p id=p>a</p>', 'a.remove()'],
+      ['<div id=a>some text here</div><details><p>x</p></details>', 'a.remove()'],
+      ['<div id=a>some text here</div><section><details><p>x</p></details></section><button id=b>go</button>', 'a.remove()'],
+      ['<div id=a>some text <b>here</b> <i>more</i></div><section><details><p>x</p></details></section><button id=b>go</button>', "a.style.display='none'"],
+      ['<div id=a>some text here</div><section><details open><p>x</p></details></section><button id=b>go</button>', "a.prepend('zz')"],
+      ['<div id=a>x</div><section><details><p>x</p></details></section><button id=b>go</button>', "a.innerHTML='<b>lots</b> <i>of</i> <u>runs</u>'"]
+    ].each do |body, change|
+      s = session(body)
+      s.execute_script('RustyRacer.steps.verifyLayoutReuse(true)')
+      got, fresh = s.evaluate_script(<<~JS)
+        (() => {
+          const html = document.documentElement;
+          const boxes = () => [...document.body.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(','); });
+          boxes();
+          (() => { #{change} })();
+          const got = boxes();
+          html.style.display = 'none';
+          document.body.offsetHeight;
+          html.style.display = '';
+          return [got, boxes()];
+        })()
+      JS
+      expect(got).to eq(fresh), "#{body} after #{change}"
+    end
+  end
 end

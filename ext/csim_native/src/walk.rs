@@ -4251,7 +4251,8 @@ impl<'a> Walk<'a> {
     // record.
     fn commit(&mut self, idx: i32, g: Gather) {
         let rec = &mut self.inputs[idx as usize];
-        rec.run_start = self.runs.len() as i32;
+        // (…none for a line of no runs, `keeps_line`'s: a start is moved with the runs it is the start of)
+        rec.run_start = if g.runs.is_empty() { -1 } else { self.runs.len() as i32 };
         rec.run_count = g.runs.len() as i32;
         let mut table: Vec<Option<usize>> = Vec::new();
         for r in g.runs {
