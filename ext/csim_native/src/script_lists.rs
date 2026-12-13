@@ -753,7 +753,7 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
     };
     let n = arena.get(el);
     let module = listed.as_ref().map_or_else(|| n.is_some_and(|n| crate::script::script_type(n) == crate::script::MODULE), |l| l.module);
-    let src = n.and_then(|n| n.plain_attr("src")).filter(|s| !s.is_empty()).map(str::to_owned);
+    let src = n.and_then(crate::script::script_source).filter(|s| !s.is_empty()).map(str::to_owned);
     let lc = arena.document_states.lifecycle(doc);
     let mut p = Prepared { id: 0, el, doc, aborts: lc.aborts(), generation: lc.generation(), module, text: None, fetch: 0, blocking: false, waits_sheets: by == crate::script::BY_PARSER || awaited, awaited, landed: None, mark: 0.0, wait: Wait::Begin };
     if module {

@@ -323,7 +323,7 @@ fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
     let n = arena.get(id)?;
     match kind {
         Kind::Img => n.plain_attr("src").filter(|_| !uses_srcset_or_picture(arena, id)).map(str::to_owned),
-        Kind::SvgImage => n.plain_attr("href").or_else(|| n.ns_attr("http://www.w3.org/1999/xlink", "href")).map(str::to_owned),
+        Kind::SvgImage => n.svg_href().map(str::to_owned),
         Kind::InputImage => n.plain_attr("src").map(str::to_owned),
     }
 }

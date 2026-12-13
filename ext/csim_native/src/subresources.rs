@@ -42,7 +42,7 @@ pub(crate) fn use_reference(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> 
         return None;
     }
     let n = arena.get(id).filter(|n| n.kind == NodeKind::Element && n.ns == ns!(svg) && &*n.local_name == "use")?;
-    let raw = n.plain_attr("href").or_else(|| n.ns_attr("http://www.w3.org/1999/xlink", "href"))?;
+    let raw = n.svg_href()?;
     let s = raw.trim().to_owned();
     if s.is_empty() || s.starts_with('#') {
         return None;

@@ -50,11 +50,25 @@ pub(crate) fn is_javascript_mime(essence: &str) -> bool {
     JAVASCRIPT_MIME_TYPES.iter().any(|m| m.eq_ignore_ascii_case(essence))
 }
 
+// The URL a script element names its source by, as written: an HTML one's `src`, an SVG one's `href` or XLink `href`
+// (SVG 2 §15.9) — none for an inline one.
+pub(crate) fn script_source(n: &NodeData) -> Option<&str> {
+    if n.is_html() { n.plain_attr("src") } else { n.svg_href() }
+}
+// …and whether the attribute `local` in the namespace `ns` is one of those it is taken from.
+pub(crate) fn is_source_attribute(n: &NodeData, ns: &str, local: &str) -> bool {
+    if n.is_html() { ns.is_empty() && local == "src" } else { matches!(ns, "" | crate::dom::XLINK_NS) && local == "href" }
+}
+// Whether a classic script is one no browser of modules runs: an HTML one's `nomodule` (an SVG script has none).
+fn is_nomodule(n: &NodeData) -> bool {
+    n.is_html() && n.plain_attr("nomodule").is_some()
+}
+
 // HTML "prepare the script element" steps 8-12: the script block's type string — `text/javascript` for an empty `type`,
-// or none with an empty or no `language`; the `type`, else `text/` and the `language` — its ASCII whitespace stripped,
-// then what it is.
+// or none with an empty or no `language`; the `type`, else `text/` and the `language` (which an SVG script has none of) —
+// its ASCII whitespace stripped, then what it is.
 pub(crate) fn script_type(n: &NodeData) -> u32 {
-    let given = match (n.plain_attr("type"), n.plain_attr("language")) {
+    let given = match (n.plain_attr("type"), n.plain_attr("language").filter(|_| n.is_html())) {
         (Some(""), _) | (None, None | Some("")) => return CLASSIC,
         (Some(t), _) => t.to_owned(),
         (None, Some(l)) => format!("text/{l}"),
@@ -129,8 +143,8 @@ impl RealmArena {
         }
         let Some(n) = self.get(id) else { return PREPARE_NONE };
         let ty = script_type(n);
-        let nomodule = ty == CLASSIC && n.plain_attr("nomodule").is_some();
-        let src = n.plain_attr("src").map(str::is_empty);
+        let nomodule = ty == CLASSIC && is_nomodule(n);
+        let src = script_source(n).map(str::is_empty);
         let scripting = scripting && !self.scripts_sandboxed(n.realm);
         if let Some(n) = self.get_mut_quietly(id) {
             n.script_flags |= SCRIPT_ALREADY_STARTED | SCRIPT_RUN | if src.is_some() { SCRIPT_FROM_EXTERNAL_FILE } else { 0 };
@@ -156,7 +170,7 @@ impl RealmArena {
     fn ready_to_start(&self, id: NodeId) -> bool {
         let Some(n) = self.get(id) else { return false };
         let has_text = n.children.iter().any(|&c| self.get(c).is_some_and(|t| t.kind == NodeKind::Text && !t.data.is_empty()));
-        if (n.plain_attr("src").is_none() && !has_text) || !self.is_connected(id) {
+        if (script_source(n).is_none() && !has_text) || !self.is_connected(id) {
             return false;
         }
         matches!(script_type(n), CLASSIC | MODULE | IMPORT_MAP)
@@ -167,7 +181,7 @@ impl RealmArena {
 // neither `defer` nor `async` — which take effect on an external one alone; a module is deferred always, and an import
 // map or a data block runs nothing.
 pub(crate) fn blocks_parser(n: &crate::dom::NodeData) -> bool {
-    let deferred = n.plain_attr("src").is_some() && (n.plain_attr("defer").is_some() || n.plain_attr("async").is_some());
+    let deferred = script_source(n).is_some() && (n.plain_attr("defer").is_some() || n.plain_attr("async").is_some());
     script_type(n) == CLASSIC && !deferred
 }
 
@@ -208,10 +222,10 @@ impl RealmArena {
         if !matches!(ty, CLASSIC | MODULE) {
             return LISTED;
         }
-        let src = n.plain_attr("src").map(str::to_owned);
+        let src = script_source(n).map(str::to_owned);
         // (…an inline module script `async` too: HTML "prepare the script element" lists it as soon as possible)
         let is_async = (src.is_some() || ty == MODULE) && n.plain_attr("async").is_some();
-        let skipped = (ty == CLASSIC && n.plain_attr("nomodule").is_some()) || !scripting || self.scripts_sandboxed(n.realm);
+        let skipped = (ty == CLASSIC && is_nomodule(n)) || !scripting || self.scripts_sandboxed(n.realm);
         if let Some(n) = self.get_mut_quietly(id) {
             n.script_flags |= SCRIPT_ALREADY_STARTED | if src.is_some() { SCRIPT_FROM_EXTERNAL_FILE } else { 0 };
             if skipped || src.as_deref() == Some("") {
@@ -615,6 +629,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "takeParserSource", take_parser_source_op, context_id);
     crate::dom::register(scope, ns, "scriptBlocksParser", script_blocks_parser_op, context_id);
     crate::dom::register(scope, ns, "scriptType", script_type_op, context_id);
+    crate::dom::register(scope, ns, "scriptSource", script_source_op, context_id);
     crate::dom::register(scope, ns, "scriptSupports", script_supports_op, context_id);
     crate::dom::register(scope, ns, "scriptFlags", script_flags_op, context_id);
     crate::dom::register(scope, ns, "setScriptFlags", set_script_flags_op, context_id);
@@ -734,6 +749,16 @@ fn script_supports_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 fn script_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_uint32(DATA_BLOCK) };
     rv.set_uint32(dom(scope).arena.get(id).map_or(DATA_BLOCK, script_type));
+}
+
+// __dom.scriptSource(nid) -> the URL the script element names its source by, as written (`script_source`); undefined for
+// an inline one.
+fn script_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let source = dom(scope).arena.get(id).and_then(script_source).map(str::to_owned);
+    if let Some(source) = source.and_then(|s| v8::String::new(scope, &s)) {
+        rv.set(source.into());
+    }
 }
 
 // __dom.scriptFlags(nid) -> the script element's flags (`SCRIPT_*`).
@@ -862,6 +887,8 @@ fn prepare_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 mod tests {
     use super::*;
 
+    use web_atoms::ns;
+
     use crate::dom::{NodeData, NodeKind};
 
     // A modulepreload's `as`: a module preload destination as it names it, `script` for none or no keyword, nothing
@@ -913,6 +940,7 @@ mod tests {
     fn script(attrs: &[(&str, &str)]) -> NodeData {
         let mut n = NodeData::of_kind(NodeKind::Element, Vec::new());
         n.local_name = "script".into();
+        n.ns = ns!(html);
         n.attributes = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         n
     }

@@ -93,6 +93,9 @@ pub(crate) enum NodeKind {
 }
 
 // The DOM's node types (`nodeType`), Node's constants.
+// The XLink namespace, of SVG 1.1's `xlink:href`.
+pub(crate) const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
+
 pub(crate) const ELEMENT_NODE: u32 = 1; // IDL: Node
 pub(crate) const ATTRIBUTE_NODE: u32 = 2; // IDL: Node
 pub(crate) const TEXT_NODE: u32 = 3; // IDL: Node
@@ -468,15 +471,18 @@ impl NodeData {
     pub(crate) fn is_hyperlink(&self) -> bool {
         match &*self.local_name {
             "a" | "area" if self.is_html() => self.plain_attr("href").is_some(),
-            "a" if self.ns == ns!(svg) => {
-                self.plain_attr("href").is_some() || self.ns_attr("http://www.w3.org/1999/xlink", "href").is_some()
-            }
+            "a" if self.ns == ns!(svg) => self.svg_href().is_some(),
             _ => false,
         }
     }
     // …and the URL it is followed to, as it is written: its `href`, an SVG `<a>`'s XLink one where it has none.
     pub(crate) fn hyperlink_href(&self) -> Option<&str> {
-        self.plain_attr("href").or_else(|| if self.ns == ns!(svg) { self.ns_attr("http://www.w3.org/1999/xlink", "href") } else { None })
+        if self.ns == ns!(svg) { self.svg_href() } else { self.plain_attr("href") }
+    }
+    // SVG 2's URL reference attribute, of an SVG element that has one: its `href`, even an empty one, else its XLink
+    // `href`.
+    pub(crate) fn svg_href(&self) -> Option<&str> {
+        self.plain_attr("href").or_else(|| self.ns_attr(XLINK_NS, "href"))
     }
     // The tag HTML's rendering rules know an element by: its local name in the HTML namespace, `svg` for an SVG root (a
     // replaced element to the HTML around it), and none — "" — for every other element, which CSS lays out by its style

@@ -3445,9 +3445,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         let node = self.node();
         match &*node.local_name {
             "a" | "area" if self.is_html() => node.plain_attr("href").is_some(),
-            "a" if self.node().ns == ns!(svg) => {
-                node.plain_attr("href").is_some() || node.ns_attr("http://www.w3.org/1999/xlink", "href").is_some()
-            }
+            "a" if node.ns == ns!(svg) => node.svg_href().is_some(),
             _ => false,
         }
     }

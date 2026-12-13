@@ -501,7 +501,7 @@ fn change(
     let tag: &str = &n.local_name;
     // (…an input's value mode and selectability under its old type, for its type change)
     let input_type_change = (plain && local == "type" && n.is_html_named("input")).then(|| (value_mode(n.input_type()), arena.selection_applies(n, false)));
-    let steps = steps_of(arena, id, tag.to_owned().as_str(), plain, &local, key, old.as_deref(), value);
+    let steps = steps_of(arena, id, tag.to_owned().as_str(), &ns, &local, key, old.as_deref(), value);
     crate::dom::store_attribute(scope, cid, id, key, value, if old.is_none() { record.as_ref().map(|(u, l)| (&u[..], &l[..])) } else { None });
     let mut steps = steps | if value.is_none() { STEP_REMOVED } else { 0 };
     // (…the record of it, for each observer that hears of it)
@@ -583,10 +583,10 @@ fn change(
 pub(crate) fn is_script(n: &NodeData) -> bool {
     &*n.local_name == "script" && (n.is_html() || n.ns == web_atoms::ns!(svg))
 }
-// The steps of the bindings' a change of the attribute `local` (`plain`: in no namespace) of `id`, a `tag`, from `old` to
+// The steps of the bindings' a change of the attribute `local` (in the namespace `ns`, "" for none) of `id`, a `tag`, from `old` to
 // `value` asks for.
 #[allow(clippy::too_many_arguments)]
-fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, plain: bool, local: &str, key: &str, old: Option<&[u16]>, value: Option<&[u16]>) -> u32 {
+fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, key: &str, old: Option<&[u16]>, value: Option<&[u16]>) -> u32 {
     let Some(n) = arena.get(id) else { return 0 };
     let changed = old != value;
     let mut steps = 0;
@@ -609,16 +609,18 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, plain: bool, local: &str,
     if focus.is_some_and(|f| f == id || arena.shadow_including_ancestor(id, f)) {
         steps |= STEP_FOCUS_FIXUP;
     }
-    if !plain {
+    // (…a script's source given it where it had none: HTML "prepare the script element", SVG 2 §15.9)
+    if old.is_none() && is_script(n) && crate::script::is_source_attribute(n, ns, local) {
+        steps |= STEP_SCRIPT;
+    }
+    if !ns.is_empty() {
         return steps;
     }
     let html = n.is_html();
     let set = value.is_some();
     let came_or_went = old.is_some() != set;
     let frame = html && matches!(tag, "iframe" | "frame");
-    let script = is_script(n);
     let flag = |on: bool, step: u32| if on { step } else { 0 };
-    steps |= flag(script && local == "src" && old.is_none(), STEP_SCRIPT);
     // (…a `<link>`'s `rel`, `href`, `type`, `media`, `title`, `disabled`, `as` or `crossorigin` (its request's mode), a
     // `<style>`'s `media`, `title` or `type` — but an `href`, a `rel`, an `as` or a `crossorigin` set to the value it had,
     // which changes nothing: the same resource, Chrome 155 keeps the sheet and fetches no preload again — and of those a

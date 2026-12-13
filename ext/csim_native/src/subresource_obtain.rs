@@ -1028,7 +1028,7 @@ pub(crate) fn classic_script_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, h
     let ClassicRequest { el, doc, src, parser, plan, integrity, began, blocking } = request;
     let url = match &src {
         Some(u) => u.clone(),
-        None => realm(scope, cid).get(el).and_then(|n| n.plain_attr("src")).unwrap_or("").to_owned(),
+        None => realm(scope, cid).get(el).and_then(crate::script::script_source).unwrap_or("").to_owned(),
     };
     let client = realm(scope, cid).get(el).map(|n| n.realm);
     let mut r = Request { cid, kind: J_CLASSIC_SCRIPT, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, holds: None, initiator: "script", started: 0.0 };

@@ -157,7 +157,7 @@ fn attribute_name(n: &NodeData, key: &str) -> String {
         "http://www.w3.org/XML/1998/namespace" => format!("xml:{local}"),
         "http://www.w3.org/2000/xmlns/" if local == "xmlns" => "xmlns".to_string(),
         "http://www.w3.org/2000/xmlns/" => format!("xmlns:{local}"),
-        "http://www.w3.org/1999/xlink" => format!("xlink:{local}"),
+        crate::dom::XLINK_NS => format!("xlink:{local}"),
         // (…a store key is the qualified name, a NUL and a counter after it where two would share it)
         _ => key.split('\0').next().unwrap_or(local).to_string(),
     }

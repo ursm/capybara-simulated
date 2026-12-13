@@ -16,7 +16,7 @@ use std::cell::RefCell;
 
 use html5ever::interface::{ElemName, ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::tendril::StrTendril;
-use html5ever::tokenizer::{BufferQueue, Tokenizer, TokenizerOpts};
+use html5ever::tokenizer::{BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts};
 use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts};
 use html5ever::{Attribute, LocalName, Namespace, QualName, TokenizerResult};
 
@@ -50,7 +50,7 @@ fn ns_code(ns: &Namespace) -> i32 {
         "http://www.w3.org/1999/xhtml" => 1,
         "http://www.w3.org/2000/svg" => 2,
         "http://www.w3.org/1998/Math/MathML" => 3,
-        "http://www.w3.org/1999/xlink" => 4,
+        crate::dom::XLINK_NS => 4,
         "http://www.w3.org/XML/1998/namespace" => 5,
         "http://www.w3.org/2000/xmlns/" => 6,
         _ => 0,
@@ -104,6 +104,10 @@ pub(crate) struct Sink {
     // put in had, which are no lines of the document (Chrome, Firefox); and whether the input it takes now is such text
     // (`Parse::run`), whose scripts are counted from their own first line.
     lines: Option<DocumentLines>,
+    // The first element popped off the stack of open elements, and the last created, by the token processed now
+    // (`TreeConstruction`).
+    popped: std::cell::Cell<Option<u32>>,
+    created: std::cell::Cell<Option<u32>>,
 }
 
 #[derive(Default)]
@@ -134,7 +138,7 @@ impl Sink {
         let mut nodes = vec![Node::default(), Node::default(), Node::default()];
         nodes[1].name = context.map(Box::new);
         nodes[2].name = Some(Box::new(QualName::new(None, html5ever::ns!(html), html5ever::local_name!("form"))));
-        Sink { nodes: RefCell::new(nodes), ops: RefCell::new(Vec::new()), declarative, lines: lines.then(DocumentLines::default) }
+        Sink { nodes: RefCell::new(nodes), ops: RefCell::new(Vec::new()), declarative, lines: lines.then(DocumentLines::default), popped: Default::default(), created: Default::default() }
     }
     fn push(&self, items: impl IntoIterator<Item = Operand>) {
         self.ops.borrow_mut().extend(items);
@@ -207,6 +211,7 @@ impl TreeSink for Sink {
             contents,
             annotation_xml_integration_point: flags.mathml_annotation_xml_integration_point,
         });
+        self.created.set(Some(handle));
         self.int(OP_ELEMENT);
         self.int(handle as i32);
         self.int(ns_code(&name.ns));
@@ -249,6 +254,9 @@ impl TreeSink for Sink {
         self.push([Operand::Int(OP_SCRIPT_STARTED), Operand::Int(*node as i32)]);
     }
     fn pop(&self, node: &u32) {
+        if self.popped.get().is_none() {
+            self.popped.set(Some(*node));
+        }
         self.push([Operand::Int(OP_POP), Operand::Int(*node as i32)]);
     }
     fn get_template_contents(&self, target: &u32) -> u32 {
@@ -307,6 +315,45 @@ impl TreeSink for Sink {
     }
     fn maybe_clone_an_option_into_selectedcontent(&self, option: &u32) {
         self.push([Operand::Int(OP_SELECTED_CONTENT), Operand::Int(*option as i32)]);
+    }
+}
+
+// The tree construction stage, the tokenizer's sink: html5ever's tree builder, and what it leaves out of the rules for
+// parsing tokens in foreign content (HTML §13.2.6.5): an end tag `script` where the current node is an SVG script
+// element, and the self-closing start tag of one, pop it and process it there, as a `</script>` does an HTML one — the
+// parse stops for it. (…an end tag that closes other elements on its way to the script processes none)
+struct TreeConstruction(TreeBuilder<u32, Sink>);
+
+impl TreeConstruction {
+    fn sink(&self) -> &Sink {
+        &self.0.sink
+    }
+}
+impl TokenSink for TreeConstruction {
+    type Handle = u32;
+
+    fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<u32> {
+        let closes = match &token {
+            Token::TagToken(Tag { kind, name, self_closing, .. }) if *name == html5ever::local_name!("script") => match kind {
+                TagKind::EndTag => Some(&self.sink().popped),
+                TagKind::StartTag => self_closing.then_some(&self.sink().created),
+            },
+            _ => None,
+        };
+        let Some(closed) = closes else { return self.0.process_token(token, line_number) };
+        closed.set(None);
+        let answer = self.0.process_token(token, line_number);
+        let svg_script = |name: &QualName| name.ns == html5ever::ns!(svg) && name.local == html5ever::local_name!("script");
+        match closed.get().filter(|handle| svg_script(self.sink().elem_name(handle).0)) {
+            Some(script) => TokenSinkResult::Script(script),
+            None => answer,
+        }
+    }
+    fn end(&self) {
+        self.0.end();
+    }
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.0.adjusted_current_node_present_but_not_in_html_namespace()
     }
 }
 
@@ -398,7 +445,7 @@ fn page_string<'s>(scope: &mut v8::PinScope<'s, '_>, text: &str, standins: &Stan
 // point is, and the parse stops there when `input` runs out. Once the input has all been taken, the tokenizer is ENDED (its tree builder has popped
 // everything) and takes nothing more.
 struct Parse {
-    tokenizer: Tokenizer<TreeBuilder<u32, Sink>>,
+    tokenizer: Tokenizer<TreeConstruction>,
     input: BufferQueue,
     set_aside: Vec<Vec<StrTendril>>,
     standins: StandIns,
@@ -458,7 +505,7 @@ impl Parse {
         // (…the input it takes all `document.write`'s while the document's own is set aside, a script-created parse's
         // all of it)
         self.written = self.script_created || !self.set_aside.is_empty();
-        if let Some(lines) = &self.tokenizer.sink.sink.lines {
+        if let Some(lines) = &self.tokenizer.sink.sink().lines {
             lines.in_written.set(self.written);
         }
         loop {
@@ -611,7 +658,7 @@ fn begin_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::Node
     let scripting = start.scripting && !crate::dom::realm(scope, cid).scripts_sandboxed(cid);
     let opts = TreeBuilderOpts { scripting_enabled: scripting, iframe_srcdoc: start.iframe_srcdoc || start.plaintext, ..Default::default() };
     // (…the text is decoded already, its byte order mark gone with the decoding: a U+FEFF left is text)
-    let tokenizer = Tokenizer::new(TreeBuilder::new(Sink::new(None, start.declarative, true), opts), TokenizerOpts { discard_bom: false, ..Default::default() });
+    let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, start.declarative, true), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
     if start.plaintext {
         let preamble = BufferQueue::default();
         preamble.push_back(StrTendril::from("<pre>\n"));
@@ -818,7 +865,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         let Some(p) = parses(scope).live.get_mut(&id) else { return };
         let ops = match resumed {
             Some((rest, _)) => rest,
-            None => std::mem::take(&mut *p.tokenizer.sink.sink.ops.borrow_mut()).into_iter(),
+            None => std::mem::take(&mut *p.tokenizer.sink.sink().ops.borrow_mut()).into_iter(),
         };
         let mut handles = std::mem::take(&mut p.handles);
         if handles.is_empty() {
@@ -968,7 +1015,7 @@ fn html_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.standins = standins;
             // (…its lines none of the document's)
-            if let Some(lines) = &p.tokenizer.sink.sink.lines {
+            if let Some(lines) = &p.tokenizer.sink.sink().lines {
                 lines.write(&html);
             }
             p.input.push_back(StrTendril::from(html));
@@ -1135,7 +1182,7 @@ fn arena_namespace(code: i32) -> web_atoms::Namespace {
 // …and an attribute's: the foreign attributes' namespaces too (xlink, xml, xmlns), as `ns_code` numbers them.
 fn attribute_namespace(code: i32) -> &'static str {
     match code {
-        4 => "http://www.w3.org/1999/xlink",
+        4 => crate::dom::XLINK_NS,
         5 => "http://www.w3.org/XML/1998/namespace",
         6 => "http://www.w3.org/2000/xmlns/",
         2 => "http://www.w3.org/2000/svg",
@@ -1889,7 +1936,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let declarative = args.get(4).boolean_value(scope);
         let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), declarative, false), 1, form.is_some().then_some(2), opts);
         let initial_state = Some(builder.tokenizer_state_for_context_elem(scripting));
-        let tokenizer = Tokenizer::new(builder, TokenizerOpts { initial_state, discard_bom: false, ..Default::default() });
+        let tokenizer = Tokenizer::new(TreeConstruction(builder), TokenizerOpts { initial_state, discard_bom: false, ..Default::default() });
         // (…re-rooted in this scope, as the build's other handles are)
         let doc = v8::Local::<v8::Object>::try_from(args.get(3)).ok().map(|d| v8::Local::new(scope, d));
         let mut build = Build::new(cid, doc, vec![None, None, form]);
@@ -1932,7 +1979,7 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let Some(document) = crate::node_handle::nid_of(scope, args.get(2)) else { return };
         let opts = TreeBuilderOpts { scripting_enabled: false, ..Default::default() };
         let declarative = args.get(3).boolean_value(scope);
-        let tokenizer = Tokenizer::new(TreeBuilder::new(Sink::new(None, declarative, false), opts), TokenizerOpts { discard_bom: false, ..Default::default() });
+        let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, declarative, false), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
         let cid = crate::dom::realm_id(scope, &args);
         let doc = v8::Local::<v8::Object>::try_from(args.get(2)).ok().map(|d| v8::Local::new(scope, d));
         let ops = parsed(tokenizer, html);
@@ -1959,12 +2006,12 @@ fn quirks_mode(code: Option<i32>) -> QuirksMode {
     }
 }
 // The steps of a parse of `html` run to its end — a fragment's or a scriptless document's: no script runs anywhere.
-fn parsed(tokenizer: Tokenizer<TreeBuilder<u32, Sink>>, html: String) -> Vec<Operand> {
+fn parsed(tokenizer: Tokenizer<TreeConstruction>, html: String) -> Vec<Operand> {
     let input = BufferQueue::default();
     input.push_back(StrTendril::from(html));
     while let TokenizerResult::Script(_) | TokenizerResult::EncodingIndicator(_) = tokenizer.feed(&input) {}
     tokenizer.end();
-    std::mem::take(&mut *tokenizer.sink.sink.ops.borrow_mut())
+    std::mem::take(&mut *tokenizer.sink.sink().ops.borrow_mut())
 }
 
 impl<'s> Build<'s> {
