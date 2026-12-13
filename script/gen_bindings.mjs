@@ -683,12 +683,12 @@ const INTERFACES = [
   ['webauthn', 'AuthenticatorAssertionResponse', { shell: true, platform: 1, slots: ['authenticatorData', 'signature', 'userHandle'] }],
   ['service-workers', 'Client', {
     slots: ['url', 'frameType', 'id', 'type'],
-    shell: true, platform: 6,
+    shell: true, platform: 5,
     omit: { 'page-lifecycle': 'lifecycleState: the Page Lifecycle API is not implemented (a WICG proposal)' }
   }],
   ['service-workers', 'WindowClient', {
     slots: ['focused'],
-    shell: true, platform: 6,
+    shell: true, platform: 5,
     omitMembers: {
       ancestorOrigins: "the ancestor origins of a client: Location's ancestorOrigins, which it mirrors, is not implemented (Firefox has neither)"
     }

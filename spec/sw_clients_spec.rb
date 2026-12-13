@@ -602,6 +602,41 @@ RSpec.describe 'Service Worker client enumeration' do
     expect(live).to include(report['id'])
   end
 
+  # Only a client this worker controls is navigated, as it stands when asked: one `matchAll()` answered uncontrolled is
+  # refused, and the same object goes once `claim()` took it (Chrome 158, 2026-12-13).
+  it 'navigates a client it has come to control since it listed it' do
+    script = <<~JS
+      self.onmessage = (e) => e.waitUntil((async () => {
+        const client = (await clients.matchAll({includeUncontrolled: true})).find((c) => c.url.endsWith('/scope/page.html'));
+        const navigate = (url) => client.navigate(url).then((c) => new URL(c.url).search, (err) => err.name);
+        const went = [await navigate('/scope/page.html?before')];
+        await clients.claim();
+        went.push(await navigate('/scope/page.html?after'));
+        e.source.postMessage(went);
+      })());
+    JS
+    page = <<~HTML
+      <!doctype html><iframe src="/scope/page.html"></iframe><script>
+        onload = async () => {
+          navigator.serviceWorker.onmessage = (e) => { window.went = e.data; };
+          const worker = (await navigator.serviceWorker.register('/sw.js', {scope: '/scope/'})).installing;
+          worker.onstatechange = () => { if (worker.state === 'activated') worker.postMessage(null); };
+        };
+      </script>
+    HTML
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [script]]
+      when '/'      then [200, {'content-type' => 'text/html'}, [page]]
+      else               [200, {'content-type' => 'text/html'}, ['<!doctype html><p>frame']]
+      end
+    })
+    session.visit '/'
+    poll_until { session.evaluate_script('!!window.went') }
+
+    expect(session.evaluate_script('went')).to eq(['TypeError', '?after'])
+  end
+
   # …a client whose URL had no origin of its own — a srcdoc frame's — handed back all the same where it landed in the
   # worker's origin: the result is judged by the service worker's origin, not the client's URL before (SW §4.2.10 step
   # 7.7, sw_registry.rs `client_nav_visible`).
