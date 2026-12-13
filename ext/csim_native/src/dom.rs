@@ -3562,6 +3562,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::hit_test::install(scope, ns, context_id);
     crate::scroll_into_view::install(scope, ns, context_id);
     crate::rendered::install(scope, ns, context_id);
+    crate::displayed::install(scope, ns, context_id);
     crate::focus::install(scope, ns, context_id);
     crate::focus_update::install(scope, ns, context_id);
     crate::autofocus::install(scope, ns, context_id);

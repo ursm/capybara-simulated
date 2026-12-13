@@ -1,0 +1,132 @@
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+
+# `Node#visible?` is WebDriver's element displayedness (Selenium's `isDisplayed` atom), what Capybara filters every find
+# by: every page here as Chrome 159 and Firefox 162 answer it through Capybara + Selenium alike.
+RSpec.describe 'element displayedness' do
+  # A page's body, and whether each `.m` of it is displayed, in tree order.
+  DISPLAYEDNESS = [
+    ['<div class=m style="height:5px;width:0;overflow:clip">x</div>', 'T'],
+    ['<div class=m style="height:5px;width:0;overflow:auto">x</div>', 'T'],
+    ['<div class=m style="height:0;width:0">x</div>', 'T'],
+    ['<div class=m style="height:0"><p class=m style="position:absolute;width:9px;height:9px"></p></div>', 'TT'],
+    ['<div style="height:0;overflow:hidden"><p class=m>x<b class=m>y</b></p></div>', 'ff'],
+    ['<div style="height:0;overflow:auto"><p class=m>x</p></div>', 'f'],
+    ['<div style="height:0;overflow:clip"><p class=m>x</p></div>', 'f'],
+    ['<div style="height:0;overflow-y:hidden"><p class=m>x</p></div>', 'f'],
+    ['<div style="height:0;overflow:hidden"><p class=m style="position:fixed;top:30px">x</p></div>', 'T'],
+    ['<div style="height:0;overflow:hidden;position:relative"><p class=m style="position:absolute">x</p></div>', 'f'],
+    ['<span style="overflow:hidden"><b class=m>x</b></span>', 'T'],
+    ['<div style="overflow:hidden;height:0"><div style="display:contents"><b class=m>x</b></div></div>', 'f'],
+    ['<div class=m style="display:contents">x</div>', 'T'],
+    ['<div style="overflow:hidden;width:50px;height:20px;white-space:nowrap"><i style="display:inline-block;width:60px;height:5px"></i><b class=m>x</b></div>', 'f'],
+    ['<div style="overflow:hidden;width:50px;height:20px"><p style="margin:0;height:30px">.</p><b class=m>x</b></div>', 'f'],
+    ['<div style="overflow:auto;width:50px;height:20px"><p style="margin:0;height:30px">.</p><b class=m>x</b></div>', 'T'],
+    ['<div style="overflow:clip;width:50px;height:20px"><p style="margin:0;height:30px">.</p><b class=m>x</b></div>', 'T'],
+    ['<div style="overflow:hidden;width:50px;height:20px"><p class=m style="margin-left:-100px;width:50px">x</p></div>', 'f'],
+    ['<div style="overflow:auto;width:50px;height:20px"><p class=m style="margin-left:-100px;width:50px">x</p></div>', 'f'],
+    ['<p class=m style="position:absolute;left:-9999px">x</p>', 'f'],
+    ['<p class=m style="position:absolute;top:-9999px">x</p>', 'f'],
+    ['<p class=m style="position:fixed;left:-9999px">x</p>', 'f'],
+    ['<p class=m style="position:absolute;left:9999px">x</p>', 'T'],
+    ['<p class=m style="position:fixed;left:9999px">x</p>', 'f'],
+    ['<p class=m style="position:fixed;top:9999px">x</p>', 'T'],
+    ['<p class=m style="margin-top:9999px">x</p>', 'T'],
+    ['<style>html{overflow:hidden}</style><p class=m style="position:absolute;left:9999px">x</p>', 'f'],
+    ['<style>body{overflow:hidden}</style><p class=m style="position:absolute;left:9999px">x</p>', 'f'],
+    ['<style>body{overflow:hidden}</style><p class=m style="margin-top:9999px">x</p>', 'f'],
+    ['<style>html,body{overflow:hidden}body{height:0}</style><p class=m>x</p>', 'f'],
+    ['<p class=m style="position:absolute;left:-500px;width:100px">x<b class=m style="position:absolute;left:600px">y</b></p>', 'TT'],
+    ['<a class=m style="display:block;text-indent:-9999px">x<b class=m>y</b></a>', 'Tf'],
+    ['<p class=m style="transform:translateX(-5000px)">x</p>', 'f'],
+    ['<div class=m style="position:fixed;left:0;top:0;width:200px;transform:translateX(-100%)">x<b class=m>y</b></div>', 'Tf'],
+    ['<p class=m style="transform:scale(0)">x</p>', 'T'],
+    ['<p class=m style="opacity:0">x<b class=m style="opacity:1">y</b></p>', 'ff'],
+    ['<p class=m style="filter:opacity(0)">x</p>', 'T'],
+    ['<style>@keyframes a{from{opacity:0}to{opacity:0}}</style><p class=m style="animation:a 100s">x</p>', 'f'],
+    ['<p class=m style="visibility:hidden">x<b class=m style="visibility:visible">y</b></p>', 'fT'],
+    ['<p class=m style="display:none">x<b class=m>y</b></p>', 'ff'],
+    ['<b class=m style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0">x</b>', 'T'],
+    ['<b style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0"><i class=m>x</i></b>', 'T'],
+    ['<b class=m style="display:block;clip-path:inset(50%)">x</b>', 'T'],
+    ['<div class=m style="content-visibility:hidden">x<b class=m>y</b></div>', 'TT'],
+    ['<div class=m hidden=until-found>x<b class=m>y</b></div>', 'TT'],
+    ['<details class=m><summary class=m>s<b class=m>b</b></summary><p class=m>x<b class=m>y</b></p></details>', 'TTTff'],
+    ['<details><summary class=m>s</summary><summary class=m>t</summary></details>', 'TT'],
+    ['<details open><summary class=m>s</summary><p class=m>x</p></details>', 'TT'],
+    ['<select class=m><option class=m>a<option class=m hidden>b<option class=m style="display:none">c<optgroup class=m label=g><option class=m>d</optgroup></select>', 'TTTTTT'],
+    ['<select class=m style="display:none"><option class=m>a</select>', 'ff'],
+    ['<select class=m style="opacity:0"><option class=m>a</select>', 'fT'],
+    ['<select class=m style="visibility:hidden"><option class=m>a</select>', 'ff'],
+    ['<select multiple size=2 class=m><option class=m>a<option class=m>b<option class=m>c<option class=m>d</select>', 'TTTTT'],
+    ['<datalist class=m><option class=m>a</datalist>', 'ff'],
+    ['<option class=m>a</option>', 'f'],
+    ['<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width=50 height=50 usemap="#a"><map name=a class=m><area class=m shape=rect coords="0,0,10,10" href=#><area class=m shape=rect coords="60,60,70,70"><area class=m shape=circle coords="5,5,5"><area class=m shape=poly coords="0,0,9,0,0,9"><area class=m shape=default><area class=m><area class=m coords="1,1,9,9"></map>', 'TTfTTTff'],
+    ['<map name=zz class=m><area class=m shape=rect coords="0,0,10,10"></map>', 'ff'],
+    ['<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="display:none" usemap="#a"><map name=a class=m><area class=m shape=default></map>', 'ff'],
+    ['<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="opacity:0" width=5 height=5 usemap="#a"><map name=a class=m><area class=m shape=default></map>', 'ff'],
+    ['<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width=50 height=50 usemap="#a"><map name=a class=m>text<b class=m>b</b></map>', 'TT'],
+    ['<input class=m type=hidden><input class=m type=HIDDEN>', 'ff'],
+    ['<input type=file class=m style="opacity:0;position:absolute">', 'f'],
+    ['<noscript class=m style="display:block">x</noscript>', 'f'],
+    ['<style>body{display:none}</style><p class=m>x</p><script>document.body.className=\'m\';document.documentElement.className=\'m\'</script>', 'TTf'],
+    ['<p>x</p><script>document.body.className=\'m\';document.documentElement.className=\'m\'</script>', 'TT'],
+    ['<style>body{opacity:0}</style><p class=m>x</p><script>document.body.className=\'m\';document.documentElement.className=\'m\'</script>', 'TTf'],
+    ['<a class=m href=#><b class=m style="float:left;width:5px;height:5px"></b></a>', 'TT'],
+    ['<style>.q:before{content:"";display:inline-block;width:9px;height:9px}</style><i class="m q"></i>', 'T'],
+    ['<i class=m style="padding:3px"></i><i class=m style="border:1px solid"></i><i class=m style="padding-left:3px"></i>', 'TTT'],
+    ['<div style="max-height:1px;overflow:hidden"><p class=m style="margin:0">x<b class=m>z</b></p></div>', 'TT'],
+    ['<div id=s style="height:30px;overflow:auto"><p class=m style="margin:0;height:20px">x</p><p class=m style="height:500px">y</p></div><script>s.scrollTop=400</script>', 'TT'],
+    ['<div id=s style="height:30px;overflow:hidden"><p class=m style="margin:0;height:20px">x</p><p class=m style="height:500px">y</p></div><script>s.scrollTop=400</script>', 'fT'],
+    ['<p class=m>x</p><p style="height:5000px"></p><script>scrollTo(0,3000)</script>', 'T'],
+    ['<div style="overflow:hidden;width:50px;height:20px"><p style="margin:0;height:30px">.</p><div style="overflow:auto;height:20px"><b class=m>x</b><p style="height:99px"></p><b class=m>x</b></div></div>', 'ff'],
+    ['<div id=h class=m><b class=m slot=a>a</b><b class=m>b</b></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<slot name=a></slot>\'</script>', 'TTf'],
+    ['<div id=h class=m><b class=m>b</b></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<div style="overflow:hidden;height:0"><slot></slot></div>\'</script>', 'TT'],
+    ['<div id=h class=m><b class=m>b</b></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<div style="opacity:0"><slot></slot></div>\'</script>', 'TT'],
+    ['<div id=h class=m></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<i>zz</i>\'</script>', 'T']
+  ].freeze
+
+  def page_session(body)
+    html    = "<!doctype html><meta charset=utf-8><style>body { margin: 8px }</style>#{body}"
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+    session.visit '/'
+    session
+  end
+
+  def displayed(session) = session.all('.m', visible: :all, wait: 0).map { _1.visible? ? 'T' : 'f' }.join
+
+  it "is the WebDriver atom's" do
+    app     = ->(env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ["<!doctype html><meta charset=utf-8>#{DISPLAYEDNESS[env['QUERY_STRING'].to_i].first}"]] }
+    session = simulated_session(app)
+    got     = DISPLAYEDNESS.each_with_index.map {|(body, _), i|
+      session.visit "/?#{i}"
+      [body, displayed(session)]
+    }
+    expect(got).to eq(DISPLAYEDNESS)
+  end
+
+  it 'follows what changes the size and the place of an element' do
+    session = page_session('<div id="box" style="height:0;overflow:hidden"><p class="m">x</p></div>')
+    expect(displayed(session)).to eq('f')
+    session.execute_script("box.style.height = 'auto'")
+    expect(displayed(session)).to eq('T')
+    session.execute_script("box.style.cssText = 'position:absolute;left:-999px'")
+    expect(displayed(session)).to eq('f')
+    session.execute_script("box.style.cssText = 'height:20px;overflow:hidden'; box.prepend(document.createElement('hr')); box.firstChild.style.height = '30px'")
+    expect(displayed(session)).to eq('f')
+    session.execute_script('box.scrollTop = 99')
+    expect(displayed(session)).to eq('T')
+  end
+
+  it "is asked of a frame's own viewport" do
+    session = page_session('<iframe style="width:100px;height:50px" srcdoc="<p class=m>x</p><p class=m style=position:fixed;left:150px>y</p>"></iframe>')
+    session.within_frame(0) { expect(displayed(session)).to eq('Tf') }
+  end
+
+  it 'filters what a find gives' do
+    session = page_session('<div style="height:0;overflow:hidden"><a href="#">menu</a></div><a href="#">link</a><button style="opacity:0">go</button>')
+    expect(session.all('a').map(&:text)).to eq(['link'])
+    expect(session).to have_no_button('go')
+    expect(session).to have_button('go', visible: :hidden)
+  end
+end

@@ -1021,7 +1021,7 @@ fn takes_point(s: Option<&ComputedValues>, sh: &Shape, ux: f64, uy: f64, vp: [f6
     (fill && in_fill(sh, ux, uy, nonzero)) || (stroke && half > 0.0 && in_stroke(sh, ux, uy, half))
 }
 // Half a shape's `stroke-width` (its initial 1's where it is a context value), its percentage of the viewport's diagonal.
-fn half_stroke(svg: &style::properties::style_structs::InheritedSVG, vp: [f64; 2]) -> f64 {
+pub(crate) fn half_stroke(svg: &style::properties::style_structs::InheritedSVG, vp: [f64; 2]) -> f64 {
     match &svg.stroke_width {
         style::values::generics::svg::GenericSVGLength::LengthPercentage(lp) => px(&lp.0, diagonal(vp)) / 2.0,
         _ => 0.5,

@@ -542,7 +542,7 @@ fn delegating_root(arena: &RealmArena, host: NodeId) -> Option<NodeId> {
     arena.get(host)?.shadow_root.filter(|&r| arena.get(r).is_some_and(|r| r.shadow_is(crate::dom::SHADOW_DELEGATES_FOCUS)))
 }
 // The elements under `root` in tree order — not into a shadow tree.
-fn descendants(arena: &RealmArena, root: NodeId) -> Vec<NodeId> {
+pub(crate) fn descendants(arena: &RealmArena, root: NodeId) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut stack: Vec<NodeId> = arena.get(root).map_or_else(Vec::new, |n| n.children.iter().rev().copied().collect());
     while let Some(id) = stack.pop() {

@@ -25,7 +25,7 @@ use style::computed_values::{
 };
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
-use style::values::computed::{Length, LengthPercentage};
+use style::values::computed::{Image, Length, LengthPercentage, ListStyleType};
 use style::values::specified::box_::Overflow;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
@@ -2268,6 +2268,7 @@ impl<'a> Walk<'a> {
             return self.table(id, idx, &style, role, parent);
         }
         let kids: Vec<NodeId> = self.children(id).collect();
+        self.inputs[idx as usize].keeps_line = keeps_line(self.node(id), &style);
         self.block_contents(&kids, idx, &style)
     }
 
@@ -2337,7 +2338,7 @@ impl<'a> Walk<'a> {
         if inline && in_flow {
             return self.mixed_block(kids, idx, style, ws_mode, &blocks, &tables);
         }
-        if inline {
+        if inline || (self.inputs[idx as usize].keeps_line && !in_flow) {
             return self.text_block(kids, idx, style, ws_mode);
         }
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
@@ -4168,8 +4169,8 @@ impl<'a> Walk<'a> {
         rec.plaintext = plaintext(style);
         rec.ws_mode = ws_mode;
         // Only white space: an empty block — unless an inline box or a `<wbr>` occupies a line, where a first-line
-        // indent is taken.
-        if !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. })) {
+        // indent is taken, or the block keeps a line for nothing (`keeps_line`).
+        if !rec.keeps_line && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. })) {
             rec.display = DISPLAY_BLOCK;
             return Ok(());
         }
@@ -5040,6 +5041,7 @@ pub(crate) fn fresh_record() -> Input {
         rtl: 0,
         text_align: 0,
         plaintext: false,
+        keeps_line: false,
         ws_mode: 0,
         item_auto_height: false,
         grid_start: 0,
@@ -5772,6 +5774,13 @@ fn line_align(style: &ComputedValues) -> u8 {
         TextAlign::Start => start,
         TextAlign::End => end,
     }
+}
+// Whether a block of inline content has a line with nothing on it: an editing host, whose caret is there, and a list item,
+// whose marker is (Chrome and Firefox).
+fn keeps_line(n: &crate::dom::NodeData, style: &ComputedValues) -> bool {
+    let list = style.get_list();
+    let marked = style.get_box().clone_display().is_list_item() && (list.list_style_type != ListStyleType::none() || !matches!(list.list_style_image, Image::None));
+    marked || n.contenteditable_state() == Some(true)
 }
 // Whether a block's bidi paragraphs each take the direction of their first strong character (`unicode-bidi:
 // plaintext`, CSS Writing Modes 3 §2.4.2).

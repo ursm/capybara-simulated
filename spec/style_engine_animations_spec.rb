@@ -830,7 +830,7 @@ RSpec.describe 'style engine animations', engine_global: true do
   # A property an element's animations newly set reaches the JS side's layout, whatever was animated there already and
   # whatever made the change: a script's second animation, or a state (`:hover`) that switches a CSS one.
   it 'lays out a property an animated element newly animates' do
-    s = page('<div id="p"><div id="c"></div></div>',
+    s = page('<div id="p"><div id="c">c</div></div>',
              '@keyframes shift { from { margin-left: 30px } to { margin-left: 30px } }' \
              '#c { animation: fade 100s paused } #p:hover #c { animation-name: shift }')
     read = s.evaluate_script(<<~JS)

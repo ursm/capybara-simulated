@@ -40,7 +40,7 @@ RSpec.describe 'a link naming a frame the driver does not build' do
     session.visit '/'
     session.within_frame(0) do
       session.execute_script(<<~JS)
-        const link = document.body.appendChild(Object.assign(document.createElement('a'), { id: 'deep', href: '/hit' }));
+        const link = document.body.appendChild(Object.assign(document.createElement('a'), { id: 'deep', href: '/hit', textContent: 'deep' }));
         link.target = #{"n#{Capybara::Simulated::Native::MAX_FRAME_DEPTH + 1}".to_json};
       JS
       session.find(:css, '#deep').click

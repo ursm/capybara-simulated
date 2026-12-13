@@ -205,7 +205,10 @@
     }
   }
 
-  function action_sequence(actions) {
+  // (…once the page has loaded, as a WebDriver waits for the navigation before a command: an image still loading has no
+  // box to point at)
+  async function action_sequence(actions) {
+    if (D().readyState !== 'complete') await new Promise(function (resolve) { W.addEventListener('load', resolve, { once: true }); });
     W.RustyRacer.steps.keyRelease();   // each chain starts with no keys depressed
     var state = Object.create(null);
     for (var i = 0; i < actions.length; i++) {

@@ -707,7 +707,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "hitTest", hit_test_op, context_id);
     crate::dom::register(scope, ns, "elementsFromPoint", elements_from_point_op, context_id);
     crate::dom::register(scope, ns, "pointerTarget", pointer_target_op, context_id);
-    crate::dom::register(scope, ns, "clippedOff", clipped_off_op, context_id);
+    crate::dom::register(scope, ns, "clickRefusal", click_refusal_op, context_id);
     crate::dom::register(scope, ns, "clickObstructor", click_obstructor_op, context_id);
     crate::dom::register(scope, ns, "clickPoint", click_point_op, context_id);
 }
@@ -775,8 +775,8 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 
 // __dom.pointerTarget(nid, x, y) -> what the driver's pointer aimed at the element `nid` at the viewport point lands on —
 // the event's real target, as WebDriver's element click's is — where that is inside it in the flat tree (a closed
-// details' summary, a button's icon, a node in its shadow tree), or the element is clipped away there; the element itself
-// otherwise.
+// details' summary, a button's icon, a node in its shadow tree), or the element has no size or is clipped away there; the
+// element itself otherwise.
 fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
@@ -786,17 +786,32 @@ fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         let inside = crate::geometry::flat_inclusive_ancestor(p.arena, target, hit);
         // (…an option is picked in its `<select>`'s picker, which is in no box of the page's)
         let in_page = !p.arena.get(target).is_some_and(|n| n.is_html_named("option"));
-        (inside || (in_page && (clipped_away(p.arena, target) || p.clipped_off(target, x, y)))).then_some(hit)
+        let sizeless = |p: &Painting<'_>| crate::geometry::rendered_box(p.arena, target).is_some_and(|[_, _, w, h]| w <= 0.0 || h <= 0.0);
+        (inside || (in_page && (sizeless(p) || clipped_away(p.arena, target) || p.clipped_off(target, x, y)))).then_some(hit)
     });
     let at = at.flatten();
     rv.set(crate::dom::node_value(scope, Some(at.unwrap_or(target))));
 }
-// __dom.clippedOff(nid, x, y) -> whether a `clip` or a `clip-path` of the element, or of an ancestor, clips it away at the
-// viewport point (`ClippedOff`).
-fn clipped_off_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
+// __dom.clickRefusal(nid, x, y, sized, clipped) -> why an element click aimed at the element at the viewport point is
+// refused ("element not interactable"), or undefined where it is not: the part of its box in view (`sized`) has no area,
+// the boxes around it clip all of it (`clipped`), or a `clip` or a `clip-path` clips it away there (`ClippedOff`). (…an
+// `<option>` is picked in its `<select>`'s picker and an `<area>` in its image, neither by a box of its own)
+fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
-    rv.set_bool(painting(scope, &args, |p| p.clipped_off(target, x, y)).unwrap_or(false));
+    let [sized, clipped] = [3, 4].map(|k| args.get(k).is_true());
+    let refusal = painting(scope, &args, |p| {
+        let boxless = p.arena.get(target).is_some_and(|n| ["option", "optgroup", "area"].iter().any(|tag| n.is_html_named(tag)));
+        match () {
+            () if boxless => None,
+            () if clipped || p.clipped_off(target, x, y) => Some("is clipped from view"),
+            () if !sized => Some("has no size in view"),
+            () => None,
+        }
+    });
+    if let Some(why) = refusal.flatten().and_then(|why| v8::String::new(scope, why)) {
+        rv.set(why.into());
+    }
 }
 
 // __dom.clickObstructor(nid, x, y, rect) -> what receives a real pointer click aimed at the element `nid` at the

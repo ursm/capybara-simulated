@@ -1617,8 +1617,8 @@ module Capybara
         raise_click_refusal(r) if r.is_a?(Hash)
       end
 
-      # A click refused before anything was dispatched: its point covered by an unrelated element, or the element clipped
-      # away there (WebDriver "element click intercepted" / "element not interactable"). Retryable
+      # A click refused before anything was dispatched: its point covered by an unrelated element, or the element of no
+      # size or clipped away there (WebDriver "element click intercepted" / "element not interactable"). Retryable
       # (invalid_element_errors): Capybara re-finds and re-clicks until the overlay goes or the element shows, as with a
       # real driver.
       private def raise_click_refusal(r)
@@ -1628,7 +1628,7 @@ module Capybara
                 "element click intercepted: #{r['target']} is not clickable at point " \
                 "(#{r['x']}, #{r['y']}); other element would receive the click: #{r['other']}"
         when 'not_interactable'
-          raise Capybara::Simulated::ElementNotInteractable, "element not interactable: #{r['target']} is clipped from view"
+          raise Capybara::Simulated::ElementNotInteractable, "element not interactable: #{r['target']} #{r['why']}"
         end
       end
 

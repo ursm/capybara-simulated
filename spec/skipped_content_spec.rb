@@ -6,7 +6,7 @@ require_relative 'support/raster'
 require 'tmpdir'
 
 # SKIPPED content (CSS Contain 2 §4) — a `content-visibility: hidden` box's contents, a closed `<details>`'s but its
-# summary — is laid out and measured as Chrome measures it, but neither painted nor hit nor visible to a finder.
+# summary — is laid out and measured as Chrome measures it, but neither painted nor hit.
 RSpec.describe 'skipped content' do
   let(:page) {
     <<~HTML
@@ -18,8 +18,9 @@ RSpec.describe 'skipped content' do
     HTML
   }
 
-  # Chrome: [h 0 0 200 50], [p 0 0 120 30], [i 0 30 30 50] — and checkVisibility() false for both.
-  it "measures a content-visibility: hidden box's contents, which are not visible" do
+  # Chrome: [h 0 0 200 50], [p 0 0 120 30], [i 0 30 30 50] — and checkVisibility() false for both, though a driver's
+  # displayedness asks nothing of it: Capybara finds `#p` through Selenium on Chrome 159 and Firefox 162.
+  it "measures a content-visibility: hidden box's contents, which checkVisibility() denies" do
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] })
     session.visit '/'
     got = session.evaluate_script(<<~JS)
@@ -27,7 +28,7 @@ RSpec.describe 'skipped content' do
     JS
     expect(got).to eq([['h', 0, 0, 200, 50, true], ['p', 0, 0, 120, 30, false], ['i', 0, 30, 30, 50, false]])
     expect(session.evaluate_script("document.getElementById('i').width")).to eq(30)
-    expect(session.has_css?('#p', wait: 0)).to be(false)
+    expect(session.has_css?('#p', wait: 0)).to be(true)
   end
 
   it 'neither hits nor paints skipped content' do
