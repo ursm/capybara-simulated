@@ -44,6 +44,10 @@ begin
   # queues on a virtual clock — never runs as tasks (it pumps V8's message loop once a settle), so a page awaiting
   # its module waited for good.
   RustyRacer::Platform.set_flags!(:'no-wasm-async-compilation')
+  # …and `compileStreaming` / `instantiateStreaming`, which V8 gives a context made once its embedder's hook is in —
+  # an isolate's first is made before any of the engine's (wasm.rs), so a worker had neither; each realm's setup puts
+  # the engine's hook in place of the one this flag gives.
+  RustyRacer::Platform.set_flags!(:'wasm-test-streaming')
   # `CSIM_V8_PROF=1` turns on V8's tick-sampling profiler. Output
   # lands in `isolate-*-v8.log`; process with:
   #   node --prof-process isolate-*-v8.log > prof.txt

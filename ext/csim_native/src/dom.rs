@@ -2927,6 +2927,9 @@ pub(crate) struct Dom {
     // The WebAssembly promise resolutions queued as tasks and not yet run, by their numbers (wasm.rs).
     pub(crate) wasm_resolutions: std::collections::HashMap<u32, crate::wasm::Pending>,
     pub(crate) next_wasm_resolution: u32,
+    // …and the streams a `compileStreaming()` awaits the bytes of.
+    pub(crate) wasm_streams: std::collections::HashMap<u32, crate::wasm::Stream>,
+    pub(crate) next_wasm_stream: u32,
     // Every live range's boundary points (ranges.rs).
     pub(crate) ranges: crate::ranges::Ranges,
     // Each realm's hook a clone of a shadow host attaches the copy's shadow root through (cloning.rs
@@ -3033,7 +3036,7 @@ impl Dom {
             self.serialized.remove(&serialized);
         }
     }
-    // A realm's MessagePorts, BroadcastChannels, MediaQueryLists, WebAssembly resolutions and connections let go of with
+    // A realm's MessagePorts, BroadcastChannels, MediaQueryLists, WebAssembly compiles and connections let go of with
     // its context — a frame's removed or disposed, the main realm's retired (`forgetRealmObjects`) — so a page that
     // reuses its id, and the channel names it makes again, never reaches one of the context before. Not as its arena
     // resets: a load into the same realm (a `javascript:` URL's result) keeps the Window, and what its script made with
@@ -3041,7 +3044,7 @@ impl Dom {
     pub(crate) fn forget_realm_objects(&mut self, cid: i32) {
         self.message_ports.drop_realm(cid);
         self.let_go_of_messages();
-        crate::wasm::drop_realm(&mut self.wasm_resolutions, cid);
+        crate::wasm::drop_realm(self, cid);
         self.broadcast_channels.drop_realm(cid);
         self.media_query_lists.drop_realm(cid);
         self.event_sources.drop_realm(cid);
@@ -3688,7 +3691,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::resource_timing::install(scope, ns, context_id);
     crate::multipart::install(scope, ns, context_id);
     crate::idb::install(scope, ns, context_id);
-    crate::wasm::install(scope);
+    crate::wasm::install(scope, ns, context_id);
     crate::session_history::install(scope, ns, context_id);
     crate::agents::install(scope, ns, context_id);
     crate::idb_databases::install(scope, ns, context_id);

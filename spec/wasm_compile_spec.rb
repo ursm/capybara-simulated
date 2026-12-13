@@ -60,4 +60,83 @@ RSpec.describe 'WebAssembly compilation' do
 
     expect(s.evaluate_script('got')).to eq([1, 'micro', 'micro', 'compile true'])
   end
+
+  # The WebAssembly Web API's, in a window and in a worker: Chrome 159 and Firefox 162 agree on every outcome but the last,
+  # a body whose stream errors, whose reason the specification gives (Chrome a TypeError, Firefox an AbortError).
+  describe 'of a response' do
+    # (…a module exporting `f`, which returns 42)
+    module_bytes = [
+      0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 102, 0, 0, 10, 6, 1, 4, 0, 65, 42, 11
+    ]
+    script = <<~JS
+      const type = (contentType) => ({ headers: { 'content-type': contentType } });
+      const run = (source) => WebAssembly.instantiateStreaming(source).then(({ module, instance }) => [module instanceof WebAssembly.Module, instance.exports.f()].join(' '), (e) => e.name);
+      const outcomes = async () => {
+        const used = await fetch('/m.wasm');
+        await used.arrayBuffer();
+        const answers = [
+          run(fetch('/m.wasm')), WebAssembly.compileStreaming(await fetch('/m.wasm')).then(String),
+          run(fetch('/parameter')), run(fetch('/text')), run(fetch('/missing')), run(fetch('/cut')), run(used), run({}),
+          run(Promise.reject(new RangeError('x'))),
+          run(new Response(new ReadableStream({ start(c) { c.error(new RangeError('x')); } }), type('application/wasm')))
+        ];
+        return [WebAssembly.compileStreaming.length, ...await Promise.all(answers)];
+      };
+    JS
+    app = lambda {|env|
+      bytes = module_bytes.pack('C*')
+
+      case env['PATH_INFO']
+      when '/'
+        [200, {'content-type' => 'text/html'}, ["<!doctype html><script>#{script} outcomes().then((got) => { window.got = got; });</script>"]]
+      when '/host'
+        [200, {'content-type' => 'text/html'}, ['<!doctype html><script>new Worker("/w.js").onmessage = (e) => { window.got = e.data; };</script>']]
+      when '/w.js'
+        [200, {'content-type' => 'text/javascript'}, ["#{script} outcomes().then((got) => postMessage(got));"]]
+      when '/m.wasm'
+        [200, {'content-type' => 'Application/WASM '}, [bytes]]
+      when '/parameter'
+        [200, {'content-type' => 'application/wasm;'}, [bytes]]
+      when '/text'
+        [200, {'content-type' => 'text/plain'}, [bytes]]
+      when '/cut'
+        [200, {'content-type' => 'application/wasm'}, [bytes[0, 14]]]
+      else
+        [404, {'content-type' => 'application/wasm'}, [bytes]]
+      end
+    }
+
+    {'a window' => '/', 'a worker' => '/host'}.each do |where, path|
+      it "compiles one of a module's bytes and type, and refuses any other, in #{where}" do
+        s = simulated_session(app)
+        s.visit path
+        poll_until { s.evaluate_script('!!window.got') }
+
+        expect(s.evaluate_script('got')).to eq([
+          1,
+          'true 42',
+          '[object WebAssembly.Module]',
+          'TypeError',
+          'TypeError',
+          'TypeError',
+          'CompileError',
+          'TypeError',
+          'TypeError',
+          'RangeError',
+          'RangeError'
+        ])
+      end
+    end
+
+    it 'lets go of a stream that never ends with its realm' do
+      s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><iframe></iframe>']] })
+      pending = 'WebAssembly.compileStreaming(new Response(new ReadableStream(), {headers: {"content-type": "application/wasm"}}))'
+      s.visit '/'
+      s.execute_script("frames[0].#{pending}; document.querySelector('iframe').remove(); #{pending}")
+      s.visit '/'
+      s.execute_script("#{pending}; window.got = true")
+
+      expect(s.evaluate_script('got')).to be(true)
+    end
+  end
 end

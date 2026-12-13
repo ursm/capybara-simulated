@@ -15,7 +15,7 @@ const TAG: u16 = 13;
 static BRAND: u8 = 0;
 
 #[derive(Clone)]
-struct Response {
+pub(crate) struct Response {
     kind: String,
     url: String,
     status: u32,
@@ -28,6 +28,20 @@ struct Response {
 impl Response {
     fn new(status: u32, status_text: String) -> Self {
         Response { kind: "default".into(), url: String::new(), status, status_text, redirected: false, location: String::new() }
+    }
+}
+
+impl Response {
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+    // Whether its status is an ok one (Fetch §2.2.6).
+    pub(crate) fn ok(&self) -> bool {
+        (200..=299).contains(&self.status)
+    }
+    // Whether it is CORS-same-origin (HTML §2.4.2).
+    pub(crate) fn cors_same_origin(&self) -> bool {
+        matches!(self.kind.as_str(), "basic" | "cors" | "default")
     }
 }
 
@@ -158,6 +172,11 @@ fn response<'h>(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value
     Some(unsafe { &(*(handle.as_ref() as *const ResponseHandle)).response })
 }
 
+// …and what `read` makes of it.
+pub(crate) fn with_response<T>(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>, read: impl FnOnce(&Response) -> T) -> Option<T> {
+    response(scope, value).map(|r| read(&r.borrow()))
+}
+
 // `__dom.ResponseStateBase`: the constructor of the isolate's template, made once per isolate.
 fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Function>> {
     scope.get_cpp_heap()?;
@@ -205,7 +224,7 @@ fn field_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         LOCATION => &r.location,
         STATUS => return rv.set_uint32(r.status),
         REDIRECTED => return rv.set_bool(r.redirected),
-        OK => return rv.set_bool((200..=299).contains(&r.status)),
+        OK => return rv.set_bool(r.ok()),
         NULL_BODY_STATUS => return rv.set_bool(crate::fetch_rules::null_body_status(r.status)),
         _ => return,
     };
