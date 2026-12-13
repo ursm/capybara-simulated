@@ -137,4 +137,119 @@ RSpec.describe 'DOMParser bindings' do
     JS
     expect(got).to eq(['A', 'élément', 'v', 'urn:ctx', 'urn:x'])
   end
+
+  # XML 1.0's well-formedness (and Namespaces' §3, §6.3): nothing but one element and what may stand beside it at the top,
+  # characters and names XML has, references to what there is, and none of `<` in a value, `]]>` in text, `--` in a
+  # comment. Chrome 159 and Firefox 162 refuse each.
+  it 'refuses a source that is not well-formed' do
+    doctype = '<!DOCTYPE a [<!ENTITY e "x&f;"><!ENTITY f "&e;"><!ENTITY m "<b/>">]>'
+    sources = [
+      '', '<?t d?>', '<a/><b/>', 'x<a/>', '<a/>x', '<a/><![CDATA[x]]>', "\u00a0<a/>", '<!doctype a><a/>', '<a/><!DOCTYPE a>',
+      ' <?xml version="1.0"?><a/>', '<a><?xml d?></a>', '<a><?XML d?></a>', '<a><?1 d?></a>', '<a><?p:t d?></a>', '<a><?t d</a>',
+      '<a><!-- x -- y --></a>', '<a><!-- x ---></a>', '<a><!-- x</a>', '<a><![CDATA[x</a>', '<a>]]></a>',
+      '<a>&nbsp;</a>', '<!DOCTYPE html><a>&nbsp;</a>', '<a>x & y</a>', '<a>&amp</a>', '<a>&#X41;</a>', '<a>&#1;</a>', '<a>&#xD800;</a>',
+      '<a>&#xFFFE;</a>', "<a>\u0001</a>", "<a>\uFFFF</a>",
+      '<a b="x & y"/>', '<a b="&nbsp;"/>', '<a b="<"/>', '<a b=1/>', '<a b/>', '<a b="1"c="2"/>', '<a b="1" b="2"/>', '<a / b="1"/>', "<a\u00a0b=\"1\"/>",
+      '<p:a/>', '<a p:b="1"/>', '<a xmlns:p=""/>', '<a xmlns:p="u" xmlns:q="u" p:b="1" q:b="2"/>', '<a xmlns:xml="u"/>',
+      "#{doctype}<a>&e;</a>", "#{doctype}<a b=\"&m;\"/>"
+    ]
+    taken = session.evaluate_script(<<~JS, sources)
+      arguments[0].filter((s) => !new DOMParser().parseFromString(s, 'application/xml').querySelector('parsererror'))
+    JS
+    expect(taken).to eq([])
+  end
+
+  # …its references replaced — HTML's named characters where the DOCTYPE is an XHTML one (HTML §14.2), an entity's of its own
+  # in an attribute too — its line ends made line feeds, and an attribute's white space spaces. Chrome 159 and Firefox 162
+  # agree on each.
+  it 'replaces the references and line ends of a well-formed one' do
+    xhtml    = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+    entities = '<!DOCTYPE a [<!ENTITY e "x&f;&#65;"><!ENTITY f "y"><!ENTITY f "z"><!ENTITY l "&#38;#60;">]>'
+    sources  = [
+      "#{xhtml}<a b=\"&copy;\">&nbsp;&NotEqualTilde;</a>", "#{entities}<a b=\"[&e;]\">&e;&l;</a>",
+      "<a b=\"p\tq\nr&#10;\">s\r\nt\ru</a>", "\n<a b=']]>'>\u007F</a>"
+    ]
+    got = session.evaluate_script(<<~JS, sources)
+      arguments[0].map((s) => {
+        const a = new DOMParser().parseFromString(s, 'application/xml').documentElement;
+        return [a.getAttribute('b'), a.textContent];
+      })
+    JS
+    expect(got).to eq([["\u00a9", "\u00a0\u2242\u0338"], ['[xyA]', 'xyA<'], ["p q r\n", "s\nt\nu"], [']]>', "\u007F"]])
+  end
+
+  # (…a byte order mark is the encoding's, none of the document's: XML 1.0 §4.3.3 — one; a fragment's is text)
+  it 'leaves out the byte order mark before a document, and the white space around its element alone' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const parse = (s) => new DOMParser().parseFromString(s, 'application/xml').documentElement;
+        const a = parse('<!DOCTYPE a [<!ENTITY s " ">]><a>x&s;y</a>'), fragments = [' <b/> ', ' ', '\\uFEFF'];
+        return [
+          parse('\\uFEFF<a/>').localName, parse('\\uFEFF<?xml version="1.0"?><a/>').localName, a.textContent,
+          ...fragments.map((s) => { a.innerHTML = s; return a.childNodes.length; })
+        ];
+      })()
+    JS
+    expect(got).to eq(['a', 'a', 'x y', 3, 1, 1])
+  end
+
+  # The prolog's productions (XML 1.0 §2.8 – §4.7): the XML declaration, and the document type declaration with every
+  # declaration of its internal subset. Chrome 159 and Firefox 162 refuse each.
+  it 'refuses a prolog that is not well-formed' do
+    declarations = [
+      '', 'foo', 'encoding="utf-8"', 'version="1.0" standalone="yes" encoding="utf-8"', 'version="2.0"', 'version="1.0" standalone="maybe"',
+      'version="1.0" foo="b"', 'version="1.0"encoding="utf-8"', 'version="1.0" encoding="-x"', %(version="1.0')
+    ]
+    doctypes = [
+      '', 'a foo', '1a', 'a SYSTEM x', 'a SYSTEM"x"', 'a SYSTEM "x" "y"', 'a PUBLIC "{" "y"', 'a PUBLIC "p"', 'a PUBLIC "p""s"', 'a system "s"', 'a [] []', 'a [] x'
+    ]
+    subset = [
+      'foo', '<!FOO a>', '<!-- a -- b -->', '<?xml version="1.0"?>', '<![INCLUDE[ ]]>', '<!ENTITY 1e "a">', '<!ENTITY p:e "a">', '<!ENTITY e"a">', '<!ENTITY e "a & b">',
+      '<!ENTITY e "50%">', '<!ENTITY e "&#0;">', '<!ENTITY e "x" y>', '<!ATTLIST a b FOO "1">', '<!ATTLIST a b CDATA "<">', '<!ATTLIST a b CDATA "&e;"><!ENTITY e "v">',
+      '<!ELEMENT a>', '<!ELEMENT a foo>', '<!ELEMENT a (b,c|d)>', '<!ELEMENT a (#PCDATA|b)>', '<!ELEMENT a (b,)>', '<!NOTATION n>'
+    ]
+    sources = declarations.map {|d| "<?xml #{d}?><a/>" } + doctypes.map {|d| "<!DOCTYPE #{d}><a/>" } + subset.map {|d| "<!DOCTYPE a [ #{d} ]><a/>" } + [
+      '<?xml?><a/>', '<!DOCTYPE a [ <a/>', '<!DOCTYPE a [ <!-- <!ENTITY e "x"> --> ]><a>&e;</a>', '<!DOCTYPE a [ <!ENTITY e SYSTEM "x"> ]><a b="&e;"/>',
+      '<!DOCTYPE a [ <!NOTATION n SYSTEM "x"><!ENTITY u SYSTEM "z" NDATA n> ]><a>&u;</a>', '<?xml version="1.0" standalone="yes"?><!DOCTYPE a SYSTEM "x.dtd"><a>&e;</a>'
+    ]
+    taken = session.evaluate_script(<<~JS, sources)
+      arguments[0].filter((s) => !new DOMParser().parseFromString(s, 'application/xml').querySelector('parsererror'))
+    JS
+    expect(taken).to eq([])
+  end
+
+  # …and what its declarations say of the document (§5.1): its entities, an external one's reference read as nothing, the
+  # attributes an element has by default and those whose values are tokens. Chrome 159 and Firefox 162 agree on each but the
+  # last three: a parameter entity Chrome does not read; one that is not read, the declarations after which neither leaves
+  # out; and an entity there may be a declaration of that was not read, where Firefox refuses it.
+  it 'reads its internal subset' do
+    sources = {
+      '<!DOCTYPE a SYSTEM "x>y[z"><a/>'                                                                                                                       => [[], ''],
+      '<!DOCTYPE a [ <!-- don\'t ] > --> <?p ]>?> <!ENTITY e "a>b]c"> ]  ><a>&e;</a>'                                                                         => [[], 'a>b]c'],
+      '<!DOCTYPE a [ <!ENTITY e SYSTEM "x"><!ENTITY f "(&e;)"> ]><a>[&e;&f;]</a>'                                                                             => [[], '[()]'],
+      '<!DOCTYPE a [ <!ENTITY e "v"><!ATTLIST a b CDATA "[&e;]" c (x|y) "x" d CDATA #FIXED "f" e ID #IMPLIED><!ATTLIST a b CDATA "2" g CDATA "3"> ]><a c="y"/>' => [%w[b=[v] c=y d=f g=3], ''],
+      '<!DOCTYPE a [ <!ATTLIST a b NMTOKENS #IMPLIED c CDATA #IMPLIED> ]><a b="  x&#9;  y " c="  x "/>'                                                       => [["b=x#{9.chr} y", 'c=  x '], ''],
+      '<!DOCTYPE a [ <!ELEMENT a (#PCDATA|b)*><!ELEMENT b EMPTY><!ELEMENT c ANY><!ELEMENT d (a,(b|c)?,d+)*><!NOTATION m PUBLIC "y"> ]><a>x</a>'               => [[], 'x'],
+      '<!DOCTYPE a [ <!ENTITY % p "<!ENTITY e \'v\'>"> %p; ]><a>&e;</a>'                                                                                      => [[], 'v'],
+      '<!DOCTYPE a [ <!ENTITY e "x"><!ENTITY % p SYSTEM "u"> %p; <!ENTITY f "y"><!ATTLIST a b CDATA "d"> ]><a>[&e;&f;]</a>'                                   => [[], '[x]'],
+      '<!DOCTYPE a SYSTEM "x.dtd"><a b="[&e;]">[&e;]</a>'                                                                                                     => [['b=[]'], '[]']
+    }
+    got = session.evaluate_script(<<~JS, sources.keys)
+      arguments[0].map((s) => {
+        const a = new DOMParser().parseFromString(s, 'application/xml').documentElement;
+        return [[...a.attributes].map((b) => b.name + '=' + b.value).sort(), a.textContent];
+      })
+    JS
+    expect(sources.keys.zip(got).to_h).to eq(sources)
+  end
+
+  it 'declares a namespace by default' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const a = new DOMParser().parseFromString('<!DOCTYPE a [ <!ATTLIST a xmlns CDATA "urn:x" xmlns:p CDATA "urn:p" p:q CDATA "z"> ]><a><b/></a>', 'application/xml').documentElement;
+        return [a.firstChild.namespaceURI, a.getAttributeNS('urn:p', 'q')];
+      })()
+    JS
+    expect(got).to eq(%w[urn:x z])
+  end
 end

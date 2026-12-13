@@ -2,9 +2,8 @@
 // (`innerHTML` and its kin in an XML document). Unlike the HTML parser it honours `<tag/>` on any element, keeps the case
 // of tag and attribute names, makes processing instructions and CDATA sections real nodes, resolves namespaces from the
 // in-scope `xmlns` / `xmlns:foo` declarations, and parses a `<script>` / `<style>` body as markup. It is not a validating
-// parser: of a DOCTYPE's internal subset it expands only the general entities of a literal value (`<!ENTITY n "v">`),
-// their replacement text parsed as markup in the scope it is referred in (one level: a value naming another entity is
-// left as it is); in text it decodes the predefined, numeric and `&nbsp;` references.
+// parser (xml_dtd.rs): of a DOCTYPE it takes the entities its internal subset declares — in text, their replacement text
+// parsed as markup in the scope there — and the attributes an element has by default.
 //
 // Its steps (`parse_into`) are html_parse.rs's, which its `Build` takes to build the nodes: at once — DOMParser's document,
 // a fragment (`xmlBuild`) — or, a document's that loads, script by script, as an HTML one's (`xmlParse`). A source that is
@@ -17,6 +16,7 @@ use crate::dom::{nid_arg, NodeData, NodeKind};
 use crate::html_parse::{
     Build, Operand, OP_APPEND, OP_APPEND_TEXT, OP_CDATA, OP_COMMENT, OP_DOCTYPE, OP_MALFORMED, OP_PI, OP_POP, OP_SCRIPT_END, OP_SCRIPT_LINE, OP_XML_ELEMENT,
 };
+use crate::xml_dtd::{doctype, is_reserved_target, xml_declaration, Entities, Reference};
 
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
@@ -24,11 +24,11 @@ const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
 const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
-type Units = Vec<u16>;
+pub(crate) type Units = Vec<u16>;
 // The in-scope namespace declarations: prefix (empty: the default) → namespace (None: undeclared by an empty value).
 type Scope = HashMap<Units, Option<Units>>;
 
-fn units(s: &str) -> Units {
+pub(crate) fn units(s: &str) -> Units {
     s.encode_utf16().collect()
 }
 
@@ -63,15 +63,13 @@ impl Steps {
     }
 }
 
-fn is_ws(c: u16) -> bool {
-    matches!(c, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C)
+// XML's white space (XML 1.0 §2.3 S).
+pub(crate) fn is_ws(c: u16) -> bool {
+    matches!(c, 0x20 | 0x09 | 0x0A | 0x0D)
 }
-// …and the white space of a JS regular expression's `\s`, which the source's other scans read by.
-fn is_js_space(c: u16) -> bool {
-    matches!(c, 0x09..=0x0D | 0x20 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 | 0xFEFF)
-}
-fn is_word(c: u16) -> bool {
-    c < 0x80 && (c as u8).is_ascii_alphanumeric() || c == u16::from(b'_')
+// …and the characters it has (§2.2 Char).
+pub(crate) fn is_xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | ' '..='\u{FFFD}' | '\u{10000}'..)
 }
 // XML's name productions (XML 1.0 §2.3 NameStartChar / NameChar, Namespaces §3 NCName: no colon) — a lone surrogate in
 // none.
@@ -81,7 +79,7 @@ fn is_name_start(c: char) -> bool {
         | '\u{2C00}'..='\u{2FEF}' | '\u{3001}'..='\u{D7FF}' | '\u{F900}'..='\u{FDCF}' | '\u{FDF0}'..='\u{FFFD}'
         | '\u{10000}'..='\u{EFFFF}')
 }
-fn is_name_char(c: char) -> bool {
+pub(crate) fn is_name_char(c: char) -> bool {
     is_name_start(c) || matches!(c, '-' | '.' | '0'..='9' | '\u{B7}' | '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
 }
 // XML's Name production (XML 1.0 §2.3): NCName's characters and `:` too — a processing instruction's target, a
@@ -90,156 +88,55 @@ pub(crate) fn is_xml_name(s: &[u16]) -> bool {
     let mut chars = char::decode_utf16(s.iter().copied());
     matches!(chars.next(), Some(Ok(c)) if c == ':' || is_name_start(c)) && chars.all(|c| c.is_ok_and(|c| c == ':' || is_name_char(c)))
 }
-fn is_nc_name(s: &[u16]) -> bool {
+pub(crate) fn is_nc_name(s: &[u16]) -> bool {
     let mut chars = char::decode_utf16(s.iter().copied());
     matches!(chars.next(), Some(Ok(c)) if is_name_start(c)) && chars.all(|c| c.is_ok_and(is_name_char))
 }
-fn is_q_name(s: &[u16]) -> bool {
+pub(crate) fn is_q_name(s: &[u16]) -> bool {
     match s.iter().position(|&c| c == u16::from(b':')) {
         None => is_nc_name(s),
         Some(colon) => is_nc_name(&s[..colon]) && is_nc_name(&s[colon + 1..]),
     }
 }
-fn starts_with(s: &[u16], at: usize, prefix: &str) -> bool {
-    let p = units(prefix);
-    s.len() >= at + p.len() && s[at..at + p.len()] == p[..]
+pub(crate) fn starts_with(s: &[u16], at: usize, prefix: &str) -> bool {
+    s.get(at..).is_some_and(|s| s.len() >= prefix.len() && prefix.bytes().zip(s).all(|(p, &c)| c == u16::from(p)))
 }
-fn find(s: &[u16], from: usize, needle: &str) -> Option<usize> {
-    let n = units(needle);
-    (from..=s.len().saturating_sub(n.len())).find(|&i| s[i..].starts_with(&n))
+pub(crate) fn find(s: &[u16], from: usize, needle: &str) -> Option<usize> {
+    (from..=s.len().saturating_sub(needle.len())).find(|&i| starts_with(s, i, needle))
 }
 fn find_unit(s: &[u16], from: usize, c: u8) -> Option<usize> {
     s.get(from..)?.iter().position(|&u| u == u16::from(c)).map(|p| p + from)
 }
 
-// The text with its character references decoded: `&amp;` `&lt;` `&gt;` `&quot;` `&apos;` `&nbsp;`, `&#n;` and `&#xh;`
-// (a lower-case `x`); any other `&` kept. A reference to no character makes the source not well-formed (`err`).
-fn decode(text: &[u16], err: &mut bool) -> Units {
-    if !text.contains(&u16::from(b'&')) {
-        return text.to_vec();
-    }
-    let mut out = Vec::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        if text[i] == u16::from(b'&') {
-            if let Some((decoded, len)) = reference(&text[i..], err) {
-                out.extend(decoded);
-                i += len;
-                continue;
-            }
+// A start tag's inside (`name attr="v" …`): its name and its attributes, their values as `entities` reads them;
+// None where its attributes are not well-formed (a name missing or given twice, no white space before one, a value missing
+// or unquoted, a quote unclosed).
+fn parse_tag(inner: &[u16], entities: &Entities) -> Option<(Units, Vec<(Units, Units)>)> {
+    let skip_ws = |i: usize| i + inner[i..].iter().take_while(|&&c| is_ws(c)).count();
+    let mut i = inner.iter().position(|&c| is_ws(c)).unwrap_or(inner.len());
+    let name = inner[..i].to_vec();
+    let mut attrs: Vec<(Units, Units)> = Vec::new();
+    loop {
+        let start = skip_ws(i);
+        if start == inner.len() {
+            return Some((name, attrs));
         }
-        out.push(text[i]);
-        i += 1;
-    }
-    out
-}
-fn reference(s: &[u16], err: &mut bool) -> Option<(Units, usize)> {
-    // (…its name the units a reference's can be — `#`, `x`, ASCII letters and digits — to its `;`: a run of bare `&`s
-    // scans no further than the next unit that cannot be one)
-    let end = 1 + s[1..].iter().position(|&c| !(c < 0x80 && ((c as u8).is_ascii_alphanumeric() || c == u16::from(b'#'))))?;
-    if s[end] != u16::from(b';') {
-        return None;
-    }
-    let name = String::from_utf16(&s[1..end]).ok()?;
-    let ch = match name.as_str() {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "nbsp" => '\u{A0}',
-        _ => {
-            let code = if let Some(hex) = name.strip_prefix("#x") {
-                (!hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| u32::from_str_radix(hex, 16).unwrap_or(u32::MAX))?
-            } else if let Some(dec) = name.strip_prefix('#') {
-                (!dec.is_empty() && dec.bytes().all(|b| b.is_ascii_digit())).then(|| dec.parse::<u32>().unwrap_or(u32::MAX))?
-            } else {
-                return None;
-            };
-            // (…a code point as `String.fromCodePoint` makes it — a lone surrogate's unit as it is — and past the last,
-            // none: a reference to no character)
-            if code > 0x10FFFF {
-                *err = true;
-                return Some((Vec::new(), end + 1));
-            }
-            return Some((code_point_units(code), end + 1));
+        let end = start + inner[start..].iter().position(|&c| is_ws(c) || c == u16::from(b'='))?;
+        let attr_name = inner[start..end].to_vec();
+        let equals = skip_ws(end);
+        if start == i || attrs.iter().any(|(a, _)| *a == attr_name) || inner.get(equals) != Some(&u16::from(b'=')) {
+            return None;
         }
-    };
-    Some((units(&ch.to_string()), end + 1))
-}
-fn code_point_units(code: u32) -> Units {
-    match char::from_u32(code) {
-        Some(c) => units(&c.to_string()),
-        None => vec![code as u16],
-    }
-}
-
-// A start tag's inside (`name attr="v" …`): its name and its attributes, their values decoded — and whether its
-// attributes are not well-formed (a name missing or given twice, a value missing or unquoted, a quote unclosed).
-fn parse_tag(inner: &[u16], err: &mut bool) -> (Units, Vec<(Units, Units)>, bool) {
-    let n = inner.len();
-    let mut i = 0;
-    while i < n && is_ws(inner[i]) {
-        i += 1;
-    }
-    let mut name_end = i;
-    while name_end < n && !is_ws(inner[name_end]) {
-        name_end += 1;
-    }
-    let name = inner[i..name_end].to_vec();
-    i = name_end;
-    let mut attrs = Vec::new();
-    let mut bad = false;
-    while i < n {
-        while i < n && (is_ws(inner[i]) || inner[i] == u16::from(b'/')) {
-            i += 1;
-        }
-        if i >= n {
-            break;
-        }
-        if inner[i] == u16::from(b'=') {
-            bad = true;
-            break;
-        }
-        let mut ae = i;
-        while ae < n && !is_ws(inner[ae]) && inner[ae] != u16::from(b'=') {
-            ae += 1;
-        }
-        let attr_name = inner[i..ae].to_vec();
-        // (…an attribute named twice: not well-formed)
-        if attrs.iter().any(|(a, _)| *a == attr_name) {
-            bad = true;
-            break;
-        }
-        i = ae;
-        while i < n && is_ws(inner[i]) {
-            i += 1;
-        }
-        if i >= n || inner[i] != u16::from(b'=') {
-            bad = true;
-            break;
-        }
-        i += 1;
-        while i < n && is_ws(inner[i]) {
-            i += 1;
-        }
-        let Some(&quote) = inner.get(i).filter(|&&q| q == u16::from(b'"') || q == u16::from(b'\'')) else {
-            bad = true;
-            break;
-        };
-        let Some(end) = inner[i + 1..].iter().position(|&c| c == quote).map(|p| p + i + 1) else {
-            bad = true;
-            break;
-        };
-        let value = decode(&inner[i + 1..end], err);
-        // (…a reference to a lone surrogate in an attribute value: not well-formed — Chrome's, which keeps one in text)
-        if char::decode_utf16(value.iter().copied()).any(|c| c.is_err()) {
-            *err = true;
+        let open = skip_ws(equals + 1);
+        let &quote = inner.get(open).filter(|&&q| q == u16::from(b'"') || q == u16::from(b'\''))?;
+        let close = open + 1 + inner[open + 1..].iter().position(|&c| c == quote)?;
+        let mut value = Units::new();
+        if !entities.attribute_value(&inner[open + 1..close], &mut value) {
+            return None;
         }
         attrs.push((attr_name, value));
-        i = end + 1;
+        i = close + 1;
     }
-    (name, attrs, bad)
 }
 
 // The `>` that ends the tag whose `<` is at `lt`, past any in a quoted value.
@@ -257,109 +154,6 @@ fn tag_end(s: &[u16], lt: usize) -> Option<usize> {
     None
 }
 
-// A `<!DOCTYPE …>` declaration's body (between `<!` and `>`): its name and public and system ids — `PUBLIC` takes both
-// literals, `SYSTEM` the system one, either missing not well-formed (None) — or Some(None) for a declaration that is no
-// DOCTYPE.
-#[allow(clippy::type_complexity)]
-fn doctype(decl: &[u16]) -> Option<Option<(Units, Units, Units)>> {
-    let is_doctype = decl.len() >= 7
-        && decl[..7].iter().zip("doctype".bytes()).all(|(&c, b)| c < 0x80 && (c as u8).to_ascii_lowercase() == b)
-        && decl.get(7).is_none_or(|&c| is_js_space(c));
-    if !is_doctype {
-        return Some(None);
-    }
-    // (…the internal subset left out: from the first `[` to the last `]`)
-    let bare: Units = match (decl.iter().position(|&c| c == u16::from(b'[')), decl.iter().rposition(|&c| c == u16::from(b']'))) {
-        (Some(a), Some(b)) if b > a => decl[..a].iter().chain(&decl[b + 1..]).copied().collect(),
-        _ => decl.to_vec(),
-    };
-    // (…its words as `"[^"]*"|'[^']*'|\S+` reads them: a quoted literal whole, an unclosed quote a word like any other)
-    let mut parts: Vec<&[u16]> = Vec::new();
-    let mut i = 0;
-    while i < bare.len() {
-        let c = bare[i];
-        if is_js_space(c) {
-            i += 1;
-            continue;
-        }
-        if c == u16::from(b'"') || c == u16::from(b'\'') {
-            if let Some(close) = bare[i + 1..].iter().position(|&d| d == c) {
-                parts.push(&bare[i..i + 2 + close]);
-                i += 2 + close;
-                continue;
-            }
-        }
-        let word_end = bare[i..].iter().position(|&d| is_js_space(d)).map_or(bare.len(), |p| p + i);
-        parts.push(&bare[i..word_end]);
-        i = word_end;
-    }
-    let quote = |c: u16| c == u16::from(b'"') || c == u16::from(b'\'');
-    let unquote = |x: Option<&&[u16]>| -> Units {
-        let mut x: &[u16] = x.copied().unwrap_or(&[]);
-        if x.first().is_some_and(|&c| quote(c)) {
-            x = &x[1..];
-        }
-        if x.last().is_some_and(|&c| quote(c)) {
-            x = &x[..x.len() - 1];
-        }
-        x.to_vec()
-    };
-    let name = parts.get(1).map(|p| p.to_vec()).unwrap_or_default();
-    let keyword = parts.get(2).map(|k| String::from_utf16_lossy(k).to_ascii_uppercase()).unwrap_or_default();
-    let (public, system) = match keyword.as_str() {
-        "PUBLIC" if parts.len() < 5 => return None,
-        "PUBLIC" => (unquote(parts.get(3)), unquote(parts.get(4))),
-        "SYSTEM" if parts.len() < 4 => return None,
-        "SYSTEM" => (Vec::new(), unquote(parts.get(3))),
-        _ => (Vec::new(), Vec::new()),
-    };
-    Some(Some((name, public, system)))
-}
-
-// The general entities of a literal value a DOCTYPE's internal subset declares (`<!ENTITY name "value">`), into
-// `entities`; a parameter or an external one left out.
-fn collect_entities(decl: &[u16], entities: &mut HashMap<Units, Units>) {
-    let (Some(a), Some(b)) = (decl.iter().position(|&c| c == u16::from(b'[')), decl.iter().rposition(|&c| c == u16::from(b']'))) else {
-        return;
-    };
-    if b <= a {
-        return;
-    }
-    let subset = &decl[a + 1..b];
-    let mut i = 0;
-    while let Some(at) = find(subset, i, "<!ENTITY") {
-        i = at + 8;
-        let mut j = i;
-        let skip_ws = |j: &mut usize| {
-            let start = *j;
-            while *j < subset.len() && is_js_space(subset[*j]) {
-                *j += 1;
-            }
-            *j > start
-        };
-        if !skip_ws(&mut j) || j >= subset.len() || subset[j] == u16::from(b'%') {
-            continue;
-        }
-        let name_start = j;
-        while j < subset.len() && !is_js_space(subset[j]) {
-            j += 1;
-        }
-        let name = subset[name_start..j].to_vec();
-        if !skip_ws(&mut j) {
-            continue;
-        }
-        let Some(&quote) = subset.get(j).filter(|&&q| q == u16::from(b'"') || q == u16::from(b'\'')) else { continue };
-        let Some(end) = subset[j + 1..].iter().position(|&c| c == quote).map(|p| p + j + 1) else { continue };
-        let value = subset[j + 1..end].to_vec();
-        let mut k = end + 1;
-        skip_ws(&mut k);
-        if subset.get(k) == Some(&u16::from(b'>')) {
-            entities.insert(name, value);
-            i = k + 1;
-        }
-    }
-}
-
 // An open element: its handle, the one its children go into — a template's contents' — its qualified name, and whether it
 // is a script.
 struct Open {
@@ -369,17 +163,20 @@ struct Open {
     script: bool,
 }
 
-// The parser's state for one source: the steps it makes, the open elements and their scopes, the entities declared,
-// whether the source is not well-formed, whether it had a doctype, and how many elements are at the top.
+// The parser's state for one source: the steps it makes, the open elements and their scopes, the entities it can refer to,
+// whether the source is not well-formed, whether it stands alone (its XML declaration's word), whether it had a doctype, and how many elements are at the top.
 struct Parser<'a> {
     steps: &'a mut Steps,
     fragment: bool,
+    standalone: bool,
     open: Vec<Open>,
     scopes: Vec<Scope>,
-    entities: HashMap<Units, Units>,
+    entities: Entities,
     err: bool,
     doctype: bool,
     roots: u32,
+    // (…the line of the last script, and where that was: the next one's counted from there)
+    line: (usize, usize),
     // (…where the top level's nodes go: an entity's replacement text, into the node it is referred in)
     top: i32,
 }
@@ -400,83 +197,74 @@ impl Parser<'_> {
         }
     }
 
-    // A run of character data: its references decoded, a declared entity's replacement text parsed as markup in the
-    // scope here — a fragment, which a malformed value makes not well-formed — and every `&` that starts no reference
-    // (a bare one, one unterminated) not well-formed.
+    // A run of character data: its references replaced, a declared entity's by its replacement text parsed as markup in the
+    // scope here — a fragment, which a malformed one makes not well-formed. (Nor has text a `]]>`: XML 1.0 §2.4.)
     fn chars(&mut self, text: &[u16]) {
-        let mut i = 0;
-        while let Some(at) = text[i..].iter().position(|&c| c == u16::from(b'&')).map(|p| p + i) {
-            if !well_formed_reference(&text[at + 1..]) {
+        self.err |= find(text, 0, "]]>").is_some();
+        let mut run = Units::new();
+        let mut rest = text;
+        while let (Some(at), false) = (rest.iter().position(|&c| c == u16::from(b'&')), self.err) {
+            run.extend(&rest[..at]);
+            rest = &rest[at + 1..];
+            let Some((reference, len)) = self.entities.reference(rest) else {
                 self.err = true;
-            }
-            i = at + 1;
-        }
-        let mut last = 0;
-        let mut at = 0;
-        while let Some(amp) = text[at..].iter().position(|&c| c == u16::from(b'&')).map(|p| p + at) {
-            let name_end = text[amp + 1..].iter().position(|&c| is_js_space(c) || c == u16::from(b';') || c == u16::from(b'&')).map(|p| p + amp + 1);
-            match name_end {
-                Some(e) if e > amp + 1 && text[e] == u16::from(b';') => {
-                    at = e + 1;
-                    let name = text[amp + 1..e].to_vec();
-                    let Some(value) = self.entities.get(&name).cloned() else { continue };
-                    if amp > last {
-                        self.text_node(&text[last..amp]);
-                    }
+                break;
+            };
+            rest = &rest[len..];
+            match reference {
+                Reference::Text(text) => run.extend(text),
+                Reference::Entity(name) => {
+                    self.text_node(&std::mem::take(&mut run));
                     let scope = self.scopes.last().cloned().unwrap_or_default();
                     let parent = self.parent();
-                    if !parse_into(&value, self.steps, scope, true, parent) {
-                        self.err = true;
-                    }
-                    last = e + 1;
+                    self.err |= !self.entities.expand(&name).is_some_and(|(text, inner)| parse_into(&text, self.steps, scope, inner, true, parent));
                 }
-                Some(e) => at = e.max(amp + 1),
-                None => break,
+                // (…one not read: nothing in its place)
+                Reference::External => {}
             }
         }
-        if last < text.len() {
-            self.text_node(&text[last..]);
+        if !self.err {
+            run.extend(rest);
         }
+        self.text_node(&run);
     }
     fn text_node(&mut self, text: &[u16]) {
-        let decoded = decode(text, &mut self.err);
+        if text.is_empty() {
+            return;
+        }
         let parent = self.parent();
         self.steps.int(&[OP_APPEND_TEXT, parent]);
-        self.steps.ops.push(string(&decoded));
+        self.steps.ops.push(string(text));
     }
 }
 
-// Whether what follows an `&` is a reference XML allows: `#digits;`, `#xhex;` (either case), or a name and `;`.
-fn well_formed_reference(s: &[u16]) -> bool {
-    let semi = |rest: &[u16], valid: &dyn Fn(u16) -> bool| -> bool {
-        let n = rest.iter().take_while(|&&c| valid(c)).count();
-        n > 0 && rest.get(n) == Some(&u16::from(b';'))
-    };
-    let hex = |c: u16| c < 0x80 && (c as u8).is_ascii_hexdigit();
-    let digit = |c: u16| c < 0x80 && (c as u8).is_ascii_digit();
-    match s.first() {
-        Some(&c) if c == u16::from(b'#') => match s.get(1) {
-            Some(&x) if x == u16::from(b'x') || x == u16::from(b'X') => semi(&s[2..], &hex),
-            _ => semi(&s[1..], &digit),
-        },
-        Some(&c) if c < 0x80 && ((c as u8).is_ascii_alphabetic() || c == u16::from(b'_') || c == u16::from(b':')) => {
-            let rest = &s[1..];
-            let n = rest.iter().take_while(|&&c| is_word(c) || c == u16::from(b'.') || c == u16::from(b':') || c == u16::from(b'-')).count();
-            rest.get(n) == Some(&u16::from(b';'))
+// Parse the source `src` into `steps`, as `parse_into` does, its line ends made line feeds (XML 1.0 §2.11) — up to the first
+// character XML has not, a lone surrogate among them. (…a byte order mark before a document's is no part of it: §4.3.3)
+fn parse_source(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool) -> bool {
+    let src = src.strip_prefix(&[0xFEFF]).filter(|_| !fragment).unwrap_or(src);
+    let mut lines = Units::with_capacity(src.len());
+    for (i, &c) in src.iter().enumerate() {
+        match c {
+            0x0D => lines.push(0x0A),
+            0x0A if i > 0 && src[i - 1] == 0x0D => {}
+            _ => lines.push(c),
         }
-        _ => false,
     }
+    let mut valid = 0;
+    for c in char::decode_utf16(lines.iter().copied()) {
+        match c {
+            Ok(c) if is_xml_char(c) => valid += c.len_utf16(),
+            _ => break,
+        }
+    }
+    parse_into(&lines[..valid], steps, scope, Entities::default(), fragment, 0) && valid == lines.len()
 }
 
-// Parse `src` into `steps` — its top-level nodes into `top` — in the namespace scope `scope`: as a document, or a
-// fragment (its top level may hold text and more than one element). Whether it is well-formed: where it is not, its steps
-// go up to the token of its first error.
-fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top: i32) -> bool {
-    // (…a lone surrogate is no XML character: Chrome)
-    if char::decode_utf16(src.iter().copied()).any(|c| c.is_err()) {
-        return false;
-    }
-    let mut p = Parser { steps, fragment, open: Vec::new(), scopes: vec![scope], entities: HashMap::new(), err: false, doctype: false, roots: 0, top };
+// Parse `src` into `steps` — its top-level nodes into `top` — in the namespace scope `scope`, its references to
+// `entities`: as a document, or a fragment (its top level may hold text and more than one element). Whether it is
+// well-formed: where it is not, its steps go up to the token of its first error.
+fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, entities: Entities, fragment: bool, top: i32) -> bool {
+    let mut p = Parser { steps, fragment, standalone: false, open: Vec::new(), scopes: vec![scope], entities, err: false, doctype: false, roots: 0, line: (1, 0), top };
     let s = src;
     let n = s.len();
     let mut i = 0;
@@ -484,8 +272,8 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
         if s[i] != u16::from(b'<') {
             let j = find_unit(s, i, b'<').unwrap_or(n);
             let text = &s[i..j];
-            // (…the white space around the document element is no node; any text inside an element is one)
-            if if p.open.is_empty() { text.iter().any(|&c| !is_js_space(c)) } else { !text.is_empty() } {
+            // (…the white space around the document element is no node)
+            if !p.outside() || text.iter().any(|&c| !is_ws(c)) {
                 p.err |= p.outside();
                 p.chars(text);
             }
@@ -496,7 +284,8 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
             let end = find(s, i + 4, "-->");
             let parent = p.parent();
             p.steps.node(OP_COMMENT, parent, &[&s[i + 4..end.unwrap_or(n)]]);
-            p.err |= end.is_none();
+            // (…nor has a comment a `--`: XML 1.0 §2.5)
+            p.err |= end.is_none_or(|e| find(&s[..e + 1], i + 4, "--").is_some());
             i = end.map_or(n, |e| e + 3);
         } else if starts_with(s, i, "<![CDATA[") {
             let end = find(s, i + 9, "]]>");
@@ -505,49 +294,42 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
             p.err |= end.is_none() || p.outside();
             i = end.map_or(n, |e| e + 3);
         } else if starts_with(s, i, "<!") {
-            // (…a DOCTYPE — the only `<!…>` content may hold besides those two — its internal subset balanced)
-            let mut j = i + 2;
-            let mut depth = 0i32;
-            while j < n {
-                match s[j] {
-                    c if c == u16::from(b'[') => depth += 1,
-                    c if c == u16::from(b']') => depth -= 1,
-                    c if c == u16::from(b'>') && depth <= 0 => break,
-                    _ => {}
-                }
-                j += 1;
-            }
-            let decl = &s[i + 2..j.min(n)];
-            match doctype(decl).filter(|_| p.outside() && p.roots == 0 && !std::mem::replace(&mut p.doctype, true)) {
-                Some(Some((name, public, system))) => {
-                    p.steps.int(&[OP_DOCTYPE]);
-                    p.steps.ops.extend([name, public, system].iter().map(|t| string(t)));
-                    collect_entities(decl, &mut p.entities);
-                }
-                _ => p.err = true,
-            }
-            i = if j < n { j + 1 } else { n };
+            // (…a DOCTYPE, before the document element: the only `<!…>` content may hold besides those two)
+            let allowed = p.outside() && p.roots == 0 && !std::mem::replace(&mut p.doctype, true);
+            let Some(declared) = allowed.then(|| doctype(s, i, p.standalone, &mut p.entities)).flatten() else {
+                p.err = true;
+                break;
+            };
+            p.steps.int(&[OP_DOCTYPE]);
+            p.steps.ops.extend([declared.name, declared.public, declared.system].iter().map(|t| string(t)));
+            i = declared.end;
         } else if s.get(i + 1) == Some(&u16::from(b'?')) {
             let (start, end) = (i, find(s, i + 2, "?>"));
             let raw = &s[i + 2..end.unwrap_or(n)];
             i = end.map_or(n, |e| e + 2);
-            let target_end = raw.iter().position(|&c| is_js_space(c) || c == u16::from(b'?')).unwrap_or(raw.len());
-            // (…the `<?xml …?>` declaration is no processing instruction, and there is none but at a document's beginning)
-            if String::from_utf16_lossy(&raw[..target_end]).to_lowercase() == "xml" {
-                p.err |= !p.outside() || !matches!(s[..start], [] | [0xFEFF]);
-            } else if target_end > 0 {
-                let data_start = target_end + raw[target_end..].iter().take_while(|&&c| is_js_space(c)).count();
+            let target_end = raw.iter().position(|&c| is_ws(c)).unwrap_or(raw.len());
+            let target = &raw[..target_end];
+            if target == units("xml") {
+                // (…the XML declaration, no processing instruction: there is none but at a document's beginning)
+                match xml_declaration(&raw[target_end..]).filter(|_| p.outside() && start == 0) {
+                    Some(standalone) => p.standalone = standalone,
+                    None => p.err = true,
+                }
+            } else if is_nc_name(target) && !is_reserved_target(target) {
+                let data_start = target_end + raw[target_end..].iter().take_while(|&&c| is_ws(c)).count();
                 let parent = p.parent();
-                p.steps.node(OP_PI, parent, &[&raw[..target_end], &raw[data_start..]]);
+                p.steps.node(OP_PI, parent, &[target, &raw[data_start..]]);
+            } else {
+                p.err = true;
             }
             p.err |= end.is_none();
         } else if s.get(i + 1) == Some(&u16::from(b'/')) {
             let end = find_unit(s, i, b'>');
             let raw = &s[i + 2..end.unwrap_or(n)];
-            let trimmed_end = raw.len() - raw.iter().rev().take_while(|&&c| is_js_space(c)).count();
+            let trimmed_end = raw.len() - raw.iter().rev().take_while(|&&c| is_ws(c)).count();
             let end_name = &raw[..trimmed_end];
             // (…unterminated, white space before the name, or no name; trailing white space is allowed)
-            if end.is_none() || raw.first().is_some_and(|&c| is_js_space(c)) || end_name.is_empty() {
+            if end.is_none() || raw.first().is_some_and(|&c| is_ws(c)) || end_name.is_empty() {
                 p.err = true;
                 break;
             }
@@ -560,59 +342,59 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
             }
             i = end.map_or(n, |e| e + 1);
         } else {
-            if s.get(i + 1).is_some_and(|&c| is_ws(c)) {
-                p.err = true;
-            }
             let Some(end) = tag_end(s, i) else {
                 p.err = true;
                 break;
             };
             let mut inner = &s[i + 1..end];
-            let trailing = inner.iter().rev().take_while(|&&c| is_js_space(c)).count();
-            let self_close = inner.len() > trailing && inner[inner.len() - trailing - 1] == u16::from(b'/');
+            let self_close = inner.last() == Some(&u16::from(b'/'));
             if self_close {
-                inner = &inner[..inner.len() - trailing - 1];
+                inner = &inner[..inner.len() - 1];
             }
-            let (name, attrs, bad) = parse_tag(inner, &mut p.err);
-            if bad || !is_q_name(&name) {
+            let Some((name, mut attrs)) = parse_tag(inner, &p.entities).filter(|(name, _)| is_q_name(name)) else {
                 p.err = true;
-            }
+                break;
+            };
             i = end + 1;
+            p.entities.declared_attributes(&name, &mut attrs);
             // (…this element's scope: its parent's and its own declarations — all of them first, as their order on the
             // element does not matter to which prefix an attribute has)
             let mut scope = p.scopes.last().cloned().unwrap_or_default();
             for (an, av) in &attrs {
+                // (…`xml` and its namespace are each other's alone, and `xmlns`'s is no prefix's: Namespaces §3)
+                let reserved = *av == units(XML_NS) || *av == units(XMLNS_NS);
                 if an == &units("xmlns") {
+                    p.err |= reserved;
                     scope.insert(Vec::new(), (!av.is_empty()).then(|| av.clone()));
                 } else if let Some(prefix) = an.strip_prefix(&units("xmlns:")[..]) {
-                    if !is_nc_name(prefix) || prefix == units("xmlns") || av.is_empty() {
-                        p.err = true;
-                    } else {
-                        scope.insert(prefix.to_vec(), Some(av.clone()));
-                    }
+                    let xml = prefix == units("xml") && *av == units(XML_NS);
+                    p.err |= !is_nc_name(prefix) || prefix == units("xmlns") || av.is_empty() || (reserved || prefix == units("xml")) && !xml;
+                    scope.insert(prefix.to_vec(), Some(av.clone()));
                 }
             }
+            // (…each attribute's namespace — an `xmlns` one's, or the one its prefix is declared for — and local name, no two
+            // the same: Namespaces §6.3)
+            let mut names: Vec<(Units, Units)> = Vec::new();
             for (an, _) in &attrs {
-                if an == &units("xmlns") || an.starts_with(&units("xmlns:")) {
-                    continue;
-                }
-                if !is_q_name(an) {
-                    p.err = true;
-                    continue;
-                }
-                if let Some(colon) = an.iter().position(|&c| c == u16::from(b':')) {
-                    let prefix = &an[..colon];
-                    if prefix != units("xml") && !scope.contains_key(prefix) {
-                        p.err = true;
-                    }
-                }
+                let colon = an.iter().position(|&c| c == u16::from(b':'));
+                let (prefix, local) = colon.map_or((&[][..], &an[..]), |c| (&an[..c], &an[c + 1..]));
+                let ns = if prefix == units("xmlns") || an == &units("xmlns") {
+                    Some(units(XMLNS_NS))
+                } else if prefix.is_empty() {
+                    Some(Units::new())
+                } else {
+                    scope.get(prefix).cloned().flatten()
+                };
+                let expanded = (ns.unwrap_or_default(), local.to_vec());
+                p.err |= !is_q_name(an) || colon.is_some() && (expanded.0.is_empty() || names.contains(&expanded));
+                names.push(expanded);
             }
             let colon = name.iter().position(|&c| c == u16::from(b':'));
             let (prefix, local) = match colon {
                 Some(c) => (Some(name[..c].to_vec()), name[c + 1..].to_vec()),
                 None => (None, name.clone()),
             };
-            if prefix.as_ref().is_some_and(|pfx| pfx != &units("xml") && !scope.contains_key(pfx)) {
+            if prefix.as_ref().is_some_and(|pfx| !scope.contains_key(pfx)) {
                 p.err = true;
             }
             let ns = scope.get(prefix.as_deref().unwrap_or(&[])).cloned().flatten();
@@ -632,24 +414,14 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
             let contents = if ns == XHTML_NS && local == units("template") { p.steps.handle() } else { 0 };
             p.steps.int(&[OP_XML_ELEMENT, handle]);
             p.steps.ops.extend([Operand::Str(ns), string(prefix.as_deref().unwrap_or(&[])), string(&local), Operand::Int(attrs.len() as i32)]);
-            for (an, av) in attrs {
-                // (…its namespace and local name, where it has a namespace — an `xmlns` one, an `xml:` one, or one whose
-                // prefix the scope declares)
-                let colon = an.iter().position(|&c| c == u16::from(b':'));
-                let (ap, al) = colon.map_or((&[][..], &an[..]), |c| (&an[..c], &an[c + 1..]));
-                let ans = if ap == units("xmlns") || an == units("xmlns") {
-                    units(XMLNS_NS)
-                } else if ap.is_empty() {
-                    Units::new()
-                } else {
-                    scope.get(ap).cloned().flatten().unwrap_or_default()
-                };
-                p.steps.ops.extend([string(&an), string(&ans), string(al), string(&av)]);
+            for ((an, av), (ans, al)) in attrs.iter().zip(&names) {
+                p.steps.ops.extend([string(an), string(ans), string(al), string(av)]);
             }
             p.steps.int(&[contents, OP_APPEND, parent, handle]);
             if script {
-                let line = s[..i].iter().filter(|&&c| c == u16::from(b'\n')).count() + 1;
-                p.steps.int(&[OP_SCRIPT_LINE, handle, line as i32]);
+                let (line, from) = p.line;
+                p.line = (line + s[from..i].iter().filter(|&&c| c == u16::from(b'\n')).count(), i);
+                p.steps.int(&[OP_SCRIPT_LINE, handle, p.line.0 as i32]);
             }
             let element = Open { handle, into: if contents != 0 { contents } else { handle }, name, script };
             if self_close {
@@ -706,7 +478,7 @@ fn context_scope(arena: &crate::dom::RealmArena, context: crate::dom::NodeId) ->
 fn document_steps(src: &[u16], loads: bool) -> Vec<Operand> {
     let mut steps = Steps::new();
     let scope = Scope::from([(units("xml"), Some(units(XML_NS)))]);
-    if parse_into(src, &mut steps, scope, false, 0) {
+    if parse_source(src, &mut steps, scope, false) {
         return steps.ops;
     }
     if loads {
@@ -749,7 +521,7 @@ fn xml_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         Some(c) => {
             let mut steps = Steps::new();
             let initial = context_scope(&crate::dom::dom(scope).arena, c);
-            if !parse_into(&src, &mut steps, initial, true, 0) {
+            if !parse_source(&src, &mut steps, initial, true) {
                 return rv.set_null();
             }
             steps.ops

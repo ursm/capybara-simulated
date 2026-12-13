@@ -264,6 +264,7 @@ mod window_mail;
 mod wasm;
 mod web_locks;
 mod webauthn;
+mod xml_dtd;
 mod xml_parse;
 mod xpath;
 mod yuv;
