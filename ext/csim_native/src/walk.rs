@@ -550,8 +550,8 @@ struct GeneratedState<'a> {
     // The boxes that render with no slot made for them yet — none to name the record by — each its element and which
     // (0 before, 1 after).
     unlinked: Vec<(NodeId, usize)>,
-    // Each `<img>` resolved so far that renders its alt text (`img_alt_text`), with that text's node (none for an empty
-    // one) — the image's one child, as no tree says.
+    // Each `<img>` and image button resolved so far, with the node of the text it renders instead of an image
+    // (`fallback_text`) — its one child, as no tree says — or none where it renders no such text.
     alts: HashMap<NodeId, Option<NodeId>>,
 }
 const GENERATED_TEXT: u32 = u32::MAX;
@@ -598,15 +598,16 @@ impl<'a> Generated<'a> {
         self.state.borrow_mut().of.insert(id, boxes);
         boxes
     }
-    // An `<img>`'s alt text node, where it renders its alt text and that is not empty — made the first time it is asked.
+    // The node of the text an `<img>` or an image button renders instead of an image (`fallback_text`), made the first
+    // time it is asked for.
     fn alt_text(&self, id: NodeId, node: &crate::dom::NodeData) -> Option<NodeId> {
-        if node.rendering_tag() != "img" {
+        if !matches!(node.rendering_tag(), "img" | "input") {
             return None;
         }
         if let Some(&text) = self.state.borrow().alts.get(&id) {
             return text;
         }
-        let alt = img_alt_text(self.arena, id, node).filter(|t| !t.is_empty());
+        let alt = fallback_text(self.arena, id, node);
         let mut st = self.state.borrow_mut();
         let text = alt.map(|t| {
             let tid = NodeId { idx: st.texts.len() as u32, generation: GENERATED_TEXT };
@@ -630,7 +631,7 @@ impl<'a> Generated<'a> {
 // holds none), or None where it generates no box.
 // (…an `<img>` rendering its alt text, a non-replaced element, among those that do: Chrome draws both, Firefox `::after`)
 pub(crate) fn generated_text_of(arena: &RealmArena, id: NodeId, which: usize) -> Option<Vec<u16>> {
-    let generates = |n: &crate::dom::NodeData| !NO_GENERATED_CONTENT.contains(&n.rendering_tag()) || img_alt_text(arena, id, n).is_some();
+    let generates = |n: &crate::dom::NodeData| !NO_GENERATED_CONTENT.contains(&n.rendering_tag()) || fallback_text(arena, id, n).is_some();
     let node = arena.get(id).filter(|n| n.kind == NodeKind::Element && generates(n))?;
     crate::style::eager_pseudo(arena, id, &PSEUDOS[which]).and_then(|style| generated_text(&style, node))
 }
@@ -1695,11 +1696,10 @@ const OWN_CONTEXT_TAGS: &[&str] = &[
 pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> bool {
     match node.rendering_tag() {
         "object" => !crate::rendered::renders_object_fallback(arena, node),
-        "img" => img_alt_text(arena, id, node).is_none(),
+        "img" | "input" => fallback_text(arena, id, node).is_none(),
         tag => matches!(
             tag,
-            "input" | "select" | "textarea" | "meter" | "progress" | "img" | "canvas" | "video" | "audio" | "embed" | "iframe"
-                | "frame" | "svg"
+            "select" | "textarea" | "meter" | "progress" | "canvas" | "video" | "audio" | "embed" | "iframe" | "frame" | "svg"
         ),
     }
 }
@@ -1711,11 +1711,24 @@ pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::
 // box of no natural size where it represents nothing (`img_represents_nothing`) and Chrome's 16x16 where its image is
 // broken. Chrome and Firefox both: `<img alt="hello" width=100 height=50 style="width:30px">` broken is a run of
 // "hello" (Chrome 48x18 with its icon, Firefox 38x22).
-pub(crate) fn img_alt_text(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> Option<Vec<u16>> {
-    if node.rendering_tag() != "img" || node.natural_size.is_some() {
+// An image button (`<input type=image>`) likewise, an inline-block its size properties do apply to — labelled by its
+// `title`, else `Submit`, where it has no `alt` at all (Chrome; Firefox says `Submit Query` whatever its title).
+pub(crate) fn fallback_text(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> Option<Vec<u16>> {
+    let button = match node.rendering_tag() {
+        "img" => false,
+        "input" if node.input_type() == "image" => true,
+        _ => return None,
+    };
+    if node.natural_size.is_some() {
         return None;
     }
-    let alt = node.plain_attr_units("alt").filter(|a| !a.is_empty())?;
+    let text = match node.plain_attr_units("alt") {
+        None if button => node.plain_attr_units("title").filter(|t| !t.is_empty()).unwrap_or_else(|| "Submit".encode_utf16().collect()),
+        alt => alt?,
+    };
+    if text.is_empty() {
+        return None;
+    }
     if arena.image_pending(id) {
         return None;
     }
@@ -1727,7 +1740,7 @@ pub(crate) fn img_alt_text(arena: &RealmArena, id: NodeId, node: &crate::dom::No
         })
     };
     let quirks = || arena.document_mode(Some(arena.shadow_including_root(id))).0;
-    (!(sized() && quirks())).then_some(alt)
+    (!(sized() && quirks())).then_some(text)
 }
 // Whether an `<img>` with no image REPRESENTS NOTHING (HTML §4.8.4.4): its alt text empty, or none and no source — a
 // replaced box of no natural size, as Chrome lays it out: 0x0 with no sizes given, a declared axis kept and the other 0
@@ -1913,7 +1926,7 @@ impl<'a> Walk<'a> {
         }
         // (…a REPLACED element's, not a form control's, which stretches as any box does — Chrome's list box fills its row
         // — but for a `<progress>`, a `<meter>` and a colour well, which the UA style sizes as a replaced one is sized,
-        // and an image button, which IS an image: Chrome's keeps its 50x30 at the start of a 200px area)
+        // and an image button showing its image: Chrome's keeps its 50x30 at the start of a 200px area)
         let node = self.node(id);
         let tag = node.rendering_tag();
         let typed = |t: &str| tag == "input" && node.get_attr("type").is_some_and(|v| v.eq_ignore_ascii_case(t));
@@ -2123,7 +2136,7 @@ impl<'a> Walk<'a> {
             Size::FitContentFunction(_) => 0,
         };
         rec.height_kw = matches!(pos.height, Size::MinContent | Size::MaxContent | Size::FitContent);
-        rec.is_button = tag == "button";
+        rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
             (size_lp(&pos.width), self.basis.w),
             (size_lp(&pos.height), self.basis.h),
@@ -2632,7 +2645,7 @@ impl<'a> Walk<'a> {
                 Intrinsic { ratio: true, ..sized(dim("width", 300.0), dim("height", 150.0)) }
             }
             // (…none where it renders its alt text, and is no replaced element)
-            "img" if img_alt_text(self.arena, id, node).is_some() => return Ok(None),
+            "img" | "input" if fallback_text(self.arena, id, node).is_some() => return Ok(None),
             "img" => match node.natural_size {
                 Some(natural) => Intrinsic::of(natural),
                 // (…one that represents nothing, or whose image is coming, of no natural size: Chrome and Firefox)

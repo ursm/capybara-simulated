@@ -128,14 +128,25 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(size(s, 't')).to eq([185, 21])
   end
 
-  it 'takes an image input for the image it is, and an unknown type for a text field' do
-    s = page_with('<input id="im" type="image"><input id="im2" type="image" width="100" height="40">' \
+  it 'takes an image input for the image or the label it is, and an unknown type for a text field' do
+    s = page_with('<input id="im" type="image" alt=""><input id="im2" type="image" width="100" height="40">' \
                   '<input id="u" type="wibble"><input id="k" type="constructor">')
-    # Chrome: an `image` has no chrome and no box until something decodes, and takes the
+    # Chrome: an `image` has no chrome, and no box where its label is empty until something decodes, and takes the
     # `width`/`height` content attributes as presentation hints the way an `<img>` does.
     expect(size(s, 'im')).to  eq([0, 0])
     expect(size(s, 'im2')).to eq([100, 40])
     expect(style(s, 'im', 'borderTopStyle', 'backgroundColor')).to eq(['none', 'rgba(0, 0, 0, 0)'])
+    # …its label — its `alt`, its `title` where it has none, else `Submit` — as wide as the text, whatever display it has
+    # (Chrome, which puts a 16px icon before it; Firefox fills a block, and says `Submit Query` whatever the title).
+    s2 = page_with('<input id="alt" type="image" alt="hello"><input id="title" type="image" title="hello"><input id="none" type="image">' \
+                   '<input id="submit" type="image" alt="Submit"><input id="block" type="image" alt="hello" style="display:block">' \
+                   '<input id="sized" type="image" alt="hello" width="100" height="40"><span id="text" style="font-size:13.3333px">hello</span>')
+    alt = size(s2, 'alt')
+    expect(alt).to eq([size(s2, 'text')[0], 15])
+    expect(size(s2, 'title')).to eq(alt)
+    expect(size(s2, 'block')).to eq(alt)
+    expect(size(s2, 'none')).to eq(size(s2, 'submit'))
+    expect(size(s2, 'sized')).to eq([100, 40])
     # An unknown type is a text field — including one that names an `Object.prototype` member,
     # which reached the prototype of the type table and measured a FUNCTION as its label.
     expect(size(s, 'u')).to eq([185, 21])

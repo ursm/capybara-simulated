@@ -203,7 +203,7 @@ impl RealmArena {
         self.images.entry(id).or_default()
     }
     // Whether `id`'s image is coming: its current request made for a URL, nothing obtained yet, or one to be made at the
-    // stable state an update awaits — what keeps a sized `<img>` replaced while it loads (walk.rs `img_alt_text`).
+    // stable state an update awaits — what keeps a sized `<img>` replaced while it loads (walk.rs `fallback_text`).
     pub(crate) fn image_pending(&self, id: NodeId) -> bool {
         self.image(id).is_some_and(|r| {
             r.current.state == State::Unavailable && (!r.current.url.is_empty() || r.stable != r.update)

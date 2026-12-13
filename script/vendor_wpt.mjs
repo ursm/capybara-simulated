@@ -421,7 +421,9 @@ const SUPPORT_FILES = [
   'media/2x2-green.mp4',
   'media/2x2-green.webm',
   'media/white.mp4',
-  'media/white.webm'
+  'media/white.webm',
+  // …and input type=image's reftests this image.
+  'media/poster.png'
   // NOTE: service-workers/service-worker (vendored above) ships the FULL upstream
   // test-helpers.sub.js — `service_worker_test` and friends run against the real SW runtime.
   // The hand-written minimal helper that used to live at that path (with_iframe only, while SW

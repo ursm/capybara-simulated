@@ -361,7 +361,7 @@ pub(crate) struct Input {
     // `CLIP_SCROLLS`) — its overflow once the viewport has taken the root's, and the body's where the root has none
     // (`Walk::clip_flags`). No layout reads it: it rides to the box, for the geometry (geometry.rs).
     pub(crate) clip: u8,
-    // A `<button>`: as wide as its CONTENT wants, whatever display it has and however much room it is given
+    // A `<button>`, or an image button that is its label: as wide as its CONTENT wants, whatever display it has and however much room it is given
     // (HTML's button layout IS shrink-to-fit — `block_child_width` routes an auto-width one through the
     // content-sized path), and its baseline is its content's however it scrolls (`child_baselines`).
     pub(crate) is_button: bool,

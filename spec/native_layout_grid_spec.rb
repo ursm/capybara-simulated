@@ -938,12 +938,11 @@ RSpec.describe 'native layout grid' do
     end
   end
 
-  # An image button with no image is its `alt` text, no replaced element, and stretches across its area: 200 x 60 in
-  # Chrome 159 and Firefox 162. The layout still takes it for an image, of no size.
-  it 'leaves an image button without an image unstretched' do
+  # An image button with no image is a button labelled by its `alt`, no replaced element, and stretches across its area —
+  # as Chrome 159's and Firefox 162's, while one that shows its image keeps the image's size.
+  it 'stretches an image button without an image' do
     body = '<div style="font:16px/20px sans-serif;display:grid;grid-template-columns:200px 200px;width:400px"><input type="image" id="m" alt="x"><div style="height:60px"></div></div>'
     expect_layout(body)
-    expect_shared_gap(laid_out_rect(body)[2], shared: 0, chrome: 200, what: 'the width')
-    expect_shared_gap(laid_out_rect(body)[3], shared: 0, chrome: 60, what: 'the height')
+    expect(laid_out_rect(body)).to eq([0, 0, 200, 60])
   end
 end

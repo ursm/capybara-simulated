@@ -55662,16 +55662,8 @@ html/rendering/non-replaced-elements/the-page/iframe-scrolling-attribute.html:
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/canvas-aspect-ratio.html:
 - 'Computed style test: canvas with {"width":"0.5","height":"1.5"}'
 - 'Computed style test: canvas with {"width":"10%","height":"20"}'
-html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-align-right-1.html:
-- "== html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-align-right-ref.html
-  (both renderings blank)"
-html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-align-right-2.html:
-- "== html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-align-right-ref.html
-  (both renderings blank)"
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-border-radius.html:
 - "!= html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-border-radius-notref.html"
-html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-image-inline-alt.html:
-- "== html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-image-inline-alt-ref.html"
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/textarea-scrollheight-empty.html:
 - Textarea scrollHeight shouldn't collapse under a line height
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/video-aspect-ratio.html:
@@ -55922,8 +55914,6 @@ html/semantics/forms/the-input-element/checkable-active-onblur.html:
 html/semantics/forms/the-input-element/color.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
-html/semantics/forms/the-input-element/image01.html:
-- "== html/semantics/forms/the-input-element/image01-ref.html (both renderings blank)"
 html/semantics/forms/the-input-element/radio-focused-and-scrolled-into-view.html:
 - Focusing offscreen radio via keyboard should scroll it into view
 html/semantics/forms/the-input-element/range-intrinsic-size.html:
