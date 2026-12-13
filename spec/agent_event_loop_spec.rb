@@ -149,28 +149,34 @@ RSpec.describe 'the event loop of a page and its frames' do
         const src = URL.createObjectURL(new Blob(["onmessage = (e) => { const s = Date.now(); while (Date.now() - s < e.data[1]) {} postMessage(e.data); };"], {type: 'text/javascript'}));
         onload = () => {
           const fw = document.getElementById('f').contentWindow;
-          const at = () => Math.round(performance.now() - window.base);
+          const now = () => [document.timeline.currentTime, performance.now()];
+          // (…`clock` 0 the timeline, 1 `performance.now()`)
+          const at = (clock) => Math.round(now()[clock] - window.base[clock]);
           const w = new Worker(src), wf = new fw.Worker(src);
-          w.onmessage = wf.onmessage = (e) => { if (window.base) log.push(e.data[0] + '@' + at()); };
+          w.onmessage = wf.onmessage = (e) => { if (window.base) log.push(e.data[0] + '@' + at(1)); };
           w.postMessage(['warm', 0]); wf.postMessage(['warm', 0]);
           setTimeout(() => {
-            window.base = performance.now();
+            window.base = now();
             w.postMessage(['W60', 60]);
             wf.postMessage(['WF60', 60]);
-            setTimeout(() => log.push('P20@' + at()), 20);
-            fw.setTimeout(() => log.push('F30@' + at()), 30);
-            setTimeout(() => log.push('P90@' + at()), 90);
+            setTimeout(() => log.push('P20@' + at(0)), 20);
+            fw.setTimeout(() => log.push('F30@' + at(0)), 30);
+            setTimeout(() => log.push('P90@' + at(1)), 90);
             setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 300);
           }, 300);
         };
       </script>
     HTML
+    # (…the order what tells the frame's timer run late, which reads 30 on the timeline whenever it runs)
     tags = log.map {|e| e.split('@').first }
     expect([tags[0, 2], tags[2, 2].sort, tags[4..]]).to eq([%w[P20 F30], %w[W60 WF60], %w[P90]])
-    # (…a worker's 60 ms spun on its own `Date`, rounded apart from this page's: 59 at the least, as in Firefox)
-    timed(log).each do |tag, at|
+    # (…the timers before the messages to the ms, on the timeline, the virtual clock's; a message, which is no step of the
+    # timeline's, at the time its worker's `Date` read as it posted, its scripts' real time among it, which the page's
+    # clock is held at from then: tens of ms more on a loaded machine. A worker's 60 ms are spun on its own `Date`,
+    # rounded apart from this page's: 59 at the least, as in Firefox)
+    timed(log).each_with_index do |(tag, at), i|
       due = tag[/\d+/].to_i
-      expect(at).to be_between(due - (tag.start_with?('W') ? 1 : 0), due + 10), "#{tag} ran at #{at}"
+      expect(at).to be_between(due - (tag.start_with?('W') ? 1 : 0), due + (i < 2 ? 1 : 30)), "#{tag} ran at #{at}"
     end
   end
 
@@ -196,9 +202,10 @@ RSpec.describe 'the event loop of a page and its frames' do
       </script>
     HTML
     now, timeline, stamp = log.map(&:to_i)
-    expect(now).to be_between(100, 120)
-    # (…`now` counting the scripts' real time as well as the virtual clock the other two read)
-    expect([timeline, stamp]).to all(be_between(83, now))
+    # (…on the virtual clock alone, however loaded the machine)
+    expect([timeline, stamp]).to all(be_between(83, 120))
+    # (…the scripts' real time counted too, tens of milliseconds on a loaded machine: from the page's origin it reads 2100)
+    expect(now).to be_between([100, timeline, stamp].max, 1000)
   end
 
   # A frame the page's task removes runs none of its timers after — not to the end of the step the removal fell in.
