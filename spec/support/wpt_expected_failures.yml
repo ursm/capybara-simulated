@@ -464,19 +464,10 @@ css/css-flexbox/dynamic-grid-flex-abspos.html:
 - ".relpos 4"
 - ".relpos 8"
 css/css-flexbox/flex-aspect-ratio-img-column-011.html:
-- ".flexbox 1"
 - ".flexbox 10"
-- ".flexbox 3"
-- ".flexbox 4"
-- ".flexbox 5"
 - ".flexbox 7"
 css/css-flexbox/flex-aspect-ratio-img-column-017.html:
 - img 1
-css/css-flexbox/flex-aspect-ratio-img-row-005.html:
-- img 1
-- img 2
-- img 3
-- img 4
 css/css-flexbox/flex-aspect-ratio-img-row-013.html:
 - img 1
 - img 2
@@ -566,33 +557,16 @@ css/css-flexbox/flexitem-stretch-image.html:
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_min-auto-size.html:
 - Computed min-width/min-height of specified auto with display:none which would otherwise
   have been a flex item.
-css/css-flexbox/image-as-flexitem-size-001.html:
-- ".flexbox > img 10"
-- ".flexbox > img 11"
-- ".flexbox > img 3"
-- ".flexbox > img 4"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-css/css-flexbox/image-as-flexitem-size-001v.html:
-- ".flexbox > img 10"
-- ".flexbox > img 11"
-- ".flexbox > img 3"
-- ".flexbox > img 4"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
 css/css-flexbox/image-as-flexitem-size-002.html:
 - ".flexbox > img 4"
 css/css-flexbox/image-as-flexitem-size-002v.html:
 - ".flexbox > img 4"
 css/css-flexbox/image-as-flexitem-size-003.html:
 - ".flexbox > img 1"
-- ".flexbox > img 10"
-- ".flexbox > img 11"
 - ".flexbox > img 12"
 - ".flexbox > img 14"
 - ".flexbox > img 18"
 - ".flexbox > img 2"
-- ".flexbox > img 3"
 - ".flexbox > img 4"
 - ".flexbox > img 5"
 - ".flexbox > img 6"
@@ -601,13 +575,10 @@ css/css-flexbox/image-as-flexitem-size-003.html:
 - ".flexbox > img 9"
 css/css-flexbox/image-as-flexitem-size-003v.html:
 - ".flexbox > img 1"
-- ".flexbox > img 10"
-- ".flexbox > img 11"
 - ".flexbox > img 12"
 - ".flexbox > img 14"
 - ".flexbox > img 18"
 - ".flexbox > img 2"
-- ".flexbox > img 3"
 - ".flexbox > img 4"
 - ".flexbox > img 5"
 - ".flexbox > img 6"
@@ -638,24 +609,6 @@ css/css-flexbox/image-as-flexitem-size-004v.html:
 - ".flexbox > img 6"
 - ".flexbox > img 7"
 - ".flexbox > img 8"
-css/css-flexbox/image-as-flexitem-size-005.html:
-- ".flexbox > img 1"
-- ".flexbox > img 18"
-- ".flexbox > img 2"
-- ".flexbox > img 4"
-- ".flexbox > img 5"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-- ".flexbox > img 8"
-css/css-flexbox/image-as-flexitem-size-005v.html:
-- ".flexbox > img 1"
-- ".flexbox > img 18"
-- ".flexbox > img 2"
-- ".flexbox > img 4"
-- ".flexbox > img 5"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-- ".flexbox > img 8"
 css/css-flexbox/image-as-flexitem-size-006.html:
 - ".flexbox > img 1"
 - ".flexbox > img 15"
@@ -674,20 +627,6 @@ css/css-flexbox/image-as-flexitem-size-006v.html:
 - ".flexbox > img 6"
 - ".flexbox > img 7"
 - ".flexbox > img 8"
-css/css-flexbox/image-as-flexitem-size-007.html:
-- ".flexbox > img 10"
-- ".flexbox > img 11"
-- ".flexbox > img 3"
-- ".flexbox > img 4"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-css/css-flexbox/image-as-flexitem-size-007v.html:
-- ".flexbox > img 10"
-- ".flexbox > img 11"
-- ".flexbox > img 3"
-- ".flexbox > img 4"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
 css/css-flexbox/inline-flexbox-wrap-vertically-width-calculation.html:
 - ".inline-flexbox 14"
 - ".inline-flexbox 6"
@@ -760,8 +699,6 @@ css/css-flexbox/percentage-size-quirks-004.html:
 css/css-flexbox/position-relative-stretch-height-001.html:
 - 'height: stretch against definite parent, top: 50%'
 - 'height: stretch inside stretched flex item, top: 50%'
-css/css-flexbox/relayout-input.html:
-- "#target 1"
 css/css-font-loading/idlharness.https.html:
 - 'FontFace interface: attribute features'
 - 'FontFace interface: attribute palettes'
@@ -950,15 +887,9 @@ css/css-sizing/aspect-ratio/flex-aspect-ratio-013.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-014.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-015.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-017.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-019.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-021.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-023.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-024.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
@@ -969,8 +900,6 @@ css/css-sizing/aspect-ratio/flex-aspect-ratio-026.html:
 css/css-sizing/aspect-ratio/flex-aspect-ratio-027.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-028.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-030.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
@@ -984,8 +913,6 @@ css/css-sizing/aspect-ratio/flex-aspect-ratio-055.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-sizing/aspect-ratio/floats-aspect-ratio-001.html:
 - "== css/css-sizing/aspect-ratio/floats-aspect-ratio-001-ref.html"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-005.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/grid-aspect-ratio-012.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/grid-aspect-ratio-024.html:
@@ -1014,18 +941,6 @@ css/css-sizing/aspect-ratio/intrinsic-size-008.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/intrinsic-size-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/intrinsic-size-020.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/intrinsic-size-021.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/intrinsic-size-022.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/intrinsic-size-023.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/intrinsic-size-024.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/intrinsic-size-025.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/quirks-mode-003.html:
 - 'body height should match documentElement due to min-height: auto'
 css/css-sizing/aspect-ratio/replaced-element-002.html:
@@ -1046,23 +961,6 @@ css/css-sizing/aspect-ratio/replaced-element-026.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/replaced-element-027.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/replaced-element-043.html:
-- canvas 109
-- canvas 110
-- canvas 146
-- canvas 147
-- canvas 148
-- canvas 149
-- canvas 150
-- canvas 151
-- canvas 157
-- canvas 163
-- canvas 169
-- canvas 175
-- canvas 25
-- canvas 31
-- canvas 73
-- canvas 79
 css/css-sizing/aspect-ratio/select-element-001.html:
 - "== css/css-sizing/aspect-ratio/select-element-001-ref.html"
 css/css-transforms/2d-rotate-001.html:
@@ -55699,8 +55597,6 @@ html/rendering/replaced-elements/the-select-element/customizable-select/min-size
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-001-ref.html"
 html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002.html:
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002-ref.html"
-html/rendering/replaced-elements/the-select-element/customizable-select/min-width-in-flex.html:
-- "== html/rendering/replaced-elements/the-select-element/customizable-select/min-width-in-flex-ref.html"
 html/rendering/replaced-elements/the-select-element/select-1-block-size-001.html:
 - "== html/rendering/replaced-elements/the-select-element/select-1-block-size-001-ref.html"
 html/rendering/replaced-elements/the-select-element/select-1-block-size.html:
@@ -56101,8 +55997,6 @@ html/semantics/forms/the-select-element/customizable-select/select-appearance-op
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-button-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-picker-select-border.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-picker-select-border-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-appearance-sizing-in-flex.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-sizing-in-flex-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-switching-invalidation.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-switching-invalidation-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-writing-mode-vertical-lr.html:

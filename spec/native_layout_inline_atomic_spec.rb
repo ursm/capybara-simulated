@@ -530,15 +530,14 @@ RSpec.describe 'native layout inline-atomic' do
         expect_layout(body)
       end
     end
-    # An intrinsic-size KEYWORD width on a replaced element is its intrinsic size, in a cell as on a line. GAP: in a
-    # cell, native measures the keyword-width image out of the cell's max-content and wraps it under the `a` (y 22, the
-    # page 36 tall), where Chrome keeps it on the line at 11.11 (y 4, 18 tall) as it does a declared 20px.
+    # An intrinsic-size KEYWORD width on a replaced element is the width its height gives it, in a cell as on a line:
+    # the cell is as wide as the line holding it, where it wrapped under the `a`. Chrome's y, as a declared 20px's.
     it 'lays out an inline image with an intrinsic-size keyword width' do
       img = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
-      {'width:fit-content' => 22, 'width:max-content' => 22, 'width:20px' => 4}.each do |width, y|
+      %w[width:fit-content width:max-content width:20px].each do |width|
         body = %(<table style="border-spacing:0"><tr><td style="padding:0">a <img id="m" style="#{width};height:10px" src="#{img}"></td></tr></table>)
         expect_layout(body)
-        expect_shared_gap(laid_out_rect(body)[1], shared: y, chrome: 4, what: body)
+        expect(laid_out_rect(body)[1]).to eq(4), body
       end
       expect_layout(%(<div style="width:400px">a <img style="width:20px;height:10px" src="#{img}"> b</div>))
     end

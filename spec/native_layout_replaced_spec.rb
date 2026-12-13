@@ -38,6 +38,62 @@ RSpec.describe 'native layout replaced-leaf' do
     expect(rendered_width(row, 'select')).to be_within(0.05).of(292.89)
   end
 
+  # The width a replaced box wants of itself is what its height gives it through its ratio, where it declares one or a
+  # `min-height` / `max-height` leaves it one: the box shrunk to fit around it is that wide, and a flex item starts there.
+  # Read off its natural width alone, an icon of `height: 16px` and a square view box was nothing wide in such a box (and
+  # an image's box as wide as the image unscaled). Widths of [the container, the box], Chrome's and Firefox's.
+  it 'takes the width a replaced box wants from its height' do
+    svg    = '<svg viewBox="0 0 20 10" style="display:block;%s"></svg>'
+    canvas = '<canvas width="100" height="50" style="display:block;%s"></canvas>'
+
+    boxes = {
+      [svg, 'height:20px']                                                  => 40,
+      [svg, 'height:20px;max-width:100%']                                   => 40,
+      [svg, 'height:20px;padding:0 5px']                                    => 50,
+      [svg, 'height:20px;padding:5px;box-sizing:border-box']                => 30,
+      [svg, 'height:20px;max-width:30px']                                   => 30,
+      [svg, 'height:20px;aspect-ratio:1']                                   => 20,
+      [svg, 'height:20px;aspect-ratio:1;box-sizing:border-box;padding:3px'] => 20,
+      [svg, 'min-height:80px']                                              => 160,
+      [canvas, 'height:20px']                                               => 40,
+      [canvas, 'max-height:20px;max-width:100%']                            => 40,
+      [canvas, 'min-height:80px']                                           => 160,
+      [canvas, 'height:20px;min-width:70px']                                => 70
+    }
+
+    containers = [
+      'display:inline-block',
+      'display:inline-flex',
+      'display:inline-flex;flex-direction:column',
+      'display:inline-grid',
+      'float:left',
+      'position:absolute'
+    ]
+
+    shapes = containers.product(boxes.to_a).map {|css, ((box, size), width)|
+      [%(<div style="#{css}">#{box.sub('%s') { size }}</div>), [width, width]]
+    }
+
+    # …a flex item of a row with room for it, and the height of one squeezed below its width
+    squeezed = '<svg id="squeezed" viewBox="0 0 20 10" width="60" style="display:block"></svg>'
+    shapes << [%(<div style="display:flex">#{svg.sub('%s', 'height:20px')}</div>), [300, 40]]
+    shapes << [%(<div style="display:flex">#{svg.sub('%s', 'max-height:20px')}</div>), [300, 40]]
+    shapes << [%(<div style="display:flex;width:30px">#{squeezed}</div>), [30, 30]]
+    # …whose automatic minimum is no more than the width it declares (Flexbox §4.5)
+    shapes << ['<div style="display:flex;width:60px"><input style="width:100px"></div>', [60, 108]]
+    shapes << ['<div style="display:flex;width:60px"><iframe style="width:80px;height:20px"></iframe></div>', [60, 84]]
+
+    session = simulated_session(page(shapes.map {|html, _| %(<div class="c" style="width:300px;height:100px">#{html}</div>) }.join))
+    session.visit '/'
+
+    got = session.evaluate_script(<<~JS)
+      [...document.querySelectorAll('.c > div')].map((c) => [c, c.firstChild].map((e) => e.getBoundingClientRect().width))
+    JS
+
+    expect(shapes.map(&:first).zip(got)).to eq(shapes)
+    expect(session.evaluate_script("document.getElementById('squeezed').getBoundingClientRect().height")).to eq(15)
+  end
+
   # An `<svg>`'s intrinsic size is its `width` / `height` attributes where they are absolute lengths, and its `viewBox`
   # its ratio (SVG 2 §8.2): what a flex item's basis reads. Read off the viewBox alone, every icon set's
   # `<svg width="16" height="16">` was 300 wide in a flex row — a Tailwind icon button 36 tall. Chrome's [w, h] for the

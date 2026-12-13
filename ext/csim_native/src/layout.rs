@@ -4485,7 +4485,7 @@ fn measure_uncached(
         // `item_auto_height`): an image, or a box with an intrinsic RATIO, has none of its own to hold (Chrome:
         // an img in a 20px column shrinks to 13.33); a ratio-less control keeps its intrinsic height (an input
         // stays 21) — `shrinks_to_nothing`, decided where the intrinsic size is.
-        let (_, h) = if n.item_auto_height && n.shrinks_to_nothing { (0.0, 0.0) } else { replaced_box(&n, w) };
+        let h = if n.item_auto_height && n.shrinks_to_nothing { 0.0 } else { replaced_height(&n, w) };
         boxes[i].nid = n.nid;
         boxes[i].w = w;
         boxes[i].h = h;
@@ -5353,9 +5353,8 @@ fn flex_row_sizes(
         } else if k.flex_basis_kw != 1 && !is_auto(k.width) {
             k.width + extra
         } else if k.replaced {
-            // A replaced item's base is its intrinsic width plus its edges — a ratio-only one takes the room.
             content_based[p] = true;
-            if k.ratio_only { (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0) } else { k.intrinsic_w + edges }
+            replaced_own_width(&k, Some((content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0)))?
         } else {
             content_based[p] = true;
             // What the item's CONTENT wants, its BASIS-LESS edges corrected to the real ones: a percentage
@@ -7539,8 +7538,9 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     let (inner_min, inner_max) = if !is_auto(n.decl_w) {
         let w = if n.decl_border_box { (n.decl_w - extra).max(0.0) } else { n.decl_w };
         (w, w)
-    } else if n.replaced && !n.ratio_only {
-        (n.intrinsic_w, n.intrinsic_w) // a replaced box wants its intrinsic width (a ratio-only one, its container's)
+    } else if let Some(w) = Some(&n).filter(|n| n.replaced).and_then(|n| replaced_own_width(n, None)) {
+        let w = (w - n.edges_x()).max(0.0);
+        (w, w)
     } else if n.display == DISPLAY_FLEX {
         flex_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?
     } else if n.display == DISPLAY_TABLE {
@@ -7722,8 +7722,9 @@ fn runs_intrinsic(n: &Input, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[
 // width (border-box per `box-sizing`; a percentage is auto, `decl_w`).
 fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
     let n = inputs[i].get();
-    if n.replaced && !n.ratio_only && !n.lays_out_children {
-        return Some(n.intrinsic_w); // the intrinsic width, edges not counted
+    let declared = |n: &Input| if n.decl_border_box { n.decl_w } else { n.decl_w + n.edges_x() };
+    if let Some(w) = Some(&n).filter(|n| n.replaced && !n.lays_out_children).and_then(|n| replaced_own_width(n, None)) {
+        return Some(if is_auto(n.decl_w) { w } else { declared(&n).min(w) });
     }
     // A TABLE answers for itself, and its figure is already a BORDER box (the frame included), so no edges go on
     // top of it — `intrinsic_widths` returns its own algorithm's, a declared width still pinning it.
@@ -7742,8 +7743,7 @@ fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     if is_auto(n.decl_w) {
         return Some(content);
     }
-    let declared = if n.decl_border_box { n.decl_w } else { n.decl_w + n.edges_x() };
-    Some(declared.min(content))
+    Some(declared(&n).min(content))
 }
 
 // A flex container's (min-content, max-content) CONTENT widths (CSS Flexbox §9.9.1, coarsely): its in-flow
@@ -8687,6 +8687,31 @@ fn child_baselines(order: impl Iterator<Item = usize> + Clone, inputs: &[Cell<In
 // the other axis from a declared one (or from the room, for a ratio-only box); min/max clamp through the ratio
 // (the binding clamp scales the content box, the other axis follows) or plainly without one; a
 // border box is floored at its own edges. Never auto-height: a replaced box is definite.
+// …and the width, edges in, it wants of itself, whatever its own width is declared: its natural one, or what its height —
+// as declared, or as a `min-height` or `max-height` leaves it — gives it through its ratio. A ratio-only box with no
+// height of its own takes the `room` on offer; None where none is, and no `min-height` gives it one. (Chrome and Firefox:
+// a shrink-to-fit box around an icon of `height: 16px` and a square view box is 16px wide.)
+fn replaced_own_width(n: &Input, room: Option<f64>) -> Option<f64> {
+    let k = Input { width: f64::NAN, min_w: f64::NAN, max_w: f64::NAN, ..*n };
+    if !k.ratio_only || !is_auto(k.height) {
+        return Some(replaced_box(&k, 0.0).0);
+    }
+    match room {
+        Some(room) => Some(replaced_box(&k, room).0),
+        None if k.min_h > 0.0 => Some(replaced_box(&Input { height: k.min_h, ..k }, 0.0).0),
+        None => None,
+    }
+}
+// …and its height at the border-box width `w` it is laid out at: the one of its own size, or — squeezed or stretched to
+// another by its container — through its ratio from that width.
+fn replaced_height(n: &Input, w: f64) -> f64 {
+    let (own, h) = replaced_box(n, w);
+    if (own - w).abs() < 1e-6 || !n.ratio || !is_auto(n.height) {
+        return h;
+    }
+    let width = if n.border_box { w } else { (w - n.edges_x()).max(0.0) };
+    replaced_box(&Input { width, min_w: f64::NAN, max_w: f64::NAN, ..*n }, w).1
+}
 fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
     let (extra_w, extra_h) = (n.edges_x(), n.edges_y());
     let (w_decl, h_decl) = (!is_auto(n.width), !is_auto(n.height));
@@ -8727,21 +8752,25 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
         let sw = if cw > 0.0 { (clamp_w(width) - rx) / cw } else { 1.0 };
         let sh = if ch > 0.0 { (clamp_h(height) - ry) / ch } else { 1.0 };
         let (auto_w_axis, auto_h_axis) = (!w_decl, !h_decl);
-        let scale = if auto_w_axis && auto_h_axis {
-            if sw == 1.0 { sh } else if sh == 1.0 { sw } else if (sw < 1.0) != (sh < 1.0) { 0.0 } else if sw < 1.0 { sw.min(sh) } else { sw.max(sh) }
-        } else if auto_h_axis {
-            sw
-        } else if auto_w_axis {
-            sh
-        } else {
-            0.0
+        // (…none where the clamps pull the axes apart, or both are declared: each by its own)
+        let scale = match (auto_w_axis, auto_h_axis) {
+            (true, true) if sw == 1.0 => Some(sh),
+            (true, true) if sh == 1.0 => Some(sw),
+            (true, true) if (sw < 1.0) != (sh < 1.0) => None,
+            (true, true) => Some(if sw < 1.0 { sw.min(sh) } else { sw.max(sh) }),
+            (false, true) => Some(sw),
+            (true, false) => Some(sh),
+            (false, false) => None,
         };
-        if scale == 0.0 || scale == 1.0 {
-            width = clamp_w(width);
-            height = clamp_h(height);
-        } else {
-            width = clamp_w(cw * scale + rx);
-            height = clamp_h(ch * scale + ry);
+        match scale.filter(|&s| s != 1.0) {
+            Some(scale) => {
+                width = clamp_w(cw * scale + rx);
+                height = clamp_h(ch * scale + ry);
+            }
+            None => {
+                width = clamp_w(width);
+                height = clamp_h(height);
+            }
         }
     } else {
         width = clamp_w(width);
