@@ -56257,8 +56257,6 @@ html/semantics/popovers/light-dismiss-event-ordering.html:
 - Tests the order of pointer/mouse events during popover light dismiss.
 html/semantics/popovers/light-dismiss-remove-target.html:
 - Light dismiss should still happen if the clicked element is removed during pointerdown.
-html/semantics/popovers/popover-alignment-001.html:
-- "== html/semantics/popovers/popover-alignment-001-ref.html"
 html/semantics/popovers/popover-alignment-002.html:
 - "== html/semantics/popovers/popover-alignment-002-ref.html"
 html/semantics/popovers/popover-anchor-multicol-display.html:

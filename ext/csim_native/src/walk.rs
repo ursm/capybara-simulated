@@ -739,22 +739,29 @@ enum Kw {
     SpaceEvenly,
     Other,
 }
-// A grid item's self-alignment keyword as layout.rs `GRID_*`: `normal` stretch but on a box that keeps its own size
-// (`sized`), at the start.
-fn grid_self_code(kw: Kw, sized: bool) -> u8 {
+// A box's self-alignment keyword in one axis as layout.rs `GRID_*`, a PHYSICAL side of the room it is aligned in: `normal`
+// stretch but on a box that keeps its own size (`sized`), at the start. Whether that axis runs back from the right:
+// `reversed` the room's, `own_reversed` the box's.
+fn self_code(kw: Kw, sized: bool, reversed: bool, own_reversed: bool) -> u8 {
     use crate::layout::{GRID_CENTER, GRID_END, GRID_START, GRID_STRETCH};
+    let side = |end: bool| if end { GRID_END } else { GRID_START };
     match kw {
         Kw::Stretch => GRID_STRETCH,
-        Kw::Normal | Kw::Auto | Kw::Other => if sized { GRID_START } else { GRID_STRETCH },
+        Kw::Normal | Kw::Auto | Kw::Other if !sized => GRID_STRETCH,
         Kw::Center => GRID_CENTER,
-        Kw::End | Kw::FlexEnd | Kw::SelfEnd | Kw::Right | Kw::LastBaseline => GRID_END,
-        _ => GRID_START,
+        Kw::Left => GRID_START,
+        Kw::Right => GRID_END,
+        Kw::End | Kw::FlexEnd | Kw::LastBaseline => side(!reversed),
+        Kw::SelfStart => side(own_reversed),
+        Kw::SelfEnd => side(!own_reversed),
+        _ => side(reversed),
     }
 }
 // …a grid's anonymous item's, `auto` in both axes: its container's `justify-items` / `align-items`.
 fn anonymous_self(container: &ComputedValues) -> [u8; 2] {
     let pos = container.get_position();
-    [grid_self_code(align_kw(pos.justify_items.computed.0 .0), false), grid_self_code(align_kw(pos.align_items.0), false)]
+    let reversed = starts_at_right(container);
+    [self_code(align_kw(pos.justify_items.computed.0 .0), false, reversed, reversed), self_code(align_kw(pos.align_items.0), false, false, false)]
 }
 fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
     use style::values::specified::align::AlignFlags as F;
@@ -1939,7 +1946,7 @@ impl<'a> Walk<'a> {
     // `justify-self` / `align-self`, `auto` its container's `justify-items` / `align-items` (CSS Box Alignment 3 §6) —
     // `normal` STRETCH but on a replaced box, which keeps its own size at the start, and in the block axis of one with
     // a preferred aspect ratio, whose height its width gives it (Chrome: an `aspect-ratio: 1` item fills its 100px
-    // column and is 100 tall); a baseline coarsely `start`; `left` / `right` the inline start and end.
+    // column and is 100 tall); a baseline coarsely `start`.
     fn grid_self(&self, id: NodeId, style: &ComputedValues) -> [u8; 2] {
         let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [crate::layout::GRID_STRETCH; 2] };
         // (…a REPLACED element's, not a form control's, which stretches as any box does — Chrome's list box fills its row
@@ -1952,11 +1959,18 @@ impl<'a> Walk<'a> {
         let replaced = replaced_or_control(self.arena, id, node) && (!widget_tag(tag) || sized_control);
         let ratio = preferred_ratio(style).is_some();
         let (pos, ppos) = (style.get_position(), ps.get_position());
-        let own = |own: Kw, items: Kw| if own == Kw::Auto { items } else { own };
-        [
-            grid_self_code(own(align_kw(pos.justify_self.0), align_kw(ppos.justify_items.computed.0 .0)), replaced),
-            grid_self_code(own(align_kw(pos.align_self.0), align_kw(ppos.align_items.0)), replaced || ratio),
-        ]
+        // (…at its start beside an `auto` margin, which takes the room itself, CSS Grid 2 §10.2 — none for an out-of-flow
+        // box's static position, where it is 0)
+        let margin = style.get_margin();
+        let in_flow = !matches!(style.get_box().clone_position(), Position::Absolute | Position::Fixed);
+        let own = |own: Kw, items: Kw, auto_margin: bool| match own {
+            _ if auto_margin && in_flow => Kw::Start,
+            Kw::Auto => items,
+            own => own,
+        };
+        let across = own(align_kw(pos.justify_self.0), align_kw(ppos.justify_items.computed.0 .0), margin.margin_left.is_auto() || margin.margin_right.is_auto());
+        let down = own(align_kw(pos.align_self.0), align_kw(ppos.align_items.0), margin.margin_top.is_auto() || margin.margin_bottom.is_auto());
+        [self_code(across, replaced, starts_at_right(&ps), starts_at_right(style)), self_code(down, replaced || ratio, false, false)]
     }
 
     // Whether `id` is a GRID ITEM stretched in its inline axis explicitly: `justify-self: stretch`, or `auto` under its
@@ -3145,12 +3159,16 @@ impl<'a> Walk<'a> {
         // distributes them in what they leave; its rows at the start where a row template, which no row sizing here
         // models, sizes them — but one of `auto` tracks alone is sized as the implicit rows are, its tracks rows there
         // whether or not an item fills them: Chrome's `repeat(2, auto)` in 200px with three items is three rows of 100)
+        let reversed = starts_at_right(style);
         let content = |kw: Kw| {
             use crate::layout::{GRID_CENTER, GRID_END, GRID_SPACE_AROUND, GRID_SPACE_BETWEEN, GRID_SPACE_EVENLY, GRID_START, GRID_STRETCH};
             match kw {
                 Kw::Normal | Kw::Stretch | Kw::Auto => GRID_STRETCH,
                 Kw::Center => GRID_CENTER,
-                Kw::End | Kw::FlexEnd | Kw::Right => GRID_END,
+                Kw::End | Kw::FlexEnd => GRID_END,
+                // (…the inline axis's alone: a physical side)
+                Kw::Left if reversed => GRID_END,
+                Kw::Right if !reversed => GRID_END,
                 Kw::SpaceBetween => GRID_SPACE_BETWEEN,
                 Kw::SpaceAround => GRID_SPACE_AROUND,
                 Kw::SpaceEvenly => GRID_SPACE_EVENLY,
@@ -4200,6 +4218,11 @@ impl<'a> Walk<'a> {
         r.flex_cross_align = 0;
         r.rel_x = 0.0;
         r.rel_y = 0.0;
+        // (…in the containing block's axes, where its own alignment is not `auto`, which is `normal` there: CSS Box Alignment 3
+        // §6.1.1, §6.2.1)
+        let reversed = cb.and_then(|cb| self.style(cb).ok()).is_some_and(|cb| starts_at_right(&cb));
+        let inset_self = [self_code(align_kw(pos.justify_self.0), false, reversed, starts_at_right(&style)), self_code(align_kw(pos.align_self.0), false, false, false)];
+        self.inputs[at as usize].inset_self = inset_self;
         Ok(at)
     }
 
@@ -5207,6 +5230,7 @@ pub(crate) fn fresh_record() -> Input {
         aspect_content: false,
         stretch_x: false,
         grid_self: [0, 0],
+        inset_self: [0, 0],
         grid_justify: 0,
         grid_align: 0,
         cell_valign: 0,

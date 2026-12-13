@@ -64,7 +64,7 @@ pub(crate) const DISPLAY_TABLE_ROW: u8 = 6;
 // track width — rows are content-height or the declared `grid-auto-rows` (a coarse row model: no row template
 // sizing). An out-of-flow child is positioned against its containing block, as a block's is (`place_out_of_flow`).
 pub(crate) const DISPLAY_GRID: u8 = 7;
-// A grid item's self-alignment in one axis (`Input::grid_self`).
+// A box's self-alignment in one axis of the room it has (`Input::grid_self`, `Input::inset_self`), by its PHYSICAL sides.
 pub(crate) const GRID_STRETCH: u8 = 0;
 pub(crate) const GRID_START: u8 = 1;
 pub(crate) const GRID_CENTER: u8 = 2;
@@ -405,8 +405,10 @@ pub(crate) struct Input {
     // container's `justify-items: stretch`), which wins over its ratio there, where `normal` lets the ratio size it.
     pub(crate) stretch_x: bool,
     // A GRID ITEM's self-alignment in its area, `[inline, block]` (`GRID_STRETCH` … `GRID_END`): stretched to fill it,
-    // or its own size placed at its start, centre or end (CSS Box Alignment 3 §6.1, §6.2).
+    // or its own size placed at its left or top, centre, right or bottom (CSS Box Alignment 3 §6.1, §6.2).
     pub(crate) grid_self: [u8; 2],
+    // …and an OUT-OF-FLOW box's between its insets, where neither of an axis is `auto` (CSS Positioned Layout 3 §4.1).
+    pub(crate) inset_self: [u8; 2],
     // …and a GRID CONTAINER's `justify-content` (`GRID_*`): `normal` / `stretch` its auto columns stretched to fill it
     // (§11.8), any other its columns at their own sizes, placed at its start, centre or end.
     pub(crate) grid_justify: u8,
@@ -587,7 +589,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -698,6 +700,7 @@ impl Input {
             && aspect_content.bit_eq(&o.aspect_content)
             && stretch_x.bit_eq(&o.stretch_x)
             && grid_self.bit_eq(&o.grid_self)
+            && inset_self.bit_eq(&o.inset_self)
             && grid_justify.bit_eq(&o.grid_justify)
             && grid_align.bit_eq(&o.grid_align)
             && cell_valign.bit_eq(&o.cell_valign)
@@ -8336,13 +8339,30 @@ fn grid_distribute(code: u8, free: f64, n: usize) -> (f64, f64) {
         _ => (0.0, 0.0),
     }
 }
-// Where a grid item's own size sits in the room its area leaves it, as a fraction of that room (`Input::grid_self`).
-fn grid_align_frac(code: u8) -> f64 {
+// Where a box of its own size sits in the room it is aligned in, as a fraction of what it leaves of that (`GRID_*`) — one
+// to stretch that is another size at the start, the right one of an axis running back from it (`reversed`).
+fn grid_align_frac(code: u8, reversed: bool) -> f64 {
     match code {
         GRID_CENTER => 0.5,
         GRID_END => 1.0,
+        GRID_STRETCH if reversed => 1.0,
         _ => 0.0,
     }
+}
+// A grid item's used margins in one axis of its area, `room` long, and where its box starts in it: an `auto` one takes
+// the room the box leaves (CSS Grid 2 §10.2), which its alignment places it in otherwise.
+fn grid_item_place(size: f64, room: f64, margins: [f64; 2], autos: [bool; 2], align: u8, reversed: bool) -> (f64, [f64; 2]) {
+    let [lead, trail] = margins;
+    if autos == [false; 2] {
+        return (lead + (room - size - lead - trail) * grid_align_frac(align, reversed), margins);
+    }
+    let [lead, trail] = if reversed {
+        let (trail, lead) = auto_margin_split(autos[1], autos[0], trail, lead, room, size);
+        [lead, trail]
+    } else {
+        auto_margin_split(autos[0], autos[1], lead, trail, room, size).into()
+    };
+    (lead, [lead, trail])
 }
 // A grid row's items aligned in it, now that its height `row_height` is known (CSS Box Alignment 3 §6.2): a STRETCHED
 // one of an automatic height laid out again as tall as its area less its margins (`normal` on a non-replaced box,
@@ -8375,7 +8395,12 @@ fn align_grid_row(
                 (boxes[c].x, boxes[c].y) = (x, y);
             }
         } else {
-            boxes[c].y += (room - ih) * grid_align_frac(align);
+            let am = item.auto_margins;
+            let (lead, margins) = grid_item_place(ih, row_height, [Input::m(item.mt), Input::m(item.mb)], [am & 4 != 0, am & 8 != 0], align, false);
+            boxes[c].y += lead - Input::m(item.mt);
+            if let Some([top, _, bottom, _]) = boxes[c].used_margins.as_mut() {
+                [*top, *bottom] = margins;
+            }
         }
     }
 }
@@ -8412,6 +8437,7 @@ fn measure_grid(
     let content_w = n.content_w(w);
     let content_top_rel = n.bt + n.pt;
     let content_left = n.bl + n.pl;
+    let from_right = n.from_right();
     let gs = n.grid_start.max(0) as usize;
     if gs + GRID_HEADER > grids.len() {
         return bail(failed);
@@ -8557,10 +8583,14 @@ fn measure_grid(
             measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             ih = boxes[c].h;
         }
-        // (…placed at the start, centre or end of the room its area leaves it across)
-        let free_x = track_w - Input::m(item.ml) - Input::m(item.mr) - child_w;
-        boxes[c].x = content_left + offsets[cell.col] + Input::m(item.ml) + free_x * grid_align_frac(item.grid_self[0]);
+        // (…placed in the room its area leaves it across — an area counted from the right, where the inline axis runs from
+        // there)
+        let am = item.auto_margins;
+        let (lead, [ml, mr]) = grid_item_place(child_w, track_w, [Input::m(item.ml), Input::m(item.mr)], [am & 1 != 0, am & 2 != 0], item.grid_self[0], from_right);
+        let area = if from_right { content_w - offsets[cell.col] - track_w } else { offsets[cell.col] };
+        boxes[c].x = content_left + area + lead;
         boxes[c].y = content_top_rel + row_top + Input::m(item.mt);
+        boxes[c].used_margins = (am != 0).then(|| [Input::m(item.mt), mr, Input::m(item.mb), ml]);
         row_items.push((c, child_w));
         // (…the row as tall as its tallest item's MARGIN box: a `<p>`'s margins are in its row — Chrome)
         let outer_h = ih + Input::m(item.mt) + Input::m(item.mb);
@@ -8919,6 +8949,18 @@ fn static_justify_lead(code: u8, free: f64) -> f64 {
     }
 }
 
+// Where an out-of-flow box's margin box, `size` long, starts in its containing block, `cb` long, aligned in the `room` its
+// insets leave from `start` on — one too long for that moved to stay inside the containing block too, as far as it fits
+// (CSS Box Alignment 3 §4.4, the default overflow alignment of an absolutely positioned box).
+fn aligned_between(start: f64, room: f64, size: f64, cb: f64, align: u8) -> f64 {
+    let at = start + (room - size) * grid_align_frac(align, false);
+    if size <= room {
+        return at;
+    }
+    let (near, far) = (start.min(0.0), (start + room).max(cb));
+    at.min(far - size).max(near)
+}
+
 // Size and place an OUT-OF-FLOW box (§10.3.7 / §10.6.4) from its containing
 // block, now that every box is final: the CB's padding box in absolute coordinates gives the insets their basis;
 // both insets on an axis STRETCH an auto size between them (less the box's margins, an `auto` margin taking the
@@ -8977,11 +9019,16 @@ fn place_out_of_flow(
         bounded(n.inset_left + fl * cb_w, left_m, cb_w),
     );
     let (ml, mr, mt, mb) = (Input::m(n.ml), Input::m(n.mr), Input::m(n.mt), Input::m(n.mb));
-    let stretched = !is_auto(left) && !is_auto(right);
-    let stretched_v = !is_auto(top) && !is_auto(bottom);
+    // (…the box filling the room between BOTH insets of an axis — or, where its own alignment says another, its own size
+    // placed in it: CSS Positioned Layout 3 §4.1)
+    let am = n.auto_margins;
+    let (between, between_v) = (!is_auto(left) && !is_auto(right), !is_auto(top) && !is_auto(bottom));
+    let align_x = if between && am & 3 == 0 { n.inset_self[0] } else { GRID_STRETCH };
+    let align_y = if between_v && am & 12 == 0 { n.inset_self[1] } else { GRID_STRETCH };
+    let (stretched, stretched_v) = (between && align_x == GRID_STRETCH, between_v && align_y == GRID_STRETCH);
     let or0 = |v: f64| if is_auto(v) { 0.0 } else { v };
     let avail_w = (cb_w - or0(left) - or0(right)).max(0.0);
-    let avail_h = if stretched_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
+    let avail_h = if between_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
     // The static position its parent recorded (relative to the parent's border box), read before the box is sized.
     let (static_rx, static_ry) = (boxes[c].x, boxes[c].y);
     // Between BOTH insets the room is what they leave less the box's own margins — what an auto width fills and what an
@@ -9002,7 +9049,7 @@ fn place_out_of_flow(
         // …an AUTO width shrinks to fit the room its insets leave, and an intrinsic-size KEYWORD asks its own
         // figure of it (`content_sized_width`: `fit-content` is the room clamped between the box's min- and
         // max-content) — of `fill_w` where both insets are given, as above.
-        let room = if stretched { fill_w } else { avail_w };
+        let room = if between { fill_w } else { avail_w };
         match content_sized_width(c, room, inputs, runs, run_texts, grids, children) {
             Some(w) => w,
             None => {
@@ -9033,7 +9080,6 @@ fn place_out_of_flow(
     let imposed = if is_auto(n.height) && auto_h > 0.0 && !n.replaced && !ratio_sets_height { auto_h } else { f64::NAN };
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     let h = boxes[c].h;
-    let am = n.auto_margins;
     let (mx_lead, mx_trail) = if stretched { auto_margin_split(am & 1 != 0, am & 2 != 0, ml, mr, avail_w, w) } else { (ml, mr) };
     let (my_lead, my_trail) = if stretched_v { auto_margin_split(am & 4 != 0, am & 8 != 0, mt, mb, avail_h, h) } else { (mt, mb) };
     // The static position, in absolute coordinates: the parent's origin plus what it recorded, where the box's MARGIN
@@ -9078,12 +9124,10 @@ fn place_out_of_flow(
         }
     } else if pn.display == DISPLAY_GRID {
         // …or for a grid container the box aligned in its content box as its sole item (CSS Grid 2 §9.1: by its own
-        // `justify-self` and `align-self`, an inline axis from the right starting there).
-        let [across, down] = n.grid_self.map(grid_align_frac);
-        let across = if pn.from_right() { 1.0 - across } else { across };
-        let free_x = pn.content_w(boxes[parent].w) - w - ml - mr;
-        let free_y = (boxes[parent].h - pn.edges_y()).max(0.0) - h - mt - mb;
-        (px + pn.bl + pn.pl + ml + free_x * across, py + pn.bt + pn.pt + mt + free_y * down)
+        // `justify-self` and `align-self`).
+        let (x, _) = grid_item_place(w, pn.content_w(boxes[parent].w), [ml, mr], [false; 2], n.grid_self[0], pn.from_right());
+        let (y, _) = grid_item_place(h, (boxes[parent].h - pn.edges_y()).max(0.0), [mt, mb], [false; 2], n.grid_self[1], false);
+        (px + pn.bl + pn.pl + x, py + pn.bt + pn.pt + y)
     } else if pn.from_right() && pn.display != DISPLAY_TABLE {
         // …and an inline axis running from the RIGHT puts the static corner at the content's right edge, less
         // the box (`from_right`, which asks for that physical side — a vertical mode's rtl has none).
@@ -9093,14 +9137,18 @@ fn place_out_of_flow(
     } else {
         (px + static_rx + mx_lead, py + static_ry + my_lead)
     };
-    let x = if !is_auto(left) {
+    let x = if between && align_x != GRID_STRETCH {
+        cb_x + aligned_between(left, avail_w, w + ml + mr, cb_w, align_x) + ml
+    } else if !is_auto(left) {
         cb_x + left + mx_lead
     } else if !is_auto(right) {
         cb_x + cb_w - right - w - mx_trail
     } else {
         static_x
     };
-    let y = if !is_auto(top) {
+    let y = if between_v && align_y != GRID_STRETCH {
+        cb_y + aligned_between(top, avail_h, h + mt + mb, cb_h, align_y) + mt
+    } else if !is_auto(top) {
         cb_y + top + my_lead
     } else if !is_auto(bottom) {
         cb_y + cb_h - bottom - h - my_trail
@@ -9439,6 +9487,7 @@ mod tests {
             aspect_content: false,
             stretch_x: false,
             grid_self: [0, 0],
+            inset_self: [0, 0],
             grid_justify: 0,
             grid_align: 0,
             cell_valign: 0,

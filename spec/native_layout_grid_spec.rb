@@ -475,7 +475,7 @@ RSpec.describe 'native layout grid' do
   # ── Grids in context ───────────────────────────────────────────────────────────────────────────────────
   # A grid that is itself a flex / grid / out-of-flow box (its parent sizes its box, the tracks compute within
   # it), `grid-auto-rows` (rows advance by the declared height; an auto-height item IS that height, clamped by
-  # its own min/max), bare text (an anonymous ITEM with a box), an rtl grid (columns laid out LTR regardless),
+  # its own min/max), bare text (an anonymous ITEM with a box), an rtl grid (its columns laid out from the right),
   # an empty / invalid template (one full-width column), and an out-of-flow item.
   describe 'computed grids in context' do
     it 'computes a grid that is a flex item, stretched or not' do
@@ -587,7 +587,7 @@ RSpec.describe 'native layout grid' do
       expect_layout('<div style="display:grid;grid-template-columns:100px 1fr;width:400px">bare text<div style="height:10px">a</div><div style="height:20px">b</div></div>')
       expect_layout('<div style="display:grid;grid-template-columns:100px 1fr;width:400px">bare<div style="height:10px">a</div></div>')
     end
-    it 'computes an rtl grid (columns laid out LTR), and a missing / invalid template as one column' do
+    it 'computes an rtl grid, and a missing / invalid template as one column' do
       expect_layout('<div style="display:grid;grid-template-columns:100px 1fr;width:400px;direction:rtl"><div style="height:10px">a</div><div style="height:20px">b</div></div>')
       expect_layout('<div style="display:grid;width:400px"><div style="height:10px">a</div><div style="height:20px">b</div></div>')
       expect_layout('<div style="display:grid;grid-template-columns:foo;width:400px"><div style="height:10px">a</div></div>')
@@ -974,5 +974,37 @@ RSpec.describe 'native layout grid' do
       expect(laid_out_rect(body)).to eq([*at, 20, 10]), body
     end
     expect(laid_out_rect('<div style="display:grid;width:200px;height:60px"><b id="m" style="position:absolute;width:20px;height:10px;place-self:end"></b></div>')).to eq([180, 50, 20, 10])
+  end
+
+  # An rtl grid's columns run from the right, and its alignment with them (CSS Grid 2 §9, CSS Box Alignment 3 §4.1).
+  it 'lays the columns of an rtl grid out from the right' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:100px 50px;direction:rtl"><b class=m>a</b><b class=m>b</b></div>' => [[200, 0, 100, 22], [150, 0, 50, 22]],
+      '<div style="display:grid;grid-template-columns:100px 50px;direction:rtl;justify-content:end"><b class=m>a</b><b class=m>b</b></div>' => [[50, 0, 100, 22], [0, 0, 50, 22]],
+      '<div style="display:grid;grid-template-columns:100px 50px;direction:rtl;justify-content:left;justify-items:right"><b class=m>a</b><b class=m>b</b></div>' => [[140, 0, 10, 22], [40, 0, 10, 22]],
+      '<div style="display:grid;grid-template-columns:100px 50px;direction:rtl;justify-content:center;gap:10px"><b class=m>a</b><b class=m>b</b><b class=m style="grid-column:span 2">c</b></div>' => [[130, 0, 100, 22], [70, 0, 50, 22], [70, 32, 160, 22]],
+      '<div style="display:grid;grid-template-columns:100px;direction:rtl"><b class=m style="justify-self:end">a</b><b class=m style="justify-self:left">a</b><b class=m style="justify-self:self-start;direction:ltr">b</b></div>' => [[200, 0, 10, 22], [200, 22, 10, 22], [200, 44, 10, 22]]
+    )
+  end
+  # An `auto` margin takes its area's free space before any alignment does, and leaves no item stretched in its axis
+  # (§10.2).
+  it 'gives the free space of its area to the auto margins of an item' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:100px;grid-auto-rows:50px"><b class=m style="margin:auto">a</b><b class=m style="margin-left:auto">b</b><b class=m style="margin-top:auto">c</b><b class=m style="margin:auto 10px auto auto;justify-self:start">d</b></div>' => [[45, 14, 10, 22], [90, 50, 10, 50], [0, 128, 100, 22], [80, 164, 10, 22]],
+      '<div style="display:grid;grid-template-columns:100px;grid-auto-rows:50px;direction:rtl"><b class=m style="margin-left:auto">a</b><b class=m style="margin:0 auto;width:120px">a</b></div>' => [[290, 0, 10, 50], [180, 50, 120, 50]]
+    )
+  end
+  # …and an absolutely positioned box aligns in its inset-modified containing block (CSS Positioned Layout 3 §4.3), whatever
+  # its container is.
+  it 'aligns an absolutely positioned box between its insets' do
+    expect_boxes(
+      '<div style="position:relative;height:80px"><b class=m style="position:absolute;inset:0;place-self:center">a</b></div>' => [[145, 29, 10, 22]],
+      '<div style="position:relative;height:80px"><b class=m style="position:absolute;inset:10px 20px;place-self:end;width:30px;height:20px">a</b></div>' => [[250, 50, 30, 20]],
+      '<div style="position:relative;height:80px;direction:rtl"><b class=m style="position:absolute;inset:0;justify-self:start;width:30px;height:20px">a</b></div>' => [[270, 0, 30, 20]],
+      '<div style="position:relative;height:80px"><b class=m style="position:absolute;inset:0;margin:auto;place-self:end;width:30px;height:20px">a</b></div>' => [[135, 30, 30, 20]],
+      '<div style="position:relative;height:80px"><b class=m style="position:absolute;inset:0 auto auto 5px;place-self:end;width:30px;height:20px">a</b></div>' => [[5, 0, 30, 20]],
+      '<div style="position:relative;height:80px"><b class=m style="position:absolute;inset:0;place-self:stretch">a</b></div>' => [[0, 0, 300, 80]],
+      '<div style="position:relative;height:80px"><img class=m width=30 height=20 style="position:absolute;inset:0;place-self:center"></div>' => [[135, 30, 30, 20]]
+    )
   end
 end
