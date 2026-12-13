@@ -23,25 +23,32 @@ use html5ever::{Attribute, LocalName, Namespace, QualName, TokenizerResult};
 use crate::dom::register;
 
 // The steps, as the page side reads them: an op code and its operands (handles, numbers, strings), flattened.
+// (…the XML parser's, xml_parse.rs, as the HTML parser's sink makes them, but for those that are its own)
 const OP_ELEMENT: i32 = 1; // handle, ns, local name, attribute count, [prefix, ns, local name, value]…, contents handle
-const OP_COMMENT: i32 = 2; // handle, text
-const OP_APPEND: i32 = 3; // parent, child
-const OP_APPEND_TEXT: i32 = 4; // parent, text
+pub(crate) const OP_COMMENT: i32 = 2; // handle, text
+pub(crate) const OP_APPEND: i32 = 3; // parent, child
+pub(crate) const OP_APPEND_TEXT: i32 = 4; // parent, text
 const OP_APPEND_BASED: i32 = 5; // element, previous element, child
 const OP_APPEND_BASED_TEXT: i32 = 6; // element, previous element, text
 const OP_INSERT_BEFORE: i32 = 7; // sibling, child
 const OP_INSERT_TEXT_BEFORE: i32 = 8; // sibling, text
-const OP_DOCTYPE: i32 = 9; // name, public id, system id
+pub(crate) const OP_DOCTYPE: i32 = 9; // name, public id, system id
 const OP_QUIRKS: i32 = 10; // 0 no-quirks, 1 limited-quirks, 2 quirks
 const OP_ADD_ATTRS: i32 = 11; // handle, attribute count, [prefix, ns, local name, value]…
-const OP_REMOVE: i32 = 12; // handle
+pub(crate) const OP_REMOVE: i32 = 12; // handle
 const OP_REPARENT: i32 = 13; // node, new parent
-const OP_POP: i32 = 14; // handle
+pub(crate) const OP_POP: i32 = 14; // handle
 const OP_FORM: i32 = 15; // element, form
 const OP_SELECTED_CONTENT: i32 = 16; // option
 const OP_SCRIPT_STARTED: i32 = 17; // script
 const OP_SHADOW_ROOT: i32 = 18; // host, template, root, parent
-const OP_SCRIPT_LINE: i32 = 19; // script, the line its start tag ends on
+pub(crate) const OP_SCRIPT_LINE: i32 = 19; // script, the line its start tag ends on
+// …handle, namespace, prefix, local name, attribute count, [qualified name, namespace, local name, value]…, contents handle
+pub(crate) const OP_XML_ELEMENT: i32 = 20;
+pub(crate) const OP_CDATA: i32 = 21; // handle, text
+pub(crate) const OP_PI: i32 = 22; // handle, target, data
+pub(crate) const OP_SCRIPT_END: i32 = 23; // script: its end tag, which a parse that runs scripts stops at
+pub(crate) const OP_MALFORMED: i32 = 24; // (none): what the parse made so far out of the document (`Pause::Malformed`)
 
 // A namespace by number: the ones the parser ever gives an element or an attribute.
 fn ns_code(ns: &Namespace) -> i32 {
@@ -66,7 +73,7 @@ fn namespace_of(code: i32) -> Namespace {
     }
 }
 
-enum Operand {
+pub(crate) enum Operand {
     Int(i32),
     Str(String),
 }
@@ -445,7 +452,9 @@ fn page_string<'s>(scope: &mut v8::PinScope<'s, '_>, text: &str, standins: &Stan
 // point is, and the parse stops there when `input` runs out. Once the input has all been taken, the tokenizer is ENDED (its tree builder has popped
 // everything) and takes nothing more.
 struct Parse {
-    tokenizer: Tokenizer<TreeConstruction>,
+    // (…none for an XML document's, whose steps its parser has made already: `pending`, from its beginning, what is left
+    // of them)
+    tokenizer: Option<Tokenizer<TreeConstruction>>,
     input: BufferQueue,
     set_aside: Vec<Vec<StrTendril>>,
     standins: StandIns,
@@ -490,6 +499,29 @@ struct Parse {
 }
 
 impl Parse {
+    // A parse of `doc`, in `realm`, yet to begin, of no input.
+    fn of(doc: crate::dom::NodeId, realm: i32) -> Parse {
+        Parse {
+            tokenizer: None,
+            input: BufferQueue::default(),
+            set_aside: Vec::new(),
+            written: false,
+            standins: StandIns::default(),
+            ended: false,
+            doc,
+            realm,
+            script_created: false,
+            closed: false,
+            streaming: false,
+            handles: Vec::new(),
+            held: Vec::new(),
+            pending: None,
+            sheet_owners: Vec::new(),
+            pending_script: None,
+            waited: false,
+            resuming: false,
+        }
+    }
     // HTML "abort a parser": its input thrown away, nothing more of it built — ended, as one whose input ran out is.
     // (…its pending parsing-blocking script kept for the bindings to let go of, its fetch with it: `PENDING_DROP`)
     fn abort(&mut self) {
@@ -502,14 +534,18 @@ impl Parse {
         if self.ended {
             return -1;
         }
+        let Some(tokenizer) = &self.tokenizer else {
+            self.ended = true;
+            return -1;
+        };
         // (…the input it takes all `document.write`'s while the document's own is set aside, a script-created parse's
         // all of it)
         self.written = self.script_created || !self.set_aside.is_empty();
-        if let Some(lines) = &self.tokenizer.sink.sink().lines {
+        if let Some(lines) = &tokenizer.sink.sink().lines {
             lines.in_written.set(self.written);
         }
         loop {
-            match self.tokenizer.feed(&self.input) {
+            match tokenizer.feed(&self.input) {
                 TokenizerResult::Done => break,
                 TokenizerResult::Script(handle) => return handle as i32,
                 TokenizerResult::EncodingIndicator(_) => continue,
@@ -517,7 +553,7 @@ impl Parse {
         }
         if self.set_aside.is_empty() && (!self.script_created || self.closed) {
             self.ended = true;
-            self.tokenizer.end();
+            tokenizer.end();
         }
         -1
     }
@@ -667,6 +703,21 @@ fn begin_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::Node
     }
     let input = BufferQueue::default();
     input.push_back(StrTendril::from(html));
+    register_parse(scope, doc, Parse {
+        tokenizer: Some(tokenizer),
+        input,
+        standins,
+        script_created: start.script_created,
+        streaming: start.streaming,
+        ..Parse::of(doc, cid)
+    })
+}
+// An XML document's parse: its steps made already (xml_parse.rs), which the build stops in at each script's end tag.
+pub(crate) fn begin_xml_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::NodeId, steps: Vec<Operand>) -> u32 {
+    register_parse(scope, doc, Parse { streaming: true, pending: Some((steps.into_iter(), -1)), ..Parse::of(doc, cid) })
+}
+// …begun: the document's active parser from now on, its number.
+fn register_parse(scope: &mut v8::PinScope<'_, '_>, doc: crate::dom::NodeId, parse: Parse) -> u32 {
     // (…a script-created parser the document had goes: nothing reaches it once it is no longer the document's — one a
     // page left open, which its next load replaces)
     let old = crate::dom::dom(scope).arena.document_states.parser(doc);
@@ -675,26 +726,7 @@ fn begin_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::Node
         all.live.remove(&old);
     }
     let id = all.next_id();
-    all.live.insert(id, Parse {
-        tokenizer,
-        input,
-        set_aside: Vec::new(),
-        written: false,
-        standins,
-        ended: false,
-        doc,
-        realm: cid,
-        script_created: start.script_created,
-        closed: false,
-        streaming: start.streaming,
-        handles: Vec::new(),
-        held: Vec::new(),
-        pending: None,
-        sheet_owners: Vec::new(),
-        pending_script: None,
-        waited: false,
-        resuming: false,
-    });
+    all.live.insert(id, parse);
     crate::dom::dom(scope).arena.document_states.set_parser(doc, id);
     id
 }
@@ -786,24 +818,37 @@ const IN_BROWSING_CONTEXT: u32 = 1 << 3;
 // What `htmlRunBuilt` answers for a build that PAUSED (`Pause`), the rest of its batch built once the bindings have
 // acted and ask for it: a custom element it constructed went in — they connect what it inserted — a customizable
 // select's node went in or was popped — they run its selectedness and mirror it into its `<selectedcontent>` — or a
-// frame container went in — they connect what it inserted, its load fired at once where it navigates to about:blank.
+// frame container went in — they connect what it inserted, its load fired at once where it navigates to about:blank — or
+// an XML document turned out not well-formed — they take out what was made of it.
 const CUSTOM_ELEMENT_INSERTED: i32 = -2;
 const SELECT_NODE_INSERTED: i32 = -3;
 const SELECT_NODE_POPPED: i32 = -4;
 const FRAME_INSERTED: i32 = -5;
+const MALFORMED: i32 = -6;
 
 // Whether a token's attributes hold `customelementregistry` (no namespace): the element's registry the null one, and no
 // constructor run for it.
-fn names_null_registry(attrs: &[(String, i32, String, String)]) -> bool {
-    attrs.iter().any(|(prefix, ns, local, _)| prefix.is_empty() && *ns == 0 && local == "customelementregistry")
+fn names_null_registry(attrs: &[TokenAttribute]) -> bool {
+    attrs.iter().any(|(name, _, ns)| ns.is_none() && name == "customelementregistry")
 }
 // …and the value of its `is` attribute, where it has one: HTML "create an element for the token" step 3's is value.
-fn is_attribute(attrs: &[(String, i32, String, String)]) -> Option<&str> {
-    attrs.iter().find(|(prefix, ns, local, _)| prefix.is_empty() && *ns == 0 && local == "is").map(|(_, _, _, v)| v.as_str())
+fn is_attribute(attrs: &[TokenAttribute]) -> Option<&str> {
+    attrs.iter().find(|(name, _, ns)| ns.is_none() && name == "is").map(|(_, v, _)| v.as_str())
+}
+
+// An attribute of a parser's token: its qualified name, its value, and — where it has one — its namespace and local name.
+pub(crate) type TokenAttribute = (String, String, Option<(String, String)>);
+
+// The element a parser's token asks for.
+struct ElementToken {
+    ns: web_atoms::Namespace,
+    prefix: Option<Box<str>>,
+    local: String,
+    attrs: Vec<TokenAttribute>,
 }
 
 // Where the step of `ops` at `i` ends: the index of the next one's code.
-fn op_end(ops: &[Operand], i: usize) -> Option<usize> {
+pub(crate) fn op_end(ops: &[Operand], i: usize) -> Option<usize> {
     let int = |k: usize| match ops.get(k) {
         Some(Operand::Int(v)) => Some(*v),
         _ => None,
@@ -811,10 +856,12 @@ fn op_end(ops: &[Operand], i: usize) -> Option<usize> {
     let count = |k: usize| int(k).map(|n| n.max(0) as usize);
     Some(match int(i)? {
         OP_ELEMENT => i + 6 + 4 * count(i + 4)?,
+        OP_MALFORMED => i + 1,
+        OP_XML_ELEMENT => i + 7 + 4 * count(i + 5)?,
         OP_ADD_ATTRS => i + 3 + 4 * count(i + 2)?,
         OP_SHADOW_ROOT => i + 5,
-        OP_DOCTYPE | OP_APPEND_BASED | OP_APPEND_BASED_TEXT => i + 4,
-        OP_QUIRKS | OP_REMOVE | OP_POP | OP_SELECTED_CONTENT | OP_SCRIPT_STARTED => i + 2,
+        OP_DOCTYPE | OP_PI | OP_APPEND_BASED | OP_APPEND_BASED_TEXT => i + 4,
+        OP_QUIRKS | OP_REMOVE | OP_POP | OP_SELECTED_CONTENT | OP_SCRIPT_STARTED | OP_SCRIPT_END => i + 2,
         _ => i + 3,
     })
 }
@@ -865,7 +912,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         let Some(p) = parses(scope).live.get_mut(&id) else { return };
         let ops = match resumed {
             Some((rest, _)) => rest,
-            None => std::mem::take(&mut *p.tokenizer.sink.sink().ops.borrow_mut()).into_iter(),
+            None => p.tokenizer.as_ref().map(|t| std::mem::take(&mut *t.sink.sink().ops.borrow_mut())).unwrap_or_default().into_iter(),
         };
         let mut handles = std::mem::take(&mut p.handles);
         if handles.is_empty() {
@@ -881,7 +928,6 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         };
         let mut build = Build::new(cid, doc, handles);
         build.standins = standins;
-        build.script = crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_PARSER_INSERTED;
         build.live = Some(live);
         let built = build.take(scope, ops);
         let live = build.live.take().unwrap_or_default();
@@ -902,6 +948,8 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
             Some(Pause::Frame) => (FRAME_INSERTED, None),
             Some(Pause::Select(node, false)) => (SELECT_NODE_INSERTED, Some(node)),
             Some(Pause::Select(node, true)) => (SELECT_NODE_POPPED, Some(node)),
+            Some(Pause::Script(handle)) => (handle, None),
+            Some(Pause::Malformed) => (MALFORMED, None),
             None => (status, None),
         };
         let arena = crate::dom::realm(scope, cid);
@@ -1015,7 +1063,7 @@ fn html_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.standins = standins;
             // (…its lines none of the document's)
-            if let Some(lines) = &p.tokenizer.sink.sink().lines {
+            if let Some(lines) = p.tokenizer.as_ref().and_then(|t| t.sink.sink().lines.as_ref()) {
                 lines.write(&html);
             }
             p.input.push_back(StrTendril::from(html));
@@ -1205,10 +1253,10 @@ const BUILT_INSERTED: u32 = 1 << 2;
 pub(crate) const BUILT_CLOSED: u32 = 1 << 3;
 const BUILT_IMAGE: u32 = 1 << 4;
 
-// One build — the HTML parser's, and the XML parser's (xml_parse.rs `xmlBuild`): the realm it is in and the one whose
+// One build — the HTML parser's, and the XML parser's (xml_parse.rs): the realm it is in and the one whose
 // code asked, the node document of what it makes and of what template contents hold (the inert one), the nodes by
-// handle — each held until its object is made or a tree holds it — the nodes in template contents, the elements the
-// bindings have steps for, and the flag a script it inserts out of template contents takes.
+// handle — each held until its object is made or a tree holds it — the nodes in template contents, and the elements the
+// bindings have steps for.
 pub(crate) struct Build<'s> {
     pub(crate) cid: i32,
     maker: i32,
@@ -1225,9 +1273,8 @@ pub(crate) struct Build<'s> {
     steps: Vec<(crate::dom::NodeId, Vec<String>, u32)>,
     // A document's mode, as `htmlParse` numbers it, where the parse set one.
     quirks: Option<i32>,
-    // (…"already started" — a fragment's, a document no script runs in — or, an XML document's, "parser-inserted"; and
-    // in template contents none, a fragment's "already started": the fragment parser marks every script it makes)
-    pub(crate) script: u8,
+    // The flag a script in template contents takes: none, a fragment's "already started" — the fragment parser marks every
+    // script it makes.
     pub(crate) contents_script: u8,
     // A live document's build (`htmlRunBuilt`): what it does as the page's own insertions do, none otherwise.
     live: Option<Live>,
@@ -1250,11 +1297,15 @@ pub(crate) struct Build<'s> {
 // before the next start tag's constructor runs — at a customizable select's node (`select_node`), inserted or popped
 // (`true`): the select's selectedness run and its `<selectedcontent>` made to mirror it as the parser goes, the steps
 // the bindings' (custom-elements.js) — or after a frame container went in: its post-connection steps run before the
-// parser goes on, a load they fire at once (HTML "process the iframe attributes") seeing none of what follows it.
+// parser goes on, a load they fire at once (HTML "process the iframe attributes") seeing none of what follows it — or at
+// the end tag of an XML document's script, its handle (an HTML document's parse stops there itself).
 enum Pause {
     CustomElement,
     Select(crate::dom::NodeId, bool),
     Frame,
+    Script(i32),
+    // …or at the first error of an XML document that is not well-formed, whose tree so far the bindings take out
+    Malformed,
 }
 
 // Whether `node`, just inserted or `popped`, is a customizable select's node the bindings act on: a `<selectedcontent>`
@@ -1293,8 +1344,8 @@ struct Live {
 impl Live {
     // The skeleton element a start tag of `local` (in the HTML namespace) takes the place of — the first of its name,
     // where the document has one.
-    fn reuse(&mut self, ns: i32, local: &str) -> Option<crate::dom::NodeId> {
-        let k = ["html", "head", "body"].iter().position(|&n| n == local).filter(|_| namespace_of(ns) == html5ever::ns!(html))?;
+    fn reuse(&mut self, token: &ElementToken) -> Option<crate::dom::NodeId> {
+        let k = ["html", "head", "body"].iter().position(|&n| n == token.local).filter(|_| token.ns == web_atoms::ns!(html))?;
         let node = self.skeleton[k].take()?;
         self.reused.push(node);
         Some(node)
@@ -1305,7 +1356,7 @@ impl<'s> Build<'s> {
     fn node(&self, handle: i32) -> Option<crate::dom::NodeId> {
         self.nodes.get(handle as usize).copied().flatten()
     }
-    fn set(&mut self, handle: i32, id: crate::dom::NodeId) {
+    pub(crate) fn set(&mut self, handle: i32, id: crate::dom::NodeId) {
         let at = handle as usize;
         if self.nodes.len() <= at {
             self.nodes.resize(at + 1, None);
@@ -1325,18 +1376,19 @@ impl<'s> Build<'s> {
     // appends them — written as any element's are (`replace_attributes`), a namespaced one's names with them; its `is`
     // value; the steps its attributes have that are the bindings'. A name holding a stand-in of a lone surrogate is the
     // page's again exactly (`name_u16`), beside its lossy interned one — Chrome's and Firefox's `<a\uD800>` keeps it.
-    fn element(&mut self, scope: &mut v8::PinScope<'s, '_>, ns: i32, local: &str, attrs: Vec<(String, i32, String, String)>) -> crate::dom::NodeId {
-        let ns = arena_namespace(ns);
-        let (local_name, name_u16) = if self.standins.in_text(local) {
-            let units = self.standins.units(local);
+    fn element(&mut self, scope: &mut v8::PinScope<'s, '_>, token: ElementToken) -> crate::dom::NodeId {
+        let ElementToken { ns, prefix, local, attrs } = token;
+        let (local_name, name_u16) = if self.standins.in_text(&local) {
+            let units = self.standins.units(&local);
             let exact = crate::dom::ExactName { ns: ns.encode_utf16().collect(), local: units.clone(), prefix: None };
             (web_atoms::LocalName::from(String::from_utf16_lossy(&units)), Some(Box::new(exact)))
         } else {
-            (web_atoms::LocalName::from(local), None)
+            (web_atoms::LocalName::from(local.as_str()), None)
         };
         let id = self.make(scope, crate::dom::NodeData {
             local_name,
             ns,
+            prefix,
             name_u16,
             ..crate::dom::NodeData::of_kind(crate::dom::NodeKind::Element, Vec::new())
         });
@@ -1351,11 +1403,11 @@ impl<'s> Build<'s> {
     // which holds the document's throw-on-dynamic-markup-insertion counter while it runs) — not where the element goes
     // into template contents, or under a node of the null registry. The element, and whether it is custom (a constructor
     // that failed leaves an HTMLUnknownElement); None where no constructor runs. `rest` the steps after the token's.
-    fn construct(&mut self, scope: &mut v8::PinScope<'s, '_>, ns: i32, local: &str, attrs: &[(String, i32, String, String)], handle: i32, rest: &[Operand]) -> Option<(crate::dom::NodeId, bool)> {
-        if !self.live.as_ref().is_some_and(|l| l.ce_defined) || namespace_of(ns) != html5ever::ns!(html) {
+    fn construct(&mut self, scope: &mut v8::PinScope<'s, '_>, token: &ElementToken, handle: i32, rest: &[Operand]) -> Option<(crate::dom::NodeId, bool)> {
+        if !self.live.as_ref().is_some_and(|l| l.ce_defined) || token.ns != web_atoms::ns!(html) || names_null_registry(&token.attrs) {
             return None;
         }
-        let is = is_attribute(attrs);
+        let (local, is) = (token.local.as_str(), is_attribute(&token.attrs));
         // (…a name holding a stand-in of a lone surrogate looked up exactly, as the registry keys it)
         let exact = self.standins.in_text(local).then(|| crate::ce_reactions::name_key(&self.standins.units(local)));
         let reactions = &crate::dom::dom(scope).arena.ce_reactions;
@@ -1414,9 +1466,14 @@ impl<'s> Build<'s> {
     }
     // …and the token's attributes appended to what its constructor made — attributes it set kept, the first of a name
     // taken — each an attributeChanged reaction of a custom one, run as it is made (the page's hook).
-    fn constructed(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId, attrs: Vec<(String, i32, String, String)>, custom: bool) {
+    fn constructed(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId, token: ElementToken, custom: bool) {
+        if token.prefix.is_some() {
+            if let Some(n) = crate::dom::realm(scope, self.cid).get_mut_quietly(id) {
+                n.prefix = token.prefix;
+            }
+        }
         let existing = crate::dom::realm(scope, self.cid).get(id).map_or_else(Vec::new, |n| n.attributes.clone());
-        self.attributes(scope, id, attrs, existing);
+        self.attributes(scope, id, token.attrs, existing);
         if !custom {
             return;
         }
@@ -1439,23 +1496,19 @@ impl<'s> Build<'s> {
             }
         }
     }
-    // `attrs` (prefix, namespace code, local name, value) given to `id` after `existing` — none already there taken
-    // again — and the steps they have that are the bindings'.
-    fn attributes(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId, attrs: Vec<(String, i32, String, String)>, existing: Vec<(String, String)>) {
-        self.null_registry(scope, id, &attrs);
-        // (…a name holding a stand-in of a lone surrogate lossy, as a page's write of one is: the attribute list keeps no
-        // exact name of its own)
+    // An HTML token's attribute, as the sink wrote it (prefix, namespace code, local name, value).
+    // (…a name holding a stand-in of a lone surrogate lossy, as a page's write of one is: the attribute list keeps no
+    // exact name of its own)
+    fn token_attribute(&self, prefix: String, ns: i32, local: String, value: String) -> TokenAttribute {
         let lossy = |name: String| if self.standins.in_text(&name) { String::from_utf16_lossy(&self.standins.units(&name)) } else { name };
-        let named = attrs.into_iter().map(|(prefix, ns, local, value)| {
-            let (prefix, local) = (lossy(prefix), lossy(local));
-            let name = if prefix.is_empty() { local.clone() } else { format!("{prefix}:{local}") };
-            (name, value, (ns != 0).then(|| (attribute_namespace(ns).to_owned(), local)))
-        });
-        self.named_attributes(scope, id, named.collect(), existing);
+        let (prefix, local) = (lossy(prefix), lossy(local));
+        let name = if prefix.is_empty() { local.clone() } else { format!("{prefix}:{local}") };
+        (name, value, (ns != 0).then(|| (attribute_namespace(ns).to_owned(), local)))
     }
-    // …(name, value, namespace and local name where it has a namespace).
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn named_attributes(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId, attrs: Vec<(String, String, Option<(String, String)>)>, existing: Vec<(String, String)>) {
+    // `attrs` given to `id` after `existing` — none already there taken again — and the steps they have that are the
+    // bindings'.
+    fn attributes(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId, attrs: Vec<TokenAttribute>, existing: Vec<(String, String)>) {
+        self.null_registry(scope, id, &attrs);
         // (…a value holding a stand-in kept exactly beside its lossy text, as a page's write of one is: `attr_u16`)
         let el = crate::dom::realm(scope, self.cid).get(id);
         let media = el.is_some_and(crate::media::is_media);
@@ -1542,7 +1595,7 @@ impl<'s> Build<'s> {
     // A `customelementregistry` attribute the parser gives an element: its registry the null one, which the elements the
     // parser inserts under it take after it — where it makes the element, and where a later `<body>` or `<html>` tag adds
     // it to the one there (Chrome 155: the body's registry null, and an element parsed into it after not defined).
-    fn null_registry(&self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId, attrs: &[(String, i32, String, String)]) {
+    fn null_registry(&self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId, attrs: &[TokenAttribute]) {
         if names_null_registry(attrs) {
             if let Some(handle) = crate::dom::realm(scope, self.cid).get(id).and_then(|n| n.link.handle()) {
                 handle.set_registry_state(crate::ce_reactions::NULL);
@@ -1582,16 +1635,16 @@ impl<'s> Build<'s> {
             _ => {}
         }
     }
-    // What the parser making `node` gives it, a script's flags: no longer "force async", and the build's own — in
-    // template `contents` (`contents_script`) or out of them (`script`).
+    // What the parser making `node` gives it, a script's flags: no longer "force async", and "already started" — in
+    // template `contents`, where the build says so (`contents_script`).
     pub(crate) fn script_made(&mut self, scope: &mut v8::PinScope<'s, '_>, node: crate::dom::NodeId, contents: bool) {
         let arena = crate::dom::realm(scope, self.cid);
         let Some(n) = arena.get(node) else { return };
         let script = &*n.local_name == "script" && (n.ns == web_atoms::ns!(html) || n.ns == web_atoms::ns!(svg));
-        let started = n.script_flags & (crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_PARSER_INSERTED) != 0;
-        if script && !started {
+        // (…once, as the parser first inserts it: one it moves later may be preparable again, `leave_preparable`)
+        if script && n.script_flags & crate::script::SCRIPT_NOT_FORCE_ASYNC == 0 {
             if let Some(n) = arena.get_mut_quietly(node) {
-                n.script_flags |= crate::script::SCRIPT_NOT_FORCE_ASYNC | if contents { self.contents_script } else { self.script };
+                n.script_flags |= crate::script::SCRIPT_NOT_FORCE_ASYNC | if contents { self.contents_script } else { crate::script::SCRIPT_ALREADY_STARTED };
             }
         }
     }
@@ -1602,7 +1655,7 @@ impl<'s> Build<'s> {
             Some(b) => arena.sibling(b, -1),
             None => arena.get(parent).and_then(|p| p.children.last().copied()),
         };
-        if let Some(t) = prev.filter(|&t| arena.get(t).is_some_and(|n| n.kind == crate::dom::NodeKind::Text)) {
+        if let Some(t) = prev.filter(|&t| arena.get(t).is_some_and(|n| n.kind == crate::dom::NodeKind::Text && !n.cdata)) {
             // (…a live document's text of an earlier batch the page's already: its data changed as any write does)
             if self.live.as_ref().is_some_and(|l| !l.made.contains(&t)) {
                 let at = arena.get(t).map_or(0, |n| n.data.len());
@@ -1625,7 +1678,7 @@ impl<'s> Build<'s> {
     // one.
     // A details element the parser's insertion steps close: its `open` removed — as any removal, its record queued — and
     // its toggle the bindings' to queue (`BUILT_CLOSED`: the `open` it was made with, then none).
-    pub(crate) fn close_details(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId) {
+    fn close_details(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId) {
         crate::attributes::remove_plain(scope, self.cid, self.maker, id, "open");
         self.flag(id, BUILT_CLOSED);
     }
@@ -1634,10 +1687,6 @@ impl<'s> Build<'s> {
             Some((_, _, had)) => *had |= flags,
             None => self.steps.push((id, Vec::new(), flags)),
         }
-    }
-    // Whether `id` is a template's contents the build made.
-    pub(crate) fn is_contents(&self, id: crate::dom::NodeId) -> bool {
-        self.contents.contains(&id)
     }
     // Whether `node` is in template contents: one the build made — or, a live document's, whose batches go on from where
     // an earlier one left a template open, one whose node document is not the page's: the inert one template contents
@@ -1669,7 +1718,7 @@ impl<'s> Build<'s> {
         }
     }
     // A reused skeleton element given the start tag's attributes in place of those it had, and its `is` value.
-    fn reset(&mut self, scope: &mut v8::PinScope<'s, '_>, el: crate::dom::NodeId, attrs: Vec<(String, i32, String, String)>) {
+    fn reset(&mut self, scope: &mut v8::PinScope<'s, '_>, el: crate::dom::NodeId, attrs: Vec<TokenAttribute>) {
         crate::dom::replace_attributes(scope, self.cid, el, Vec::new(), Vec::new(), Some((Vec::new(), Vec::new())));
         let arena = crate::dom::realm(scope, self.cid);
         if let Some(n) = arena.get_mut_quietly(el) {
@@ -1706,7 +1755,7 @@ impl<'s> Build<'s> {
     }
 
     // Take the parser's steps — up to where it pauses (`paused`): the steps left.
-    fn take(&mut self, scope: &mut v8::PinScope<'s, '_>, mut ops: std::vec::IntoIter<Operand>) -> Option<std::vec::IntoIter<Operand>> {
+    pub(crate) fn take(&mut self, scope: &mut v8::PinScope<'s, '_>, mut ops: std::vec::IntoIter<Operand>) -> Option<std::vec::IntoIter<Operand>> {
         let int = |o: Option<Operand>| match o {
             Some(Operand::Int(i)) => Some(i),
             _ => None,
@@ -1715,32 +1764,40 @@ impl<'s> Build<'s> {
             Some(Operand::Str(s)) => Some(s),
             _ => None,
         };
-        let attrs = |ops: &mut std::vec::IntoIter<Operand>| -> Option<Vec<(String, i32, String, String)>> {
+        let attrs = |build: &Self, ops: &mut std::vec::IntoIter<Operand>| -> Option<Vec<TokenAttribute>> {
             let n = int(ops.next())?;
-            (0..n).map(|_| Some((string(ops.next())?, int(ops.next())?, string(ops.next())?, string(ops.next())?))).collect()
+            (0..n).map(|_| Some(build.token_attribute(string(ops.next())?, int(ops.next())?, string(ops.next())?, string(ops.next())?))).collect()
         };
         while let Some(op) = self.paused.is_none().then(|| ops.next()).flatten() {
             let Operand::Int(op) = op else { return None };
             match op {
-                OP_ELEMENT => {
-                    let (handle, ns, local) = (int(ops.next())?, int(ops.next())?, string(ops.next())?);
-                    let list = attrs(&mut ops)?;
-                    let contents = int(ops.next())?;
-                    let reused = self.live.as_mut().and_then(|l| l.reuse(ns, &local));
-                    let constructed = match reused {
-                        None if !names_null_registry(&list) => self.construct(scope, ns, &local, &list, handle, ops.as_slice()),
-                        _ => None,
+                OP_ELEMENT | OP_XML_ELEMENT => {
+                    let handle = int(ops.next())?;
+                    let token = if op == OP_ELEMENT {
+                        let (ns, local) = (arena_namespace(int(ops.next())?), string(ops.next())?);
+                        ElementToken { ns, prefix: None, local, attrs: attrs(self, &mut ops)? }
+                    } else {
+                        let (ns, prefix, local) = (web_atoms::Namespace::from(string(ops.next())?), string(ops.next())?, string(ops.next())?);
+                        let prefix = (!prefix.is_empty()).then(|| prefix.into_boxed_str());
+                        let count = int(ops.next())?;
+                        // (…an attribute in no namespace its name alone)
+                        let attrs = (0..count).map(|_| {
+                            let (name, ns, local, value) = (string(ops.next())?, string(ops.next())?, string(ops.next())?, string(ops.next())?);
+                            let named = (!ns.is_empty()).then_some((ns, local));
+                            Some((name, value, named))
+                        });
+                        ElementToken { ns, prefix, local, attrs: attrs.collect::<Option<Vec<_>>>()? }
                     };
-                    let el = match (reused, constructed) {
-                        (Some(el), _) => {
-                            self.reset(scope, el, list);
-                            el
-                        }
-                        (None, Some((el, custom))) => {
-                            self.constructed(scope, el, list, custom);
-                            el
-                        }
-                        (None, None) => self.element(scope, ns, &local, list),
+                    let contents = int(ops.next())?;
+                    let reused = self.live.as_mut().and_then(|l| l.reuse(&token));
+                    let el = if let Some(el) = reused {
+                        self.reset(scope, el, token.attrs);
+                        el
+                    } else if let Some((el, custom)) = self.construct(scope, &token, handle, ops.as_slice()) {
+                        self.constructed(scope, el, token, custom);
+                        el
+                    } else {
+                        self.element(scope, token)
                     };
                     self.set(handle, el);
                     if contents != 0 {
@@ -1752,6 +1809,17 @@ impl<'s> Build<'s> {
                     let (handle, text) = (int(ops.next())?, string(ops.next())?);
                     let c = self.make(scope, crate::dom::NodeData::of_kind(crate::dom::NodeKind::Comment, self.standins.units(&text)));
                     self.set(handle, c);
+                }
+                OP_CDATA => {
+                    let (handle, text) = (int(ops.next())?, string(ops.next())?);
+                    let c = self.make(scope, crate::dom::NodeData { cdata: true, ..crate::dom::NodeData::of_kind(crate::dom::NodeKind::Text, self.standins.units(&text)) });
+                    self.set(handle, c);
+                }
+                OP_PI => {
+                    let (handle, target, data) = (int(ops.next())?, string(ops.next())?, string(ops.next())?);
+                    let local_name = web_atoms::LocalName::from(target);
+                    let pi = self.make(scope, crate::dom::NodeData { local_name, ..crate::dom::NodeData::of_kind(crate::dom::NodeKind::ProcessingInstruction, self.standins.units(&data)) });
+                    self.set(handle, pi);
                 }
                 OP_APPEND => {
                     let (parent, child) = (self.node(int(ops.next())?)?, self.node(int(ops.next())?)?);
@@ -1797,15 +1865,14 @@ impl<'s> Build<'s> {
                 // observer's record of each in the token's order, as DOM "append an attribute" queues them — Chrome)
                 OP_ADD_ATTRS => {
                     let id = self.node(int(ops.next())?)?;
-                    let list = attrs(&mut ops)?;
+                    let list = attrs(self, &mut ops)?;
                     let existing = crate::dom::realm(scope, self.cid).get(id).map_or_else(Vec::new, |n| n.attributes.clone());
                     let observed = self.live.as_ref().is_some_and(|l| l.observed) && !self.in_template_contents(scope, id);
                     let mut added: Vec<String> = Vec::new();
                     if observed {
-                        for (prefix, _, local, _) in &list {
-                            let name = if prefix.is_empty() { local.clone() } else { format!("{prefix}:{local}") };
-                            if !existing.iter().any(|(k, _)| *k == name) && !added.contains(&name) {
-                                added.push(name);
+                        for (name, ..) in &list {
+                            if !existing.iter().any(|(k, _)| k == name) && !added.contains(name) {
+                                added.push(name.clone());
                             }
                         }
                     }
@@ -1858,10 +1925,17 @@ impl<'s> Build<'s> {
                     let (id, line) = (self.node(int(ops.next())?)?, int(ops.next())?);
                     crate::dom::realm(scope, self.cid).script_lines.insert(id, line as u32);
                 }
+                OP_SCRIPT_END => {
+                    let handle = int(ops.next())?;
+                    if self.live.as_ref().is_some_and(|l| l.browsing_context) {
+                        self.paused = Some(Pause::Script(handle));
+                    }
+                }
+                OP_MALFORMED => self.paused = Some(Pause::Malformed),
                 OP_SCRIPT_STARTED => {
                     let id = self.node(int(ops.next())?)?;
                     if let Some(n) = crate::dom::realm(scope, self.cid).get_mut_quietly(id) {
-                        n.script_flags = (n.script_flags | crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_NOT_FORCE_ASYNC) & !crate::script::SCRIPT_PARSER_INSERTED;
+                        n.script_flags = n.script_flags | crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_NOT_FORCE_ASYNC;
                     }
                 }
                 // (…a document's doctype and mode — none in a fragment parse — and no declarative shadow root)
@@ -1956,10 +2030,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         // (…the parse's nodes: the children of the root `<html>` it made, taken out of it)
         let arena = crate::dom::realm(scope, cid);
         let html_root = arena.get(root).and_then(|n| n.children.first().copied());
-        let tops = html_root.and_then(|h| arena.get(h)).map_or_else(Vec::new, |n| n.children.clone());
-        for &t in &tops {
-            arena.detach(t);
-        }
+        let tops = html_root.map_or_else(Vec::new, |h| build.detached_children(scope, h));
         if let Some(out) = build.answer(scope, &tops) {
             rv.set(v8::Array::new_with_elements(scope, &out).into());
         }
@@ -2028,7 +2099,6 @@ impl<'s> Build<'s> {
             shadows: Vec::new(),
             steps: Vec::new(),
             quirks: None,
-            script: crate::script::SCRIPT_ALREADY_STARTED,
             contents_script: 0,
             live: None,
             registry: None,
@@ -2052,6 +2122,15 @@ impl<'s> Build<'s> {
         for &shadow in &self.shadows {
             crate::dom::assign_slots_in(scope, self.cid, Some(shadow), &[]);
         }
+    }
+    // The children of `parent`, a fragment parse's root, taken out of it: the nodes it answers.
+    pub(crate) fn detached_children(&self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId) -> Vec<crate::dom::NodeId> {
+        let arena = crate::dom::realm(scope, self.cid);
+        let children = arena.get(parent).map_or_else(Vec::new, |n| n.children.clone());
+        for &c in &children {
+            arena.detach(c);
+        }
+        children
     }
     // The tree it built a change of the tree's, which its memos key on — no settle generation's: the parser's mutations are
     // silent — whether the build went to its end or stopped at a node factory that threw, having put nodes in.

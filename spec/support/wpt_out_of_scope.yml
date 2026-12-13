@@ -34467,6 +34467,33 @@ dom/observable/tentative/observable-toArray.any.js:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+dom/processing-instruction-attributes.html:
+- name: 'Processing instruction attribute mutation from xml-parser'
+  reason: 'Parses `<?target data?>` alone as XML and reads the processing instruction as the
+    document''s first child. That source has no element, so it is not well-formed
+    (XML 1.0 [1] `document ::= prolog element Misc*`), and HTML''s parseFromString says
+    what its document then is: ''If the previous step resulted in an XML well-formedness
+    or XML namespace well-formedness error, then: ... Let root be the result of creating
+    an element given "parsererror" ... Append root to document.'' Firefox 162 makes
+    that document (measured); Chrome 159 keeps the nodes before the error.'
+- name: 'Processing instruction attribute parsing allows _ in attribute names from xml-parser'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
+- name: 'Processing instruction attributes with xml-stylesheet from xml-parser'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
+- name: 'Processing instruction toggleAttribute from xml-parser'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
+- name: 'check attribute value: "''""''" (source: "xml-parser")'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
+- name: 'check attribute value: "=" (source: "xml-parser")'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
+- name: 'check attribute value: "aa"aa"" (source: "xml-parser")'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
+- name: 'check attribute value: "axx"" (source: "xml-parser")'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
+- name: 'check attribute value: "axx>" (source: "xml-parser")'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
+- name: 'check attribute value: "some<>" (source: "xml-parser")'
+  reason: 'As above: the source has no element, so its document is a parsererror one.'
 domparsing/XMLSerializer-serializeToString.html:
 - name: Check if a prefix bound to an empty namespace URI ("no namespace") serialize
   reason: 'Mutually contradictory with the ''redundant/inconsistent xmlns="..." is

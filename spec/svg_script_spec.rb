@@ -90,8 +90,8 @@ RSpec.describe 'an SVG script element' do
       HTML
     end
 
-    it 'runs none in MathML' do
-      expect(log_of("<math><script>log('math')</script></math>")).to eq([])
+    it 'runs none in MathML, nor one an end tag closes other elements on the way to' do
+      expect(log_of("<math><script>log('math')</script></math><svg><script>log('open')<g></script></svg>")).to eq([])
     end
   end
 

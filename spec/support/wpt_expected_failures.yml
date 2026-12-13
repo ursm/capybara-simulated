@@ -2320,11 +2320,6 @@ custom-elements/registries/global.window.js:
 - importNode() should throw with global registry from another document
 custom-elements/registries/initial-about-blank.window.js:
 - Each navigable document has its own registry
-custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-in-xhtml.xhtml:
-- XHTML parser should create a custom element candidate with null registry if customelementregistry
-  is set
-- XHTML parser should create a defined custom element with null registry if customelementregistry
-  is set
 dom/events/EventListener-invoke-legacy.html:
 - Legacy listener of animationstart
 - Legacy listener of transitionend
@@ -55936,8 +55931,6 @@ html/rendering/non-replaced-elements/the-page/body-margin-2k.html:
 html/rendering/non-replaced-elements/the-page/body-margin-2l.html:
 - "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
   the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body_text_00ffff.xhtml:
-- "== html/rendering/non-replaced-elements/the-page/body_text_00ffff-ref.html"
 html/rendering/non-replaced-elements/the-page/iframe-scrolling-attribute-values.html:
 - "== html/rendering/non-replaced-elements/the-page/iframe-scrolling-attribute-values-ref.html
   (a frame the painter never enters)"

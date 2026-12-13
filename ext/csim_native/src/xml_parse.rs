@@ -6,25 +6,23 @@
 // their replacement text parsed as markup in the scope it is referred in (one level: a value naming another entity is
 // left as it is); in text it decodes the predefined, numeric and `&nbsp;` references.
 //
-// Its steps (`parse_into`) the engine takes to build the nodes (`xmlBuild`, html_parse.rs `Build`) — or none where the
-// source is not well-formed: a document's is then a `<parsererror>` one, a fragment's a SyntaxError.
+// Its steps (`parse_into`) are html_parse.rs's, which its `Build` takes to build the nodes: at once — DOMParser's document,
+// a fragment (`xmlBuild`) — or, a document's that loads, script by script, as an HTML one's (`xmlParse`). A source that is
+// not well-formed makes a fragment's SyntaxError; a document's steps then go as far as its first error, and leave a
+// `<parsererror>` in place of what they made, as Firefox does (Chrome puts it beside that).
 
 use std::collections::HashMap;
 
-use crate::dom::{nid_arg, realm, NodeData, NodeKind};
-use crate::html_parse::Build;
+use crate::dom::{nid_arg, NodeData, NodeKind};
+use crate::html_parse::{
+    Build, Operand, OP_APPEND, OP_APPEND_TEXT, OP_CDATA, OP_COMMENT, OP_DOCTYPE, OP_MALFORMED, OP_PI, OP_POP, OP_SCRIPT_END, OP_SCRIPT_LINE, OP_XML_ELEMENT,
+};
 
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
 
-// A step's opcode (what `replay` takes): an element, a text, a comment, a CDATA section, a processing instruction, a
-// doctype — each the next node, put in the node it names (-1: the top level).
-const OP_ELEMENT: i32 = 0;
-const OP_TEXT: i32 = 1;
-const OP_COMMENT: i32 = 2;
-const OP_CDATA: i32 = 3;
-const OP_PI: i32 = 4;
-const OP_DOCTYPE: i32 = 5;
+const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 type Units = Vec<u16>;
 // The in-scope namespace declarations: prefix (empty: the default) → namespace (None: undeclared by an empty value).
@@ -34,32 +32,34 @@ fn units(s: &str) -> Units {
     s.encode_utf16().collect()
 }
 
-// A value of the steps: a number, a text, or none (an absent namespace, prefix, or an attribute's in none).
-enum Value {
-    Number(i32),
-    Text(Units),
-    Absent,
+fn string(u: &[u16]) -> Operand {
+    Operand::Str(String::from_utf16_lossy(u))
 }
 
-// The steps made so far, and the number the next node takes.
+// The steps made so far, and the handle the next node takes (0 the document or the fragment, 1 and 2 an HTML fragment's).
 struct Steps {
-    values: Vec<Value>,
+    ops: Vec<Operand>,
     next: i32,
 }
 
 impl Steps {
-    fn node(&mut self, op: i32, parent: i32) -> i32 {
-        self.values.push(Value::Number(op));
-        self.values.push(Value::Number(parent));
+    fn new() -> Steps {
+        Steps { ops: Vec::new(), next: 3 }
+    }
+    fn handle(&mut self) -> i32 {
         let handle = self.next;
         self.next += 1;
         handle
     }
-    fn text(&mut self, units: Units) {
-        self.values.push(Value::Text(units));
+    fn int(&mut self, items: &[i32]) {
+        self.ops.extend(items.iter().copied().map(Operand::Int));
     }
-    fn optional(&mut self, units: Option<Units>) {
-        self.values.push(units.map_or(Value::Absent, Value::Text));
+    // A node of `op`'s kind, its operands `texts`, put last in `parent`.
+    fn node(&mut self, op: i32, parent: i32, texts: &[&[u16]]) {
+        let handle = self.handle();
+        self.int(&[op, handle]);
+        self.ops.extend(texts.iter().map(|t| string(t)));
+        self.int(&[OP_APPEND, parent, handle]);
     }
 }
 
@@ -360,15 +360,25 @@ fn collect_entities(decl: &[u16], entities: &mut HashMap<Units, Units>) {
     }
 }
 
-// The parser's state for one source: the steps it makes, the open elements (each its handle and qualified name) and
-// their scopes, the entities declared, whether the source is not well-formed, and how many elements are at the top.
+// An open element: its handle, the one its children go into — a template's contents' — its qualified name, and whether it
+// is a script.
+struct Open {
+    handle: i32,
+    into: i32,
+    name: Units,
+    script: bool,
+}
+
+// The parser's state for one source: the steps it makes, the open elements and their scopes, the entities declared,
+// whether the source is not well-formed, whether it had a doctype, and how many elements are at the top.
 struct Parser<'a> {
     steps: &'a mut Steps,
     fragment: bool,
-    open: Vec<(i32, Units)>,
+    open: Vec<Open>,
     scopes: Vec<Scope>,
     entities: HashMap<Units, Units>,
     err: bool,
+    doctype: bool,
     roots: u32,
     // (…where the top level's nodes go: an entity's replacement text, into the node it is referred in)
     top: i32,
@@ -376,7 +386,18 @@ struct Parser<'a> {
 
 impl Parser<'_> {
     fn parent(&self) -> i32 {
-        self.open.last().map_or(self.top, |&(h, _)| h)
+        self.open.last().map_or(self.top, |o| o.into)
+    }
+    // Whether it is at a document's top level, where there is no text, and no element but the one.
+    fn outside(&self) -> bool {
+        !self.fragment && self.open.is_empty()
+    }
+    // An element's end: popped, and a script's the parse stops at.
+    fn close(&mut self, element: &Open) {
+        self.steps.int(&[OP_POP, element.handle]);
+        if element.script {
+            self.steps.int(&[OP_SCRIPT_END, element.handle]);
+        }
     }
 
     // A run of character data: its references decoded, a declared entity's replacement text parsed as markup in the
@@ -404,12 +425,7 @@ impl Parser<'_> {
                     }
                     let scope = self.scopes.last().cloned().unwrap_or_default();
                     let parent = self.parent();
-                    let mut expanded = Steps { values: Vec::new(), next: self.steps.next };
-                    let ok = parse_into(&value, &mut expanded, scope, true, parent);
-                    if ok {
-                        self.steps.values.append(&mut expanded.values);
-                        self.steps.next = expanded.next;
-                    } else {
+                    if !parse_into(&value, self.steps, scope, true, parent) {
                         self.err = true;
                     }
                     last = e + 1;
@@ -425,8 +441,8 @@ impl Parser<'_> {
     fn text_node(&mut self, text: &[u16]) {
         let decoded = decode(text, &mut self.err);
         let parent = self.parent();
-        self.steps.node(OP_TEXT, parent);
-        self.steps.text(decoded);
+        self.steps.int(&[OP_APPEND_TEXT, parent]);
+        self.steps.ops.push(string(&decoded));
     }
 }
 
@@ -453,22 +469,24 @@ fn well_formed_reference(s: &[u16]) -> bool {
 }
 
 // Parse `src` into `steps` — its top-level nodes into `top` — in the namespace scope `scope`: as a document, or a
-// fragment (its top level may hold text and more than one element). Whether it is well-formed.
+// fragment (its top level may hold text and more than one element). Whether it is well-formed: where it is not, its steps
+// go up to the token of its first error.
 fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top: i32) -> bool {
     // (…a lone surrogate is no XML character: Chrome)
     if char::decode_utf16(src.iter().copied()).any(|c| c.is_err()) {
         return false;
     }
-    let mut p = Parser { steps, fragment, open: Vec::new(), scopes: vec![scope], entities: HashMap::new(), err: false, roots: 0, top };
+    let mut p = Parser { steps, fragment, open: Vec::new(), scopes: vec![scope], entities: HashMap::new(), err: false, doctype: false, roots: 0, top };
     let s = src;
     let n = s.len();
     let mut i = 0;
-    while i < n {
+    while i < n && !p.err {
         if s[i] != u16::from(b'<') {
             let j = find_unit(s, i, b'<').unwrap_or(n);
             let text = &s[i..j];
             // (…the white space around the document element is no node; any text inside an element is one)
             if if p.open.is_empty() { text.iter().any(|&c| !is_js_space(c)) } else { !text.is_empty() } {
+                p.err |= p.outside();
                 p.chars(text);
             }
             i = j;
@@ -477,14 +495,14 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
         if starts_with(s, i, "<!--") {
             let end = find(s, i + 4, "-->");
             let parent = p.parent();
-            p.steps.node(OP_COMMENT, parent);
-            p.steps.text(s[i + 4..end.unwrap_or(n)].to_vec());
+            p.steps.node(OP_COMMENT, parent, &[&s[i + 4..end.unwrap_or(n)]]);
+            p.err |= end.is_none();
             i = end.map_or(n, |e| e + 3);
         } else if starts_with(s, i, "<![CDATA[") {
             let end = find(s, i + 9, "]]>");
             let parent = p.parent();
-            p.steps.node(OP_CDATA, parent);
-            p.steps.text(s[i + 9..end.unwrap_or(n)].to_vec());
+            p.steps.node(OP_CDATA, parent, &[&s[i + 9..end.unwrap_or(n)]]);
+            p.err |= end.is_none() || p.outside();
             i = end.map_or(n, |e| e + 3);
         } else if starts_with(s, i, "<!") {
             // (…a DOCTYPE — the only `<!…>` content may hold besides those two — its internal subset balanced)
@@ -500,31 +518,29 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
                 j += 1;
             }
             let decl = &s[i + 2..j.min(n)];
-            match doctype(decl) {
+            match doctype(decl).filter(|_| p.outside() && p.roots == 0 && !std::mem::replace(&mut p.doctype, true)) {
                 Some(Some((name, public, system))) => {
-                    let parent = p.parent();
-                    p.steps.node(OP_DOCTYPE, parent);
-                    p.steps.text(name);
-                    p.steps.text(public);
-                    p.steps.text(system);
+                    p.steps.int(&[OP_DOCTYPE]);
+                    p.steps.ops.extend([name, public, system].iter().map(|t| string(t)));
                     collect_entities(decl, &mut p.entities);
                 }
                 _ => p.err = true,
             }
             i = if j < n { j + 1 } else { n };
         } else if s.get(i + 1) == Some(&u16::from(b'?')) {
-            let end = find(s, i + 2, "?>");
+            let (start, end) = (i, find(s, i + 2, "?>"));
             let raw = &s[i + 2..end.unwrap_or(n)];
             i = end.map_or(n, |e| e + 2);
             let target_end = raw.iter().position(|&c| is_js_space(c) || c == u16::from(b'?')).unwrap_or(raw.len());
-            // (…the `<?xml …?>` declaration is no processing instruction)
-            if target_end > 0 && String::from_utf16_lossy(&raw[..target_end]).to_lowercase() != "xml" {
+            // (…the `<?xml …?>` declaration is no processing instruction, and there is none but at a document's beginning)
+            if String::from_utf16_lossy(&raw[..target_end]).to_lowercase() == "xml" {
+                p.err |= !p.outside() || !matches!(s[..start], [] | [0xFEFF]);
+            } else if target_end > 0 {
                 let data_start = target_end + raw[target_end..].iter().take_while(|&&c| is_js_space(c)).count();
                 let parent = p.parent();
-                p.steps.node(OP_PI, parent);
-                p.steps.text(raw[..target_end].to_vec());
-                p.steps.text(raw[data_start..].to_vec());
+                p.steps.node(OP_PI, parent, &[&raw[..target_end], &raw[data_start..]]);
             }
+            p.err |= end.is_none();
         } else if s.get(i + 1) == Some(&u16::from(b'/')) {
             let end = find_unit(s, i, b'>');
             let raw = &s[i + 2..end.unwrap_or(n)];
@@ -533,15 +549,14 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
             // (…unterminated, white space before the name, or no name; trailing white space is allowed)
             if end.is_none() || raw.first().is_some_and(|&c| is_js_space(c)) || end_name.is_empty() {
                 p.err = true;
+                break;
             }
             match p.open.pop() {
-                None => p.err = true,
-                Some((_, open_name)) => {
-                    if end_name != &open_name[..] {
-                        p.err = true;
-                    }
+                Some(open) if end_name == &open.name[..] => {
+                    p.close(&open);
                     p.scopes.pop();
                 }
+                _ => p.err = true,
             }
             i = end.map_or(n, |e| e + 1);
         } else {
@@ -570,10 +585,10 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
                 if an == &units("xmlns") {
                     scope.insert(Vec::new(), (!av.is_empty()).then(|| av.clone()));
                 } else if let Some(prefix) = an.strip_prefix(&units("xmlns:")[..]) {
-                    if !is_nc_name(prefix) || prefix == units("xmlns") {
+                    if !is_nc_name(prefix) || prefix == units("xmlns") || av.is_empty() {
                         p.err = true;
                     } else {
-                        scope.insert(prefix.to_vec(), (!av.is_empty()).then(|| av.clone()));
+                        scope.insert(prefix.to_vec(), Some(av.clone()));
                     }
                 }
             }
@@ -602,54 +617,51 @@ fn parse_into(src: &[u16], steps: &mut Steps, scope: Scope, fragment: bool, top:
             }
             let ns = scope.get(prefix.as_deref().unwrap_or(&[])).cloned().flatten();
             // (…a second element at a document's top level: an XML document has one)
-            if !p.fragment && p.open.is_empty() {
+            if p.outside() {
                 p.roots += 1;
                 if p.roots > 1 {
                     p.err = true;
                 }
             }
-            let parent = p.parent();
-            let handle = p.steps.node(OP_ELEMENT, parent);
-            p.steps.text(local);
-            p.steps.optional(ns);
-            p.steps.optional(prefix);
-            p.steps.values.push(Value::Number(attrs.len() as i32));
-            for (an, av) in attrs {
-                // (…an attribute's namespace, prefix and local name, where it has a namespace — an `xmlns` one, an
-                // `xml:` one, or one whose prefix the scope declares)
-                let meta = if an == units("xmlns") {
-                    Some((Some(units(XMLNS_NS)), units("xmlns")))
-                } else {
-                    an.iter().position(|&c| c == u16::from(b':')).map(|c| {
-                        let (ap, al) = (&an[..c], an[c + 1..].to_vec());
-                        let ans = if ap == units("xmlns") {
-                            Some(units(XMLNS_NS))
-                        } else if ap == units("xml") {
-                            Some(units(XML_NS))
-                        } else {
-                            scope.get(ap).cloned().flatten()
-                        };
-                        (ans, al)
-                    })
-                };
-                p.steps.text(an);
-                p.steps.text(av);
-                match meta {
-                    Some((ans, al)) => {
-                        p.steps.optional(ans);
-                        p.steps.text(al);
-                    }
-                    None => p.steps.values.extend([Value::Absent, Value::Absent]),
-                }
+            if p.err {
+                break;
             }
-            if !self_close {
-                p.open.push((handle, name));
+            let (parent, handle) = (p.parent(), p.steps.handle());
+            let ns = ns.map_or_else(String::new, |ns| String::from_utf16_lossy(&ns));
+            let script = local == units("script") && matches!(&*ns, XHTML_NS | SVG_NS);
+            let contents = if ns == XHTML_NS && local == units("template") { p.steps.handle() } else { 0 };
+            p.steps.int(&[OP_XML_ELEMENT, handle]);
+            p.steps.ops.extend([Operand::Str(ns), string(prefix.as_deref().unwrap_or(&[])), string(&local), Operand::Int(attrs.len() as i32)]);
+            for (an, av) in attrs {
+                // (…its namespace and local name, where it has a namespace — an `xmlns` one, an `xml:` one, or one whose
+                // prefix the scope declares)
+                let colon = an.iter().position(|&c| c == u16::from(b':'));
+                let (ap, al) = colon.map_or((&[][..], &an[..]), |c| (&an[..c], &an[c + 1..]));
+                let ans = if ap == units("xmlns") || an == units("xmlns") {
+                    units(XMLNS_NS)
+                } else if ap.is_empty() {
+                    Units::new()
+                } else {
+                    scope.get(ap).cloned().flatten().unwrap_or_default()
+                };
+                p.steps.ops.extend([string(&an), string(&ans), string(al), string(&av)]);
+            }
+            p.steps.int(&[contents, OP_APPEND, parent, handle]);
+            if script {
+                let line = s[..i].iter().filter(|&&c| c == u16::from(b'\n')).count() + 1;
+                p.steps.int(&[OP_SCRIPT_LINE, handle, line as i32]);
+            }
+            let element = Open { handle, into: if contents != 0 { contents } else { handle }, name, script };
+            if self_close {
+                p.close(&element);
+            } else {
+                p.open.push(element);
                 p.scopes.push(scope);
             }
         }
     }
-    // (…an element left open)
-    !p.err && p.open.is_empty()
+    // (…an element left open, or a document of none)
+    !p.err && p.open.is_empty() && (p.fragment || p.roots == 1)
 }
 
 // The in-scope namespace declarations of `context` — a fragment's context element, or a shadow root's host — its own
@@ -689,155 +701,80 @@ fn context_scope(arena: &crate::dom::RealmArena, context: crate::dom::NodeId) ->
     scope
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "xmlBuild", xml_build, context_id);
+// The steps of a document of `src`. Where it is not well-formed, they are a `<parsererror>` element's, holding its text —
+// after, where its scripts run (`loads`), those up to its first error, what they made taken out again (`OP_MALFORMED`).
+fn document_steps(src: &[u16], loads: bool) -> Vec<Operand> {
+    let mut steps = Steps::new();
+    let scope = Scope::from([(units("xml"), Some(units(XML_NS)))]);
+    if parse_into(src, &mut steps, scope, false, 0) {
+        return steps.ops;
+    }
+    if loads {
+        steps.int(&[OP_MALFORMED]);
+    } else {
+        steps.ops.clear();
+    }
+    let handle = steps.handle();
+    steps.int(&[OP_XML_ELEMENT, handle]);
+    steps.ops.extend(["http://www.mozilla.org/newlayout/xml/parsererror.xml", "", "parsererror"].map(|s| Operand::Str(s.to_owned())));
+    steps.int(&[0, 0, OP_APPEND, 0, handle, OP_APPEND_TEXT, handle]);
+    steps.ops.push(Operand::Str("XML parsing error".to_owned()));
+    steps.int(&[OP_POP, handle]);
+    steps.ops
 }
 
-// __dom.xmlBuild(source, contextNid, document) -> [count, nodes…, element, names, flags, …], or null
-// where the source is a fragment's and not well-formed: the XML parse of `source` built by the engine — a document's,
-// `contextNid` -1, its nodes made the children of `document` (its scripts parser-inserted, which the bindings run as
-// it loads), a `<parsererror>` where it is not well-formed; or a fragment's in that element's namespace scope (its
-// scripts already started, those in template contents too), its top-level nodes answered out of any parent — every
-// node in `document`, an XHTML `<template>`'s contents in its inert template document; then the elements the bindings have steps
-// for (html_parse.rs `Build::answer`).
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+    crate::dom::register(scope, ns, "xmlBuild", xml_build, context_id);
+    crate::dom::register(scope, ns, "xmlParse", xml_parse, context_id);
+}
+
+// __dom.xmlParse(source, docNid) -> the number of the XML document's parse: the document's active parser from now on, whose
+// batches `htmlRunBuilt` builds, as an HTML document's (html_parse.rs `begin_xml_parse`).
+fn xml_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let src = crate::dom::utf16_arg(scope, args.get(0));
+    let Some(doc) = nid_arg(scope, &args, 1) else { return };
+    let cid = crate::dom::realm_id(scope, &args);
+    rv.set_uint32(crate::html_parse::begin_xml_parse(scope, cid, doc, document_steps(&src, true)));
+}
+
+// __dom.xmlBuild(source, contextNid, document) -> [count, nodes…, element, names, flags, …], or null where the source is
+// a fragment's and not well-formed: the XML parse of `source` no script runs in built by the engine — a document's,
+// `contextNid` -1, into `document` (empty); or a fragment's in that element's namespace scope, its top-level nodes answered
+// out of any parent — every node in `document`, an XHTML `<template>`'s contents in its inert template document; then the
+// elements the bindings have steps for (html_parse.rs `Build::answer`).
 fn xml_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let src = crate::dom::utf16_arg(scope, args.get(0));
     let context = nid_arg(scope, &args, 1);
-    let initial = match context {
-        Some(c) => context_scope(&crate::dom::dom(scope).arena, c),
-        None => Scope::from([(units("xml"), Some(units(XML_NS)))]),
+    let steps = match context {
+        Some(c) => {
+            let mut steps = Steps::new();
+            let initial = context_scope(&crate::dom::dom(scope).arena, c);
+            if !parse_into(&src, &mut steps, initial, true, 0) {
+                return rv.set_null();
+            }
+            steps.ops
+        }
+        None => document_steps(&src, false),
     };
-    let mut steps = Steps { values: Vec::new(), next: 0 };
-    let well_formed = parse_into(&src, &mut steps, initial, context.is_some(), -1);
-    if !well_formed && context.is_some() {
-        return rv.set_null();
-    }
     let Ok(doc) = v8::Local::<v8::Object>::try_from(args.get(2)) else { return };
     let Some(document) = crate::node_handle::nid_of(scope, doc.into()) else { return };
     let Some(cid) = crate::dom::dom(scope).arena.get(document).map(|n| n.realm) else { return };
     let doc = v8::Local::new(scope, doc);
-    let into = context.is_none().then_some(document);
     let mut build = Build::new(cid, Some(doc), Vec::new());
-    if into.is_some() {
-        build.script = crate::script::SCRIPT_PARSER_INSERTED;
-    } else {
+    let root = if context.is_some() {
         build.contents_script = crate::script::SCRIPT_ALREADY_STARTED;
         build.images = true;
-    }
-    let mut tops = Vec::new();
-    let values = if well_formed { steps.values } else { parser_error() };
-    if replay(scope, &mut build, values, into, &mut tops).is_none() {
+        build.make(scope, NodeData::of_kind(NodeKind::Fragment, Vec::new()))
+    } else {
+        document
+    };
+    build.set(0, root);
+    if build.take(scope, steps.into_iter()).is_none() {
         return;
     }
-    build.finish(scope, into);
+    build.finish(scope, context.is_none().then_some(document));
+    let tops = if context.is_some() { build.detached_children(scope, root) } else { Vec::new() };
     if let Some(out) = build.answer(scope, &tops) {
         rv.set(v8::Array::new_with_elements(scope, &out).into());
     }
-}
-
-// The steps of a document that is not well-formed: a `<parsererror>` element holding its text (Chrome's namespace).
-fn parser_error() -> Vec<Value> {
-    vec![
-        Value::Number(OP_ELEMENT),
-        Value::Number(-1),
-        Value::Text(units("parsererror")),
-        Value::Text(units("http://www.mozilla.org/newlayout/xml/parsererror.xml")),
-        Value::Absent,
-        Value::Number(0),
-        Value::Number(OP_TEXT),
-        Value::Number(0),
-        Value::Text(units("XML parsing error")),
-    ]
-}
-
-// The parse's steps taken: each node made — an element with its name, namespace, prefix and attributes — and put in the
-// node its step names, an XHTML `<template>`'s children in its contents; one at the top level into `into`, or else
-// among `tops`. Of the open `<details>` of a name group in one tree — a template's contents, or else the rest — the
-// first stays open and the others are closed (`Build::close_details`), as each one's insertion steps leave them (HTML
-// "ensure details exclusivity by closing the given element if needed").
-fn replay<'s>(scope: &mut v8::PinScope<'s, '_>, build: &mut Build<'s>, values: Vec<Value>, into: Option<crate::dom::NodeId>, tops: &mut Vec<crate::dom::NodeId>) -> Option<()> {
-    let text = |v: Option<Value>| match v {
-        Some(Value::Text(u)) => Some(u),
-        _ => None,
-    };
-    let optional = |v: Option<Value>| match v {
-        Some(Value::Text(u)) => Some(Some(u)),
-        Some(Value::Absent) => Some(None),
-        _ => None,
-    };
-    let string = |u: &[u16]| String::from_utf16_lossy(u);
-    let mut values = values.into_iter();
-    let mut nodes = Vec::new();
-    // (…the name groups with an open `<details>`, by the template contents it is in, none for any other)
-    let mut open_groups: std::collections::HashSet<(Option<crate::dom::NodeId>, String)> = std::collections::HashSet::new();
-    while let Some(op) = values.next() {
-        let (Value::Number(op), Some(Value::Number(parent))) = (op, values.next()) else { return None };
-        let open = usize::try_from(parent).ok().and_then(|p| nodes.get(p).copied());
-        let to = match open {
-            Some(open) => {
-                let arena = realm(scope, build.cid);
-                Some(match arena.get(open).filter(|n| n.is_html_named("template")).map(|n| n.template_content) {
-                    Some(Some(contents)) => contents,
-                    Some(None) => build.contents_of(scope, open),
-                    None => open,
-                })
-            }
-            None => into,
-        };
-        let node = match op {
-            OP_ELEMENT => {
-                let (local, ns, prefix) = (text(values.next())?, optional(values.next())?, optional(values.next())?);
-                let Some(Value::Number(count)) = values.next() else { return None };
-                let mut attrs = Vec::with_capacity(count.max(0) as usize);
-                for _ in 0..count {
-                    let (name, value) = (text(values.next())?, text(values.next())?);
-                    let (attr_ns, attr_local) = (optional(values.next())?, optional(values.next())?);
-                    let named = attr_local.map(|local| (attr_ns.map_or_else(String::new, |n| string(&n)), string(&local)));
-                    attrs.push((string(&name), string(&value), named));
-                }
-                let (local, ns) = (string(&local), ns.map_or_else(String::new, |n| string(&n)));
-                let group = (ns == "http://www.w3.org/1999/xhtml" && local == "details" && attrs.iter().any(|(n, _, meta)| n == "open" && meta.is_none()))
-                    .then(|| attrs.iter().find(|(n, _, meta)| n == "name" && meta.is_none()).map(|(_, v, _)| v.clone()))
-                    .flatten()
-                    .filter(|g| !g.is_empty());
-                let id = build.make(scope, NodeData {
-                    local_name: web_atoms::LocalName::from(local),
-                    ns: web_atoms::Namespace::from(ns),
-                    prefix: prefix.map(|p| string(&p).into_boxed_str()),
-                    ..NodeData::of_kind(NodeKind::Element, Vec::new())
-                });
-                build.named_attributes(scope, id, attrs, Vec::new());
-                build.is_value(scope, id);
-                if let Some(group) = group {
-                    let contents = to.map(|t| realm(scope, build.cid).root_of(t)).filter(|&r| build.is_contents(r));
-                    if !open_groups.insert((contents, group)) {
-                        build.close_details(scope, id);
-                    }
-                }
-                id
-            }
-            OP_TEXT | OP_COMMENT | OP_CDATA => {
-                let kind = if op == OP_COMMENT { NodeKind::Comment } else { NodeKind::Text };
-                build.make(scope, NodeData { cdata: op == OP_CDATA, ..NodeData::of_kind(kind, text(values.next())?) })
-            }
-            OP_PI => {
-                let (target, data) = (text(values.next())?, text(values.next())?);
-                build.make(scope, NodeData { local_name: web_atoms::LocalName::from(string(&target)), ..NodeData::of_kind(NodeKind::ProcessingInstruction, data) })
-            }
-            OP_DOCTYPE => {
-                let (name, public, system) = (text(values.next())?, text(values.next())?, text(values.next())?);
-                build.make(scope, NodeData { doctype_ids: Some(Box::new((public, system))), ..NodeData::of_kind(NodeKind::Other, name) })
-            }
-            _ => return None,
-        };
-        nodes.push(node);
-        match to {
-            Some(to) => build.insert(scope, to, node, None),
-            None => {
-                build.script_made(scope, node, false);
-                tops.push(node);
-            }
-        }
-    }
-    Some(())
 }

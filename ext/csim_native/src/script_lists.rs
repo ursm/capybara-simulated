@@ -244,7 +244,7 @@ const PHASE_RELEASED: u32 = 2;
 const PHASE_IN_ORDER: u32 = 3;
 // What it says to do: nothing more; queue its task `arg` ms on — `QUEUE_GATED` under a load gate (late on purpose and
 // holding the load, `QUEUE_LATE`), `QUEUE_SPECULATIVE` in turn as of its parse's beginning, `QUEUE_TIMER` as a timer's
-// task rather than a response's; run the parser's script (bridge.entry.js `runOneScript`, "the end"'s list); fire its
+// task rather than a response's; run the parser's script (bridge.entry.js `runListedScript`, "the end"'s list); fire its
 // `error`, its parser aborted (`STEP_FAILED`); run the landing `arg`
 // (`scriptLandingTake`), and then, one of the list of scripts that will execute in order, go on with the list.
 const STEP_DONE: u32 = 0;
@@ -758,8 +758,8 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
     let mut p = Prepared { id: 0, el, doc, aborts: lc.aborts(), generation: lc.generation(), module, text: None, fetch: 0, blocking: false, waits_sheets: by == crate::script::BY_PARSER || awaited, awaited, landed: None, mark: 0.0, wait: Wait::Begin };
     if module {
         // (…its graph's fetch, begun at its end tag — an inline one's descendants' too; none for a `src` that does not parse,
-        // its `error` as it runs. One the parser did not list, an XML parser's, begun now and landed: its graph fetched
-        // whole as it runs)
+        // its `error` as it runs. One the parser did not list — the connection steps its end tag ran made it one — begun now
+        // and landed: its graph fetched whole as it runs)
         p.fetch = crate::script_fetch::fetch_of(scope, cid, el);
         if p.fetch == 0 && listed.is_none() {
             let arena = realm(scope, cid);
@@ -1036,16 +1036,14 @@ fn run_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// HTML "the end" (§13.2.7) for a document its parser ended, steps 3-6: its parser's scripts no end tag decided, its
-// readiness `interactive`, the `async` scripts its waits landed, its deferred scripts, each waited on in turn, those that
+// HTML "the end" (§13.2.7) for a document its parser ended, steps 3-6: its readiness `interactive`, the `async` scripts its waits landed, its deferred scripts, each waited on in turn, those that
 // fetch nothing, and its DOMContentLoaded queued — each a step the bindings take as the engine hands it over
 // (bridge.entry.js `theEnd`).
 struct TheEnd {
     id: u32,
     doc: NodeId,
     stage: Stage,
-    // The scripts of the stage under way still to come: a parse that handed none to a handler's (the XML parser's), in
-    // tree order (script.rs `parser_scripts`), or the `async` ones taken off the list.
+    // The scripts of the stage under way still to come: the `async` ones taken off the list.
     queue: VecDeque<NodeId>,
     // Its document's number as its deferred scripts began: one a task their waits ran opened again runs none of them.
     generation: u32,
@@ -1055,7 +1053,6 @@ struct TheEnd {
 #[derive(Clone, Copy, PartialEq)]
 enum Stage {
     Begin,
-    EndTags,
     Ready,
     Landing,
     Landed,
@@ -1064,22 +1061,18 @@ enum Stage {
     Over,
 }
 
-// What it comes to next (`theEndNext`): nothing; its parser aborted — its readiness stepped on, none of it run; run the
-// parser's script `el` (`arg` 1 at its end tag, `BY_PARSER`); put it on the list of scripts to execute after parsing as its
-// end tag would, its fetch begun (`arg` script.rs `listParserScript`'s); its readiness `interactive`; run the listed one
-// `el` (`arg` 1 where "the end" waits on it); queue the task of one that fetches nothing; deliver the mutation records
+// What it comes to next (`theEndNext`): nothing; its parser aborted — its readiness stepped on, none of it run; its
+// readiness `interactive`; run the listed script `el` (`arg` 1 where "the end" waits on it); queue the task of one that fetches nothing; deliver the mutation records
 // queued; queue its DOMContentLoaded (`arg` its document's number); go on from a task, `arg` ms on (`the_end_next`'s
 // `on_stack`).
 const END_DONE: u32 = 0;
 const END_ABORTED: u32 = 1;
-const END_RUN: u32 = 2;
-const END_LIST: u32 = 3;
-const END_READY: u32 = 4;
-const END_RUN_LISTED: u32 = 5;
-const END_UNFETCHED: u32 = 6;
-const END_DELIVER: u32 = 7;
-const END_CONTENT_LOADED: u32 = 8;
-const END_SUSPEND: u32 = 9;
+const END_READY: u32 = 2;
+const END_RUN_LISTED: u32 = 3;
+const END_UNFETCHED: u32 = 4;
+const END_DELIVER: u32 = 5;
+const END_CONTENT_LOADED: u32 = 6;
+const END_SUSPEND: u32 = 7;
 
 // __dom.theEndBegin(docNid) -> the number of "the end" begun for the document.
 fn the_end_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1113,7 +1106,7 @@ fn the_end_next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, on_stack: bool) -> (u32, Option<NodeId>, u32) {
-    use crate::script::{BY_PARSER, SCRIPT_RUN};
+    use crate::script::SCRIPT_RUN;
     const DONE: (u32, Option<NodeId>, u32) = (END_DONE, None, 0);
     loop {
         let arena = realm(scope, cid);
@@ -1141,31 +1134,9 @@ fn the_end_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, on_stack: b
                     set(arena, Stage::Over, Vec::new());
                     return (END_ABORTED, None, 0);
                 }
-                // (…"the end" of a document with no element at all too — an empty XML one, a parse error — which runs no
-                // script)
-                let root = arena.get(doc).and_then(|d| d.children.iter().copied().find(|&c| arena.get(c).is_some_and(|n| n.kind == crate::dom::NodeKind::Element)));
-                let scripts = root.map_or_else(Vec::new, |root| arena.parser_scripts(root));
-                set(arena, Stage::EndTags, scripts);
+                set(arena, Stage::Ready, Vec::new());
             }
-            // A parse that handed NO scripts to a handler (the XML parser) leaves this pass to stand in for their end tags, in
-            // tree order, while the document is still `loading`: its parser-blocking ones and its import maps run, the others
-            // go on the list — each as its turn comes, where an earlier one's script may have removed it.
-            Stage::EndTags => {
-                let Some(s) = pop(arena) else {
-                    set(arena, Stage::Ready, Vec::new());
-                    continue;
-                };
-                let Some(n) = arena.get(s) else { continue };
-                if n.script_flags & SCRIPT_RUN != 0 {
-                    continue;
-                }
-                if crate::script::blocks_parser(n) || crate::script::script_type(n) == crate::script::IMPORT_MAP {
-                    return (END_RUN, Some(s), BY_PARSER);
-                }
-                let scripting = arena.document_states.has_browsing_context(doc);
-                return (END_LIST, Some(s), arena.list_parser_script(cid, s, scripting));
-            }
-            // …and then "the end": `interactive` FIRST (firing readystatechange), then the deferred scripts, then
+            // `interactive` FIRST (firing readystatechange), then the deferred scripts, then
             // DOMContentLoaded — so a `defer` or module script sees `interactive` (Chrome and Firefox). `complete` comes with
             // the window's load.
             Stage::Ready => {

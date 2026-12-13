@@ -12,18 +12,15 @@ pub(crate) const MODULE: u32 = 2;
 pub(crate) const IMPORT_MAP: u32 = 3;
 pub(crate) const SPECULATION_RULES: u32 = 4;
 
-// A script element's flags (`NodeData::script_flags`): HTML's "already started", its parser document (parser-inserted),
-// "force async" — which it is made with, so the bit says it is not — and whether the driver's after-parse pass has run it.
+// A script element's flags (`NodeData::script_flags`): HTML's "already started" — which one a parser makes has from its
+// creation, standing for its parser document, until its end tag prepares it — "force async" — which it is made with, so
+// the bit says it is not — and whether its preparation has come to run it, or to put it on the list that does.
 pub(crate) const SCRIPT_ALREADY_STARTED: u8 = 1;
-pub(crate) const SCRIPT_PARSER_INSERTED: u8 = 1 << 1;
-pub(crate) const SCRIPT_NOT_FORCE_ASYNC: u8 = 1 << 2;
-pub(crate) const SCRIPT_RUN: u8 = 1 << 3;
-// …and that the parser reached its end tag — or the XML parser's after-parse pass, which stands in for it — and decided
-// it then: run it, put it on the list of scripts to execute after parsing (`list_parser_script`), or neither.
-pub(crate) const SCRIPT_END_TAG: u8 = 1 << 4;
-// …and HTML's "from an external file": whether it had a `src` as it was prepared, whatever became of that since, which says
-// whether it fires `load` once it has run ("execute the script element").
-pub(crate) const SCRIPT_FROM_EXTERNAL_FILE: u8 = 1 << 5;
+pub(crate) const SCRIPT_NOT_FORCE_ASYNC: u8 = 1 << 1;
+pub(crate) const SCRIPT_RUN: u8 = 1 << 2;
+// …and HTML's "from an external file": whether it had a source URL as it was prepared, whatever became of that since,
+// which says whether it fires `load` once it has run ("execute the script element").
+pub(crate) const SCRIPT_FROM_EXTERNAL_FILE: u8 = 1 << 3;
 
 // The JavaScript MIME type essences (MIME Sniffing §4.6), each matched ASCII case-insensitively.
 const JAVASCRIPT_MIME_TYPES: [&str; 16] = [
@@ -96,8 +93,7 @@ pub(crate) const PREPARE_CLASSIC: u32 = 2;
 pub(crate) const PREPARE_MODULE: u32 = 3;
 pub(crate) const PREPARE_IMPORT_MAP: u32 = 4;
 
-// Who prepares it: a script no parser is preparing; the parser, at its end tag (or the XML parser's after-parse pass,
-// in its place); and the after-parse pass, a deferred, async or module script out of the lists "the end" runs.
+// Who prepares it: a script no parser is preparing; the parser, at its end tag; and the after-parse pass, a deferred, async or module script out of the lists "the end" runs.
 pub(crate) const BY_SCRIPT: u32 = 0;
 pub(crate) const BY_PARSER: u32 = 1;
 pub(crate) const BY_PARSER_LIST: u32 = 2;
@@ -121,11 +117,6 @@ impl RealmArena {
     // the insertion the parser makes prepares nothing, so what says it has been prepared is its having run; one it lists,
     // `list_parser_script` prepares there, and "the end" takes what that decided: `take_listed`)
     pub(crate) fn prepare_script(&mut self, id: NodeId, scripting: bool, by: u32) -> u32 {
-        if by == BY_PARSER {
-            if let Some(n) = self.get_mut_quietly(id) {
-                n.script_flags |= SCRIPT_END_TAG;
-            }
-        }
         let Some(n) = self.get(id) else { return PREPARE_NONE };
         if n.script_flags & if by == BY_SCRIPT { SCRIPT_ALREADY_STARTED } else { SCRIPT_RUN } != 0 {
             return PREPARE_NONE;
@@ -208,8 +199,7 @@ impl RealmArena {
     // one's of the source text its end tag found). One preparing returns from before it is "already started" is left preparable
     // (`leave_preparable`).
     pub(crate) fn list_parser_script(&mut self, cid: i32, id: NodeId, scripting: bool) -> u32 {
-        let Some(n) = self.get_mut_quietly(id) else { return LISTED };
-        n.script_flags |= SCRIPT_END_TAG;
+        let Some(n) = self.get(id) else { return LISTED };
         if n.script_flags & SCRIPT_RUN != 0 {
             return LISTED;
         }
@@ -262,23 +252,6 @@ impl RealmArena {
         }
         n.script_flags |= SCRIPT_RUN;
         Some(listed)
-    }
-    // The scripts of `root`'s tree (not a shadow tree's, nor a template's contents) its parser inserted and no end tag
-    // decided — none of a parse that stopped at each (HTML's), every one of one that stopped at none (the XML parser's),
-    // which the after-parse pass then decides as their end tags would, in tree order (HTML §13.2.7).
-    pub(crate) fn parser_scripts(&self, root: NodeId) -> Vec<NodeId> {
-        let mut found = Vec::new();
-        let mut stack: Vec<NodeId> = self.get(root).map_or_else(Vec::new, |n| n.children.iter().rev().copied().collect());
-        while let Some(id) = stack.pop() {
-            let Some(n) = self.get(id) else { continue };
-            if n.kind == NodeKind::Element && &*n.local_name == "script"
-                && n.script_flags & (SCRIPT_PARSER_INSERTED | SCRIPT_RUN | SCRIPT_END_TAG) == SCRIPT_PARSER_INSERTED
-            {
-                found.push(id);
-            }
-            stack.extend(n.children.iter().rev());
-        }
-        found
     }
 }
 
