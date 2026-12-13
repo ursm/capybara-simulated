@@ -2946,8 +2946,9 @@ module Capybara
         # a frame's, whose container's `load` a wait is for, a pop-up's, whose `w.onload` its opener's is (`imagesHoldLoad`).
         # (…a worker's work under way, not a message posted to one that may never answer: a worker that only listens kept every
         # failing matcher waiting out its wait)
-        return true if worker_drive_pending? || event_source_pending? || hijack_fetch_answered? || keepalive_pending? || window_message_pending? || window_tasks_takeable? ||
-                       websocket_pending?
+        # (…a service worker's another window hosts among it, whose answer this window's page may wait on)
+        return true if worker_drive_pending? || sw_host_work_pending? || event_source_pending? || hijack_fetch_answered? || keepalive_pending? || window_message_pending? ||
+                       window_tasks_takeable? || websocket_pending?
         return true if image_fetches_pending? && @runtime.call('imagesHoldLoad') == true
         # …and a worker whose own timers are still to fire counts as the page's own do: it runs on its own thread and
         # clock, and what it posts when they fire is what a wait is for — `setTimeout(() => postMessage('w2'), 300)`

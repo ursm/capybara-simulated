@@ -18,7 +18,11 @@ RSpec.describe "a service worker's timer while another window is the one waited 
           self.addEventListener('message', (e) => e.waitUntil(new Promise((r) => setTimeout(r, 400)).then(async () => {
             for (const c of await self.clients.matchAll({includeUncontrolled: true})) c.postMessage('from the worker');
           })));
+          self.addEventListener('fetch', (e) => { if (e.request.url.endsWith('/answer')) e.respondWith(fetch('/slow')); });
         JS
+      elsif env['PATH_INFO'] == '/slow'
+        sleep 2
+        [200, {'content-type' => 'text/plain'}, ['a slow answer']]
       else
         [200, {'content-type' => 'text/html'}, [<<~HTML]]
           <!doctype html><meta charset=utf-8><div id=o>waiting</div>
@@ -58,6 +62,20 @@ RSpec.describe "a service worker's timer while another window is the one waited 
       controlled
       session.execute_script("navigator.serviceWorker.controller.postMessage('go')")
       expect(session).to have_text('from the worker')
+    end
+  end
+
+  # …and its answer to a request is work under way for the window that made it, however long it takes: a matcher there
+  # gave up on it once its polls had seen the page idle for IDLE_SETTLE_POLLS of them, where one in the window hosting the
+  # worker waited.
+  it "keeps a matcher of the second window's waiting for an answer to its page's request" do
+    stub_const 'Capybara::Simulated::Browser::IDLE_SETTLE_POLLS', 5
+    stub_const 'Capybara::Simulated::Browser::POLLING_GRACE_POLLS', 2
+    session.within_window(session.open_new_window) do
+      session.visit '/other'
+      controlled
+      session.execute_script("fetch('/answer').then((r) => r.text()).then((t) => { document.getElementById('o').textContent = t; })")
+      expect(session).to have_text('a slow answer', wait: 10)
     end
   end
 end
