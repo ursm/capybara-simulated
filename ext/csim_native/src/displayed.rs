@@ -130,47 +130,54 @@ impl Displayedness<'_> {
     // …where an element lies against each box it may overflow: one of no size hides it, as one it is wholly outside does
     // where that box can't be scrolled to it.
     fn overflowed(&mut self, id: NodeId) -> Overflowed {
-        let [left, top, w, h] = self.client_rect(id);
-        let (right, bottom) = (left + w, top + h);
-        let html = self.arena.layout_root;
+        let rect = self.client_rect(id);
         let mut fixed = false;
         let mut container = self.overflow_parent(id, &mut fixed);
         while let Some(at) = container {
+            if let Some(overflowed) = self.overflowed_of(at, rect, fixed) {
+                return overflowed;
+            }
+            // (…a `fixed` container leaving what is around it to the root, of which what it holds is asked as `fixed` too)
             container = self.overflow_parent(at, &mut fixed);
-            let [x, y] = self.overflow_of(at);
-            if x == Overflow::Visible && y == Overflow::Visible {
-                continue;
-            }
-            let [cx, cy, cw, ch] = self.client_rect(at);
-            if cw == 0.0 || ch == 0.0 {
-                return Overflowed::Hidden;
-            }
-            let outside = |before_x: bool, before_y: bool| {
-                let hidden = (before_x && x == Overflow::Hidden) || (before_y && y == Overflow::Hidden);
-                let past = (before_x && x != Overflow::Visible) || (before_y && y != Overflow::Visible);
-                (hidden, past)
-            };
-            let [sx, sy] = self.arena.get(at).map_or([0.0; 2], |n| n.scroll);
-            let (hidden, before) = outside(right < cx, bottom < cy);
-            if hidden || (before && outside(right < cx - sx, bottom < cy - sy).1) {
-                return Overflowed::Hidden;
-            }
-            let (hidden, after) = outside(left >= cx + cw, top >= cy + ch);
-            if hidden && !before {
-                return Overflowed::Hidden;
-            }
-            if before || after {
-                // (…a fixed box no scrolling brings in. The atom holds its right edge to the document's HEIGHT)
-                if !before && fixed {
-                    let [sw, sh] = html.and_then(|html| scroll_size(self.arena, html)).map_or(self.viewport, |[w, h, ..]| [w, h]);
-                    if left >= sw - sx || right >= sh - sy {
-                        return Overflowed::Hidden;
-                    }
-                }
-                return if self.overflowed(at) == Overflowed::Hidden { Overflowed::Hidden } else { Overflowed::Scroll };
-            }
         }
         Overflowed::Not
+    }
+    // …against the one of them `at`, for a box `fixed` to the viewport or not: None where it lies in it, or its overflow shows.
+    fn overflowed_of(&mut self, at: NodeId, [left, top, w, h]: [f64; 4], fixed: bool) -> Option<Overflowed> {
+        let (right, bottom) = (left + w, top + h);
+        let [x, y] = self.overflow_of(at);
+        if x == Overflow::Visible && y == Overflow::Visible {
+            return None;
+        }
+        let [cx, cy, cw, ch] = self.client_rect(at);
+        if cw == 0.0 || ch == 0.0 {
+            return Some(Overflowed::Hidden);
+        }
+        let outside = |before_x: bool, before_y: bool| {
+            let hidden = (before_x && x == Overflow::Hidden) || (before_y && y == Overflow::Hidden);
+            let past = (before_x && x != Overflow::Visible) || (before_y && y != Overflow::Visible);
+            (hidden, past)
+        };
+        let [sx, sy] = self.arena.get(at).map_or([0.0; 2], |n| n.scroll);
+        let (hidden, before) = outside(right < cx, bottom < cy);
+        if hidden || (before && outside(right < cx - sx, bottom < cy - sy).1) {
+            return Some(Overflowed::Hidden);
+        }
+        let (hidden, after) = outside(left >= cx + cw, top >= cy + ch);
+        if hidden && !before {
+            return Some(Overflowed::Hidden);
+        }
+        if !before && !after {
+            return None;
+        }
+        // (…a fixed box no scrolling brings in. The atom holds its right edge to the document's HEIGHT)
+        if !before && fixed {
+            let [sw, sh] = self.arena.layout_root.and_then(|html| scroll_size(self.arena, html)).map_or(self.viewport, |[w, h, ..]| [w, h]);
+            if left >= sw - sx || right >= sh - sy {
+                return Some(Overflowed::Hidden);
+            }
+        }
+        Some(if self.overflowed(at) == Overflowed::Hidden { Overflowed::Hidden } else { Overflowed::Scroll })
     }
     // The nearest element `id` may overflow: the root's, where it is `fixed`; else an ancestor that is no inline one, nor
     // a static one around an absolutely positioned box.

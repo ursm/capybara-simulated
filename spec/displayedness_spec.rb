@@ -83,7 +83,16 @@ RSpec.describe 'element displayedness' do
     ['<div id=h class=m><b class=m slot=a>a</b><b class=m>b</b></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<slot name=a></slot>\'</script>', 'TTf'],
     ['<div id=h class=m><b class=m>b</b></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<div style="overflow:hidden;height:0"><slot></slot></div>\'</script>', 'TT'],
     ['<div id=h class=m><b class=m>b</b></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<div style="opacity:0"><slot></slot></div>\'</script>', 'TT'],
-    ['<div id=h class=m></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<i>zz</i>\'</script>', 'T']
+    ['<div id=h class=m></div><script>h.attachShadow({mode:\'open\'}).innerHTML=\'<i>zz</i>\'</script>', 'T'],
+    # …what a fixed scroller reaches by scrolling, though the page never does
+    ['<div style="position:fixed;inset:0;overflow:auto"><form style="width:700px;margin:0 auto"><div style="height:1500px"></div><button class=m style="width:100%">go</button></form></div>', 'T'],
+    ['<aside style="position:fixed;top:0;right:0;bottom:0;width:250px;overflow:auto"><div style="height:1500px"></div><a class=m href="#">link</a></aside>', 'T'],
+    ['<dialog id=d style="width:900px;height:200px;overflow:auto"><div style="height:600px"></div><button class=m style="float:left">go</button></dialog><script>d.showModal()</script>', 'T'],
+    ['<div style="position:fixed;inset:0;overflow:auto"><div style="height:1500px"></div><div style="height:100px;overflow:auto"><div style="height:500px"></div><button class=m>go</button></div></div>', 'T'],
+    ['<div style="position:fixed;inset:0;overflow:hidden"><div style="height:1500px"></div><button class=m>go</button></div>', 'f'],
+    ['<div style="position:fixed;top:0;left:-300px;width:250px;height:100px;overflow:auto"><button class=m>go</button></div>', 'f'],
+    # …and an icon as wide as the box that shrinks to fit it
+    ['<a class=m href="#" style="display:inline-block"><svg class=m viewBox="0 0 20 20" style="width:100%"></svg></a>', 'TT']
   ].freeze
 
   def page_session(body)
