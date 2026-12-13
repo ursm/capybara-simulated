@@ -467,6 +467,8 @@ pub(crate) struct Input {
     // whose percentage max-width compresses nothing, where every other replaced box's does (CSS Sizing 3 §5.2.2 as
     // Chrome and Firefox read it).
     pub(crate) form_control: bool,
+    // …and whether its container can squeeze it to nothing: one sized by a percentage (walk.rs `compressible`).
+    pub(crate) compressible: bool,
     // A REPLACED box's baseline: 0 none — an `<img>`, the only one that has
     // none at all; 1 a text-drawing control's font — the font box (`control_font_box`) centred in the content
     // box plus its ascent (`control_font_asc`); 2 a list box — its content box's bottom; 4 the BORDER box's
@@ -589,7 +591,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -720,6 +722,7 @@ impl Input {
             && ratio.bit_eq(&o.ratio)
             && ratio_only.bit_eq(&o.ratio_only)
             && form_control.bit_eq(&o.form_control)
+            && compressible.bit_eq(&o.compressible)
             && control_baseline.bit_eq(&o.control_baseline)
             && control_font_box.bit_eq(&o.control_font_box)
             && control_font_asc.bit_eq(&o.control_font_asc)
@@ -1001,6 +1004,11 @@ impl Input {
             (n.pt, n.pr, n.pb, n.pl) = (edge(4), edge(5), edge(6), edge(7));
         }
         n.with_relative_insets(cb_w, cb_h)
+    }
+    // …and its heights alone.
+    fn with_percent_heights(self, cb_h: f64) -> Input {
+        let Input { height, min_h, max_h, .. } = self.with_percent_sizes(0.0, cb_h);
+        Input { height, min_h, max_h, ..self }
     }
     // …or, for a box with no percentage to resolve, only the note of the basis it was laid out on (`basis_w`): a record
     // whose percentages the walk already resolved still reports the width a geometry read resolves them against.
@@ -5513,8 +5521,8 @@ fn flex_column_sizes(
         // A stretched item fills its line — the container, single-line; a multi-line column's line is only as wide
         // as its widest item, so the item starts at its shrink-to-fit width and is re-stretched once the line has
         // a size — except a RATIO box, whose two axes are derived from each other: it takes the container's width
-        // either way.
-        let auto_w = if k.flex_stretch && (!multiline || (k.replaced && k.ratio)) {
+        // either way, and one of a ratio alone, with no size to shrink to, whatever its alignment.
+        let auto_w = if (k.flex_stretch && (!multiline || (k.replaced && k.ratio))) || (k.replaced && k.ratio_only) {
             avail_w
         } else {
             shrink_to_fit_width(c, avail_w, inputs, runs, run_texts, grids, children)?
@@ -5728,6 +5736,37 @@ fn flex_column_sizes(
     Some(out)
 }
 
+// The cross size of a flex ROW's stretched items whose width is their height's through a ratio, held on their records
+// while that width is asked: in a single line of a definite cross size it is definite, the line's (§9.8) — Chrome and
+// Firefox make a 100x50 canvas 160 wide in an 80px-tall row, and the row that wide where its own width is its content's.
+struct HeldCross<'a> {
+    inputs: &'a [Cell<Input>],
+    held: Vec<(usize, Input, Option<Option<(f64, f64)>>)>,
+}
+impl<'a> HeldCross<'a> {
+    fn of(n: &Input, items: &[usize], inputs: &'a [Cell<Input>]) -> Self {
+        let mut held = Vec::new();
+        if let Some(cross) = n.definite_content_h().filter(|_| n.flex_main_is_x && !n.flex_wrap) {
+            for &c in items {
+                let k = inputs[c].get();
+                if k.out_of_flow == 0 && k.flex_stretch && (k.aspect > 0.0 || (k.replaced && k.ratio)) {
+                    inputs[c].set(k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
+                    held.push((c, k, IwMemo::swap(c, None)));
+                }
+            }
+        }
+        HeldCross { inputs, held }
+    }
+}
+impl Drop for HeldCross<'_> {
+    fn drop(&mut self) {
+        for (c, k, widths) in self.held.drain(..) {
+            self.inputs[c].set(k);
+            IwMemo::swap(c, widths);
+        }
+    }
+}
+
 fn measure_flex(
     i: usize,
     w: f64,
@@ -5802,20 +5841,10 @@ fn measure_flex(
             }
         }
     } else {
-        // (…a stretched replaced item's cross size is definite in a single line of a definite one (§9.8), and its width is
-        // that through its ratio: Chrome and Firefox make a 100x50 canvas 160 wide in an 80px-tall row. Held for the sizing
-        // alone, the line it is then in stretching it)
-        let held: Vec<(usize, Input)> = match n.definite_content_h().filter(|_| !n.flex_wrap) {
-            Some(cross) => flow.iter().map(|&p| (kids[p], inputs[kids[p]].get())).filter(|(_, k)| k.replaced && k.ratio && k.flex_stretch).map(|(c, k)| {
-                inputs[c].set(k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
-                (c, k)
-            }).collect(),
-            None => Vec::new(),
-        };
+        // (…held for the sizing alone, the line each is then in stretching it)
+        let held = HeldCross::of(&n, &kids, inputs);
         let widths = flex_row_sizes(&kids, &flow, &mut lines, content_w, gap, n.flex_wrap, inputs, runs, run_texts, grids, children);
-        for (c, k) in held {
-            inputs[c].set(k);
-        }
+        drop(held);
         let widths = match widths {
             Some(ws) => ws,
             None => {
@@ -7472,6 +7501,7 @@ pub(crate) fn grid_last_item_columns(places: &[f64], col_count: usize) -> (usize
 // divided EVENLY across its columns (coarser than §12.5's spanning-item distribution). `None` when an item's
 // intrinsic widths aren't measurable, which declines the pass rather than lay out a wrong column.
 fn grid_column_content(
+    grid: &Input,
     kids: &[usize],
     cells: &[GridCell],
     col_count: usize,
@@ -7482,10 +7512,26 @@ fn grid_column_content(
     children: &[Vec<usize>],
 ) -> Option<Vec<(f64, f64)>> {
     let mut cols = vec![(0.0f64, 0.0f64); col_count];
+    // A percentage height is of the item's grid area, whose rows are sized after the columns: of a row of a declared height,
+    // or of the one row stretched over a grid of a definite height — where the item's own content does not make it taller,
+    // which of a replaced one is not known here.
+    let decl_row_h = grids[grid.grid_start.max(0) as usize + 5];
+    let one_row = cells.iter().all(|cell| cell.row == 0) && grid.grid_align == GRID_STRETCH;
     for (k, &c) in kids.iter().enumerate() {
         let cell = cells[k];
-        let (min, max) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
-        let margins = inputs[c].get().decl_margin_x;
+        let n = inputs[c].get();
+        let answered = n.pct_h_decl.then(|| {
+            let stretched = grid.definite_content_h().filter(|_| one_row && !n.replaced).unwrap_or(f64::NAN);
+            inputs[c].set(n.with_percent_heights(if is_auto(decl_row_h) { stretched } else { decl_row_h }));
+            IwMemo::swap(c, None)
+        });
+        let widths = intrinsic_widths(c, inputs, runs, run_texts, grids, children);
+        if let Some(answered) = answered {
+            inputs[c].set(n);
+            IwMemo::swap(c, answered);
+        }
+        let (min, max) = widths?;
+        let margins = n.decl_margin_x;
         let span = cell.span as f64;
         for col in cols.iter_mut().skip(cell.col).take(cell.span) {
             col.0 = col.0.max((min + margins) / span);
@@ -7508,7 +7554,7 @@ fn grid_column_content(
 // no pass ever changes (a parent does write its children's USED sizes — their percentages resolved,
 // `with_percent_sizes` — but no intrinsic measure reads those; and nothing under it touches `boxes` or `failed`) — so
 // within one pass each node's answer is asked once and kept. That is the memo's contract, and a pass that ever DOES
-// adjust a record and measure again owes it a clear: park or drop the memo there, the way `IwMemo` parks an outer one.
+// adjust a record and measure again owes it a clear (`IwMemo::swap`, as `HeldCross` does).
 // Without the memo every shrink-to-fit route re-walks the whole subtree under it, and since `writing-mode` INHERITS, a
 // vertical page asks for EVERY nested block: the walk goes O(nodes × depth) (measured: 80 records nested 48 deep took
 // 80 ms, against 17 ms for the same tree with declared widths, and it scaled with DEPTH — 20 / 35 / 79 ms at depth 12 /
@@ -7527,6 +7573,10 @@ struct IwMemo(Option<Vec<Option<Option<(f64, f64)>>>>);
 impl IwMemo {
     fn install(len: usize) -> Self {
         IwMemo(IW_MEMO.with(|m| m.borrow_mut().replace(vec![None; len])))
+    }
+    // Record `i`'s answer set to `answer` (None: asked again), and what it was: around a record adjusted for one question.
+    fn swap(i: usize, answer: Option<Option<(f64, f64)>>) -> Option<Option<(f64, f64)>> {
+        IW_MEMO.with(|m| m.borrow_mut().as_mut().and_then(|v| v.get_mut(i)).and_then(|slot| std::mem::replace(slot, answer)))
     }
 }
 impl Drop for IwMemo {
@@ -7560,8 +7610,6 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     } else if let Some(w) = Some(&n).filter(|n| n.replaced).and_then(|n| replaced_own_width(n, None)) {
         let w = (w - n.edges_x()).max(0.0);
         (w, w)
-    } else if n.display == DISPLAY_FLEX {
-        flex_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?
     } else if n.display == DISPLAY_TABLE {
         // A table brings its own algorithm for the same question, and its rows are not blocks to be measured one
         // at a time. That answer is already a BORDER-box figure (the frame included), unclamped, so it stands as
@@ -7585,14 +7633,17 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
             let min = if n.clip != 0 { inner_min } else { transferred.max(floor) };
             (min, transferred.max(floor))
         }
-        None => (inner_min, inner_max),
+        // (…and a `min-height` of one whose height is its own is a minimum across too, CSS Sizing 4 §5.2: an empty `min-height:
+        // 20px; aspect-ratio: 1` float is 20 x 20)
+        None => match Some(n.min_h).filter(|&h| h > 0.0 && n.aspect > 0.0 && !n.replaced && is_auto(n.height) && is_auto(n.decl_w)) {
+            Some(min_h) => {
+                let floor = ratio_width(&Input { height: min_h, item_auto_height: false, ..n }).map_or(0.0, |w| w - n.edges_x());
+                (inner_min.max(floor), inner_max.max(floor))
+            }
+            None => (inner_min, inner_max),
+        },
     };
-    // …and a COMPRESSIBLE replaced box can be squeezed to nothing, its min-content contribution 0 (CSS Sizing 3
-    // §5.2.2): one sized by a percentage width, and any but a form control by a percentage max-width too, whatever
-    // width it declares (an image, a canvas, a video, a frame: Chrome and Firefox squeeze each to its room). Chrome and
-    // Firefox: a `width: 100%` input in a `width: 50px` cell leaves the cell 52 wide, a `width: 300px; max-width: 100%`
-    // image shrinks a float to its 100px room, and a `max-width: 100%` input does not (185 in that float).
-    let inner_min = if n.replaced && (n.pct_size(0) || (!n.form_control && n.pct_size(3))) { 0.0 } else { inner_min };
+    let inner_min = if n.compressible { compressed_width(&n, inner_min) } else { inner_min };
     // `width: min-content` / `max-content` PIN the box to that one figure (CSS Sizing 3 §5) — the box asks for
     // the same width whatever room it is offered, so both of an ancestor's figures see it; `fit-content` leaves
     // the range, and the room decides between them. (A keyword is basis-independent, so the same bit that
@@ -7609,12 +7660,41 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     Some((min, max))
 }
 
+// The min-content width of a COMPRESSIBLE replaced box (`Input::compressible`), in content: its percentage size against zero,
+// its `min-height` through its ratio at least (CSS Sizing 3 §5.2.1) — `own` where only its `max-width` is a percentage.
+// Chrome and Firefox: a `width: 100%` input in a `width: 50px` cell leaves the cell 52 wide, a `width: 300px; max-width:
+// 100%` image shrinks a float to its 100px room.
+fn compressed_width(n: &Input, own: f64) -> f64 {
+    let at_zero = |k: usize| {
+        let v = bounded(n.pct_px[k], n.pct_math[k], 0.0).max(0.0);
+        if n.border_box { (v - n.edges_x()).max(0.0) } else { v }
+    };
+    let width = if n.pct_size(0) { at_zero(0) } else { own };
+    let width = if n.pct_size(3) { width.min(at_zero(3)) } else { width };
+    if n.ratio && n.min_h > 0.0 {
+        let across = Input { width: f64::NAN, min_w: f64::NAN, max_w: f64::NAN, height: n.min_h, max_h: f64::NAN, ..*n };
+        return width.max(replaced_box(&across, 0.0).0 - n.edges_x());
+    }
+    width
+}
+
 // What a box CONTAINS, as (min-content, max-content) content widths: a text block's inline content
 // (`text_intrinsic`); a grid's tracks; a flex container's items along its main axis (`flex_intrinsic_widths`);
 // a block container's children, each contributing its margin box (a float packs on a line, a block-level child
 // ends it). No declared width, no edges, no clamp: those are `intrinsic_widths`' business.
 fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
     let n = inputs[i].get();
+    // (…a percentage height in it of a definite one resolved, as its layout will resolve it — the one percentage an
+    // intrinsic width reads, through a ratio: Chrome's `height: 100%` logo of 100x50 is 80 wide in a 40px-tall float, and so
+    // is the float)
+    if let Some(h) = n.definite_content_h().filter(|_| !n.cell_pct_h_child) {
+        for &c in &children[i] {
+            let k = inputs[c].get();
+            if k.pct_h_decl && k.out_of_flow == 0 {
+                inputs[c].set(k.with_percent_heights(h));
+            }
+        }
+    }
     match n.display {
         DISPLAY_TEXT_BLOCK => runs_intrinsic(&n, inputs, runs, run_texts, grids, children),
         // …a LIST BOX excepted: its rows ARE CSS content, and its min-content width (`min_content_width`) is
@@ -7640,7 +7720,7 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
             let tracks = grid_expanded_tracks(grids, gs, tmpl_base, literal, count);
             let col_count = tracks.len();
             let cells = grid_placement(grids, place_base, col_count, kids.len());
-            let cols = grid_column_content(&kids, &cells, col_count, inputs, runs, run_texts, grids, children)?;
+            let cols = grid_column_content(&n, &kids, &cells, col_count, inputs, runs, run_texts, grids, children)?;
             let gaps = grids[gs + 1].max(0.0) * (col_count as f64 - 1.0).max(0.0);
             let mut min = gaps;
             let mut max = gaps;
@@ -7742,6 +7822,9 @@ fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     let n = inputs[i].get();
     // (…the specified size suggestion, a percentage against the container resolved: its size is settled here)
     let suggested = |content: f64| if is_auto(n.width) { content } else { content.min(n.width + if n.border_box { 0.0 } else { n.edges_x() }) };
+    if n.compressible && n.form_control {
+        return Some(compressed_width(&n, 0.0) + n.edges_x());
+    }
     if let Some(w) = Some(&n).filter(|n| n.replaced && !n.lays_out_children).and_then(|n| replaced_own_width(n, None)) {
         return Some(suggested(w));
     }
@@ -7772,6 +7855,7 @@ fn flex_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_tex
     let n = inputs[i].get();
     let column = !n.flex_main_is_x;
     let wrap = !column && n.flex_wrap;
+    let _held = HeldCross::of(&n, &children[i], inputs);
     let (mut min, mut max) = (0.0f64, 0.0f64);
     let mut count = 0usize;
     for &c in &children[i] {
@@ -8476,7 +8560,7 @@ fn measure_grid(
     // An intrinsic track (auto / min|max-content / fit-content / a minmax side) sizes from the items' content —
     // measured here; a template of px / % / fr sides needs no measure at all.
     let cols = if tracks.iter().any(GridTrack::needs_content) {
-        match grid_column_content(&kids, &cells, col_count, inputs, runs, run_texts, grids, children) {
+        match grid_column_content(&n, &kids, &cells, col_count, inputs, runs, run_texts, grids, children) {
             Some(cols) => Some(cols),
             None => return bail(failed),
         }
@@ -9506,6 +9590,7 @@ mod tests {
             ratio: false,
             ratio_only: false,
             form_control: false,
+            compressible: false,
             control_baseline: 0,
             control_font_box: 0.0,
             control_font_asc: 0.0,

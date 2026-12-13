@@ -1777,6 +1777,15 @@ pub(crate) fn widget_tag(tag: &str) -> bool {
     matches!(tag, "button" | "input" | "select" | "textarea" | "fieldset" | "meter" | "progress" | "marquee")
 }
 
+// Whether a replaced box is COMPRESSIBLE (CSS Sizing 3 §5.2.2): sized by a percentage width — or, any but a form control, a
+// `<meter>` or a `<progress>`, as Chrome and Firefox have it, by a percentage max-width, whatever width it declares — and no
+// control like a button, whose label is its content.
+fn compressible(rec: &Input, tag: &str, input_type: Option<&str>) -> bool {
+    let percentage = |k: usize| !rec.pct_sizes[k].is_nan() || rec.pct_math[k] != crate::layout::NO_MATH;
+    let button = tag == "input" && input_type.is_some_and(|t| ["button", "reset", "submit", "color"].iter().any(|b| t.eq_ignore_ascii_case(b)));
+    !button && (percentage(0) || (!rec.form_control && percentage(3)))
+}
+
 impl<'a> Walk<'a> {
     // A record goes in — and where each stream stands as it does (`Extent`).
     fn push_record(&mut self, rec: Input) {
@@ -2889,6 +2898,7 @@ impl<'a> Walk<'a> {
             r.replaced = true;
             r.lays_out_children = true;
             r.form_control = true;
+            r.compressible = compressible(r, tag, None);
             r.ratio = intrinsic.ratio;
             r.ratio_only = intrinsic.ratio_only;
             let kids: Vec<NodeId> = self.children(id).collect();
@@ -2916,9 +2926,8 @@ impl<'a> Walk<'a> {
         r.replaced = true;
         r.ratio = intrinsic.ratio;
         r.ratio_only = intrinsic.ratio_only;
-        // (…the controls a percentage max-width does not squeeze, as Chrome reads CSS Sizing 3 §5.2.2: a `<meter>` and a
-        // `<progress>` too)
         r.form_control = matches!(tag, "input" | "select" | "textarea" | "meter" | "progress");
+        r.compressible = compressible(r, tag, node.get_attr("type"));
         match baseline {
             Some((font_box, asc)) => {
                 // (…a list box's baseline is its content box's bottom, a text control's its font box's)
@@ -5250,6 +5259,7 @@ pub(crate) fn fresh_record() -> Input {
         ratio: false,
         ratio_only: false,
         form_control: false,
+        compressible: false,
         control_baseline: 0,
         control_font_box: 0.0,
         control_font_asc: 0.0,

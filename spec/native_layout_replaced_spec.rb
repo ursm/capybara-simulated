@@ -481,4 +481,54 @@ RSpec.describe 'native layout replaced-leaf' do
     expect_layout('<div style="width:400px"><select multiple size="3" style="display:block;width:max-content"><option>a</option><option>bbbb</option></select></div>')
     expect_layout('<div style="width:400px"><div style="display:grid;grid-template-columns:150px 1fr;width:400px"><select multiple size="3"><option>a</option><option>bbbb</option></select><div>y</div></div></div>')
   end
+
+  # A height that is definite gives a box with a ratio its width, where the box is measured for what is around it too:
+  # through a percentage of it, a minimum, a flex line's stretch.
+  it 'sizes what is around a box with a ratio by the height it is given' do
+    expect_boxes(
+      '<div style="width:40px"><u class=m style="float:left;height:50px"><img class=m src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== style="height:100%"></u></div>' => [[0, 0, 50, 50], [0, 0, 50, 50]],
+      '<div style="width:40px"><u class=m style="float:left;height:50px"><canvas class=m width=100 height=50 style="height:100%"></canvas></u></div>' => [[0, 0, 100, 50], [0, 0, 100, 50]],
+      '<u class=m style="float:left;min-height:20px;aspect-ratio:1"></u>' => [[0, 0, 20, 20]],
+      '<u class=m style="float:left;min-height:40px;aspect-ratio:2">a</u>' => [[0, 0, 80, 40]],
+      '<u class=m style="float:left;min-height:40px;aspect-ratio:2;box-sizing:border-box;padding:5px">a</u>' => [[0, 0, 80, 40]],
+      '<div style="display:flex;flex-direction:column;width:100px"><svg class=m viewBox="0 0 2 1"></svg></div>' => [[0, 0, 100, 50]],
+      '<div style="display:flex;flex-direction:column;width:100px"><svg class=m viewBox="0 0 2 1" style="align-self:center;max-width:60px"></svg></div>' => [[20, 0, 60, 30]],
+      '<u class=m style="float:left"><span style="display:flex;height:80px"><canvas class=m width=100 height=50></canvas></span></u>' => [[0, 0, 160, 80], [0, 0, 160, 80]],
+      '<u class=m style="float:left"><span style="display:flex;height:80px"><span class=m style="aspect-ratio:2"></span></span></u>' => [[0, 0, 160, 80], [0, 0, 160, 80]],
+      '<u class=m style="float:left"><span style="display:flex;height:80px;align-items:start"><canvas class=m width=100 height=50></canvas></span></u>' => [[0, 0, 100, 80], [0, 0, 100, 50]]
+    )
+  end
+
+  # …but a grid item's percentage height is of its grid area: of the row's, which is sized after the columns.
+  it "sizes a grid's columns by a percentage height of its row, not of its own" do
+    expect_boxes(
+      '<div style="display:grid;width:300px;height:20px;grid-template-columns:auto 1fr"><canvas width=100 height=50 style="height:100%"></canvas><b class=m style="align-self:start">t</b></div>'                                                  => [[100, 0, 200, 22]],
+      '<div style="display:grid;width:200px;height:40px;grid-template-columns:auto auto"><canvas width=100 height=50 style="height:100%"></canvas><b class=m style="align-self:start">t</b></div>'                                                 => [[145, 0, 55, 22]],
+      '<div style="display:grid;width:300px;height:200px;grid-template-columns:auto auto;grid-auto-rows:min-content;align-content:start"><canvas width=100 height=50 style="height:100%"></canvas><b class=m style="align-self:start">t</b></div>' => [[195, 0, 105, 22]],
+      '<div style="display:grid;width:300px;height:90px;grid-auto-rows:30px;grid-template-columns:auto 1fr"><canvas width=100 height=50 style="height:100%"></canvas><b class=m>t</b></div>'                                                       => [[60, 0, 240, 30]],
+      '<div style="display:grid;width:300px;height:100px;grid-template-columns:auto 1fr"><u style="height:100%"><canvas width=100 height=50 style="height:100%"></canvas></u><b class=m>t</b></div>'                                               => [[200, 0, 100, 100]]
+    )
+  end
+
+  # A COMPRESSIBLE replaced box asks for no room by a percentage size (CSS Sizing 3 §5.2.1) — but for what its minimums do.
+  it 'compresses a replaced box of a percentage size' do
+    expect_boxes(
+      '<div style="width:40px"><u class=m style="float:left"><img class=m src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== style="width:calc(100% + 20px)"></u></div>' => [[0, 0, 1, 26], [0, 0, 21, 21]],
+      '<div style="width:40px"><u class=m style="float:left"><canvas class=m width=100 height=50 style="width:100%;min-width:60px"></canvas></u></div>' => [[0, 0, 60, 35], [0, 0, 60, 30]],
+      '<div style="width:40px"><u class=m style="float:left"><canvas class=m width=100 height=50 style="max-width:100%"></canvas></u></div>' => [[0, 0, 40, 25], [0, 0, 40, 20]]
+    )
+  end
+
+  # "…a cyclic percentage in the value of any max size property or preferred size property […] is resolved against zero when
+  # calculating the min-content contribution in the corresponding axis. […] If the box also has a preferred aspect ratio,
+  # then this min-content contribution is floored by any <length-percentage> minimum size from the opposite axis […]
+  # transferred through the preferred aspect ratio" (§5.2.1): the 60 of a 30px minimum, the 50 of a `calc(50% + 50px)`. Chrome
+  # and Firefox give the float 40 in each — and the third canvas 70, half of that and 50.
+  it 'floors a compressed box by its minimum height, and by the length of a calc()' do
+    expect_boxes(
+      '<div style="width:40px"><u class=m style="float:left"><canvas class=m width=100 height=50 style="width:100%;min-height:30px"></canvas></u></div>'      => [[0, 0, 60, 35], [0, 0, 60, 30]],
+      '<div style="width:40px"><u class=m style="float:left"><canvas class=m width=100 height=50 style="max-width:100%;min-height:30px"></canvas></u></div>'  => [[0, 0, 60, 35], [0, 0, 60, 30]],
+      '<div style="width:40px"><u class=m style="float:left"><canvas class=m width=100 height=50 style="max-width:calc(50% + 50px)"></canvas></u></div>'       => [[0, 0, 50, 43], [0, 0, 75, 38]]
+    )
+  end
 end
