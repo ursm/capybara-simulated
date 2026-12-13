@@ -619,6 +619,9 @@ fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
             if clip & CLIP_Y != 0 && (py < top || py >= bottom) {
                 return true;
             }
+            if clip == CLIP_X | CLIP_Y && crate::clip_path::clips_corner(arena, next, x, y) {
+                return true;
+            }
         }
         at = next;
     }

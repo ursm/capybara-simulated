@@ -11,7 +11,7 @@ use crate::svg_geometry::Shape;
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
 use style::values::computed::url::ComputedUrl;
-use style::values::computed::{BorderCornerRadius, Length, LengthPercentage, Position};
+use style::values::computed::{Appearance, BorderCornerRadius, Length, LengthPercentage, Position};
 use style::values::generics::basic_shape::{self as generic, FillRule, ShapeBox, ShapeGeometryBox as Reference};
 use style::values::generics::position::PositionOrAuto;
 use style::values::generics::ClipRectOrAuto;
@@ -70,13 +70,23 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
     !path_leaves(arena, id, &s.get_svg().clip_path, reference, p, |clip| {
         // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box)
         let [bx, by, bw, bh] = border;
-        crate::svg_geometry::clip_path_holds(arena, clip, [p[0] - bx, p[1] - by], [0.0, 0.0, bw, bh], [bw, bh])
+        crate::svg_geometry::clip_path_holds(arena, clip, [p[0] - bx, p[1] - by], [0.0, 0.0, bw, bh])
     })
 }
 
 // Whether the viewport point is outside the curve of `id`'s border edge, in the corner a `border-radius` rounds off, where
-// the box accepts no pointer event (CSS Backgrounds 3 §4.3).
+// the box accepts no pointer event (CSS Backgrounds 3 §4.3) — not a native checkbox or radio button, which is drawn its own
+// shape whatever its corners declare, and takes a click all over its box (Chrome and Firefox).
 pub(crate) fn rounded_off(arena: &RealmArena, id: NodeId, s: &ComputedValues, x: f64, y: f64) -> bool {
+    let native = s.get_box().clone_appearance() != Appearance::None
+        && arena.get(id).is_some_and(|n| n.rendering_tag() == "input" && matches!(n.input_type(), "checkbox" | "radio"));
+    !native && outside_corners(arena, id, s, Reference::StrokeBox, x, y)
+}
+// …or outside the curve of its padding edge, where it clips what overflows it (§4.3).
+pub(crate) fn clips_corner(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
+    box_style(arena, id).is_some_and(|s| outside_corners(arena, id, &s, Reference::ShapeBox(ShapeBox::PaddingBox), x, y))
+}
+fn outside_corners(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Reference, x: f64, y: f64) -> bool {
     let b = s.get_border();
     let corners = [&b.border_top_left_radius, &b.border_top_right_radius, &b.border_bottom_right_radius, &b.border_bottom_left_radius];
     if corners.iter().all(|c| c.0.width.0.is_zero() || c.0.height.0.is_zero()) {
@@ -87,7 +97,7 @@ pub(crate) fn rounded_off(arena: &RealmArena, id: NodeId, s: &ComputedValues, x:
         return false;
     }
     let (Some(border), Some(p)) = (laid_out_box(arena, id), crate::hit_test::untransformed(arena, id, x, y)) else { return false };
-    let (rect, corners) = reference_box(s, border, [0.0; 12], Reference::StrokeBox);
+    let (rect, corners) = reference_box(s, border, edges(arena, id).unwrap_or([0.0; 12]), edge);
     !Shape::rounded(rect, corners).holds(p, true)
 }
 

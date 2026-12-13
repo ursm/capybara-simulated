@@ -921,37 +921,39 @@ fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f
         (rect, [[0.0; 2]; 4])
     };
     crate::clip_path::path_leaves(arena, id, &s.get_svg().clip_path, reference, p, |clip| {
-        clip_path_holds(arena, clip, p, boxed(local_bbox(arena, id, vp)), vp)
+        clip_path_holds(arena, clip, p, boxed(local_bbox(arena, id, vp)))
     })
 }
-// Whether the `<clipPath>` `clip` leaves the point `p` of what refers to it, whose user space `p` is in, whose bounding
-// box is `bbox` and whose viewport is of `vp` (CSS Masking 1 §6.2): inside one of its children — a shape's fill by its
+// Whether the `<clipPath>` `clip` leaves the point `p` of what refers to it, whose user space `p` is in and whose
+// bounding box is `bbox` (CSS Masking 1 §6.2; its percentages of the viewport it is itself in): inside one of its children — a shape's fill by its
 // `clip-rule`, a text's box, or the one a `<use>` of it names — each clipped by its own `clip-path`, as the
 // `<clipPath>` is by its. One that comes back to itself clips nothing. Its content is never rendered, and styled as a
 // `<use>`'s instance is (`instance_style`).
-pub(crate) fn clip_path_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64; 4], vp: [f64; 2]) -> bool {
+pub(crate) fn clip_path_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64; 4]) -> bool {
     if EXPANDING.with_borrow(|stack| stack.contains(&clip)) {
         return true;
     }
     EXPANDING.with_borrow_mut(|stack| stack.push(clip));
-    let holds = clip_content_holds(arena, clip, p, bbox, vp);
+    let holds = clip_content_holds(arena, clip, p, bbox);
     EXPANDING.with_borrow_mut(|stack| stack.pop());
     holds
 }
-fn clip_content_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64; 4], vp: [f64; 2]) -> bool {
+fn clip_content_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64; 4]) -> bool {
     let Some(n) = arena.get(clip) else { return true };
+    // (…one in no viewport — its `<svg>` is `display: none` — takes the size of what refers to it for one)
+    let vp = placed(arena, clip).map_or([bbox[2], bbox[3]], |(_, _, vp)| vp);
     let s = style(arena, clip);
     if !clip_leaves(arena, clip, s.as_deref(), p, vp) {
         return false;
     }
-    let (p, vp) = if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") {
+    let p = if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") {
         let [x, y, w, h] = bbox;
         if w <= 0.0 || h <= 0.0 {
             return false;
         }
-        ([(p[0] - x) / w, (p[1] - y) / h], [1.0, 1.0])
+        [(p[0] - x) / w, (p[1] - y) / h]
     } else {
-        (p, vp)
+        p
     };
     let Some(inverse) = invert(&element_transform(arena, clip, n, s.as_deref(), vp)) else { return false };
     let p = apply(&inverse, p[0], p[1]);
@@ -978,6 +980,8 @@ fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -
                 .is_some_and(|t| clip_child_holds(arena, t, [p[0] - at("x", vp[0]), p[1] - at("y", vp[1])], vp))
         }
         "text" => local_bbox(arena, id, vp).is_some_and(|[x0, y0, x1, y1]| p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1),
+        // (…neither of which is a shape or a text: Chrome and Firefox clip everything away)
+        "image" | "foreignObject" => false,
         _ => shape(n, s, vp).is_some_and(|sh| {
             let evenodd = s.is_some_and(|s| s.get_inherited_svg().clip_rule == style::values::generics::basic_shape::FillRule::Evenodd);
             sh.holds(p, !evenodd)

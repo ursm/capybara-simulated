@@ -31,6 +31,21 @@ RSpec.describe 'clip and clip-path in hit-testing' do
   let(:none)  { (['...........'] * 7).join(' ') }
   let(:left)  { '#####...... #####...... #####...... #####...... #####...... #####...... ...........' }
 
+  # (…a `<clipPath>`'s percentages are of the viewport of the `<svg>` it is in, whatever it clips and in whichever units:
+  # `objectBoundingBox`'s 50% of a 40px one is 20 boxes wide; and a child that is no shape or text leaves nothing)
+  it "sizes a clipPath by its own svg's viewport" do
+    clipped = ->(svg, clip, units: '') {
+      map_of(%(<svg #{svg} style="position:absolute;left:150px"><clipPath id="c" #{units}>#{clip}</clipPath></svg><div id="m" style="width:100px;height:60px;clip-path:url(#c)">a</div>))
+    }
+    corner = '##......... ##......... ........... ........... ........... ........... ...........'
+    expect(clipped['width="40" height="40"', '<rect width="50%" height="50%"/>']).to eq(corner)
+    expect(clipped['width="80" height="40" viewBox="0 0 20 20"', '<rect width="100%" height="100%"/>']).to eq(corner)
+    expect(clipped['width="40" height="40"', '<rect width="50%" height="50%"/>', units: 'clipPathUnits="objectBoundingBox"']).to eq(whole)
+    expect(clipped['width="0" height="0"', '<rect width="50%" height="50%"/>']).to eq(none)
+    expect(clipped['width="40" height="40"', '<image width="30" height="30"/>']).to eq(none)
+    expect(clipped['width="40" height="40"', '<foreignObject width="30" height="30"/>']).to eq(none)
+  end
+
   CLIP_PATH_MAPS = {
     'inset(10px)' =>
       '........... .########.. .########.. .########.. .########.. ........... ...........',
@@ -219,6 +234,17 @@ RSpec.describe 'clip and clip-path in hit-testing' do
   it 'rounds the corners a border-radius does (CSS Backgrounds 3 §4.3)' do
     expect(map_of(%(<div id="m" style="#{at}#{box}border-radius:50%">x</div>))).to eq('.....#..... ..#######.. .#########. ##########. .#########. ..#######.. ...........')
     expect(map_of(%(<div id="m" style="#{at}#{box}border-radius:0 30px 0 0 / 0 60px 0 0">x</div>))).to eq(map_of(%(<div id="m" style="#{at}#{box}clip-path:inset(0 round 0 30px 0 0 / 0 60px 0 0)">x</div>)))
+  end
+
+  # (…a box that clips what overflows it clips it to the curve of its padding edge; a native checkbox is its own shape)
+  it 'clips what overflows at the corners, and no native checkbox' do
+    inside = ->(css) { map_of(%(<div style="width:60px;height:60px;border-radius:50%;#{css}"><div id="m" style="width:60px;height:60px">a</div></div>)) }
+    corner = '.####...... ######..... ######..... ######..... ######..... .####...... ...........'
+    expect(inside['overflow:hidden']).to eq(corner)
+    expect(inside['overflow:clip']).to eq(corner)
+    expect(inside['overflow:visible']).to eq(corner.gsub('.####.', '######'))
+    expect(map_of('<input type="checkbox" id="m" style="width:60px;height:60px;margin:0;border-radius:50%">')).to eq(corner.gsub('.####.', '######'))
+    expect(map_of('<input type="checkbox" id="m" style="width:60px;height:60px;margin:0;border-radius:50%;appearance:none">')).to eq(corner)
   end
 
   describe 'the driver' do
