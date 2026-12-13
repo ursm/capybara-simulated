@@ -1,7 +1,7 @@
 // The Unicode classes native asks of a character, as a regex spells them — IndexedDB's key paths `\p{ID_Start}` /
-// `\p{ID_Continue}`, and the general categories layout asks: `\p{M}`, which
-// `font::zero_width` needs to decide whether a character at or above U+0300 is zero-width (the JS text metrics
-// ask the engine's own `/^\p{M}$/u` the same question), and `\p{L}` / `\p{N}`, which `layout::hyphen_breaks_after`
+// `\p{ID_Continue}`, and the general categories layout asks: `\p{M}`, by which
+// `font::zero_width` decides whether a character at or above U+0300 is zero-width, `\p{Mc}`, the marks of those that
+// are not, and `\p{L}` / `\p{N}`, which `layout::hyphen_breaks_after`
 // reads a hyphen's neighbours by.
 //
 // The classes come from regex-syntax — the regex parsed rather than reimplemented — and NOT from Rust std's
@@ -26,6 +26,7 @@ use std::sync::LazyLock;
 // pair out at each call site let a typo pick the wrong class, and — because the table is built on FIRST use —
 // which answer you got would then depend on whether layout or the drift check ran first.
 static MARKS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{M}"));
+static SPACING_MARKS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{Mc}"));
 static LETTERS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{L}"));
 static NUMBERS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{N}"));
 // (…and the two an ECMAScript identifier is spelled by, which IndexedDB's key paths are: `idb::KeyPath::is_valid`)
@@ -52,6 +53,7 @@ fn ranges(pattern: &'static str) -> Vec<(u32, u32)> {
 // Build them all now, while a panic is still a load-time failure the caller can read. ~4.4µs.
 pub(crate) fn init() {
     LazyLock::force(&MARKS);
+    LazyLock::force(&SPACING_MARKS);
     LazyLock::force(&LETTERS);
     LazyLock::force(&NUMBERS);
     LazyLock::force(&ID_START);
@@ -60,6 +62,9 @@ pub(crate) fn init() {
 
 pub(crate) fn is_combining_mark(cp: u32) -> bool {
     in_ranges(&MARKS, cp)
+}
+pub(crate) fn is_spacing_mark(cp: u32) -> bool {
+    in_ranges(&SPACING_MARKS, cp)
 }
 pub(crate) fn is_id_start(cp: u32) -> bool {
     in_ranges(&ID_START, cp)
@@ -172,6 +177,7 @@ fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
 pub(crate) fn class_ranges(ruby: &magnus::Ruby, klass: String) -> Result<Vec<(u32, u32)>, magnus::Error> {
     let table: &[(u32, u32)] = match klass.as_str() {
         "M" => &MARKS,
+        "Mc" => &SPACING_MARKS,
         "L" => &LETTERS,
         "N" => &NUMBERS,
         "ID_Start" => &ID_START,
@@ -179,7 +185,7 @@ pub(crate) fn class_ranges(ruby: &magnus::Ruby, klass: String) -> Result<Vec<(u3
         other => {
             return Err(magnus::Error::new(
                 ruby.exception_arg_error(),
-                format!("unknown class {other:?} (M, L, N, ID_Start or ID_Continue)"),
+                format!("unknown class {other:?} (M, Mc, L, N, ID_Start or ID_Continue)"),
             ));
         }
     };

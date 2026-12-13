@@ -1,13 +1,13 @@
 // Native text metrics via fontations (skrifa / read-fonts) — the pure-Rust font stack Chrome and Servo
-// use. A font file is parsed ONCE into a small advance table (printable-ASCII em-fractions + their
-// mean, exactly the shape the host's `font_advance_table` builds, so run widths match bit-for-bit), and
-// inline layout (mod layout) measures a run's width IN-PROCESS — no per-run V8 crossing (the granularity
-// that made a per-call __dom.measureRun op a wash; see perf_dead_ends).
+// use. A font file is parsed ONCE into a small advance table (printable-ASCII em-fractions + their mean), every other
+// character's advance read as text first asks for it (`Advances`), and inline layout (mod layout) measures a run's width
+// IN-PROCESS — no per-run V8 crossing (the granularity that made a per-call __dom.measureRun op a wash; see
+// perf_dead_ends).
 //
-// `measure_run` is the ONE measure of a run: the ASCII table, NBSP-as-space, the CJK/fullwidth full-em fallback, the
-// zero-width classes, ZWJ joining, astral full-em, and letter/word spacing — what the walk sizes a control's label by,
-// the lines break by, and the painter places a character at a time by (`pen_steps`). Every character is decidable,
-// the combining marks (`\p{M}`) through `unicode.rs`. Line HEIGHT is not computed here: the walk takes it from the
+// `measure_run` is the ONE measure of a run: each character by its own glyph's advance (`unit_of`) — NBSP as a space, the
+// zero-width classes none, the characters one glyph draws once — and letter/word spacing: what the walk sizes a control's
+// label by, the lines break by, and the painter places a character at a time by (`pen_steps`). Every character is
+// decidable, the combining marks (`\p{M}`) through `unicode.rs`. Line HEIGHT is not computed here: the walk takes it from the
 // style engine and the face's vertical metrics (`walk::Face`).
 
 use std::cell::RefCell;
@@ -17,13 +17,15 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::GlyphMetrics;
 use skrifa::{FontRef, MetadataProvider};
 
-// One font's measured advances: printable ASCII (32..=126) as em-fractions (advance units / units-per-em,
-// matching the host reader), indexed by byte; None where the font maps no glyph or a non-positive
-// advance (the JS side answers those with `avg`). `avg` is the mean of the present ASCII advances.
+// One font's measured advances: printable ASCII (32..=126) as em-fractions (advance units / units-per-em), indexed
+// by byte; None where the font maps no glyph or a non-positive advance. `avg` is the mean of the present ASCII
+// advances.
 #[derive(Clone)]
 pub(crate) struct FontMetrics {
     ascii: [Option<f64>; 128],
     avg: f64,
+    // …and every other character's (`advance`), found as text asks for it.
+    advances: Advances,
     // A `unicode-range` SPLIT (font_resolve.rs `stack_handle`): the faces a run's characters pick from, in order — the first that
     // covers a character measures it, and one none covers is this face's own (`member_for`). None for a single face.
     split: Option<Vec<StackMember>>,
@@ -45,10 +47,8 @@ pub(crate) struct FontMetrics {
     letters: bool,
     // The face it was read from (`face_name`), which a canvas's text is shaped and drawn in too (text.rs).
     path: std::sync::Arc<str>,
-    // The capitals it sets (`register_caps`), and the letters it sets as capitals of its own at a fraction of the size
-    // where the face has no glyphs for them — what a character outside the ASCII table is measured by.
+    // The capitals it sets (`register_caps`).
     caps: Caps,
-    caps_synth: crate::text::CapsSynth,
     // The weight and the slant the face has (its OS/2's, or as an `@font-face` describes it: `register_described`), and
     // the bold and slant it draws for want of them (`register_synthesis`).
     weight: f64,
@@ -147,7 +147,49 @@ pub(crate) fn code_points(text: &[u16]) -> impl Iterator<Item = u32> + '_ {
     char::decode_utf16(text.iter().copied()).map(|r| r.map_or_else(|e| e.unpaired_surrogate() as u32, |c| c as u32))
 }
 
+// Characters' advances in ems, by blocks of 256 code points: where in `blocks` each block's are (0 where it has none yet),
+// NAN one not asked for.
+#[derive(Default)]
+struct Advances(RefCell<(Vec<u16>, Vec<[f64; 256]>)>);
+impl Clone for Advances {
+    // (…a face made of another sets its characters by its own scale and capitals)
+    fn clone(&self) -> Self {
+        Advances::default()
+    }
+}
+impl Advances {
+    fn of(&self, cp: u32, find: impl FnOnce() -> f64) -> f64 {
+        let (block, at) = ((cp >> 8) as usize, (cp & 0xFF) as usize);
+        let (index, blocks) = &mut *self.0.borrow_mut();
+        if index.is_empty() {
+            index.resize(0x1100, 0);
+        }
+        if index[block] == 0 {
+            blocks.push([f64::NAN; 256]);
+            index[block] = blocks.len() as u16;
+        }
+        let kept = &mut blocks[index[block] as usize - 1][at];
+        if kept.is_nan() {
+            *kept = find();
+        }
+        *kept
+    }
+}
+
 impl FontMetrics {
+    // The advance in ems of a character the ASCII table has none for, as the face sets it (text.rs `advance`): its glyph's,
+    // else its fallback face's — none of a format character or a nonspacing mark — and the mean for one of a face not read.
+    fn advance(&self, cp: u32) -> f64 {
+        self.advances.of(cp, || {
+            if zero_width(cp) && !crate::unicode::is_spacing_mark(cp) {
+                return 0.0;
+            }
+            self.set(cp, "").unwrap_or(self.avg)
+        })
+    }
+    fn set(&self, cp: u32, presentation: &str) -> Option<f64> {
+        crate::text::advance(&self.path, self.scale, self.caps, char::from_u32(cp)?, presentation)
+    }
     // The advance of its `0`, in ems — what a `ch` is — else its mean advance, as a run's measure falls back (`unit_of`).
     pub(crate) fn zero_advance(&self) -> f64 {
         self.ascii[b'0' as usize].filter(|&a| a > 0.0).unwrap_or(self.avg)
@@ -268,6 +310,7 @@ impl FontMetrics {
         Some(FontMetrics {
             ascii,
             avg: total / count as f64,
+            advances: Advances::default(),
             split: None,
             scale: 1.0,
             vertical,
@@ -277,7 +320,6 @@ impl FontMetrics {
             letters,
             path: "".into(),
             caps: Caps::Normal,
-            caps_synth: crate::text::CapsSynth::None,
             weight,
             slanted,
             synthesis: Synthesis::default(),
@@ -306,8 +348,6 @@ impl FontMetrics {
     // the pen reaches it. So this never answers None itself; it stays an `Option` because its one caller
     // (`measure_at`) reaches it through `with_font`, which answers None for a font handle that is not
     // registered, and the two Nones are indistinguishable to the caller anyway.
-    // Bit-parity with the JS measure it replaced was validated over ~667k calls (perf log 2026-09-09) on
-    // ASCII-and-Latin input; the other classes (wide characters, combining marks, tabs) were not covered by that.
     // `from` is the pen's distance from the block's content edge and `tab_px` / `tab_min` the stop pair a TAB
     // advances to (see `Run::tab_px`); every other character ignores all three.
     pub(crate) fn measure_run(&self, text: &[u16], size: f64, ls: f64, ws: f64, from: f64, tab_px: f64, tab_min: f64) -> f64 {
@@ -336,7 +376,7 @@ impl FontMetrics {
             if spaced && takes_spacing(cp, prev) {
                 spacing += ls + if cp == 0x20 || cp == 0x00A0 { ws } else { 0.0 };
             }
-            prev = cp as i64;
+            prev = after(cp, prev);
         }
         units * size + spacing
     }
@@ -365,7 +405,7 @@ impl FontMetrics {
             let spacing = if cp != 0x09 && takes_spacing(cp, prev) { ls + if space { ws } else { 0.0 } } else { 0.0 };
             pen += advance + spacing;
             out.extend([advance, advance + spacing + if space || cp == 0x09 { justify } else { 0.0 }, glyph]);
-            prev = cp as i64;
+            prev = after(cp, prev);
         }
         out
     }
@@ -383,9 +423,8 @@ fn tab_advance(pen: f64, tab_px: f64, tab_min: f64) -> f64 {
     if dist < tab_min + 1e-6 { dist + tab_px } else { dist }
 }
 
-// Is `cp` a FULL-WIDTH character — CJK / fullwidth / Hangul, full-em in every font that has them? The break units
-// follow the same classifier (`break_unit_len`), the ONE definition both read. BMP only: an astral code point is
-// full-em (`unit_of`) but never its own break unit.
+// Is `cp` a FULL-WIDTH character — CJK / fullwidth / Hangul — a break unit of its own (`break_unit_len`)? BMP only: an astral
+// code point is never its own break unit.
 pub(crate) fn is_wide_char(cp: u32) -> bool {
     // A gate first (`u >= 0x1100`): every ASCII character answers on one compare instead of walking seven ranges,
     // and this is asked per WORD of every line layout, not per run.
@@ -443,42 +482,41 @@ fn zero_width(cp: u32) -> bool {
     crate::unicode::is_combining_mark(cp)
 }
 
-// One character's advance in em-fractions — none for a pictograph a ZWJ joins to the one before it
-// (an emoji ZWJ sequence draws as one glyph: UAX #29 GB11), where a letter after one keeps its own (Chrome: `abc‍def`
-// is 57.6 in 16px monospace).
+// One character's advance in em-fractions: none for one drawn as one glyph with what is before it (`joined`), a NBSP and
+// the line and paragraph separators (Chrome) a space's, and what VARIATION SELECTOR-16 adds to a pictograph the face does
+// not map — it picks the colour emoji one's (text.rs `fallback_for`).
 fn unit_of(cp: u32, prev: i64, fm: &FontMetrics) -> f64 {
-    if joined(cp, prev) || zero_width(cp) {
-        return 0.0;
+    if let Some(a) = fm.ascii.get(cp as usize).copied().flatten() {
+        return a;
     }
-    if cp <= 0xFFFF {
-        if (0x20..0x7F).contains(&cp) {
-            if let Some(a) = fm.ascii[cp as usize] {
-                return a;
-            }
+    match cp {
+        _ if joined(cp, prev) => 0.0,
+        0xA0 | 0x2028 | 0x2029 => fm.ascii[0x20].unwrap_or(fm.avg),
+        0xFE0F if prev > 0xA0 && crate::unicode::is_extended_pictographic(prev as u32) => {
+            fm.set(prev as u32, crate::text::EMOJI).map_or(0.0, |emoji| emoji - fm.advance(prev as u32))
         }
-        if cp == 0x00A0 {
-            return fm.ascii[0x20].unwrap_or(fm.avg);
-        }
-        if is_wide_char(cp) {
-            return 1.0;
-        }
-        // (…a letter the face sets as a capital of its own, at the fraction of the size its capitals are)
-        let synthesized = char::from_u32(cp).is_some_and(|c| fm.caps_synth.scales(c));
-        return fm.avg * if synthesized { crate::text::SMALL_CAPS_SIZE } else { 1.0 };
+        _ => fm.advance(cp),
     }
-    1.0
 }
 
 // Does `cp` take a letter-spacing: once per grapheme, never on a pictograph a ZWJ joins, never on a zero-width character.
 fn takes_spacing(cp: u32, prev: i64) -> bool {
     !joined(cp, prev) && !zero_width(cp)
 }
-// Whether `cp` is drawn as one glyph with the character before it: a pictograph a ZERO WIDTH JOINER joins (GB11), and an
-// emoji MODIFIER after a pictograph — `👍🏽` is one glyph and one letter-spacing (Chrome), where a modifier alone is a
-// swatch of its own.
+// Whether `cp` is drawn as one glyph with the character before it: a pictograph a ZERO WIDTH JOINER joins (UAX #29 GB11;
+// a letter after one keeps its own, Chrome: `abc\u{200D}def` is 57.6 in 16px monospace), an emoji MODIFIER after a
+// pictograph — `👍🏽` is one glyph and one letter-spacing (Chrome), where a modifier alone is a swatch of its own — and the
+// second REGIONAL INDICATOR of a flag.
 fn joined(cp: u32, prev: i64) -> bool {
     let pict = crate::unicode::is_extended_pictographic;
-    (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && prev >= 0 && pict(prev as u32))
+    (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && prev >= 0 && pict(prev as u32)) || flag(cp, prev)
+}
+fn flag(cp: u32, prev: i64) -> bool {
+    (0x1F1E6..=0x1F1FF).contains(&cp) && (0x1F1E6..=0x1F1FF).contains(&prev)
+}
+// What the character after `cp` has before it: `cp`, or nothing it joins where `cp` ended a flag.
+fn after(cp: u32, prev: i64) -> i64 {
+    if flag(cp, prev) { -1 } else { i64::from(cp) }
 }
 
 // The isolate-level font registry: parsed metrics keyed by an integer handle, deduped by source. A
@@ -603,8 +641,8 @@ pub(crate) fn register_path(name: &str) -> i32 {
     h
 }
 
-// The face `handle` under an `@font-face` `size-adjust` of `scale`: every advance its table gives scaled (a full-em wide
-// character is no advance of the table's, and stays one em there too) — `0%` making its text no width at all, as
+// The face `handle` under an `@font-face` `size-adjust` of `scale`: every advance of its own scaled (a fallback face's is
+// not) — `0%` making its text no width at all, as
 // Chrome's. Its own handle, shared per (face, scale); the face's handle where the scale is 1, and -1 for a face that is
 // not registered, or a scale that is no finite one of zero or more.
 pub(crate) fn register_scaled(handle: i32, scale: f64) -> i32 {
@@ -689,8 +727,8 @@ pub(crate) fn register_caps(handle: i32, caps: Caps) -> i32 {
     let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
     let split = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_caps(m.handle, caps), ..m.clone() }).collect());
     // (…a face the shaper cannot read keeps its own advances, as it draws its own glyphs)
-    let (caps_synth, ascii) = crate::text::caps_advances(&fm.path, caps).map_or((fm.caps_synth, fm.ascii), |(synth, advances)| (synth, advances.map(|a| a.map(|a| a * fm.scale))));
-    keep(key, Some(FontMetrics { ascii, split, caps, caps_synth, ..fm }))
+    let ascii = crate::text::caps_advances(&fm.path, caps).map_or(fm.ascii, |advances| advances.map(|a| a.map(|a| a * fm.scale)));
+    keep(key, Some(FontMetrics { ascii, split, caps, ..fm }))
 }
 
 // The face `handle` as an `@font-face` describes it (`font-weight`'s range up to `weight`, `font-style` slanted or not),

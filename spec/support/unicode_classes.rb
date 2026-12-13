@@ -11,7 +11,7 @@
 # own engine, and `native_layout_text_spec` compares every range against what
 # `Capybara::Simulated::Native.unicode_class_ranges` compiled in.
 module UnicodeClasses
-  CLASSES = %w[M L N ID_Start ID_Continue].freeze
+  CLASSES = %w[M Mc L N ID_Start ID_Continue].freeze
 
   # Every range of `\p{klass}`, asked of the session's own engine. ONE crossing walks the whole code space in
   # ~0.02s, so there is no reason to sample boundaries — and sampling was actively wrong here: probes derived

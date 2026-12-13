@@ -40,6 +40,22 @@ impl Face {
     fn has(&self, tag: &[u8; 4]) -> bool {
         self.features.contains(tag)
     }
+    // The advance in ems of `c`'s glyph, None where the face does not map it.
+    fn advance(&self, c: char) -> Option<f64> {
+        let font = self.font();
+        let units = font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(font.charmap().map(c)?)?;
+        Some(f64::from(units) / self.upem())
+    }
+    // …and of `text` shaped with `features` on.
+    fn shaped(&self, text: &str, features: &[[u8; 4]]) -> f64 {
+        let font = self.font();
+        let features: Vec<Feature> = features.iter().map(|t| Feature::new(Tag::new(t), 1, ..)).collect();
+        let mut buffer = UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        let glyphs = self.shaper.shaper(&font).build().shape(buffer, ShapeOptions::new().features(&features));
+        f64::from(glyphs.glyph_positions().iter().map(|p| p.x_advance).sum::<i32>()) / self.upem()
+    }
 }
 
 // The face fontconfig named (`font::face_name`), read the first time it is asked for — None where it is none skrifa
@@ -71,6 +87,43 @@ fn fallback(pattern: String) -> Option<Arc<Face>> {
         FALLBACKS.get_or_init(Default::default).lock().ok()?.insert(pattern, found.clone());
         found
     })
+}
+
+// The face `c` is set in where `own` does not map it, as Chrome asks fontconfig: the first that has it — of the
+// `presentation` a variation selector after it asks for: the colour emoji one (VS16), or one that is not (VS15) — or None
+// where `own` sets it still, by its `.notdef`. (…a full-width character is asked for once per 256 code points: a page of
+// Japanese text has a thousand, of one face)
+fn fallback_for(own: &Face, c: char, presentation: &str) -> Option<Arc<Face>> {
+    static WIDE: OnceLock<Mutex<HashMap<u32, Arc<Face>>>> = OnceLock::new();
+    // (…what the shaper sets by another character the face has: a space of some width, a NON-BREAKING HYPHEN)
+    let shaped = c.is_whitespace() || (c == '\u{2011}' && own.maps('\u{2010}'));
+    if own.maps(c) || shaped || c.is_control() || ignorable(c) {
+        return None;
+    }
+    let cp = u32::from(c);
+    let wide = presentation.is_empty() && (crate::font::is_wide_char(cp) || (0x20000..0x40000).contains(&cp));
+    if let Some(face) = Some(cp >> 8).filter(|_| wide).and_then(|block| WIDE.get_or_init(Default::default).lock().ok()?.get(&block).cloned()).filter(|f| f.maps(c)) {
+        return Some(face);
+    }
+    let found = fallback(format!("{presentation}:charset={cp:x}")).filter(|f| f.maps(c))?;
+    if wide {
+        WIDE.get_or_init(Default::default).lock().ok()?.insert(cp >> 8, found.clone());
+    }
+    Some(found)
+}
+
+// The advance in ems of the one character `c` set in the face `name` (`font::face_name`) at the `size-adjust` `scale`,
+// as layout measures it (font.rs `unit_of`): its glyph's own, or its fallback face's (`fallback_for`), under the capitals
+// `caps`. None for a face not read.
+pub(crate) fn advance(name: &str, scale: f64, caps: crate::font::Caps, c: char, presentation: &str) -> Option<f64> {
+    let own = face(name)?;
+    let (face, scale) = fallback_for(&own, c, presentation).map_or((own, scale), |f| (f, 1.0));
+    // (…one it does not map at all as the shaper sets it)
+    if let Some(advance) = face.advance(c).filter(|_| caps == crate::font::Caps::Normal) {
+        return Some(advance * scale);
+    }
+    let (text, size, features) = set_as(&caps_plan(&face, caps), c);
+    Some(face.shaped(&text, features) * size * scale)
 }
 
 // A run of the line in one face at one size: its text, the face, its size as a multiple of the font's (its face's
@@ -171,29 +224,19 @@ fn set_as(plan: &CapsPlan, c: char) -> (String, f64, &'static [[u8; 4]]) {
 }
 
 // The capitals `caps` of the face fontconfig named (`font::face_name`), as layout measures them (font.rs
-// `register_caps`): what it synthesizes, and each printable ASCII character's advance in ems as the face sets it — its
+// `register_caps`): each printable ASCII character's advance in ems as the face sets it — its
 // substituted glyph's, or its capital's at `SMALL_CAPS_SIZE` — None where it maps none. None for a face not read.
-pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<(CapsSynth, [Option<f64>; 128])> {
+pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<[Option<f64>; 128]> {
     let face = face(name)?;
     let plan = caps_plan(&face, caps);
-    let font = face.font();
-    let shaper = face.shaper.shaper(&font).build();
-    let upem = face.upem();
     let mut ascii = [None; 128];
     for cp in 32u8..=126 {
         let (text, size, features) = set_as(&plan, char::from(cp));
-        if !text.chars().all(|c| face.maps(c)) {
-            continue;
+        if text.chars().all(|c| face.maps(c)) {
+            ascii[usize::from(cp)] = Some(face.shaped(&text, features) * size).filter(|&a| a > 0.0);
         }
-        let features: Vec<Feature> = features.iter().map(|t| Feature::new(Tag::new(t), 1, ..)).collect();
-        let mut buffer = UnicodeBuffer::new();
-        buffer.push_str(&text);
-        buffer.guess_segment_properties();
-        let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
-        let units: i32 = glyphs.glyph_positions().iter().map(|p| p.x_advance).sum();
-        ascii[usize::from(cp)] = (units > 0).then(|| f64::from(units) / upem * size);
     }
-    Some((plan.synth, ascii))
+    Some(ascii)
 }
 
 // The line's own face: the one `handle` (font.rs) names, or — where its `@font-face`s split by `unicode-range` — the
@@ -203,6 +246,9 @@ fn face_of_handle(handle: i32, c: char) -> Option<(Arc<Face>, f64, Synthesis)> {
     let ((name, scale, _), synthesis) = crate::font::with_font(handle, |fm| (fm.source(), fm.synthesis()))?;
     Some((face(&name)?, scale, synthesis))
 }
+
+// What a character is asked a fallback face for in its emoji presentation.
+pub(crate) const EMOJI: &str = "emoji:color=true";
 
 // The line split into runs by the face each character is set in: the line's own (`face_of_handle`), else — for a
 // character it does not map — fontconfig's face for that character (the first face that has it, as Chrome asks
@@ -220,17 +266,13 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
         // its text one, VS15, as Chrome picks the face by it; the selector itself goes with the character)
         let next = chars.peek().copied();
         let presentation = match next {
-            Some('\u{FE0F}') => "emoji:color=true",
+            Some('\u{FE0F}') => EMOJI,
             Some('\u{FE0E}') => ":color=false",
             _ => "",
         };
-        // (…the line's own face where it maps the character — its variation sequences picking the presentation, as the
-        // shaper reads them — else whichever face has it: a colour emoji one for VS16, one that is not for VS15)
-        let (face, scale) = if own.maps(c) || c.is_whitespace() || c.is_control() || ignorable(c) {
-            (own, scale)
-        } else {
-            fallback(format!("{presentation}:charset={:x}", u32::from(c))).filter(|f| f.maps(c)).map_or((own, scale), |f| (f, 1.0))
-        };
+        // (…the line's own face where it maps the character: its variation sequences pick the presentation, as the
+        // shaper reads them)
+        let (face, scale) = fallback_for(&own, c, presentation).map_or((own, scale), |f| (f, 1.0));
         if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
             plan = Some((face.clone(), caps_plan(&face, caps)));
         }

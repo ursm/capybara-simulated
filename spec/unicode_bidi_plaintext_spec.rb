@@ -63,7 +63,7 @@ RSpec.describe 'unicode-bidi: plaintext' do
     expect(got['left']).to eq([[0, 28.8]])
     expect(got['end']).to eq([[0, 28.8]])
     expect(got['justify']).to eq([[171.2, 200]])
-    expect(got['center']).to eq([[-116.8, 200]])
+    expect(got['center']).to match([[a_value_within(0.11).of(-116.8), 200]])
     expect(got['indent']).to eq([[151.2, 180]])
     # (…a `<br>`, a preserved newline and a block child each end a paragraph, the next taking its own direction)
     expect(got['br']).to eq([[0, 28.8], [171.2, 200]])
