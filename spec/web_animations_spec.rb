@@ -279,4 +279,21 @@ RSpec.describe 'Web Animations' do
     expect(seen).to eq(seen.sort)
     expect(seen.last).to be <= 10
   end
+
+  # An animation started as another finishes goes on to its own end, on a page nothing else moves.
+  it 'finishes an animation started in the reaction to another that finished' do
+    s = page
+    s.execute_script(<<~JS)
+      const log  = window.log = [];
+      const play = () => document.getElementById('a').animate({opacity: [0, 1]}, 5);
+      play().finished.then(() => {
+        log.push('first');
+        const next = play();
+        next.onfinish = () => log.push('event');
+        next.finished.then(() => log.push('second'));
+      });
+    JS
+    6.times { s.evaluate_script('1') }
+    expect(s.evaluate_script('log')).to eq(%w[first second event])
+  end
 end

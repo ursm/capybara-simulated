@@ -1358,7 +1358,9 @@ impl Animations {
     pub(crate) fn next_frame_delay(&self) -> Option<f64> {
         // (…at once where events are queued for the next rendering update to send — a script's `cancel()` of the last
         // animation running leaves no other frame to send them in: Web Animations "update animations and send events")
-        if !self.playback_events.is_empty() || !self.css_events.is_empty() {
+        // …and where something is still to be told its handle: a promise settled, a finish to notify, of an animation
+        // whose end the timeline passed as something else moved it.
+        if !self.playback_events.is_empty() || !self.css_events.is_empty() || !self.signals.is_empty() {
             return Some(0.0);
         }
         let mut best: Option<f64> = None;
