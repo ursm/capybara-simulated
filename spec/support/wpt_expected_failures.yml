@@ -57414,8 +57414,6 @@ service-workers/service-worker/navigation-timing.https.html:
 service-workers/service-worker/next-hop-protocol.https.html:
 - nextHopProtocol reports H1 correctly when routed via a service worker.
 - nextHopProtocol reports H2 correctly when routed via a service worker.
-service-workers/service-worker/performance-timeline.https.html:
-- Resource Timing
 service-workers/service-worker/postmessage-blob-url.https.html:
 - "[harness] TIMEOUT"
 - postMessage Blob URL to a ServiceWorker

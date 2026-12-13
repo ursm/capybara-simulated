@@ -1002,6 +1002,31 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     expect(names.('frames[0]')).to eq([%w[framed other]])
   end
 
+  # A fetch takes time, however fast the host answers it: its response ends after its start on the clock the page reads,
+  # which is there by then — the model's network took none, so most fetches ended as they began, to the clock's tick
+  # (service-workers/service-worker/performance-timeline.https.html passed by chance). Chrome and Firefox: so each.
+  it 'ends a fetch after its start, by the time the page reads' do
+    s = session
+    spans = <<~JS
+      const spans = async (urls) => {
+        for (const url of urls) await fetch(url).then((r) => r.text()).catch(() => {});
+        const now = performance.now();
+        return performance.getEntriesByType('resource').filter((e) => e.initiatorType === 'fetch')
+          .map((e) => [e.responseEnd > e.startTime, e.duration > 0, e.responseEnd <= now]);
+      };
+    JS
+    urls = (1..20).flat_map { ['/d.json', '/cached', 'http://other.example.com/refused'] }
+    page = s.evaluate_async_script("const done = arguments[0]; #{spans} spans(#{urls.to_json}).then(done)")
+    expect(page).to eq([[true] * 3] * 60)
+    worker = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const source = #{"#{spans} spans(#{urls.map {|u| URI.join('http://www.example.com/', u).to_s }.to_json}).then(postMessage)".to_json};
+      const worker = new Worker(URL.createObjectURL(new Blob([source])));
+      worker.onmessage = (e) => done(e.data);
+    JS
+    expect(worker).to eq([[true] * 3] * 60)
+  end
+
   it 'times a <picture> <source>-selected image as \'img\', and fetches only the source' do
     png = File.binread(Dir.glob('spec/wpt/resource-timing/resources/blue.png').first)
     doc = <<~HTML

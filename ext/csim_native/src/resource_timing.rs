@@ -351,7 +351,7 @@ fn filed_once(realm: &mut crate::dom::RealmArena, kind: u32, nid: Option<crate::
         _ => true,
     }
 }
-// __dom.resourceTimingEntry(desc, now) -> the fields of the entry a fetch files (`entry_fields`), its `name`, `startTime`
+// __dom.resourceTimingEntry(desc) -> the fields of the entry a fetch files (`entry_fields`), its `name`, `startTime`
 // and `initiatorType` among them, `serverTiming` a flat [name, duration, description, …] list — or null for a resource
 // of no network scheme, or that the page files no more. `desc` what the fetch tells of it: `{ name, kind, nid, plan,
 // initiatorType, startTime, endTime, resp, answer, body, renderBlocking, noCors, cached, encoded, decoded, status,
@@ -359,13 +359,12 @@ fn filed_once(realm: &mut crate::dom::RealmArena, kind: u32, nid: Option<crate::
 // url / tao / contentEncoding / serverTiming) the rest defaults from — none for a network error, an entry of its times
 // alone, but where `status` is given — `answer` a controlling service worker's (`{bytes | body, status, type,
 // contentType, headers}`, `{blocked[, status]}` for none that is a response, sw-client.js), `body` a text body of the
-// asset cache's that sizes one with no hash; `now` its
-// end, where no `endTime` says, the clock the bindings keep. The document's origin is the calling realm's.
+// asset cache's that sizes one with no hash — its
+// end now, where no `endTime` says. The document's origin is the calling realm's.
 fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Ok(desc) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
     let desc = Some(desc);
-    let now = args.get(1).number_value(scope).unwrap_or(0.0);
     let resp = member(scope, desc, "resp").and_then(|v| v8::Local::<v8::Object>::try_from(v).ok());
     // (…its name the description's, else its response's URL)
     let name = string_of(scope, desc, "name", true).or_else(|| string_of(scope, resp, "url", true)).unwrap_or_default();
@@ -422,6 +421,7 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     // (…a navigation's request — a frame's document's, a plugin's resource's — whose status and type a cross-origin
     // response exposes none of: Resource Timing "mark resource timing", the response's origin not the request's)
     let mut navigation = false;
+    let mut memory_cached = false;
     let cid = crate::dom::realm_id(scope, &args);
     // (…of its consumer's `kind` — `J_*`, constants.js, `J_*` here for a fetch only an entry is filed for — its request's
     // `plan`, else its element's (`nid`) now: what says its initiator type, whether its request is a no-cors one and
@@ -439,6 +439,7 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             no_cors = crate::subresource_plan::no_cors(plan);
             navigation = crate::subresource_plan::navigation(plan);
         }
+        memory_cached = planned_kind(kind);
         let ok = !failed && (200.0..300.0).contains(&status);
         if !filed_once(realm, kind, nid, &name, failed || broken, ok, no_cors) {
             return;
@@ -449,7 +450,14 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let cached = if cached_given.is_undefined() { string_of(scope, resp, "cached", true) } else { cached_given.boolean_value(scope).then(|| cached_given.to_rust_string_lossy(scope)) };
     let redirected_given = raw(scope, desc, "redirected");
     let redirected = if redirected_given.is_undefined() { redirected_resp } else { redirected_given.boolean_value(scope) };
+    let now = crate::agent_clock::perf_now(crate::dom::dom(scope), cid);
     let start = member(scope, desc, "startTime").and_then(|v| v.number_value(scope)).unwrap_or(now);
+    let mut end = member(scope, desc, "endTime").and_then(|v| v.number_value(scope)).unwrap_or(now);
+    // (…a tick of the clock after its start at least, as it took time to answer — but a document's resource the memory
+    // cache answered, in none: Chrome and Firefox)
+    if end <= start && !(memory_cached && cached.as_deref() == Some("cache")) {
+        end = crate::agent_clock::perf_answered(crate::dom::dom(scope), cid, start);
+    }
     let facts = Facts {
         final_url: final_url.unwrap_or_else(|| name.clone()),
         document_origin: crate::dom::realm(scope, cid).location.origin().to_owned(),
@@ -458,7 +466,7 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         document: navigation || matches!(initiator.as_str(), "iframe" | "frame"),
         no_cors,
         start,
-        end: member(scope, desc, "endTime").and_then(|v| v.number_value(scope)).unwrap_or(now),
+        end,
         cached,
         encoded,
         decoded,

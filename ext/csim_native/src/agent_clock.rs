@@ -281,6 +281,7 @@ pub(crate) fn agent_shift_of(d: &mut Dom, cid: i32) -> f64 {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32, context: v8::Local<'_, v8::Context>) {
     register_fast(scope, ns, "hrNow", hr_now, HR_NOW_FAST, context_id);
     register_fast(scope, ns, "dateNow", date_now, DATE_NOW_FAST, context_id);
+    register_fast(scope, ns, "perfNow", perf_now_op, PERF_NOW_FAST, context_id);
     register(scope, ns, "realmTime", realm_time, context_id);
     register(scope, ns, "workerOrigin", worker_origin, context_id);
     register(scope, ns, "wireNow", wire_now, context_id);
@@ -331,8 +332,7 @@ const NUMBER_FAST: v8::fast_api::CFunctionInfo = v8::fast_api::CFunctionInfo::ne
 
 // __dom.hrNow() -> the calling realm's high resolution time: milliseconds since its time origin, on its agent's clock —
 // its virtual clock and the script time since then — held where a message or a timer brought it on; a worker's on its
-// window's clock. Uncoarsened, as `Date` reads it too (performance.js coarsens its own). (…a fast call:
-// `performance.now()`)
+// window's clock. Uncoarsened, as `Date` reads it too (`perfNow` coarsens it).
 fn hr_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     rv.set_double(read(dom(scope), cid, true).hr_now());
@@ -342,8 +342,49 @@ fn hr_now_fast(_receiver: v8::Local<v8::Value>, options: *mut v8::fast_api::Fast
 }
 const HR_NOW_FAST: &[v8::fast_api::CFunction] = &[v8::fast_api::CFunction::new(hr_now_fast as _, &NUMBER_FAST)];
 
+// "Coarsen time" (High Resolution Time §10.1): a time down to its realm's clock's resolution — 5 microseconds where the
+// realm is cross-origin isolated, 100 otherwise — with none of the jitter the algorithm allows: the same read gives the
+// same value every run.
+fn resolution(d: &Dom, cid: i32) -> f64 {
+    let isolated = d.arena.realm_state(cid).is_some_and(|s| s.location.cross_origin_isolated());
+    if isolated { 0.005 } else { 0.1 }
+}
+fn coarsen(t: f64, resolution: f64) -> f64 {
+    // (…by the ticks a millisecond holds, a whole number, as no fraction of one is exact)
+    let ticks = (1.0 / resolution).round();
+    (t * ticks).floor() / ticks
+}
+// Realm `cid`'s current high resolution time (§5): what `performance.now()` reads.
+pub(crate) fn perf_now(d: &mut Dom, cid: i32) -> f64 {
+    let resolution = resolution(d, cid);
+    coarsen(read(d, cid, true).hr_now(), resolution)
+}
+// …and what it reads as the answer to a fetch begun at its `start` comes: no earlier than the next tick, the realm's clock
+// held there — the request went to another agent and back, which takes time, where the host's answer to it takes none of
+// the script's. An entry's `responseEnd` read its `startTime` whenever the script between them ran within one tick.
+pub(crate) fn perf_answered(d: &mut Dom, cid: i32, start: f64) -> f64 {
+    let resolution = resolution(d, cid);
+    let script = d.agent_time.now(Instant::now());
+    let epoch = state_of(&mut d.arena, cid, script).time_origin.expect("state_of takes one").epoch;
+    // (…a quarter of a tick past it: a time since the epoch is no finer than a quarter of a microsecond)
+    hold(d, cid, epoch + start + resolution * 1.25);
+    perf_now(d, cid)
+}
+// __dom.perfNow() -> the calling realm's current high resolution time. (…a fast call: `performance.now()`)
+fn perf_now_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    rv.set_double(perf_now(dom(scope), cid));
+}
+fn perf_now_fast(_receiver: v8::Local<v8::Value>, options: *mut v8::fast_api::FastApiCallbackOptions) -> f64 {
+    crate::dom::fast_dom_mut(options).map_or(0.0, |(d, cid)| perf_now(d, cid))
+}
+const PERF_NOW_FAST: &[v8::fast_api::CFunction] = &[v8::fast_api::CFunction::new(perf_now_fast as _, &NUMBER_FAST)];
+
 // __dom.dateNow() -> what the calling realm's `Date.now()` reads: its time origin's `Date`, its host's offset and its high
-// resolution time, in whole milliseconds — a time value, as ECMA-262's is. (…a fast call: `Date.now()`, `new Date()`)
+// resolution time, in whole milliseconds — a time value, as ECMA-262's is. Read live, so one inside a timer's callback
+// sees the instant the timer fired at, as `performance.now()` does: Backburner (Ember's runloop) stores its deadlines as
+// `Date.now() + wait` and checks them on each `setTimeout`-driven tick, which a `Date` on the wall clock alone never
+// caught up with. (…a fast call: `Date.now()`, `new Date()`)
 fn date_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     rv.set_double(date_of(read(dom(scope), cid, true)));
@@ -426,11 +467,13 @@ fn spent_since(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 }
 
 // __dom.timeOrigin() -> the calling realm's time origin, in milliseconds since the epoch, with its host's offset: what
-// `performance.timeOrigin` reads. (A read of the origin, which opens no turn.)
+// `performance.timeOrigin` reads, coarsened as its `now()` is. (A read of the origin, which opens no turn.)
 fn time_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let read = read(dom(scope), cid, false);
-    rv.set_double(read.epoch + read.travel);
+    let d = dom(scope);
+    let resolution = resolution(d, cid);
+    let read = read(d, cid, false);
+    rv.set_double(coarsen(read.epoch + read.travel, resolution));
 }
 
 // __dom.clockAtLeast(ms) — the calling realm's clock on to `ms` at least, where it stands before it — the time a message
