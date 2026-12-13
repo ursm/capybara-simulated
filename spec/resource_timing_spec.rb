@@ -134,16 +134,21 @@ RSpec.describe 'resource timing', :app_answers_every_host do
 
   # …each page its own: a frame whose parse loads the image and the import its parent's did records them for itself, and
   # so does a parent loading them after its frame (the page's memory cache is its own, whichever realm the engine ran
-  # last as an image arrived)
+  # last as an image arrived). The two in either order: an import's entry is filed with its sheet, an image's as its
+  # response comes in.
   it 'records a frame\'s and its parent\'s image and import each' do
     paths = ->(s, win) { s.evaluate_script("#{win}.performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname).sort()") }
+    await = ->(s, win) {
+      poll_until { (%w[/i.css /i.png] - paths.(s, win)).empty? }
+      paths.(s, win)
+    }
     s = simulated_session(app)
     s.visit 'http://www.example.com/both.html'
     await_images(s)
-    expect(poll_until { paths.(s, 'frames[0]').include?('/i.css') && paths.(s, 'frames[0]') }).to include('/i.png')
+    expect(await.(s, 'frames[0]')).to include('/i.css', '/i.png')
     t = simulated_session(app)
     t.visit 'http://www.example.com/frame-first.html'
-    expect(poll_until { paths.(t, 'window').include?('/i.css') && paths.(t, 'window') }).to include('/i.png')
+    expect(await.(t, 'window')).to include('/i.css', '/i.png')
   end
 
   # A worker's script and a module graph's modules are fetched as the worker spawns and as the graph loads, their entries

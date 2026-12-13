@@ -48,8 +48,12 @@ RSpec.describe "the cookies of a host's own request" do
     s.visit 'http://b.test/set'
     s.visit 'http://a.test/set'
     s.visit 'http://a.test/'
-    s.execute_script("window.near = new WebSocket('ws://a.test/ws'); window.far = new WebSocket('ws://b.test/ws');")
-    s.evaluate_script('1')
+    s.execute_script(<<~JS)
+      const opened = (url) => new Promise((resolve) => { new WebSocket(url).onopen = resolve });
+      Promise.all([opened('ws://a.test/ws'), opened('ws://b.test/ws')]).then(() => { document.title = 'opened' });
+    JS
+    # (…both answered: a 101 the page has not read yet goes with its document, its cookie unstored)
+    expect(s).to have_title('opened')
     s.visit 'http://a.test/echo'
     s.visit 'http://b.test/echo'
     # (…the same-site one its document's SameSite cookies, its own stored; the cross-site one none, none stored)

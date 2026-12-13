@@ -4,6 +4,7 @@ require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
+require_relative 'support/engine_global'
 require_relative 'support/every_host_local'
 
 # A controlled worker's own requests — its `importScripts()`, its module graph's — go through its service worker hop by
@@ -150,7 +151,7 @@ end
 # …and a worker made while the service worker whose scope its script is in still activates waits for it to activate, its
 # script's request that worker's fetch event (Service Workers "Handle Fetch": "If activeWorker's state is "activating",
 # wait for activeWorker's state to become "activated""), whatever its `activate` handler waits on of the window's clock.
-RSpec.describe 'a worker made while its service worker activates' do
+RSpec.describe 'a worker made while its service worker activates', engine_global: true do
   include PollUntil
 
   [100, 300].each do |delay|
@@ -175,8 +176,8 @@ RSpec.describe 'a worker made while its service worker activates' do
         globalThis.__out = [];
         navigator.serviceWorker.oncontrollerchange = () => {
           __out.push(navigator.serviceWorker.controller.state);
-          const made = Date.now(), w = new Worker('/scope/w.js');
-          w.onmessage = (e) => __out.push([e.data[0], e.data[1] - made]);
+          const made = Date.now(), v0 = RustyRacer.steps.virtualNow(), w = new Worker('/scope/w.js');
+          w.onmessage = (e) => __out.push([e.data[0], e.data[1] - made, RustyRacer.steps.virtualNow() - v0]);
           w.onerror = () => __out.push('error');
           for (const at of [#{delay} + 50, #{delay} + 150]) setTimeout(() => __out.push(['page', at]), at);
         };
@@ -186,9 +187,12 @@ RSpec.describe 'a worker made while its service worker activates' do
       state, *events = poll_until { session.evaluate_script('__out.length == 5 && __out') }
       expect(state).to eq('activating')
       expect(events.map(&:first)).to eq(%w[worker page t100 page])
-      # (…the activation's time gone by as the script runs, no more — none of the real time the wait took — and no less)
-      expect(events[0][1]).to be_between(delay, delay + 50)
-      expect(events[2][1]).to be_between(delay + 100, delay + 150)
+      # (…the activation's time gone by as the script runs, no less — and no more on the virtual clock, none of the real
+      # time the wait took: its `Date` reads the scripts' time too, which a loaded machine makes as long as it likes)
+      {0 => delay, 2 => delay + 100}.each do |i, at|
+        expect(events[i][1]).to be >= at, events.inspect
+        expect(events[i][2]).to be_between(at, at + 20), events.inspect
+      end
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 5
     end
   end
