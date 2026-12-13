@@ -863,7 +863,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         let connect: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::connection_steps::has_connection_step)).collect();
         let images: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::image_requests::is_image_element)).collect();
         let sheets = live.inserted.iter().any(|e| named(e, &["style", "link"]));
-        let sheet_owners = connect.iter().copied().filter(|&e| arena.get(e).is_some_and(|n| n.is_html_named("link") || n.is_html_named("style"))).collect();
+        let sheet_owners = connect.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::sheet_owners::is_sheet_owner)).collect();
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.sheet_owners = sheet_owners;
         }

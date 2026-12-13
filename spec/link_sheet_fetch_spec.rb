@@ -89,6 +89,12 @@ RSpec.describe "a link's style sheet fetch" do
       expect(log_of(head)).to eq(log)
     end
   end
+  # (…an SVG `<style>` as an HTML one: Chrome and Firefox both run the script with the sheet in, 2026-12-14 — its `load` a
+  # listener hears in Firefox alone, and neither runs its `onload` attribute, an event handler of every SVG element's)
+  it "blocks the parser's scripts behind an SVG <style> whose sheet imports" do
+    head = "<svg><style onload=\"R.push('st')\">@import url(/i.css);</style></svg><script>R.push('inl')</script>"
+    expect(log_of(head)).to eq('st inl dcl load')
+  end
   # (…a link of both types processed as each: its modulepreload's — a style sheet's URL no module, its `error` — and its
   # style sheet's, applied, the document's load waiting for it; headless Chrome `err load`, the sheet red)
   it 'loads the style sheet of a link that is a modulepreload too' do

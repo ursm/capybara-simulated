@@ -356,7 +356,7 @@ pub(crate) fn imports_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     Ok(Some(crate::sheet_fetch::imports_due(realm(scope, cid), cid, owner, made)).filter(|&due| due >= 0.0))
 }
 // Whether `owner`, as the parser creates it, contributes a script-blocking style sheet (HTML): a `<link>`'s
-// (link_resource.rs `link_blocks_scripts`), or a CSS `<style>`'s whose `media` matches the environment now, and whose
+// (link_resource.rs `link_blocks_scripts`), or a CSS `<style>`'s — HTML or SVG — whose `media` matches the environment now, and whose
 // sheet — made now, as the parser's "update a style block" makes it (`style_sheet`) — has critical subresources:
 // `@import`s, whose fetches its parse began (`imports_due`). What the sheet's parse takes for one is one — an escaped
 // `@\69mport` (Chrome and Firefox import it, rv-r13-probe `s8_escaped`) — and nothing else is: one in a comment or a
@@ -366,7 +366,7 @@ pub(crate) fn blocks_scripts(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v
     if n.is_html_named("link") {
         return Ok(crate::link_resource::link_blocks_scripts(scope, cid, owner));
     }
-    if !n.is_html_named("style") || !crate::sheet_owners::style_is_css(n) || !crate::link_resource::media_matches(scope, cid, owner) {
+    if !crate::sheet_owners::is_sheet_owner(n) || !crate::sheet_owners::style_is_css(n) || !crate::link_resource::media_matches(scope, cid, owner) {
         return Ok(false);
     }
     let Some(made) = style_sheet(scope, cid, host, owner)? else { return Ok(false) };
