@@ -644,6 +644,7 @@ RSpec.describe 'IDL bindings' do
           t(() => document.evaluate('//div', 5)),
           t(() => { document.body = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); }),
           t(() => document.createEvent('UİEvent')),
+          t(() => document.createEvent('constructor')),
           t(() => document.createProcessingInstruction('x', '?>')),
           t(() => document.elementFromPoint(NaN, 0)),
           [Object.getOwnPropertyDescriptor(Document.prototype, 'title').get.name, Document.prototype.createElement.length, Document.prototype.evaluate.length]
@@ -660,6 +661,7 @@ RSpec.describe 'IDL bindings' do
       "TypeError: Failed to execute 'evaluate' on 'Document': parameter 2 is not of type 'Node'.",
       "TypeError: Failed to set the 'body' property on 'Document': Failed to convert value to 'HTMLElement'.",
       "NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('UİEvent') is invalid.",
+      "NotSupportedError: Failed to execute 'createEvent' on 'Document': The provided event type ('constructor') is invalid.",
       "InvalidCharacterError: Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('?>') contains '?>'.",
       "TypeError: Failed to execute 'elementFromPoint' on 'Document': The provided double value is non-finite.",
       ['get title', 1, 2]

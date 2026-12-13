@@ -130,6 +130,29 @@ RSpec.describe "a node's steps, by the realm they are of" do
     JS
   end
 
+  # …the documents, ranges, events and traversers it makes too, whole: a document's own nodes of the realm it is of.
+  it "makes a frame's document's other objects in the frame, from a parent's factory" do
+    session.visit '/'
+    expect(session.evaluate_script("document.getElementById('fr').contentDocument.body.textContent")).to eq('frame')
+    expect(session.evaluate_script(<<~JS)).to eq([])
+      (() => {
+        const fw = document.getElementById('fr').contentWindow, fd = fw.document, D = Document.prototype, I = DOMImplementation.prototype;
+        const doctype = fd.implementation.createDocumentType('r', '', '');
+        const xml = I.createDocument.call(fd.implementation, 'urn:x', 'a:r', doctype);
+        const html = I.createHTMLDocument.call(fd.implementation, 't');
+        const is = {
+          xml: xml instanceof fw.XMLDocument && xml.firstChild === doctype && xml.documentElement instanceof fw.Element && xml.documentElement.prefix === 'a',
+          html: html instanceof fw.Document && html.body instanceof fw.HTMLBodyElement && html.title === 't' && html.doctype instanceof fw.DocumentType,
+          range: D.createRange.call(fd) instanceof fw.Range,
+          event: D.createEvent.call(fd, 'MouseEvents') instanceof fw.MouseEvent,
+          iterator: D.createNodeIterator.call(fd, fd) instanceof fw.NodeIterator,
+          walker: D.createTreeWalker.call(fd, fd) instanceof fw.TreeWalker
+        };
+        return Object.keys(is).filter((name) => !is[name]);
+      })()
+    JS
+  end
+
   it "focuses a frame's autofocus candidate in the frame" do
     session.visit '/af'
     expect(session).to have_css('#out', text: '[')
