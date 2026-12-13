@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative 'fonts'
 require 'capybara/simulated'
 require 'rack'
 require 'yaml'

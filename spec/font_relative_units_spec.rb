@@ -12,10 +12,9 @@ require_relative 'support/layout_measure'
 # engine had the numbers all along (it measures runs from the same font file).
 #
 # The figures are asserted as RELATIONS to text measured in the page, not as the
-# pixels Chrome printed: those depend on which face fontconfig serves. For the
-# record, Chrome 151 on this box (16px Arial → Liberation Sans): 1ch = 8.891,
-# 1ex = 8.453; Liberation Serif 1ch = 8, 1ex = 7.344; the monospace default
-# 1ch = 9.6.
+# pixels Chrome printed: the relation is what the unit is. For the record, Chrome
+# 151 (16px Arial → Liberation Sans): 1ch = 8.891, 1ex = 8.453; Liberation Serif
+# 1ch = 8, 1ex = 7.344; the monospace default 1ch = 9.6.
 #
 # These are LAYOUT assertions. `getComputedStyle().width` doesn't report a
 # font-relative length in px yet — it answers `10ch`, and `10em` and `50%` and
@@ -40,9 +39,6 @@ RSpec.describe 'font-relative units' do
   end
 
   # …and it follows the FONT, not the size: each family answers with its own `0`.
-  # The equalities hold in ANY environment — a box with no usable font metrics
-  # estimates the run and the unit from the same figure, which is the point of
-  # `build_font_advance_table` refusing a table it got nothing out of.
   it 'reads ch from whichever font the element resolves to' do
     body = <<~HTML
       <div id="sans" style="font-family:Arial;width:10ch"></div>
@@ -58,18 +54,10 @@ RSpec.describe 'font-relative units' do
     expect(serif[2].round(3)).to eq(p_serif[2].round(3))
     expect(mono[2].round(3)).to eq(p_mono[2].round(3))
 
-    # …and where the faces DO resolve, they differ — without that the equalities
-    # above would also hold for the flat 0.5em this replaced. Skipped rather than
-    # weakened on a box with no font metrics (a CI image without fontconfig): every
-    # family estimates 8px per character there, so there is nothing to tell apart.
-    widths = [sans[2], serif[2], mono[2]]
-    skip 'no font metrics on this box — every family falls back to the estimate' if widths.uniq == [FALLBACK_10CH_PX]
-
-    expect(widths.uniq.size).to be > 1
+    # …and the faces differ — without that the equalities above would also hold for
+    # the flat 0.5em this replaced.
+    expect([sans[2], serif[2], mono[2]].uniq.size).to eq(3)
   end
-
-  # 10ch of the 0.5em fallback at the 16px these examples use.
-  FALLBACK_10CH_PX = 80
 
   # `ex` is the x-height, which is smaller than the `0` advance in every face here
   # and — the point — is NOT half the font size.
@@ -83,10 +71,6 @@ RSpec.describe 'font-relative units' do
     ex, ch, em = boxes
     expect(em[2]).to eq(160)                      # 10em at 16px, by definition
     expect(ex[2]).to be_between(0.4 * em[2], 0.6 * em[2])
-    # The x-height is under the `0` advance in every face — but only a box that HAS
-    # the metrics can say so; without them both are the same 0.5em estimate.
-    skip 'no font metrics on this box' if [ex[2], ch[2]] == [FALLBACK_10CH_PX, FALLBACK_10CH_PX]
-
     expect(ex[2]).not_to eq(em[2] / 2)            # …and not 10 * 8px
     expect(ex[2]).to be < ch[2]
   end
@@ -106,10 +90,10 @@ RSpec.describe 'font-relative units' do
 
   # `lh` is the element's line height and `rlh` the root element's — and where that is `normal`, it is the line box's own
   # (walk.rs `normal_line_height`: the face's ascent, descent and line gap, each rounded at the size), not the 0 the style
-  # engine used to compute for want of a font. The figures are Chrome 158's on this box (Arial → Liberation Sans, the
-  # default serif → Liberation Serif, `monospace` → Liberation Mono). Firefox 162 reads other metrics for `normal`, a
-  # pixel or so apart — with a face that has no line gap at 1.2em (Ahem 24) — and, for the default families, fontconfig's
-  # Noto faces (the default `lh` 22); in its own faces its figures obey the same relations.
+  # engine used to compute for want of a font. The figures are Chrome 158's (Arial → Liberation Sans, the default serif →
+  # Liberation Serif, `monospace` → Noto Sans Mono). Firefox 162 reads other metrics for
+  # `normal`, a pixel or so apart — with a face that has no line gap at 1.2em (Ahem 24) — and, for the default families,
+  # fontconfig's Noto faces (the default `lh` 22); in its own faces its figures obey the same relations.
   context 'lh and rlh with a normal line height' do
     def lh_session(html)
       page = %(<!DOCTYPE html>#{html})

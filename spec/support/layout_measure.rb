@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-# The layout specs assert FORMULAS, not the pixel figures Chrome printed: those depend on
-# which face fontconfig serves for Arial, the formulas don't, and it is the formula each
-# file exists to pin. That means every one of them needs the same three things out of a
-# page — the boxes under test, the width of a few strings in the same font, and the height
-# of a plain one-line block — which is what this measures, in ONE pass over one session.
+# The layout specs assert FORMULAS, not the pixel figures Chrome printed: those are one
+# face's, the formulas every face's, and it is the formula each file exists to pin. That means
+# every one of them needs the same three things out of a page — the boxes under test, the width
+# of a few strings in the same font, and the height of a plain one-line block — which is what
+# this measures, in ONE pass over one session.
 #
 # `include LayoutMeasure` in the describe that wants it: `measure` is a general enough name
 # that it has no business in every example group in the suite.
@@ -46,7 +46,7 @@ module LayoutMeasure
   # A zero-sized `inline-block` on a line: it sits ON the baseline by its own bottom edge, so its
   # `y` MINUS the line's is where the baseline runs. Every question about what a line does to a box
   # is asked against that ruler rather than against a font figure, so the answer holds whatever face
-  # fontconfig serves. (A method, not a constant: a constant assigned inside a `describe` block
+  # the line is set in. (A method, not a constant: a constant assigned inside a `describe` block
   # lands at TOP LEVEL and leaks across the suite.)
   def ruler = '<span style="display:inline-block;width:0;height:0"></span>'
 

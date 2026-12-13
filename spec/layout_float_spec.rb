@@ -10,7 +10,7 @@ require_relative 'support/layout_measure'
 # LINES around it that are shortened — the blocks holding them are not.
 #
 # Figures measured in Chrome 151.0.7922.169. The text ones are derived from the measured probes,
-# because which face fontconfig serves decides them; everything else is a figure in its own right.
+# because the face they are set in decides them; everything else is a figure in its own right.
 RSpec.describe 'floats' do
   include LayoutMeasure
 

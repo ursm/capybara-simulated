@@ -72,7 +72,7 @@ RSpec.describe 'getComputedStyle resolved values' do
   # answered a flat 0.5em, which is only the spec's fallback for a font we can't read).
   #
   # The font-derived pair is asserted as a RELATION to the same metrics elsewhere in the page
-  # rather than as pixels, so it holds whichever face fontconfig serves. Chrome 151 here
+  # rather than as pixels, so it holds whatever face it is set in. Chrome 151 here
   # (16px Arial → Liberation Sans): 2ex = 16.906px, 3ch = 26.695px, 5vw = 51.2px at 1024.
   it 'resolves font-size against the viewport and the font file' do
     session = build_session(<<~HTML)
@@ -103,7 +103,6 @@ RSpec.describe 'getComputedStyle resolved values' do
     # only as strictly between the flat fallback and the `0` advance, which is where every
     # face here puts it.)
     expect(r['ch']).to be_within(0.001).of(r['zero'] * 3)
-    skip 'no font metrics on this box — every unit falls back to 0.5em' if r['zero'] == 8
     expect(r['ex']).to be > 16          # not the flat 2 * 0.5em
     expect(r['ex']).to be < r['ch'] / 3 * 2
   end

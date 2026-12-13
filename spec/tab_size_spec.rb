@@ -24,8 +24,8 @@ require_relative 'support/session_teardown'
 #   - a `tab-size` that is neither a number nor a length is no `tab-size` at all: `auto` / `2px 3px` / a
 #     typo keep the INITIAL 8, exactly as an undeclared one does
 #
-# Every x is a formula over the space advance measured on the same page — the face is the
-# machine's, the arithmetic is not.
+# Every x is a formula over the space advance measured on the same page — the advance is
+# the face's, the arithmetic is not.
 RSpec.describe 'tab stops' do
   def page(body, css = '')
     session = simulated_session(->(_env) {

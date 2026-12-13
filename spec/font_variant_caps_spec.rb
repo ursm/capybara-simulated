@@ -55,8 +55,6 @@ RSpec.describe 'font-variant-caps' do
   end
 
   it "sets a face's own small capitals where it has them, one glyph for each letter" do
-    skip 'needs Noto Sans' unless `fc-list ':family=Noto Sans:style=Regular' file 2>/dev/null`.include?('NotoSans-Regular')
-
     # (Chrome and Firefox: 135.92 plain, 135.38 small, 118.97 all small, and 119.53 for the `unicase`
     # its lowercased capitals take the `smcp` of)
     got = widths('PMnhB', *%w[normal small-caps all-small-caps unicase].map {|c| %(font: 40px "Noto Sans"; font-variant-caps: #{c}) })

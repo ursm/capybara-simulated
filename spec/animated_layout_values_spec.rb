@@ -96,11 +96,9 @@ RSpec.describe 'a value an animation declares reaches layout' do
   # shape, and they were blind in the same way. A 60px monospace box whose only `white-space: pre`
   # comes from an animation does not wrap.
   #
-  # Against a CONTROL rather than against a number: a line box's height comes from the `hhea`
-  # metrics of whatever face fontconfig resolves `monospace` to, which is not the same face on CI
-  # as on this machine — asserting Chrome's 22px here passed locally and turned CI red. And the
-  # control declares its `white-space` INLINE, because a rule would put the property in the
-  # document-wide index and open the gate for the element under test too.
+  # Against a CONTROL rather than against a number — whether the box wraps is the question, not how
+  # tall its line is — and the control declares its `white-space` INLINE, because a rule would put the
+  # property in the document-wide index and open the gate for the element under test too.
   it 'stops a box wrapping for a white-space only an animation declares' do
     s = page_with('@keyframes ws { from { white-space: pre } to { white-space: pre } }' \
                   '#t, #c, #n { width: 60px; font: 16px monospace }' \

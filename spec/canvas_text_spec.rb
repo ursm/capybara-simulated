@@ -5,7 +5,7 @@ require_relative 'support/session_teardown'
 
 # A canvas's text shaped and measured natively (csim_native's text.rs): HarfBuzz's shaping in the face the family
 # resolves to, kerned unless `fontKerning` says none, put in visual order by the bidirectional algorithm on the
-# canvas's direction. Each figure is Chrome's on this machine (measured), Arial resolving to Liberation Sans.
+# canvas's direction. Each figure is Chrome's in the specs' fonts, Arial resolving to Liberation Sans.
 RSpec.describe 'canvas text' do
   let(:app) { ->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] } }
 
@@ -102,8 +102,6 @@ RSpec.describe 'canvas text' do
   # lacks falls back to one, not to a `.notdef` box. Chrome: 71.99977 wide, a 28 / 7 font box (22 / 5 for
   # sans-serif, whose primary face is Liberation Sans), 46951 and 50558 of ink.
   it 'sets text in a face of a font collection' do
-    face, = Capybara::Simulated::Native.font_match('Noto Sans CJK SC')
-    skip 'no Noto Sans CJK collection installed' unless face&.include?("\0")
     s = simulated_session(app)
     s.visit '/'
     got = s.evaluate_script(<<~JS)

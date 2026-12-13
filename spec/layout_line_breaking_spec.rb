@@ -12,7 +12,7 @@ require_relative 'support/layout_measure'
 #
 # Now the flow breaks greedily, word by word, the way a browser does. Every
 # expectation is Chrome 137-measured (headless, 1024x768) and written against
-# widths measured in the page itself, so it holds whatever face fontconfig serves.
+# widths measured in the page itself, so it holds whatever face it is set in.
 RSpec.describe 'line breaking' do
   include LayoutMeasure
 

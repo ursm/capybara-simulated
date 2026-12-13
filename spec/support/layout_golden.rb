@@ -19,8 +19,8 @@ require 'tmpdir'
 # cannot see is a pseudo-element's box, which no DOM API answers.
 #
 # One file per spec file (`spec/fixtures/layout_golden/<spec>.json`), keyed by the body's digest, the body kept beside
-# its boxes so a diff reads as a page. The figures are this machine's fonts' (fontconfig's monospace), as every
-# Chrome-pinned figure in these specs already is.
+# its boxes so a diff reads as a page. The figures are those of the specs' own fonts (fonts.rb), as every Chrome-pinned
+# figure in these specs is, and Chrome renders the pages below in the same ones.
 #
 # Where Chrome's answer differs, the entry says so: `chrome` holds Chrome's snapshot of each node more than
 # CHROME_TOLERANCE off the golden, by index. `CSIM_LAYOUT_GOLDEN=chrome` (script/golden_vs_chrome.rb) writes it,

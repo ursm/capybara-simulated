@@ -346,21 +346,9 @@ RSpec.describe 'web fonts', engine_global: true do
   # load() tries a face's sources in order: an installed `local()` font ahead of a download that fails loads the face.
   it 'loads a script face from its first source that gives a font, a local() one ahead of a download' do
     s = session
-    installed = s.evaluate_async_script(<<~JS)
-      const done = arguments[0];
-      const names = ['DejaVu Sans', 'Liberation Sans', 'Noto Sans', 'Arial'];
-      (async () => {
-        for (const name of names) {
-          const ok = await new FontFace('Probe', `local("${name}")`).load().then(() => true, () => false);
-          if (ok) return done(name);
-        }
-        done(null);
-      })();
-    JS
-    skip 'no font this machine has installed under a common name' unless installed
     got = s.evaluate_async_script(<<~JS)
       const done = arguments[0];
-      const f = new FontFace('X', 'local("#{installed}"), url(/missing.ttf)');
+      const f = new FontFace('X', 'local("Liberation Sans"), url(/missing.ttf)');
       f.load().then(() => done(f.status), () => done(f.status));
     JS
     expect(got).to eq('loaded')
@@ -899,7 +887,7 @@ RSpec.describe 'web fonts', engine_global: true do
     expect(s.evaluate_script("document.getElementById('ab').getBoundingClientRect().height")).to eq(100)
   end
 
-  it 'errors a local()-only face whose font this machine lacks' do
+  it 'errors a local()-only face whose font is not installed' do
     # A `local(<name>)` source with no `url()` fallback: when nothing is installed under that name
     # the face fails (Chrome rejects `loaded` with NetworkError). The `font-face-reject` WPT test
     # covers the rendering-update trigger; here `document.fonts` is what drives the resolution.

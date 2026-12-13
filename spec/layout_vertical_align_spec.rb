@@ -12,7 +12,7 @@ require_relative 'support/layout_measure'
 # The device here is a zero-height `inline-block`: it has no line of its own, so its synthesised
 # baseline is its own top edge and it lands exactly ON the line's baseline. Every figure is derived
 # from that ruler and from the font box a `<span>` reports, so the examples hold whatever face
-# fontconfig serves — except the `sub` / `super` offsets, which are fractions of the font SIZE and
+# they are set in — except the `sub` / `super` offsets, which are fractions of the font SIZE and
 # so are figures in their own right (Chrome: `font-size / 3 + 1` up, `font-size / 5 + 1` down,
 # measured at 10, 15, 16, 20, 32 and 64px).
 RSpec.describe 'vertical-align' do
@@ -36,7 +36,7 @@ RSpec.describe 'vertical-align' do
   # A COMPARISON function resolves its percentages against the line-height too: the walk hands it over as a program
   # whose pair is only its figure at no basis, and read as that pair `max(50%, 2px)` raised the box by 2 (Chrome raises
   # it by half the line-height, as plain `50%` does). Asserted against plain lengths / percentages, so it holds whatever
-  # face fontconfig serves.
+  # face it is set in.
   it 'resolves a comparison function against the line-height' do
     raise_of = ->(v) { _h, baseline, top, box = aligned(v); (baseline - (top + box)).round(2) }
     half = raise_of.('50%')

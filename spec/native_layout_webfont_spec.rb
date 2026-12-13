@@ -62,13 +62,12 @@ RSpec.describe 'native layout web-font', engine_global: true do
     session = simulated_session(page(body, face: face))
     session.visit '/'
     expect(session.evaluate_script("document.getElementById('m').getBoundingClientRect().width")).to eq(80)
-    # …and a face this machine has under that full name, where it has one: no Ahem's squares then
+    # …and the face installed under that full name: none of Ahem's squares, Liberation Sans Bold's four X of 667 / 1000 em
     body = '<div style="width:400px;font:20px MixFont"><span id="m">XXXX</span></div>'
     face = "@font-face{font-family:'MixFont';src:local('Liberation Sans Bold'),url('/f.ttf')}"
     session = simulated_session(page(body, face: face))
     session.visit '/'
-    installed = !Capybara::Simulated::Native.font_listed(':fullname=Liberation Sans Bold').nil?
-    expect(session.evaluate_script("document.getElementById('m').getBoundingClientRect().width") == 80).to be(!installed)
+    expect(session.evaluate_script("document.getElementById('m').getBoundingClientRect().width")).to be_within(0.05).of(53.36)
   end
 
   # The native handle memo must invalidate when an @font-face is ADDED at runtime — otherwise native stays on
@@ -93,7 +92,7 @@ RSpec.describe 'native layout web-font', engine_global: true do
   end
 
   # A `local()` source names a face by its FULL name or its PostScript name (CSS Fonts 4 §4.3.3), never by a family:
-  # no face on this machine is named "Arial" or "Noto Sans" in full — fontconfig answers `Arial` as a family with its
+  # no face of the specs' is named "Arial" or "Noto Sans" in full — fontconfig answers `Arial` as a family with its
   # metric alias, Liberation Sans, and the regular Noto Sans is "Noto Sans Regular" — so the face is the download, as
   # in Chrome and Firefox: Ahem's four 20px lines, 80 tall.
   it 'matches a local() source by full name alone, a family name being none (the download)' do

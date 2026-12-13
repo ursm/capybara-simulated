@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative 'fonts'
 require 'yaml'
 require 'capybara'
 require 'capybara/simulated'
@@ -79,21 +80,23 @@ module PerfGate
   # rules are DYNAMIC (`:hover`, a state class, an ancestor toggle) so the
   # cascade + layout run for real and the interaction below exercises reuse.
   #
-  # INVARIANT — keep this workload's op-counts geometry-independent. Fonts are
-  # resolved per machine (fc-match substitutes silently), so text width differs
-  # on CI; the held counters must not depend on it. Don't introduce anything that
+  # INVARIANT — keep this workload's op-counts geometry-independent. The
+  # gate runs in the specs' fonts (support/fonts.rb), the same on every machine,
+  # but a count that moves with a text width moves with any change to the text
+  # measurement, or to those fonts, too. Don't introduce anything that
   # lets geometry move structure — wrapping text that changes box/line count, a
   # mutation that changes text METRICS where an auto table's columns can see it,
-  # or a reuse refusal keyed on a sub-pixel width — or the hard gate will red on
-  # CI only, for a reason that is not a perf change, and the ratchet erodes into
+  # or a reuse refusal keyed on a sub-pixel width — or the hard gate will red
+  # for a reason that is not a perf change, and the ratchet erodes into
   # a reflex to regenerate.
   #
   # It was NOT true when this was written, and nothing noticed for months: see the
   # `.row.selected` rule. Check it the way the breach was found — `capture_counts`
-  # under a `FONTCONFIG_FILE` that reassigns the families the driver actually asks
-  # fontconfig for, which are `Times New Roman` and `Arial` (browser.rb's
-  # `GENERIC_FAMILY_DEFAULTS`), NOT `serif` / `sans-serif`; overriding those two
-  # changes nothing and reads as a clean bill of health.
+  # with the families the driver actually asks fontconfig for set in other faces,
+  # by a temporary edit of spec/fonts/fonts.conf (a `FONTCONFIG_FILE` given from
+  # outside is overridden). They are `Times New Roman` and `Arial`, NOT `serif` /
+  # `sans-serif`; changing those two changes nothing and reads as a clean bill of
+  # health.
   #
   # …and `shadow_host` is that page with ONE shadow host beside the table, whose tree is a `<p>` and a
   # three-declaration stylesheet. It is not a web-component benchmark: a shadow sheet is in no document

@@ -88,8 +88,7 @@ RSpec.describe 'layout box model' do
   # SUBSTITUTED (`Arial` → the metric-compatible Liberation Sans, which is what a
   # browser on the same machine draws) is indistinguishable from a name it ignored
   # unless you ask it. Getting that wrong is silent — text is simply measured in the
-  # fallback serif — so these are relationships rather than pixel figures, and hold
-  # whatever faces happen to be installed.
+  # fallback serif — so these are relationships rather than pixel figures.
   it 'resolves a font stack to the face a browser would use' do
     body = %w[Arial sans-serif serif].each_with_index.map {|f, i| %(<span id="f#{i}" style="font-family:#{f}">Wm second</span><br>) }.join +
            %(<span id="fall" style="font-family:'No Such Family XY', Arial">Wm second</span><br>) +

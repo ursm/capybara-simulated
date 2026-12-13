@@ -219,7 +219,7 @@ RSpec.describe 'the scrollable overflow region' do
   # wider or taller than the grid OVERFLOWS the table's padding box (the scrollport) even though its edge only
   # reaches the border box. scrollWidth / scrollHeight count it — the border-box-seeded union alone could not,
   # since the caption's edge coincides with the seed. (Caption heights are comfortably above the text line so the
-  # figures don't depend on which face fontconfig serves; each is Chrome-measured on this machine.)
+  # figures don't depend on the face; each is Chrome-measured on this machine.)
   def table_scroll(table_style, caption_style)
     html = %(<!DOCTYPE html><html><head><meta charset="utf-8"><style>body { margin: 0; font: 16px Arial }</style>
              </head><body><table id="t" style="#{table_style}"><caption style="#{caption_style}">W</caption>

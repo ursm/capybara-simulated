@@ -13,7 +13,6 @@
 # results match the gate exactly — there is no second, drifting drain loop here.
 
 require 'capybara'
-require 'capybara/simulated'
 require_relative 'wpt_runner'
 
 # testharness numeric statuses: 0 PASS, 1 FAIL, 2 TIMEOUT, 3 NOTRUN, 4 PRECONDITION_FAILED.

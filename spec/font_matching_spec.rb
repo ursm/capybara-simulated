@@ -66,9 +66,6 @@ RSpec.describe 'font matching' do
   end
 
   it "takes the system face of the nearest width the family has, its weight and slant matched among that width's" do
-    faces = `fc-list ':family=Noto Serif:weight=80:slant=0' width 2>/dev/null`.scan(/width=(\d+)/).flatten.map(&:to_i)
-    skip 'needs Noto Serif in its condensed widths' unless ([63, 75, 87, 100] - faces).empty?
-
     # (Firefox; Chrome hands the width to fontconfig and sets every condensed stretch in the semi-condensed face —
     # 64.03 for all three of the first row at 20px, where Firefox gives 59.44 / 64.03 / 55.30)
     condensed, semi, extra, ultra = widths(

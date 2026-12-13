@@ -35,7 +35,7 @@ require_relative 'support/session_teardown'
 # (`staticCornerFor` ignores the cursor).
 #
 # Every x here is a FORMULA over widths measured on the same page — the block's width and the run's
-# own — never a figure: the run's width is the face's, and the face is the machine's.
+# own — never a figure: the run's width is the face's, the alignment is not.
 RSpec.describe "text-align lines a block's lines up" do
   def page(body, css = '', body_attrs = '')
     session = simulated_session(->(_env) {

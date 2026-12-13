@@ -13,7 +13,6 @@
 # flaky counter can never be baked into a "hard" baseline.
 $LOAD_PATH.unshift(File.expand_path('../lib', __dir__))
 
-require 'capybara/simulated'
 require_relative '../spec/support/perf_gate'
 
 CONFIRM_RUNS = 3

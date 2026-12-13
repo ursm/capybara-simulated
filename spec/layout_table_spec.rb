@@ -14,7 +14,7 @@ require_relative 'support/layout_measure'
 # implements, and every expectation below was derived from a Chrome 137 measurement
 # of the same markup (headless, 1024x768). They are written as FORMULAS over widths
 # measured in the page itself rather than as the pixel figures Chrome printed: the
-# figures depend on which face fontconfig serves for Arial, the formulas don't, and
+# figures depend on the face Arial is set in, the formulas don't, and
 # it is the formula that this file exists to pin. (The pixel figures are in the
 # comments, from Liberation Sans — what both Chrome and we get on Linux.)
 RSpec.describe 'table layout' do
@@ -466,7 +466,7 @@ RSpec.describe 'table layout' do
 
   # A PERCENTAGE column widens an AUTO table so its used width can be that fraction (CSS Tables 3): the table
   # grows until the %-column's own want (its content, or a min-width) is that percentage of the whole. These are
-  # written as relationships (col = pct·table) because the pixel figures depend on which face fontconfig serves.
+  # written as relationships (col = pct·table) because the pixel figures depend on the face.
   it 'grows an auto table so a percentage column is that fraction of it' do
     m = ->(cells) { measure(%(<table id="t" style="border-spacing:0;font:16px monospace"><tr>#{cells}</tr></table>), ['#t', '#a', '#b']).first }
     # a min-width:90 at 20% forces the table to 90 / 0.2 = 450 (min-width is a length, so these are exact).
