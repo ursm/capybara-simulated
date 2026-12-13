@@ -331,7 +331,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "moObserve", observe, context_id);
     crate::dom::register(scope, ns, "moDisconnect", disconnect, context_id);
     crate::dom::register(scope, ns, "moRemoveTransients", remove_transients, context_id);
-    crate::dom::register(scope, ns, "moRecord", record, context_id);
     crate::dom::register(scope, ns, "moTakeRecords", take_records, context_id);
     crate::dom::register(scope, ns, "moTakeBatch", take_batch, context_id);
     crate::dom::register(scope, ns, "moTakeObservations", take_observations, context_id);
@@ -378,7 +377,6 @@ fn take_pending(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArg
 fn has_pending(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_bool(!crate::dom::dom(scope).arena.observers.pending.is_empty());
 }
-
 
 // The arena of the realm a binding is called in.
 fn arena<'s>(scope: &'s mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> &'s mut RealmArena {
@@ -464,17 +462,6 @@ fn remove_transients(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     arena(scope, &args).observers.remove_transients(observer);
 }
 
-// __dom.moRecord(nid, target, type, addedNodes, removedNodes, previousSibling, nextSibling, attributeName,
-// attributeNamespace, oldValue) -> whether a record was queued: DOM "queue a mutation record" of a change to `target`
-// (slot `nid`) — `type` 0 childList, 1 attributes, 2 characterData — for each interested observer, which is pending from
-// then on, its realm with it.
-fn record(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(target) = nid_arg(scope, &args, 0) else { return };
-    // (…as `[type, target, …]`: the type before the target, the rest in the order given)
-    let fields: [v8::Local<'_, v8::Value>; 9] = [2, 1, 3, 4, 5, 6, 7, 8, 9].map(|i| args.get(i));
-    let cid = realm_id(scope, &args);
-    rv.set_bool(queue_record(scope, cid, target, &fields));
-}
 // …whether any observer is interested in `change` of `target` — so a record of it is worth making.
 pub(crate) fn observed(arena: &RealmArena, target: NodeId, change: &Change<'_>) -> bool {
     arena.observers.observing() && !arena.interested_observers(target, change).is_empty()

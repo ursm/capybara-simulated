@@ -30,6 +30,7 @@ enum Source {
     File(Picked),
 }
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Picked {
     path: PathBuf,
     size: usize,

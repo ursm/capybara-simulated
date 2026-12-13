@@ -79,7 +79,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "loadGate", load_gate_op, context_id);
     crate::dom::register(scope, ns, "loadGateTake", load_gate_take_op, context_id);
     crate::dom::register(scope, ns, "loadGateEnd", load_gate_end_op, context_id);
-    crate::dom::register(scope, ns, "flushLoadGates", flush_load_gates_op, context_id);
 }
 
 // Gate `id` of realm `cid`'s let go of, still to run: the work it was for gone — an image request a later one aborted
@@ -143,18 +142,6 @@ fn load_gate_end_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     }
 }
 
-// __dom.flushLoadGates(run) — the gates of the calling realm's document run, `run(id, work)` each, in the order their tasks would
-// run in, as its load is about to fire: those of THIS document's elements alone — an element a script built inside another document (a
-// `createHTMLDocument` context, a DOMParser result) has its own load to wait for, and forcing its work here reached a
-// frame a browser has not built yet — and none late on purpose; round after round while running some queued more.
-// Deliberately NO microtask checkpoint between them: a subresource's own `load` event is dispatched from one, so
-// draining would bring those forward too — and a frame's element `load` run inside the window's load dispatch loses a
-// navigation the page had planned (WPT reparent-form-during-planned-navigation-task).
-fn flush_load_gates_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Ok(run) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
-    flush(scope, cid, run);
-}
 pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32, run: v8::Local<'_, v8::Function>) {
     let document = realm(scope, cid).realm_document(cid);
     for _ in 0..FLUSH_ROUNDS {

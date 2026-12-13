@@ -623,11 +623,6 @@ fn parse(text: &str, namespaces: Option<&Namespaces>) -> Option<SelectorList<Csi
     SelectorList::parse(&CsimParser { namespaces }, &mut parser, ParseRelative::No).ok()
 }
 
-// Is `text` a selector this engine supports — CSS.supports('selector(…)') / `@supports selector(…)`?
-pub fn is_valid(text: &str) -> bool {
-    with_parsed(text, None, |list| list.is_some())
-}
-
 // CSSOM getComputedStyle's pseudo-element argument "parsed as a <pseudo-element-selector>": the pseudo-element's name
 // (lowercase, a functional one's alone) where `text` is one — `::before`, a legacy `:before`, `::highlight(x)`,
 // nothing before or after it, white space included (inside a function its end closes, it is the function's) — and None

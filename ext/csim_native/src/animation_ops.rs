@@ -36,7 +36,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "animEffectOptions", anim_effect_options, context_id);
     register(scope, ns, "animKeyframes", anim_keyframes, context_id);
     register(scope, ns, "animReconcile", anim_reconcile, context_id);
-    register(scope, ns, "animCompositeOrder", anim_composite_order, context_id);
     register(scope, ns, "timelineNow", timeline_now, context_id);
 }
 
@@ -903,16 +902,6 @@ pub(crate) fn event_order(events: &[(f64, AnimationId, u8, bool)], rank: &std::c
     });
     order
 }
-// __dom.animCompositeOrder([animation, …]) -> the ones the engine still has, in composite order.
-fn anim_composite_order(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, arena| {
-        let ids: Vec<AnimationId> = array_arg(scope, args.get(0)).iter().filter_map(Item::number).map(|n| n as AnimationId).collect();
-        let ids = engine.in_composite_order(arena, ids);
-        let items: Vec<v8::Local<v8::Value>> = ids.iter().map(|&id| v8::Number::new(scope, id as f64).into()).collect();
-        rv.set(v8::Array::new_with_elements(scope, &items).into());
-    });
-}
-
 
 // __dom.keyframeProperty(member) -> the CSS name of the property a keyframe member is a keyframe property of, or null
 // (keyframes.rs `keyframe_property`).

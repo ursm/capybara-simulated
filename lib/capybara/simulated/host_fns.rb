@@ -165,12 +165,12 @@ module Capybara
         # A version's next lifecycle step, the task the host queued for it (see sw_step).
         'swStep'                       => ->(b, step) { b.sw_step(step); nil },
         'swJobEvaluated'               => ->(b, handle, ok, message) { b.sw_job_evaluated(handle, ok, message); nil },
-        # The registration map as a client of an origin reads it — `[id, scope]` each, in registration order — the
-        # registration a URL matches, and the one at a scope (see sw_registrations_of).
+        # The registration map as a client of an origin reads it — `[id, scope]` each, in registration order — and the
+        # registration a URL matches (see sw_registrations_of).
         'swRegistrations'              => ->(b, origin, site) { b.sw_registrations_of(origin, site.to_s) },
         'swMatchRegistration'          => ->(b, origin, url, site) { b.sw_match_registration(origin, url, site.to_s) },
-        # Navigation Preload state (NavigationPreloadManager), keyed by the registration's scope — reached identically from
-        # the client's registration and the worker's own. Get returns {enabled, headerValue}; set leaves a nil field as-is.
+        # What a registration's objects read of it, by its number, in a client's realm and the worker's own alike
+        # (Browser#sw_registration_settings) — and its navigation preload state set, a nil field left as it is.
         'swRegistrationSettings'       => ->(b, id) { b.sw_registration_settings(id) },
         'swNavPreloadSet'              => ->(b, id, enabled, header) { b.nav_preload_set(id, enabled, header); nil },
         # A frame's navigation (iframe/document load) → its controlling SW's `fetch` event, awaited synchronously — the

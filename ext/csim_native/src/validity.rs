@@ -948,7 +948,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "selectedIndex", selected_index, context_id);
     crate::dom::register(scope, ns, "selectIndex", select_index, context_id);
     crate::dom::register(scope, ns, "selectValue", select_value, context_id);
-    crate::dom::register(scope, ns, "isListBox", is_list_box, context_id);
     crate::dom::register(scope, ns, "isSubmitButton", is_submit_button, context_id);
     crate::dom::register(scope, ns, "buttonType", button_type, context_id);
     crate::dom::register(scope, ns, "optionConnecting", option_connecting, context_id);
@@ -965,10 +964,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "formNamed", form_named, context_id);
     crate::dom::register(scope, ns, "formNamedItem", form_named_item, context_id);
     crate::dom::register(scope, ns, "formSupportedNames", form_supported_names, context_id);
-    crate::dom::register(scope, ns, "formSubmittables", form_submittables, context_id);
     crate::dom::register(scope, ns, "editingHost", editing_host, context_id);
     crate::dom::register(scope, ns, "optionText", option_text_op, context_id);
-    crate::dom::register(scope, ns, "editingRoot", editing_root, context_id);
     crate::dom::register(scope, ns, "isLabelable", is_labelable, context_id);
     crate::dom::register(scope, ns, "labeledControl", labeled_control, context_id);
     crate::dom::register(scope, ns, "labelsOf", labels_of, context_id);
@@ -1038,11 +1035,6 @@ fn editing_host(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     nodes_answer(scope, &args, rv, |arena, id| arena.editing_host(id).into_iter().collect());
 }
 
-// __dom.editingRoot(nid) -> [the root editable element of the node] or [] (`element_state::editing_root`).
-fn editing_root(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    nodes_answer(scope, &args, rv, |arena, id| arena.editing_root(id).into_iter().collect());
-}
-
 // __dom.formOwner(nid) -> [the control's form owner] or [] (`element_state::form_owner`).
 fn form_owner(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     nodes_answer(scope, &args, rv, |arena, id| arena.form_owner(id).into_iter().collect());
@@ -1093,17 +1085,6 @@ fn fieldset_listed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(fieldset) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let listed = crate::dom::realm(scope, cid).fieldset_listed(fieldset);
     rv.set(crate::dom::nodes_value(scope, cid, &listed));
-}
-
-// __dom.formSubmittables(formNid, submitterNid) -> the elements the form's entry list takes values of
-// (`element_state::form_submittables`), from the form's tree; `submitterNid` -1 for none.
-fn form_submittables(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some(form) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let submitter = crate::dom::nid_arg(scope, &args, 1);
-    let arena = crate::dom::realm(scope, cid);
-    let elements = arena.form_submittables(form, submitter);
-    rv.set(crate::dom::nodes_value(scope, cid, &elements));
 }
 
 // __dom.formListed(nid) -> the form's listed elements (`element_state::form_listed`), from the form's tree.
@@ -1362,14 +1343,6 @@ fn button_type(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     if let Some(state) = v8::String::new(scope, state) {
         rv.set(state.into());
     }
-}
-
-// __dom.isListBox(nid) -> whether a `<select>` shows as a list box, its display size above 1 (`is_list_box`) — else a
-// drop-down box.
-fn is_list_box(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    rv.set_bool(crate::dom::realm(scope, cid).is_list_box(id));
 }
 
 // __dom.listOfOptions(nid) -> a `<select>`'s list of options (`list_of_options`), as `nodes_value` answers.

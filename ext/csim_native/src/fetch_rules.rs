@@ -484,10 +484,8 @@ pub(crate) fn default_accept_for_ruby(destination: String) -> String {
 
 // ── For the bindings ──
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "badPort", bad_port_op, context_id);
     crate::dom::register(scope, ns, "beaconCors", beacon_cors_op, context_id);
     crate::dom::register(scope, ns, "blobResponse", blob_response_op, context_id);
-    crate::dom::register(scope, ns, "requestBodyHeader", request_body_header_op, context_id);
     crate::dom::register(scope, ns, "responseHeader", response_header_op, context_id);
     crate::dom::register(scope, ns, "fetchRoute", fetch_route_op, context_id);
     crate::dom::register(scope, ns, "headerValue", header_value_op, context_id);
@@ -498,11 +496,6 @@ pub(crate) fn byte_string(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_,
     s.write_v2(scope, 0, &mut units, v8::WriteFlags::empty());
     bytes(&units)
 }
-// __dom.badPort(port) -> whether a request to it is never made.
-fn bad_port_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let port = args.get(0).uint32_value(scope).unwrap_or(0);
-    rv.set_bool(bad_port(port));
-}
 // Beacon "sendBeacon" step 6: whether a beacon whose body's Content-Type is `content_type` ('' none) is a CORS request —
 // mode "cors" for a type that is no CORS-safelisted one, "no-cors" for any other or none.
 pub(crate) fn beacon_cors(content_type: &[u8]) -> bool {
@@ -512,11 +505,6 @@ pub(crate) fn beacon_cors(content_type: &[u8]) -> bool {
 fn beacon_cors_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let content_type = byte_string(scope, args.get(0));
     rv.set_bool(beacon_cors(&content_type));
-}
-// __dom.requestBodyHeader(name) -> whether it is a request-body-header name.
-fn request_body_header_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let name = byte_string(scope, args.get(0));
-    rv.set_bool(request_body_header(&name));
 }
 // __dom.fetchRoute(url, flags, here) -> `fetch_route`.
 fn fetch_route_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

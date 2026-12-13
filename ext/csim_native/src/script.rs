@@ -595,18 +595,6 @@ fn driver_frame(scope: &mut v8::PinScope<'_, '_>, frame: &v8::StackFrame) -> boo
     }
 }
 
-// __dom.scriptMuted(url[, muted]) -> whether the classic script fetched from `url` has its errors muted (`muted_scripts`,
-// the isolate's: a script of one realm calls another's); with `muted`, that set for it, as its fetch found.
-fn script_muted_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let url = args.get(0).to_rust_string_lossy(scope);
-    let muted = (args.length() > 1).then(|| args.get(1).boolean_value(scope));
-    let cid = crate::dom::realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
-    if let Some(muted) = muted {
-        note_muted(arena, &url, muted);
-    }
-    rv.set_bool(arena.muted_scripts.contains(&url));
-}
 // …the script at `url` muted, or no longer: what its response was as it was fetched.
 pub(crate) fn note_muted(arena: &mut crate::dom::RealmArena, url: &str, muted: bool) {
     if muted {
@@ -622,16 +610,12 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "thrownText", thrown_text_op, context_id);
     crate::dom::register(scope, ns, "scriptEnter", script_enter_op, context_id);
     crate::dom::register(scope, ns, "runningScriptMuted", running_script_muted_op, context_id);
-    crate::dom::register(scope, ns, "scriptMuted", script_muted_op, context_id);
     crate::dom::register(scope, ns, "scriptOnStack", script_on_stack_op, context_id);
     crate::dom::register(scope, ns, "listParserScript", list_parser_script_op, context_id);
     crate::dom::register(scope, ns, "takeParserSource", take_parser_source_op, context_id);
     crate::dom::register(scope, ns, "scriptBlocksParser", script_blocks_parser_op, context_id);
     crate::dom::register(scope, ns, "scriptType", script_type_op, context_id);
     crate::dom::register(scope, ns, "scriptSupports", script_supports_op, context_id);
-    crate::dom::register(scope, ns, "moduleContent", module_content_op, context_id);
-    crate::dom::register(scope, ns, "modulepreloadDestination", modulepreload_destination_op, context_id);
-    crate::dom::register(scope, ns, "preloadDestination", preload_destination_op, context_id);
     crate::dom::register(scope, ns, "scriptFlags", script_flags_op, context_id);
     crate::dom::register(scope, ns, "setScriptFlags", set_script_flags_op, context_id);
     crate::dom::register(scope, ns, "prepareScript", prepare_script_op, context_id);
@@ -684,12 +668,6 @@ pub(crate) fn module_content(content_type: &str, kind: &str) -> bool {
         _ => crate::mime::extract(content_type).is_some_and(|m| is_javascript_mime(&m.essence)),
     }
 }
-// __dom.moduleContent(contentType, kind) -> `module_content`.
-fn module_content_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let header = args.get(0).to_rust_string_lossy(scope);
-    let kind = args.get(1).to_rust_string_lossy(scope);
-    rv.set_bool(module_content(&header, &kind));
-}
 
 // The keywords of a `<link>`'s `as` (HTML): the preload destinations — what a `rel=preload` fetches — and the module
 // preload destinations — what a `rel=modulepreload` does (a script-like one, `json`, `style`, `text`).
@@ -718,22 +696,6 @@ pub(crate) fn modulepreload_destination(as_value: &str) -> Option<&'static str> 
 pub(crate) fn preload_destination(as_value: &str) -> Option<&'static str> {
     let named = as_keyword(as_value).filter(|d| PRELOAD_DESTINATIONS.contains(d))?;
     Some(if named == "fetch" { "" } else { named })
-}
-// __dom.preloadDestination(as) -> `preload_destination`, null for none.
-fn preload_destination_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let as_value = if args.get(0).is_null_or_undefined() { String::new() } else { args.get(0).to_rust_string_lossy(scope) };
-    match preload_destination(&as_value).and_then(|d| v8::String::new(scope, d)) {
-        Some(d) => rv.set(d.into()),
-        None => rv.set_null(),
-    }
-}
-// __dom.modulepreloadDestination(as) -> `modulepreload_destination`, null for none.
-fn modulepreload_destination_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let as_value = if args.get(0).is_null_or_undefined() { String::new() } else { args.get(0).to_rust_string_lossy(scope) };
-    match modulepreload_destination(&as_value).and_then(|d| v8::String::new(scope, d)) {
-        Some(d) => rv.set(d.into()),
-        None => rv.set_null(),
-    }
 }
 
 // Whether a script's response is refused before it runs, its fetch a network error (Fetch "main fetch"): its MIME type

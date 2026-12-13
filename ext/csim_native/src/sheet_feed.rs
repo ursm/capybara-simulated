@@ -356,11 +356,11 @@ pub(crate) fn imports_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     Ok(Some(crate::sheet_fetch::imports_due(realm(scope, cid), cid, owner, made)).filter(|&due| due >= 0.0))
 }
 // Whether `owner`, as the parser creates it, contributes a script-blocking style sheet (HTML): a `<link>`'s
-// (link_resource.rs `link_blocks_scripts`), or a CSS `<style>`'s — HTML or SVG — whose `media` matches the environment now, and whose
-// sheet — made now, as the parser's "update a style block" makes it (`style_sheet`) — has critical subresources:
-// `@import`s, whose fetches its parse began (`imports_due`). What the sheet's parse takes for one is one — an escaped
-// `@\69mport` (Chrome and Firefox import it, rv-r13-probe `s8_escaped`) — and nothing else is: one in a comment or a
-// string, one after a style rule (CSS Cascade §2), a refused one (`s5_impcomment`, `s5_impstring`).
+// (link_resource.rs `link_blocks_scripts`), or a CSS `<style>`'s — HTML or SVG — whose `media` matches the environment
+// now, and whose sheet — made now, as the parser's "update a style block" makes it (`style_sheet`) — has critical
+// subresources: `@import`s, whose fetches its parse began (`imports_due`). What the sheet's parse takes for one is one
+// — an escaped `@\69mport` (Chrome and Firefox import it, rv-r13-probe `s8_escaped`) — and nothing else is: one in a
+// comment or a string, one after a style rule (CSS Cascade §2), a refused one (`s5_impcomment`, `s5_impstring`).
 pub(crate) fn blocks_scripts(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, owner: NodeId) -> Result<bool, Terminated> {
     let Some(n) = realm(scope, cid).get(owner) else { return Ok(false) };
     if n.is_html_named("link") {

@@ -35,17 +35,7 @@ impl RealmArena {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "queueScrollEvent", queue_scroll_event, context_id);
     crate::dom::register(scope, ns, "takeScrollEvents", take_scroll_events, context_id);
-}
-
-// __dom.queueScrollEvent(docNid, targetNid, end) — the target (the document, for its viewport) scrolled: one of the
-// document's pending scroll (`end`: scrollend) event targets.
-fn queue_scroll_event(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(doc), Some(target)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
-    let end = args.get(2).is_true();
-    let cid = realm_id(scope, &args);
-    crate::dom::realm(scope, cid).queue_scroll_event(doc, target, end);
 }
 
 // __dom.takeScrollEvents(docNid, end) -> the document's pending scroll (`end`: scrollend) event targets, in order, as

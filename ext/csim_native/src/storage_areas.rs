@@ -291,8 +291,6 @@ impl crate::dom::RealmArena {
 
 #[cfg(test)]
 mod event_tests {
-    use super::*;
-
     #[test]
     fn an_event_goes_to_the_documents_there_were_as_the_change_was_made_but_its_own() {
         use crate::dom::{NodeData, NodeKind, RealmArena};

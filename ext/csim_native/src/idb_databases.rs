@@ -558,7 +558,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "idbTxAbort", tx_abort, context_id);
     register(scope, ns, "idbUpgradeEnd", upgrade_end, context_id);
     register(scope, ns, "idbRequestDone", request_done, context_id);
-    register(scope, ns, "idbStoreId", store_id, context_id);
     register(scope, ns, "idbTxStoreId", tx_store_id, context_id);
     register(scope, ns, "idbTxScope", tx_scope, context_id);
     register(scope, ns, "idbClosePending", close_pending, context_id);
@@ -875,14 +874,6 @@ fn request_done(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 }
 
 // ── The schema ──
-// __dom.idbStoreId(connection, name) -> the number of its database's store of that name, or 0 for none.
-fn store_id(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let conn = u32_arg(scope, &args, 0);
-    let Some(name) = name_arg(scope, args.get(1)) else { return rv.set_uint32(0) };
-    let reg = lock();
-    let id = reg.connections.get(&conn).and_then(|c| reg.databases.get(&c.db)).and_then(|db| db.stores.get(&name).copied());
-    rv.set_uint32(id.unwrap_or(0));
-}
 // __dom.idbTxStoreId(transaction, name) -> the number of the store `name` its `objectStore()` gives — one of its scope's,
 // or any of an upgrade's database — or 0 for none.
 fn tx_store_id(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

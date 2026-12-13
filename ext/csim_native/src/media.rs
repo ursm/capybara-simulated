@@ -213,7 +213,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "mediaInvoke", media_invoke, context_id);
     crate::dom::register(scope, ns, "mediaPlay", media_play, context_id);
     crate::dom::register(scope, ns, "mediaPause", media_pause, context_id);
-    crate::dom::register(scope, ns, "mediaFrame", media_frame, context_id);
     crate::dom::register(scope, ns, "mediaSourceInserted", media_source_inserted, context_id);
     crate::dom::register(scope, ns, "canPlayType", can_play_type_op, context_id);
 }
@@ -999,15 +998,6 @@ fn data_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
     events
 }
 
-// __dom.mediaFrame(video) -> [pixels, width, height] — a view on its decoded frame's RGBA pixels, and its size — or null
-// where it has none.
-fn media_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = element(scope, args.get(0)) else { return rv.set_null() };
-    let arena = &crate::dom::dom(scope).arena;
-    let (Some(frame), [w, h]) = (arena.video_frames.get(&id).cloned(), arena.media(id).video_size) else { return rv.set_null() };
-    let items = [frame.view(scope), v8::Integer::new_from_unsigned(scope, w).into(), v8::Integer::new_from_unsigned(scope, h).into()];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
 // …two numbers the same, NaN the same as NaN.
 fn same_number(a: f64, b: f64) -> bool {
     a == b || (a.is_nan() && b.is_nan())

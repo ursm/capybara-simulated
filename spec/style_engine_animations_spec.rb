@@ -45,8 +45,6 @@ RSpec.describe 'style engine animations', engine_global: true do
     session.evaluate_script('window.log')
   end
 
-  # A frame's events go transitions first, then animations, each in tree order — and a time is the one written
-  # (`0.3`), not the single-precision float the engine keeps it as.
   # A target's pseudo-element is a <pseudo-element-selector>, a legacy one read back with its two colons (web-animations
   # §6.5.3; Chrome 158).
   it 'refuses a pseudo-element that is none' do
@@ -71,6 +69,8 @@ RSpec.describe 'style engine animations', engine_global: true do
     ])
   end
 
+  # A frame's events go transitions first, then animations, each in tree order — and a time is the one written
+  # (`0.3`), not the single-precision float the engine keeps it as.
   it 'fires the events of a frame in composite order, with the times written' do
     s = page('<div id="a"></div><div id="b" style="transition: opacity 300ms linear"></div>')
     s.execute_script(<<~JS)

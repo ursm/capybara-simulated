@@ -210,7 +210,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "documentOrigin", document_origin, context_id);
     register(scope, ns, "opaqueOriginCause", opaque_origin_cause, context_id);
     register(scope, ns, "frameOrigins", frame_origins_op, context_id);
-    register(scope, ns, "cspSandboxing", csp_sandboxing, context_id);
     register(scope, ns, "keepsWindowFor", keeps_window_for, context_id);
     register(scope, ns, "documentCommitOrder", document_commit_order, context_id);
     register(scope, ns, "pageSandbox", page_sandbox, context_id);
@@ -218,12 +217,10 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "originKey", origin_key, context_id);
     register(scope, ns, "originStorageKey", origin_storage_key, context_id);
     register(scope, ns, "bcKey", bc_key, context_id);
-    register(scope, ns, "keyOrigin", key_origin_op, context_id);
     register(scope, ns, "realmOrigin", realm_origin, context_id);
     register(scope, ns, "realmOriginKey", realm_origin_key, context_id);
     register(scope, ns, "sameOriginRealm", same_origin_realm, context_id);
     register(scope, ns, "sameOriginDomainRealm", same_origin_domain_realm, context_id);
-    register(scope, ns, "originDomainSet", origin_domain_set, context_id);
     register(scope, ns, "forgetOrigins", forget_origins, context_id);
     register(scope, ns, "setOriginKey", set_origin_key, context_id);
     register(scope, ns, "setCrossOriginIsolation", set_cross_origin_isolation, context_id);
@@ -307,12 +304,6 @@ pub(crate) fn frame_origins(arena: &mut RealmArena, cid: i32, url: &str, sandbox
 pub(crate) fn popup_origins(arena: &mut RealmArena, cid: i32) -> Creation {
     let flags = crate::sandbox::popup_flags(arena.location.sandbox);
     creation(arena, cid, "", flags)
-}
-// __dom.cspSandboxing(csp) -> the sandboxing flags a document whose response's Content-Security-Policy is `csp` has —
-// a top-level document's, which no container sandboxes.
-fn csp_sandboxing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let csp = args.get(0).to_rust_string_lossy(scope);
-    rv.set_uint32(crate::sandbox::sandboxing(Some(&csp), None));
 }
 // `[document, location, sandbox]` of a `Creation`, each origin null for its URL's.
 fn creation_value<'s>(scope: &mut v8::PinScope<'s, '_>, created: Creation) -> v8::Local<'s, v8::Value> {
@@ -428,12 +419,6 @@ fn forget_origins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
     arena.agent_cluster_keys.clear();
     arena.domain_writes.set(0);
 }
-// …and whether a `document.domain` write set its origin's domain: a window's initial about:blank whose creator's did is
-// no longer same origin-domain with a document of its origin, whose own is new (window.js `keepsWindowFor`).
-fn origin_domain_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_bool(realm(scope, cid).location.domain.is_some());
-}
 
 // __dom.documentCommitOrder() -> the steps a commit replaces its navigable's document in (document_init.rs
 // `COMMIT_ORDER`), by name: the bindings' own commit of a frame's response (dom-nodes.js `commitSteps`) runs in it, as the
@@ -528,11 +513,6 @@ fn bc_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
 pub(crate) fn key_origin(key: &str) -> &str {
     let key = key.rsplit(' ').next().unwrap_or_default();
     if is_opaque_origin_key(key) { "null" } else { key }
-}
-// __dom.keyOrigin(key) -> `key_origin`.
-fn key_origin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = if args.get(0).is_string() { args.get(0).to_rust_string_lossy(scope) } else { String::new() };
-    rv.set(v8::String::new(scope, key_origin(&key)).unwrap().into());
 }
 
 // …and realm `realm`'s, whichever realm asks — what a WindowProxy of another realm's window and a postMessage across
@@ -764,7 +744,6 @@ fn set_location_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     // (…a URL change observable progress: the settle generation moves on it as on a DOM mutation)
     arena.note_state_changed();
 }
-
 
 // __dom.setTargetHash(docNid[, hash]) — the realm's target fragment is `hash`, as `location.hash` spells it (none: the
 // one it has, the URL's until something scrolled to one), and its document's target (-1: none in the arena yet) the

@@ -10,7 +10,6 @@ use ada_url::Url;
 use crate::dom::register;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "potentiallyTrustworthy", potentially_trustworthy_op, context_id);
     register(scope, ns, "urlParse", url_parse, context_id);
     register(scope, ns, "urlSet", url_set, context_id);
     register(scope, ns, "urlCanRewrite", url_can_rewrite, context_id);
@@ -21,12 +20,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "javascriptUrlSource", javascript_url_source_op, context_id);
     register(scope, ns, "metaReferrerSteps", meta_referrer_steps_op, context_id);
     register(scope, ns, "noteRequestPolicy", note_request_policy_op, context_id);
-    register(scope, ns, "inheritReferrerPolicy", inherit_referrer_policy_op, context_id);
     register(scope, ns, "requestPolicy", request_policy_op, context_id);
-    register(scope, ns, "noteSheetPolicy", note_sheet_policy_op, context_id);
     register(scope, ns, "hyperlinkReferrerPolicy", hyperlink_referrer_policy_op, context_id);
-    register(scope, ns, "referrerPolicyAttribute", referrer_policy_attribute_op, context_id);
-    register(scope, ns, "elementTarget", element_target_op, context_id);
 }
 
 // A URL's parts, each by its number in `parts`' order: what the bindings (url.js, location.js) and a realm's location
@@ -153,11 +148,6 @@ pub(crate) fn secure_top_level(url: &str, stand_in: bool) -> bool {
 pub(crate) fn potentially_trustworthy_for_ruby(origin: String) -> bool {
     potentially_trustworthy(&origin)
 }
-// __dom.potentiallyTrustworthy(origin) -> `potentially_trustworthy`.
-fn potentially_trustworthy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let origin = args.get(0).to_rust_string_lossy(scope);
-    rv.set_bool(potentially_trustworthy(&origin));
-}
 
 // The referrer policy tokens (Referrer Policy §3), and the default one, a request's whose policy container names none.
 pub(crate) const DEFAULT_POLICY: &str = "strict-origin-when-cross-origin";
@@ -202,12 +192,6 @@ pub(crate) fn sanitized_target(target: Vec<u16>) -> Vec<u16> {
     let whitespace = target.iter().any(|&c| matches!(c, 0x09 | 0x0A | 0x0D));
     if whitespace && target.contains(&u16::from(b'<')) { "_blank".encode_utf16().collect() } else { target }
 }
-// __dom.elementTarget(nid) -> HTML "get an element's target" of a hyperlink: its `target`, else its node document's base
-// target (`node_base_target`), else '' (`sanitized_target`).
-fn element_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let target = crate::dom::nid_arg(scope, &args, 0).map(|id| element_target(scope, id)).unwrap_or_default();
-    rv.set(crate::dom::utf16_value(scope, &target));
-}
 pub(crate) fn element_target(scope: &mut v8::PinScope<'_, '_>, id: crate::dom::NodeId) -> Vec<u16> {
     let own = crate::dom::dom(scope).arena.get(id).and_then(|n| n.plain_attr_units("target"));
     sanitized_target(own.or_else(|| node_base_target(scope, id)).unwrap_or_default())
@@ -227,13 +211,6 @@ pub(crate) fn hyperlink_referrer_policy(node: &crate::dom::NodeData) -> &'static
 pub(crate) fn referrer_policy_attribute(node: &crate::dom::NodeData) -> &'static str {
     let attr = node.plain_attr("referrerpolicy").unwrap_or("");
     POLICIES.iter().find(|p| p.eq_ignore_ascii_case(attr)).copied().unwrap_or("")
-}
-// __dom.referrerPolicyAttribute(nid) -> the element's referrer policy attribute (`referrer_policy_attribute`).
-fn referrer_policy_attribute_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
-    let policy = crate::dom::realm(scope, cid).get(id).map_or("", referrer_policy_attribute);
-    rv.set(v8::String::new(scope, policy).unwrap().into());
 }
 // __dom.hyperlinkReferrerPolicy(nid) -> the policy the hyperlink is followed under (`hyperlink_referrer_policy`).
 fn hyperlink_referrer_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -361,16 +338,6 @@ fn meta_referrer_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     crate::dom::realm(scope, cid).meta_referrer_steps(id);
 }
 
-// __dom.inheritReferrerPolicy(docNid, policy): the document begins with the referrer policy its policy container has as
-// it is made — its response's `Referrer-Policy` header's, or the one it clones (an about:srcdoc or initial about:blank
-// document its creator's, HTML "clone a policy container") — none for '' or any other: its `<meta>` elements set its own
-// from there.
-fn inherit_referrer_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let policy = args.get(1).to_rust_string_lossy(scope);
-    let cid = crate::dom::realm_id(scope, &args);
-    inherit_referrer_policy(crate::dom::realm(scope, cid), doc, &policy);
-}
 // …`policy` ('' none, or no policy: the default's) the referrer policy `doc` begins with.
 pub(crate) fn inherit_referrer_policy(arena: &mut crate::dom::RealmArena, doc: crate::dom::NodeId, policy: &str) {
     match known_policy(policy) {
@@ -383,13 +350,6 @@ fn note_request_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let cid = crate::dom::realm_id(scope, &args);
     crate::dom::realm(scope, cid).note_request_policy(id);
-}
-// __dom.noteSheetPolicy(location, header): `note_sheet_policy`, `header` null for a response with none.
-fn note_sheet_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let location = args.get(0).to_rust_string_lossy(scope);
-    let header = args.get(1).is_string().then(|| args.get(1).to_rust_string_lossy(scope));
-    let cid = crate::dom::realm_id(scope, &args);
-    crate::dom::realm(scope, cid).note_sheet_policy(&location, header.as_deref());
 }
 // __dom.requestPolicy(nid) -> the policy the element was inserted under ('' for none), undefined where none was noted.
 fn request_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

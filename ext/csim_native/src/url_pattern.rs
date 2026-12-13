@@ -239,15 +239,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "URLPatternBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "urlPatternBrand", brand_op, context_id);
     crate::dom::register(scope, ns, "urlPatternComponent", component_op, context_id);
     crate::dom::register(scope, ns, "urlPatternHasRegExpGroups", has_regexp_groups_op, context_id);
     crate::dom::register(scope, ns, "urlPatternMatch", match_op, context_id);
-}
-
-// __dom.urlPatternBrand(value) -> whether `value` is a URLPattern object (any realm's).
-fn brand_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_bool(pattern(scope, args.get(0)).is_some());
 }
 
 // __dom.urlPatternComponent(pattern, index) -> the pattern string of its component `index` (`COMPONENTS`' order).

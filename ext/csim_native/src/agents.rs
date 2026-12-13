@@ -120,7 +120,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "agentJoin", join, context_id);
     register(scope, ns, "agentTake", take_op, context_id);
     register(scope, ns, "agentsPending", pending_here, context_id);
-    register(scope, ns, "agentsDrop", drop_all, context_id);
 }
 
 // __dom.agentJoin(partition): this realm an agent of session `partition`'s — of the owner token its worker was given
@@ -160,12 +159,4 @@ fn pending_here(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArg
     let mine: Vec<u64> = scope.get_slot::<RealmAgents>().map(|a| a.0.values().copied().collect()).unwrap_or_default();
     let all = agents();
     rv.set_bool(mine.iter().any(|a| all.get(a).is_some_and(|a| !a.notices.is_empty())));
-}
-// __dom.agentsDrop(): every agent of this isolate gone — its window closed while the isolate lives on (kept for its
-// service workers): what each held let go, as a closed window's is.
-fn drop_all(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let gone: Vec<u64> = scope.get_slot_mut::<RealmAgents>().map(|a| a.0.drain().map(|(_, agent)| agent).collect()).unwrap_or_default();
-    for agent in gone {
-        agent_gone(agent);
-    }
 }

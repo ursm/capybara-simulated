@@ -446,7 +446,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "processFrameSrc", process_frame_src, context_id);
     crate::dom::register(scope, ns, "takeFrameSandbox", take_frame_sandbox, context_id);
     crate::dom::register(scope, ns, "releaseFrameSandbox", release_frame_sandbox, context_id);
-    crate::dom::register(scope, ns, "frameSandbox", frame_sandbox_op, context_id);
 }
 
 // HTML "shared attribute processing steps for iframe and frame elements" step 3, as the frame `container`'s attributes
@@ -525,16 +524,6 @@ impl RealmArena {
     // The markup of the about:srcdoc document the container's navigable is at, none for another (`document_srcdoc`).
     pub(crate) fn frame_document_srcdoc(&self, container: NodeId) -> Option<String> {
         self.frame_navigations.0.get(&container).and_then(|nav| nav.document_srcdoc.clone())
-    }
-}
-// __dom.frameSandbox(containerNid) -> `RealmArena::frame_sandbox` (null: none), not taken: what the navigation under way
-// began with, which "allowed to download" asks of a response that makes no document.
-fn frame_sandbox_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_null() };
-    let cid = realm_id(scope, &args);
-    match crate::dom::realm(scope, cid).frame_sandbox(container).and_then(|s| v8::String::new(scope, &s)) {
-        Some(s) => rv.set(s.into()),
-        None => rv.set_null(),
     }
 }
 // __dom.releaseFrameSandbox(realm): the navigation of frame realm `realm`'s navigable under way made no document (a 204,
@@ -2068,7 +2057,6 @@ impl RealmArena {
         self.parse_document_url(doc, &src).is_none_or(|url| crate::url_ops::matches_about_blank(&url))
     }
 }
-
 
 impl RealmArena {
     // Whether a frame container's document is built as it connects — as its document parses, whatever origin either is

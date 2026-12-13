@@ -65,7 +65,7 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 // `classOnly`: `install`, and an interface with no constructor whose class the binding makes too — no object a script or
 // the platform constructs (Illegal constructor, always), chained to the class of the interface it inherits
 // (`define<Name>(Parent, impl)`, a root one's `define<Name>(impl)`) — whose objects the hand-written code makes another
-// way (a worker's global, the window's Location behind its Proxy, a Range the engine wraps), the test that tells them
+// way (a worker's global, the window's Location behind its Proxy), the test that tells them
 // apart that code's to register. `define<Name>` answers the class, or, where it leaves something to define on an object
 // (`installInterface`: a [Global] interface's members, [LegacyUnforgeable] ones), `{ iface, members }`.
 // `made`: `install`, and an interface whose class the binding makes too (chained as a `classOnly` one's), its object the

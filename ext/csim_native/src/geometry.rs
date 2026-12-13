@@ -1421,7 +1421,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "contentSize", content_size_op, context_id);
     register(scope, ns, "clientBox", client_box_op, context_id);
     register(scope, ns, "frameViewport", frame_viewport_op, context_id);
-    register(scope, ns, "usedInsets", used_insets_op, context_id);
     register(scope, ns, "clientRects", client_rects_op, context_id);
     register(scope, ns, "pointerRect", pointer_rect_op, context_id);
     register(scope, ns, "offsets", offsets_op, context_id);
@@ -1500,11 +1499,6 @@ pub(crate) fn edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     let [bt, br, bb, bl] = crate::walk::used_borders(&style);
     let pad = |k: usize| px(lps[k]).max(0.0);
     Some([pad(4), pad(5), pad(6), pad(7), bt, br, bb, bl, px(lps[0]), px(lps[1]), px(lps[2]), px(lps[3])])
-}
-// __dom.usedInsets(nid, out) -> whether `nid` is a positioned box with one: its insets as `getComputedStyle` reports
-// them (`used_insets`), written to the Float64Array `out`.
-fn used_insets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    answer_into(scope, &args, rv, used_insets);
 }
 // __dom.clientBox(nid, out) / frameViewport(nid, out) -> whether `nid` has one: its client box (`client_box`), and the
 // viewport a frame element gives the document inside it (`frame_viewport`) — written to the Float64Array `out`.

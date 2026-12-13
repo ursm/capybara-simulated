@@ -1,14 +1,12 @@
-// What `document.execCommand`'s editing commands act on, in an editing host (dom-nodes.js `_execCommand` makes the
-// edits): the block holding the selection — a block container's nearest element at or above where it starts, within
-// the host — the list item it is in, an ancestor of a kind, and the text a selection covers, as runs of text nodes with
-// the slices of them inside it. Each walk is the engine's; the DOM edits the bindings make from the answers run the
-// page's reactions.
+// What `document.execCommand`'s editing commands act on, in an editing host: the block holding the selection — a block
+// container's nearest element at or above where it starts, within the host — the list item it is in, an ancestor of a
+// kind, and the text a selection covers, as runs of text nodes with the slices of them inside it.
 //
 // And what the engine's own edits — deleting and inserting (editing_delete.rs, editing_insert.rs) — share: the block,
 // the table cell and the non-editable island a place is in; what a line holds and where it ends; the nodes the engine
 // makes; and the white space an edit brings together rebalanced as the line shows it (`rebalance_space`).
 
-use crate::dom::{nid_arg, realm, NodeData, NodeId, NodeKind, RealmArena};
+use crate::dom::{realm, NodeData, NodeId, NodeKind, RealmArena};
 
 // The elements the list, indent and justify commands treat as the BLOCK holding the selection.
 const BLOCK_CONTAINER_TAGS: [&str; 20] = [
@@ -93,49 +91,6 @@ pub(crate) fn blockquote_of(arena: &RealmArena, host: NodeId, from: NodeId) -> O
 }
 fn is_list_item(arena: &RealmArena, id: NodeId) -> bool {
     tag_is(arena, id, &|t| t == "li") && arena.parent_of(id).is_some_and(|p| tag_is(arena, p, &|t| t == "ol" || t == "ul"))
-}
-
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "editAncestor", edit_ancestor_op, context_id);
-    crate::dom::register(scope, ns, "editCoveredText", edit_covered_text_op, context_id);
-}
-
-// The kinds of ancestor `editAncestor` looks for.
-const BLOCK: i32 = 0;
-const LIST_ITEM: i32 = 1;
-const BLOCKQUOTE: i32 = 2;
-
-// __dom.editAncestor(hostNid, nodeNid, offset, descend, kind) -> [the element] or [] (`edit_ancestor`): of kind 0 a
-// block container, 1 a list item in an `<ol>` / `<ul>`, 2 a `<blockquote>`, as `nodes_value` answers.
-fn edit_ancestor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(host), Some(node)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
-    let offset = args.get(2).uint32_value(scope).unwrap_or(0);
-    let descend = args.get(3).is_true();
-    let kind = args.get(4).int32_value(scope).unwrap_or(BLOCK);
-    let cid = crate::dom::realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
-    let found = arena.edit_ancestor(host, node, offset, descend, &|id| match kind {
-        LIST_ITEM => is_list_item(arena, id),
-        BLOCKQUOTE => tag_is(arena, id, &|t| t == "blockquote"),
-        _ => is_block_container(arena, id),
-    });
-    rv.set(crate::dom::nodes_value(scope, cid, found.as_slice()));
-}
-
-// __dom.editCoveredText(startNid, startOffset, endNid, endOffset) -> [nodes, slices] (`covered_text`): the text nodes,
-// as `nodes_value` answers them, and a Float64Array of their slices, `[from, to]` each.
-fn edit_covered_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(sc), Some(ec)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 2)) else { return };
-    let so = args.get(1).uint32_value(scope).unwrap_or(0);
-    let eo = args.get(3).uint32_value(scope).unwrap_or(0);
-    let cid = crate::dom::realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
-    let runs = arena.covered_text((sc, so), (ec, eo));
-    let nodes: Vec<NodeId> = runs.iter().map(|r| r.0).collect();
-    let slices: Vec<f64> = runs.iter().flat_map(|r| [f64::from(r.1), f64::from(r.2)]).collect();
-    let nodes_value = crate::dom::nodes_value(scope, cid, &nodes);
-    let slices_value = crate::dom::f64_array(scope, &slices).into();
-    rv.set(v8::Array::new_with_elements(scope, &[nodes_value, slices_value]).into());
 }
 
 #[cfg(test)]

@@ -17,8 +17,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "utf8Encode", utf8_encode, context_id);
     register(scope, ns, "utf8EncodeInto", utf8_encode_into, context_id);
     register(scope, ns, "utf8EncodeChunk", utf8_encode_chunk, context_id);
-    register(scope, ns, "legacyEncode", legacy_encode, context_id);
-    register(scope, ns, "formRequest", form_request_op, context_id);
 }
 
 // An encoding by its name (every name is one of its own labels).
@@ -378,12 +376,10 @@ pub(crate) enum Entry {
     Text(String),
     File { filename: String, kind: String, bytes: FileBytes },
 }
-// …a file entry's bytes: its own, or ones asked for only where they are sent — a picked file's, on disk, or the page
-// side's.
+// …a file entry's bytes: its own, or a picked file's, on disk, asked for only where they are sent.
 pub(crate) enum FileBytes {
     Own(Vec<u8>),
     Picked(crate::blob_data::Picked),
-    Ask(usize),
 }
 
 // A form's submission (HTML "submit" steps 14, 20-25) — none where its action is no URL: its method — POST where
@@ -428,7 +424,7 @@ pub(crate) fn form_request<E>(
         let mut asked: Vec<Option<Vec<u8>>> = Vec::with_capacity(entries.len());
         for (_, value) in entries {
             asked.push(match value {
-                Entry::File { bytes: bytes @ (FileBytes::Picked(_) | FileBytes::Ask(_)), .. } => Some(read(bytes)?),
+                Entry::File { bytes: bytes @ FileBytes::Picked(_), .. } => Some(read(bytes)?),
                 _ => None,
             });
         }
@@ -441,7 +437,7 @@ pub(crate) fn form_request<E>(
                     Entry::File { filename, kind, bytes } => {
                         let bytes = match bytes {
                             FileBytes::Own(own) => own.as_slice(),
-                            FileBytes::Picked(_) | FileBytes::Ask(_) => asked.as_deref().unwrap_or_default(),
+                            FileBytes::Picked(_) => asked.as_deref().unwrap_or_default(),
                         };
                         crate::multipart::Value::File { name: filename.clone(), kind, bytes }
                     }
@@ -506,70 +502,9 @@ pub(crate) fn form_request_for_ruby(
     Ok(Some((if request.post { "POST" } else { "GET" }.to_owned(), request.url, body, content_type)))
 }
 
-// __dom.formRequest(action, method, enctype, encoding, list, bytesOf) -> `[method, url, body, contentType]` of a form
-// submitted (`form_request`), or null where it submits nothing: `list` flat `[name, value, …]`, a file entry's value
-// `[filename, type]`, its bytes asked of `bytesOf(k)` (`k` the entry's place) only where the body carries them; the
-// body a Uint8Array of its bytes, it and its type null for a GET.
-fn form_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let [action, method, enctype] = [0, 1, 2].map(|k| args.get(k).to_rust_string_lossy(scope));
-    let encoding = encoding_arg(scope, args.get(3));
-    let Ok(flat) = v8::Local::<v8::Array>::try_from(args.get(4)) else { return };
-    let mut list: Vec<(String, Entry)> = Vec::new();
-    for k in (0..flat.length().saturating_sub(1)).step_by(2) {
-        let name = flat.get_index(scope, k).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
-        let value = flat.get_index(scope, k + 1);
-        let entry = match value.and_then(|v| v8::Local::<v8::Array>::try_from(v).ok()) {
-            Some(file) => {
-                let text = |scope: &mut v8::PinScope<'_, '_>, i: u32| file.get_index(scope, i).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
-                let (filename, kind) = (text(scope, 0), text(scope, 1));
-                Entry::File { filename, kind, bytes: FileBytes::Ask(list.len()) }
-            }
-            None => Entry::Text(value.map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default()),
-        };
-        list.push((name, entry));
-    }
-    let bytes_of = v8::Local::<v8::Function>::try_from(args.get(5)).ok();
-    let mut read = |bytes: &FileBytes| -> Result<Vec<u8>, ()> {
-        let (FileBytes::Ask(k), Some(f)) = (bytes, bytes_of) else { return Ok(Vec::new()) };
-        let k = v8::Integer::new_from_unsigned(scope, *k as u32).into();
-        let undefined = v8::undefined(scope).into();
-        // (…a throw the op's own: nothing is submitted)
-        let got = f.call(scope, undefined, &[k]).ok_or(())?;
-        crate::blob_data::bytes_arg(scope, got).ok_or(())
-    };
-    let Ok(request) = form_request(&action, &method, &enctype, encoding, &list, &mut read) else { return };
-    let Some(request) = request else { return rv.set_null() };
-    let mut items: Vec<v8::Local<v8::Value>> = vec![
-        v8::String::new(scope, if request.post { "POST" } else { "GET" }).unwrap().into(),
-        v8::String::new(scope, &request.url).map_or_else(|| v8::null(scope).into(), Into::into),
-    ];
-    match request.body {
-        Some((body, content_type)) => {
-            items.push(crate::blob_data::byte_array(scope, body));
-            items.push(v8::String::new(scope, &content_type).map_or_else(|| v8::null(scope).into(), Into::into));
-        }
-        None => {
-            let null: v8::Local<v8::Value> = v8::null(scope).into();
-            items.extend([null, null]);
-        }
-    }
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
-
 // (…an encoder as the serializer takes one: its bytes borrowing from the text they encode, as they may)
 fn encoder<F: for<'a> Fn(&'a str) -> std::borrow::Cow<'a, [u8]>>(f: F) -> F {
     f
-}
-
-// __dom.legacyEncode(encoding, string) -> the bytes as a byte string (a character per byte): a form submitted from
-// the page side.
-fn legacy_encode(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(encoding) = encoding_arg(scope, args.get(0)) else { return rv.set_null() };
-    let text = utf8(scope, args.get(1));
-    let bytes = form_bytes(Some(encoding), &text);
-    if let Some(s) = v8::String::new_from_one_byte(scope, &bytes, v8::NewStringType::Normal) {
-        rv.set(s.into());
-    }
 }
 
 #[cfg(test)]
@@ -593,7 +528,7 @@ mod tests {
         let entries = [
             ("a".to_owned(), Entry::Text("1 2".to_owned())),
             ("f".to_owned(), Entry::File { filename: "x.txt".to_owned(), kind: String::new(), bytes: FileBytes::Own(b"hi".to_vec()) }),
-            ("g".to_owned(), Entry::File { filename: "y.txt".to_owned(), kind: "text/plain".to_owned(), bytes: FileBytes::Ask(2) }),
+            ("g".to_owned(), Entry::File { filename: "y.txt".to_owned(), kind: "text/plain".to_owned(), bytes: FileBytes::Picked(Default::default()) }),
         ];
         // (…a file's bytes asked for only where a multipart body carries them)
         let asked = std::cell::Cell::new(0);

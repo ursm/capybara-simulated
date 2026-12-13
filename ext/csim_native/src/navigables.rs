@@ -401,10 +401,6 @@ impl RealmArena {
             None => node.plain_attr_is("name", name),
         }
     }
-    // …and which navigable realm `realm`'s document is the active document of (`Child::id`), 0 for none.
-    pub(crate) fn realm_navigable(&self, realm: i32) -> u32 {
-        self.navigables.containers.get(&realm).and_then(|c| self.navigables.children.get(c)).filter(|c| c.realm == Some(realm)).map_or(0, |c| c.id)
-    }
     pub(crate) fn frame_realm(&self, container: NodeId) -> Option<i32> {
         self.navigables.children.get(&container).and_then(|c| c.realm)
     }
@@ -1611,10 +1607,6 @@ fn features_set(tokens: &HashMap<String, String>) -> u32 {
 // `width` / `innerWidth`, `height` / `innerHeight` parsed as an integer — "If this is an error, set x to 0" — and the
 // window resized by it only "If x is not 0" (a value at least 100: "clamped to … a minimum of 100"): one left out, 0 or no
 // integer keeps the user agent's default (Firefox, `width=500` alone: 500 × its default height). None for neither.
-#[cfg(test)]
-pub(crate) fn open_size(features: &str) -> Option<(Option<u32>, Option<u32>)> {
-    features_size(&tokenize_features(features))
-}
 fn features_size(tokens: &HashMap<String, String>) -> Option<(Option<u32>, Option<u32>)> {
     let dimension = |names: [&str; 2]| {
         let value = names.iter().find_map(|n| tokens.get(*n)).and_then(|v| crate::validity::parse_html_integer(v)).unwrap_or(0);
@@ -1632,7 +1624,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "setWindowName", set_window_name, context_id);
     crate::dom::register(scope, ns, "setFrameRealm", set_frame_realm, context_id);
     crate::dom::register(scope, ns, "frameRealm", frame_realm, context_id);
-    crate::dom::register(scope, ns, "realmNavigable", realm_navigable, context_id);
     crate::dom::register(scope, ns, "realmTree", realm_tree, context_id);
     crate::dom::register(scope, ns, "mixedContentNavigation", mixed_content_navigation, context_id);
     crate::dom::register(scope, ns, "focusChain", focus_chain, context_id);
@@ -1760,13 +1751,6 @@ fn nested(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     rv.set_bool(crate::dom::realm(scope, cid).top_level_realm(cid) != cid);
 }
 
-// __dom.realmNavigable(realm) -> which navigable the realm's document is the active document of (`realm_navigable`).
-fn realm_navigable(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = args.get(0).int32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
-    rv.set_uint32(crate::dom::realm(scope, cid).realm_navigable(realm));
-}
-
 // __dom.mixedContentNavigation(realm, url) -> `mixed_content_navigation`.
 fn mixed_content_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = args.get(0).int32_value(scope).unwrap_or(0);
@@ -1891,12 +1875,12 @@ fn download_allowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // do: nothing from a document that is not fully active (step 1: an `<a>`'s "cannot navigate"), nor for an `href` (an SVG
 // `<a>`'s XLink one where it has none) that parses to no URL against its document's base URL. Its target `_blank` where
 // the user asked for a new window (`newWindow`: a trusted click with Control, Meta or Shift held), else its own
-// (`elementTarget`). A `javascript:` URL's script run in the navigable that target chooses: this one's ("script"), or
-// another's through the window open steps ("open", `features` its noopener's: a new window with none has an opaque origin,
-// which runs no javascript: URL of this document's — Chrome); a `download` link's resource planned to be saved (none from
-// a document sandboxed against downloads: HTML "allowed to download"), under the referrer policy its `rel` /
-// `referrerpolicy` set (Firefox 159 follows both and Chrome 156 the attribute: measured 2026-10-31); anything else
-// navigated there ("navigate").
+// (url_ops.rs `element_target`). A `javascript:` URL's script run in the navigable that target chooses: this one's
+// ("script"), or another's through the window open steps ("open", `features` its noopener's: a new window with none has
+// an opaque origin, which runs no javascript: URL of this document's — Chrome); a `download` link's resource planned to
+// be saved (none from a document sandboxed against downloads: HTML "allowed to download"), under the referrer policy its
+// `rel` / `referrerpolicy` set (Firefox 159 follows both and Chrome 156 the attribute: measured 2026-10-31); anything
+// else navigated there ("navigate").
 fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let new_window = args.get(1).is_true();
@@ -2004,7 +1988,7 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 //   document's browsing context its opener from here on (step 16.2, `set_opener`);
 // - `made`, for "new": the window the host makes — `opener`, `name`, `sandbox` (`NewWindow`, with its opener unless the
 //   features say `noopener`), `noreferrer` whether its navigation sends no Referer, `size` what the features ask its
-//   content area to be ([width, height], each null for the default: `open_size` — null for neither), `activated`
+//   content area to be ([width, height], each null for the default: `features_size` — null for neither), `activated`
 //   whether the calling window had transient activation, which choosing it consumed, `url` the URL the host opens it
 //   at — none ('') for a `javascript:` URL, whose script its initial about:blank runs where the calling document may
 //   (focus_update.rs `windowOpened`), no document of its own made.

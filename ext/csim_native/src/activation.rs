@@ -14,7 +14,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "activation", activation, context_id);
     crate::dom::register(scope, ns, "invokerAction", invoker_action, context_id);
     crate::dom::register(scope, ns, "buttonCommand", button_command_op, context_id);
-    crate::dom::register(scope, ns, "clickWithheld", click_withheld_op, context_id);
 }
 
 impl RealmArena {
@@ -301,11 +300,4 @@ fn invoker_action(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let (Some(command), Some(action)) = (v8::String::new(scope, &command), v8::String::new(scope, &action)) else { return };
     let values = [v8::Integer::new_from_unsigned(scope, kind).into(), target, command.into(), action.into()];
     rv.set(v8::Array::new_with_elements(scope, &values).into());
-}
-
-// __dom.clickWithheld(nid) -> `click_withheld`.
-fn click_withheld_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_bool(false) };
-    let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return rv.set_bool(false) };
-    rv.set_bool(realm(scope, cid).click_withheld(id));
 }

@@ -1782,7 +1782,7 @@ mod tests {
         part(p, |q| q.install(id, handle, &mut out));
         out
     }
-    fn registered_at_for_ruby(p: u64, site: String, scope: String) -> u32 {
+    fn number_at(p: u64, site: String, scope: String) -> u32 {
         lock().existing(p).map_or(0, |q| q.registered_at(&site, &scope))
     }
     // (…the Unregister job at `scope`: whether the map held one)
@@ -1870,7 +1870,7 @@ mod tests {
         assert_eq!(registrations_of_origin_for_ruby(p, a.clone(), other.clone()), [(id, "https://other.test/".to_owned())]);
         assert_eq!(registrations_of_origin_for_ruby(p, other.clone(), other.clone()), []);
         assert_eq!(match_registration_for_ruby(p, other.clone(), other.clone(), "https://other.test/x".into()), None);
-        assert_eq!(registered_at_for_ruby(p, other.clone(), "https://other.test/".into()), 0);
+        assert_eq!(number_at(p, other.clone(), "https://other.test/".into()), 0);
         let navigation = |site: &str| match_worker_for_ruby(p, site.into(), "https://other.test/x".into(), "navigation".into()).map(|m| m.0);
         assert_eq!((navigation(&a), navigation(&other)), (Some(1), None));
         note_client_for_ruby(p, "third".into(), 0, a.clone(), "https://other.test/f".into(), "window".into(), "nested".into(), Some(other.clone()), None);
@@ -2226,11 +2226,11 @@ mod tests {
         assert!(cmds.is_empty());
         worker_new(p, 4, String::new(), "s/a.js".into(), "classic".into(), Vec::new(), 0);
         assert!(job_spawned_for_ruby(p, a, Some(4)).is_empty());
-        assert_eq!(registered_at_for_ruby(p, String::new(), "s/".into()), 0);
+        assert_eq!(number_at(p, String::new(), "s/".into()), 0);
         // (…evaluated, Install resolves its promises — and a register() now no longer joins it — and finishes it only once
         // the install ends: the next job queued then)
         let cmds = job_evaluated_for_ruby(p, 4, true, String::new());
-        let id = registered_at_for_ruby(p, String::new(), "s/".into());
+        let id = number_at(p, String::new(), "s/".into());
         assert_eq!(cmds, [Cmd::State(4, "installing"), Cmd::QueueStep(4), Cmd::Settled(a, id, "s/".into(), None, None, false)]);
         let (a2, cmds) = schedule("register", "s/", "s/a.js", 0, 0).expect("scheduled");
         assert_ne!(a2, a);
@@ -2273,9 +2273,9 @@ mod tests {
         assert_eq!(cmds[0], Cmd::Settled(r, 0, "s/".into(), None, None, true));
         clear_for_ruby(p);
         let p = partition_new_for_ruby();
-        assert_eq!(registered_at_for_ruby(p, String::new(), "s/".into()), 0);
+        assert_eq!(number_at(p, String::new(), "s/".into()), 0);
         note_registered(p, "s/".into());
-        assert_ne!(registered_at_for_ruby(p, String::new(), "s/".into()), 0);
+        assert_ne!(number_at(p, String::new(), "s/".into()), 0);
         let short = note_registered(p, "https://a.test/".into());
         let long = note_registered(p, "https://a.test/x/".into());
         note_registered(p, "https://b.test/".into());

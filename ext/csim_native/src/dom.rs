@@ -387,7 +387,6 @@ pub(crate) const RELATIVE_HOST: u32 = 16;
 const RELATIVE_TEMPLATE_CONTENT: u32 = 17;
 pub(crate) const RELATIVE_DOCTYPE: u32 = 18;
 
-
 impl NodeData {
     // A node of `kind` with its character data and nothing else — the element fields are filled by the caller.
     pub(crate) fn of_kind(kind: NodeKind, data: Vec<u16>) -> NodeData {
@@ -998,7 +997,7 @@ pub(crate) struct RealmArena {
     pub(crate) image_fetches: std::collections::HashMap<u32, crate::image_requests::HostFetch>,
     pub(crate) available_images: crate::image_requests::AvailableImages,
     pub(crate) lazy_images: Vec<(NodeId, u32)>,
-    // The video elements' decoded frames (media.rs `mediaFrame`): each one's first, which a canvas draws — none until a
+    // The video elements' decoded frames (media.rs): each one's first, which a canvas draws — none until a
     // video decodes, and none again once a load fails.
     pub(crate) video_frames: std::collections::HashMap<NodeId, crate::image_requests::Pixels>,
     // Each `<canvas>`'s 2D context, its drawing state's object (canvas_state.rs `context_of`) — held weakly: the context
@@ -1032,7 +1031,7 @@ pub(crate) struct RealmArena {
     // (script.rs `scriptEnter`).
     pub(crate) script_lines: std::collections::HashMap<NodeId, u32>,
     // The URLs of the classic scripts its realms fetched whose errors are muted (HTML "muted errors": a response of
-    // another origin), as each was last fetched (script.rs `scriptMuted`).
+    // another origin), as each was last fetched.
     pub(crate) muted_scripts: std::collections::HashSet<String>,
     // Each element's toggle task tracker (toggle_tasks.rs).
     pub(crate) toggle_tasks: crate::toggle_tasks::ToggleTasks,
@@ -3497,7 +3496,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "query", query, context_id);
     register(scope, ns, "matches", matches, context_id);
     register(scope, ns, "closest", closest, context_id);
-    register(scope, ns, "selectorValid", selector_valid, context_id);
     register(scope, ns, "pseudoElementSelector", pseudo_element_selector, context_id);
     register(scope, ns, "effectPseudoElement", effect_pseudo_element, context_id);
     register(scope, ns, "xpathPrefixes", xpath_prefixes, context_id);
@@ -3551,9 +3549,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "declSupports", decl_supports, context_id);
     register(scope, ns, "declSupportsCondition", decl_supports_condition, context_id);
     register(scope, ns, "cssNumber", css_number, context_id);
-    register(scope, ns, "easingText", easing_text, context_id);
     register(scope, ns, "mediaMatches", media_matches, context_id);
-    register(scope, ns, "cssColor", css_color, context_id);
     register(scope, ns, "cssEscape", css_escape, context_id);
     register(scope, ns, "styleRestyled", style_restyled, context_id);
     register(scope, ns, "styleFlush", style_flush, context_id);
@@ -3604,7 +3600,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::connection_steps::install(scope, ns, context_id);
     crate::text_selection::install(scope, ns, context_id);
     crate::intersection::install(scope, ns, context_id);
-    crate::editing::install(scope, ns, context_id);
     crate::node_handle::install_listeners(scope, ns, context_id);
     crate::resolved::install(scope, ns, context_id);
     crate::mime::install(scope, ns, context_id);
@@ -4445,7 +4440,6 @@ fn set_container_margins(
     }
 }
 
-
 // __dom.pseudoBox(nid, which) -> the slot of the box an element's `::before` (0) or `::after` (1) generates — -1 for one
 // that never rendered.
 fn pseudo_box(
@@ -5077,15 +5071,6 @@ fn effect_pseudo_element(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
         None => rv.set_null(),
     }
 }
-// __dom.selectorValid(text) -> bool: a selector this engine parses — `CSS.supports('selector(…)')`.
-fn selector_valid(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
-    mut rv: v8::ReturnValue<'_, v8::Value>,
-) {
-    let text = args.get(0).to_rust_string_lossy(scope);
-    rv.set_bool(crate::selector::is_valid(&text));
-}
 
 // ---- CSSOM rules over the realm's sheets (cssom_rule.rs): a rule is named by its handle, a sheet by its id ----
 
@@ -5643,10 +5628,6 @@ fn xpath_evaluate(
     }
 }
 
-
-
-
-
 // A JS array of `urls`.
 // The `@import`s a sheet waits for as the bindings take them: [url, referrer, …], the referrer '' for its document.
 fn waiting_items<'s>(scope: &mut v8::PinScope<'s, '_>, waiting: &[(String, Option<String>)]) -> Vec<v8::Local<'s, v8::Value>> {
@@ -6040,16 +6021,6 @@ fn css_number(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set_double(crate::cssom_decl::number(&text).unwrap_or(f64::NAN));
 }
 
-// __dom.easingText(text) -> the easing function `text` is, in the form Web Animations reads it back (easing.rs), or null
-// for none.
-fn easing_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let text = args.get(0).to_rust_string_lossy(scope);
-    match crate::easing::canonical(&text) {
-        Some(e) => set_str(scope, &mut rv, &e),
-        None => rv.set_null(),
-    }
-}
-
 // __dom.mediaMatches(text, width, height) -> whether the media query list matches on a viewport of that size
 // (`style::media_matches`).
 fn media_matches(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -6089,37 +6060,11 @@ fn css_escape(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set(utf16_value(scope, &serialize_identifier(&units)));
 }
 
-// __dom.cssColor(text, currentColor) -> `[r, g, b, alpha, legacy, css]` — the colour `text` is (`style::parse_color`):
-// its red, green and blue in sRGB, 0 to 1 and outside that where it lies outside the sRGB gamut, its alpha, whether it
-// was written in a legacy sRGB form (a keyword, a hex, `rgb()`, `hsl()`, `hwb()`) and its serialization as a computed
-// colour — or null where it is no colour.
-fn css_color(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    use style_traits::ToCss;
-    let text = args.get(0).to_rust_string_lossy(scope);
-    let current = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
-    let d = dom(scope);
-    let arena = d.arena.enter(cid);
-    let Some(color) = crate::style::parse_color(d.styles.get(&cid), arena, &text, &current) else { return rv.set_null() };
-    let srgb = color.to_color_space(style::color::ColorSpace::Srgb);
-    let [r, g, b, _] = *srgb.raw_components();
-    let css = color.to_css_string();
-    let mut items: Vec<v8::Local<v8::Value>> = [r, g, b, color.alpha]
-        .iter()
-        .map(|&c| v8::Number::new(scope, f64::from(c)).into())
-        .collect();
-    items.push(v8::Boolean::new(scope, color.is_legacy_syntax()).into());
-    let Some(css) = v8::String::new(scope, &css) else { return rv.set_null() };
-    items.push(css.into());
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
-
 // __dom.declSupportsCondition(text) -> `CSS.supports(conditionText)`.
 fn decl_supports_condition(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let text = args.get(0).to_rust_string_lossy(scope);
     rv.set_bool(crate::cssom_decl::supports_condition(&text));
 }
-
 
 // __dom.styleRestyled() -> how many elements a restyle replaced the style of since the last call
 // (`RealmArena::note_restyled`), taken.
@@ -6460,7 +6405,6 @@ fn layout_measure_counts(
     rv.set(v8::Array::new_with_elements(scope, &values).into());
 }
 
-
 // A Float64Array holding `vals` — how a pass hands a flat table back to JS in one crossing.
 // A Uint8Array of `bytes`, which it takes over.
 pub(crate) fn u8_array<'s>(scope: &mut v8::PinScope<'s, '_>, bytes: Vec<u8>) -> v8::Local<'s, v8::Value> {
@@ -6510,8 +6454,6 @@ pub(crate) fn f64_array<'s>(scope: &mut v8::PinScope<'s, '_>, vals: &[f64]) -> v
     let buf = v8::ArrayBuffer::with_backing_store(scope, &store);
     v8::Float64Array::new(scope, buf, 0, vals.len()).expect("a Float64Array over its own backing store")
 }
-
-
 
 // __dom.nowNanos() -> a process-monotonic wall time in nanoseconds (as a Number). csim's own clock (Date.now /
 // performance.now) is the VIRTUAL event-loop clock, which no amount of work inside one synchronous JS turn moves as a
