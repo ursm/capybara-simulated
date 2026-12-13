@@ -296,4 +296,31 @@ RSpec.describe 'Web Animations' do
     6.times { s.evaluate_script('1') }
     expect(s.evaluate_script('log')).to eq(%w[first second event])
   end
+
+  # What an animation showed on a pseudo-element is the cascade's again once it ends, is canceled or goes to another
+  # target, as on an element.
+  it 'takes its values off a pseudo-element once it is over' do
+    s = page(<<~HTML)
+      <style>@keyframes faint { from, to { opacity: .3 } } i::before { content: 'x' } .faint::before { animation: faint 40ms }</style>
+      <i id="css"></i><i id="over"></i><i id="canceled"></i><i id="moved"></i>
+    HTML
+    expect(s.evaluate_script(<<~JS)).to eq(['0.3'] * 4)
+      (function () {
+        const el    = (id) => document.getElementById(id);
+        const faint = (id, duration) => el(id).animate({opacity: [.3, .3]}, {duration, pseudoElement: '::before'});
+        window.shown = () => ['css', 'over', 'canceled', 'moved'].map((id) => getComputedStyle(el(id), '::before').opacity);
+        el('css').className = 'faint';
+        faint('over', 40);
+        window.canceled = faint('canceled', 1e5);
+        window.moved    = faint('moved', 1e5);
+        return shown();
+      })()
+    JS
+
+    6.times { s.evaluate_script('1') }
+    expect(s.evaluate_script('shown()')).to eq(%w[1 1 0.3 0.3])
+
+    s.execute_script('canceled.cancel(); moved.effect.pseudoElement = null')
+    expect(s.evaluate_script('shown()')).to eq(['1'] * 4)
+  end
 end

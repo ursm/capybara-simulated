@@ -229,7 +229,7 @@ pub(crate) enum CompositeOperation {
 }
 
 // The element (or its pseudo-element) an effect animates.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Target {
     pub(crate) node: NodeId,
     pub(crate) pseudo: Option<PseudoElement>,

@@ -260,6 +260,8 @@ pub(crate) struct StyleEngine {
     // makes — and what the traversal left it to do, as Gecko's does (`update_animations`).
     pub(crate) web_animations: waapi::Animations,
     animation_tasks: RefCell<Vec<AnimationTask>>,
+    // The pseudo-elements whose style has animated values in it, as it was last made (`pseudo_animation_declarations`).
+    animated_pseudos: RefCell<std::collections::HashSet<waapi::Target>>,
     // A change hook panicked (a bug): what the engine holds may be half-updated, so the next style op throws it and
     // everything it styled away (`poisoned`).
     poisoned: bool,
@@ -612,6 +614,7 @@ impl StyleEngine {
             animations: Default::default(),
             web_animations: waapi::Animations::default(),
             animation_tasks: RefCell::new(Vec::new()),
+            animated_pseudos: Default::default(),
         };
         engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
         engine.set_quirks(quirks);
@@ -678,6 +681,7 @@ impl StyleEngine {
         self.doc = None;
         self.web_animations = waapi::Animations::default();
         self.animation_tasks.borrow_mut().clear();
+        self.animated_pseudos.borrow_mut().clear();
         self.snapshots.clear();
         self.shadow_styles.clear();
         self.hint_blocks.borrow_mut().clear();
@@ -3653,10 +3657,20 @@ impl<'a> TElement for StyleNode<'a> {
         self.composed_animations(None, waapi::AnimationOrigin::Transitions)
     }
     fn pseudo_animation_declarations(&self, _context: &SharedStyleContext, pseudo: &PseudoElement) -> AnimationDeclarations {
-        AnimationDeclarations {
+        let mut declarations = AnimationDeclarations {
             animations: self.composed_animations(Some(pseudo.clone()), waapi::AnimationOrigin::Animations),
             transitions: self.composed_animations(Some(pseudo.clone()), waapi::AnimationOrigin::Transitions),
+        };
+        // (…the last ones over, an empty rule in their place: stylo leaves a pseudo-element's style as it was where it is
+        // given no rule at all, and that style holds them)
+        let target = waapi::Target { node: self.id, pseudo: Some(pseudo.clone()) };
+        let mut animated = self.engine().animated_pseudos.borrow_mut();
+        if !declarations.is_empty() {
+            animated.insert(target);
+        } else if !animated.is_empty() && animated.remove(&target) {
+            declarations.animations = Some(Arc::new(self.engine().lock.wrap(PropertyDeclarationBlock::new())));
         }
+        declarations
     }
     fn get_attr(&self, attr: &LocalName, ns: &style::Namespace) -> Option<String> {
         let node = self.node();
