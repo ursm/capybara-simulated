@@ -191,16 +191,36 @@ RSpec.describe 'XPath' do
         const name = (...args) => { try { return document.evaluate(...args).resultType; } catch (e) { return [e.constructor.name, e.name, e.message]; } };
         return [
           name('//p[', document), name('x:p', document), name('.', document.createDocumentFragment()), name('.', document.doctype),
-          name('.', document.createAttribute('a')), name('.', document, null, 10), name('1', document, null, 6),
+          name('.', document, null, 10), name('1', document, null, 6),
           name('//p', document), name('1', document), name('"a"', document), name('true()', document), name('//p', document, null, 8)
         ];
       })()
     JS
     expect(got.map { _1.is_a?(Array) ? _1.first(2) : _1 }).to eq([
       %w[DOMException SyntaxError], %w[DOMException NamespaceError], %w[DOMException NotSupportedError], %w[DOMException NotSupportedError],
-      %w[DOMException NotSupportedError], %w[TypeError TypeError], %w[TypeError TypeError], 4, 1, 2, 3, 8
+      %w[TypeError TypeError], %w[TypeError TypeError], 4, 1, 2, 3, 8
     ])
     expect(got.first.last).to start_with("The string '//p[' is not a valid XPath expression: ")
+  end
+
+  # An attribute of no element is a tree of one node (Chrome; DOM Level 3 XPath has any Attr a context node).
+  it 'takes an attribute of no element as its context' do
+    s = session_with('<p id=p>a</p>')
+    got = s.evaluate_script(<<~'JS')
+      (() => {
+        const a = document.createAttributeNS('urn:x', 'x:zz');
+        a.value = 'v\ud800';
+        const value = (expression) => document.evaluate(expression, a, null, 0);
+        const same = (expression) => { const r = value(expression); return [r.iterateNext() === a, r.iterateNext()]; };
+        const none = (expression) => value(expression).iterateNext();
+        return [
+          same('.'), same('/'), same('self::node()'), none('..'), none('@*'), none('//p'), none('following::*'), none('id("p")'),
+          value('string(.)').stringValue === a.value, value('name()').stringValue, value('namespace-uri()').stringValue, value('count(/)').numberValue,
+          a.ownerElement, document.evaluate('.', a, null, 9).singleNodeValue === a
+        ];
+      })()
+    JS
+    expect(got).to eq([[true, nil], [true, nil], [true, nil], nil, nil, nil, nil, nil, true, 'x:zz', 'urn:x', 1, nil, true])
   end
 
   it "throws in the caller's realm for a context node of another's" do

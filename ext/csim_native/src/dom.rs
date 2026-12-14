@@ -5367,27 +5367,44 @@ fn xpath_prefixes(
     }
 }
 
-// __dom.xpathEvaluate(expression, contextNid, attrKey, namespaces, resultType) -> [type, value, keys]: the value as
-// `resultType` asks for it and the type of XPathResult it makes — a number, a string, a boolean, or a node-set, its
+// __dom.xpathEvaluate(expression, context, attrKey, namespaces, resultType, detached) -> [type, value, keys]: the value
+// as `resultType` asks for it and the type of XPathResult it makes — a number, a string, a boolean, or a node-set, its
 // nodes in document order (as `nodes_value` answers them) and beside each the store key of an attribute of it, null for
-// the node itself. The context is the node `contextNid` (none, for an attribute of no element or a node whose realm is
-// gone), or its attribute stored under `attrKey` (a string); `namespaces` a flat [prefix, uri, …] array. Throws a
-// NotSupportedError for a context node DOM XPath doesn't take — a DocumentType, a DocumentFragment (a shadow root too),
-// an attribute of no element — and a TypeError for a type it can't make.
+// the node itself. The context is the node `context` (its nid; one whose realm is gone is in no tree), or its attribute
+// stored under `attrKey` (a string); or the attribute `detached` is of, of no element: `[object, namespace, local name,
+// value]`, its name `attrKey`. `namespaces` a flat [prefix, uri, …] array. Throws a NotSupportedError for a context node
+// DOM XPath doesn't take — a DocumentType, a DocumentFragment (a shadow root too) — and a TypeError for a type it can't
+// make.
 fn xpath_evaluate(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments<'_>,
     mut rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let Some(id) = nid_arg(scope, &args, 1).filter(|&id| dom(scope).arena.get(id).is_some()) else {
-        return crate::clone::throw_named(scope, "NotSupportedError", "The context node is an attribute of no element, or in a tree that is gone.");
+    let result_type = args.get(4).uint32_value(scope).unwrap_or(0);
+    if result_type > crate::xpath::FIRST_ORDERED_NODE_TYPE {
+        return crate::clone::throw_type_error(scope, &format!("Unknown XPathResult type {result_type}."));
+    }
+    let cid = realm_id(scope, &args);
+    let attr_key = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
+    // (…an attribute of no element held, as it is evaluated, by a node of no kind)
+    let detached = v8::Local::<v8::Array>::try_from(args.get(5)).ok().zip(attr_key.as_ref()).map(|(of, key)| {
+        let [object, ns, local, value] = std::array::from_fn(|i| of.get_index(scope, i as u32).unwrap_or_else(|| v8::undefined(scope).into()));
+        let ns = (!ns.is_null_or_undefined()).then(|| [utf16_arg(scope, ns), utf16_arg(scope, local)]);
+        let mut holder = NodeData::of_kind(NodeKind::Other, Vec::new());
+        let (text, exact) = read_v8_value(scope, value);
+        holder.set_attr_full(key, text, exact);
+        holder.set_attr_record(key, ns.as_ref().map(|[ns, local]| (&ns[..], &local[..])));
+        (object, realm(scope, cid).create(holder, None))
+    });
+    let holder = detached.map(|(_, holder)| holder);
+    let Some(id) = holder.or_else(|| nid_arg(scope, &args, 1)).filter(|&id| dom(scope).arena.get(id).is_some()) else {
+        return crate::clone::throw_named(scope, "NotSupportedError", "The context node is in a tree that is gone.");
     };
     if let Some(n) = dom(scope).arena.get(id).map(NodeData::node_type).filter(|n| matches!(*n, DOCUMENT_FRAGMENT_NODE | DOCUMENT_TYPE_NODE)) {
         let message = format!("A node of type {n} is not a valid XPath context node.");
         return crate::clone::throw_named(scope, "NotSupportedError", &message);
     }
     let text = utf16_arg(scope, args.get(0));
-    let attr_key = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
     // (…in the context node's document: an HTML document's name tests fold case)
     let doc = match dom(scope).arena.get(id) {
         Some(n) if n.kind == NodeKind::Document => Some(id),
@@ -5404,11 +5421,6 @@ fn xpath_evaluate(
             i += 2;
         }
     }
-    let result_type = args.get(4).uint32_value(scope).unwrap_or(0);
-    if result_type > crate::xpath::FIRST_ORDERED_NODE_TYPE {
-        return crate::clone::throw_type_error(scope, &format!("Unknown XPathResult type {result_type}."));
-    }
-    let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
     let context = match &attr_key {
         Some(key) => match crate::xpath::attribute_node(arena, id, key) {
@@ -5432,8 +5444,16 @@ fn xpath_evaluate(
         }
         other => Ok(other),
     });
+    if let Some(holder) = holder {
+        arena.free_node(holder);
+    }
     let (made, value, keys): (_, v8::Local<v8::Value>, v8::Local<v8::Value>) = match answer {
         Err(crate::xpath::XError::Syntax(m) | crate::xpath::XError::Type(m) | crate::xpath::XError::Namespace(m)) => return crate::clone::throw_type_error(scope, &m),
+        // (…the one node of its tree, where the attribute is of no element)
+        Ok(Err(pairs)) if let Some((object, _)) = detached => {
+            let nodes = v8::Array::new_with_elements(scope, &vec![object; pairs.len()]).into();
+            (crate::xpath::UNORDERED_NODE_ITERATOR_TYPE, nodes, v8::undefined(scope).into())
+        }
         Ok(Err(pairs)) => {
             let ids: Vec<NodeId> = pairs.iter().map(|&(n, _)| n).collect();
             let keys: Vec<v8::Local<v8::Value>> = pairs

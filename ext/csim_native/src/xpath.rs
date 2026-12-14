@@ -832,12 +832,18 @@ impl NodeSet {
     }
 }
 
+// The element an attribute is `owner`'s of: none for an attribute of no element, whose holder is of no node kind
+// (dom.rs `xpath_evaluate`).
+fn element_of(arena: &RealmArena, owner: NodeId) -> Option<XNode> {
+    arena.get(owner).filter(|n| n.kind != NodeKind::Other).map(|_| XNode::Node(owner))
+}
+
 // One evaluation: the arena, the document's kind, the root of the context's tree (what `/` and id() search — a
 // detached subtree's own root, as Blink has it), the resolved prefixes, and what it memoizes while the tree holds still.
 struct Eval<'a> {
     arena: &'a RealmArena,
     html: bool,
-    root: NodeId,
+    root: XNode,
     namespaces: &'a HashMap<String, String>,
     string_values: RefCell<HashMap<XNode, Rc<Str>>>,
     absolute: RefCell<HashMap<*const Expr, Rc<Vec<XNode>>>>,
@@ -871,7 +877,7 @@ impl<'a> Eval<'a> {
 
     fn parent(&self, x: XNode) -> Option<XNode> {
         match x {
-            XNode::Attr(owner, _) => Some(XNode::Node(owner)),
+            XNode::Attr(owner, _) => element_of(self.arena, owner),
             XNode::Node(id) => self.arena.parent_of(id).map(XNode::Node),
         }
     }
@@ -1210,7 +1216,7 @@ impl<'a> Eval<'a> {
         }
         let mut current: Vec<XNode> = match root {
             Root::Context => vec![ctx.node],
-            Root::Document => vec![XNode::Node(self.root)],
+            Root::Document => vec![self.root],
             Root::Expr(r) => match self.eval(r, ctx)? {
                 Value::Nodes(ns) => ns.nodes,
                 _ => return type_err("the left-hand side of a path step is not a node-set"),
@@ -1583,7 +1589,10 @@ impl<'a> Eval<'a> {
         }
         let wanted: HashSet<String> = ids.iter().map(|t| String::from_utf16_lossy(t)).collect();
         // (…from the root itself, which is an element in a detached tree)
-        let mut stack = vec![self.root];
+        let mut stack = match self.root {
+            XNode::Node(root) => vec![root],
+            XNode::Attr(..) => Vec::new(),
+        };
         while let Some(c) = stack.pop() {
             let Some(n) = self.data(c) else { continue };
             match n.kind {
@@ -1783,12 +1792,10 @@ pub(crate) fn evaluate(
         Ok(p) => p,
         Err(m) => return Err(XError::Syntax(m.clone())),
     };
-    let mut root = match context {
-        XNode::Node(id) | XNode::Attr(id, _) => id,
+    let root = match context {
+        XNode::Attr(owner, _) if element_of(arena, owner).is_none() => context,
+        XNode::Node(id) | XNode::Attr(id, _) => XNode::Node(arena.root_of(id)),
     };
-    while let Some(p) = arena.parent_of(root) {
-        root = p;
-    }
     let eval = Eval {
         arena,
         html,
