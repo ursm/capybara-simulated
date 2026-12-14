@@ -219,4 +219,77 @@ RSpec.describe 'size containment' do
         [[0, 0, 160, 16]]
     )
   end
+
+  # (CSS Contain 2 §4: `content-visibility: hidden` gives size containment, and contents laid out as the container says. Chrome and
+  # Firefox.)
+  it 'lays out what a box skips in that box, whatever lays it out' do
+    expect_boxes(
+      '<div class="m" style="display:flex;content-visibility:hidden"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 20, 0]],
+      '<div class="m" style="display:flex;content-visibility:hidden"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 10, 0]],
+      '<div class="m" style="display:flex;content-visibility:hidden;height:30px"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 30], [0, 0, 10, 30]],
+      '<div class="m" style="display:flex;content-visibility:hidden;height:30px"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 30], [0, 0, 10, 30]],
+      '<div class="m" style="display:flex;content-visibility:hidden;contain-intrinsic-height:30px"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 30], [0, 0, 10, 30]],
+      '<div class="m" style="display:flex;content-visibility:hidden;contain-intrinsic-height:30px"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 30], [0, 0, 20, 30]],
+      '<div class="m" style="display:flex;contain:size;contain-intrinsic-height:30px"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 30], [0, 0, 20, 30]],
+      '<div class="m" style="display:flex;contain:size"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 20, 0]],
+      '<div class="m" style="display:flex;contain:size layout"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 20, 0]],
+      '<div class="m" style="display:flex;contain:strict"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 20, 0]],
+      '<div class="m" style="display:flex;contain:strict"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 10, 0]],
+      '<div class="m" style="display:flex;overflow:clip;contain:size"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 20, 0]],
+      '<div class="m" style="display:flex;overflow:hidden;max-height:0"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 20, 0]],
+      '<div class="m" style="display:flex;overflow:hidden;height:0"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 0, 0]],
+      '<div class="m" style="content-visibility:hidden"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 20, 60]],
+      '<div class="m" style="content-visibility:hidden"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 22]],
+      '<div class="m" style="display:grid;content-visibility:hidden"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 20, 60]],
+      '<div class="m" style="display:grid;content-visibility:hidden"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 22]],
+      '<div class="m" style="display:flex;flex-direction:column;content-visibility:hidden"><canvas class="m" width=20 height=60></canvas></div>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 900]],
+      '<div class="m" style="display:flex;flex-direction:column;content-visibility:hidden"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 22]],
+      '<div class="m" style="content-visibility:hidden;margin:5px"><div class="m" style="margin:7px">a</div></div>' =>
+        [[5, 5, 290, 0], [12, 12, 276, 22]],
+      '<div class="m" style="content-visibility:hidden;float:left"><div class="m">a</div></div>' =>
+        [[0, 0, 0, 0], [0, 0, 0, 22]],
+      '<div class="m" style="content-visibility:hidden;display:inline-block">a</div><span class="m">b</span>' =>
+        [[0, 17, 0, 0], [0, 0, 10, 22]],
+      '<div class="m" style="content-visibility:hidden;display:inline-flex"><div class="m">a</div></div><span class="m">b</span>' =>
+        [[0, 17, 0, 0], [0, 17, 10, 0], [0, 0, 10, 22]],
+      '<div class="m" style="content-visibility:hidden;min-height:10px;padding:2px"><div class="m" style="height:50%">a</div></div>' =>
+        [[0, 0, 300, 14], [2, 2, 296, 22]],
+      '<div class="m" style="content-visibility:hidden;height:40px"><div class="m" style="height:50%">a</div></div>' =>
+        [[0, 0, 300, 40], [0, 0, 300, 20]],
+      '<div class="m" style="content-visibility:hidden"><div class="m" style="float:left">a</div><div class="m">b</div></div><div class="m">c</div>' =>
+        [[0, 0, 300, 0], [0, 0, 10, 22], [0, 0, 300, 22], [0, 0, 300, 22]],
+      '<details class="m" open style="content-visibility:hidden"><summary class="m">s</summary><div class="m">a</div></details>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 22], [0, 22, 300, 22]],
+      '<details class="m" style="content-visibility:hidden"><summary class="m">s</summary><div class="m">a</div></details>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 22], [0, 22, 300, 22]],
+      '<div class="m" style="content-visibility:hidden">a<b class="m">b</b></div>' =>
+        [[0, 0, 300, 0], [10, 0, 10, 22]],
+      '<div class="m" style="content-visibility:hidden;display:flex"><div class="m" style="position:absolute">a</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 10, 22]],
+      '<div class="m" style="content-visibility:hidden;aspect-ratio:2;width:40px"><div class="m">a</div></div>' =>
+        [[0, 0, 40, 20], [0, 0, 40, 22]],
+      '<div class="m" style="content-visibility:hidden;display:grid;grid-template-columns:30px 1fr;height:50px"><div class="m">a</div><div class="m">a</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 30, 50], [30, 0, 270, 50]]
+    )
+  end
 end

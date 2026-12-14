@@ -2231,7 +2231,7 @@ impl<'a> Walk<'a> {
         // (…a `<details>` that is a flex or grid container lays those out as its items: `box_items`)
         let skips = crate::rendered::contents_skipped_in(self.arena, id, Some(&style));
         let items = matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
-        if matches!(skips, Skips::All) || (!items && self.node(id).is_html_named("details") && self.details_apart(id, &skips)?) {
+        if !items && self.node(id).is_html_named("details") && self.details_apart(id, &skips)? {
             return self.contents_apart(id, idx, &style, skips);
         }
         if matches!(display.inside(), DisplayInside::Flex) && !widget_block {
@@ -2989,9 +2989,9 @@ impl<'a> Walk<'a> {
         let style = self.style(parent).ok()?;
         (self.laid_display(parent, style.get_box()).is_item_container() && !self.details_content(parent, id)).then_some(style)
     }
-    // …and that of an `inside` one which lays it out as its item: a box that skips its contents lays none of them out so.
+    // …and that of an `inside` one.
     fn items_container(&self, id: NodeId, inside: DisplayInside) -> Option<Arc<ComputedValues>> {
-        self.item_container(id).filter(|style| style.get_box().clone_display().inside() == inside && !crate::style::skips_contents(style))
+        self.item_container(id).filter(|style| style.get_box().clone_display().inside() == inside)
     }
     // Whether `child` is in the contents of the `<details>` `id` — any but its summary and its generated boxes — which are in
     // a block of their own (HTML's `::details-content`, which a page may give no box).
@@ -3175,9 +3175,8 @@ impl<'a> Walk<'a> {
         rec.legacy_align = self.legacy_align(container);
         rec
     }
-    // A box whose contents are in a block of their own: one that SKIPS them (`rendered::contents_skipped`), or a `<details>`
-    // `details_apart` says so of — its summary (a line for the one its UA shadow tree holds, where it has none) and its
-    // generated boxes around HTML's `::details-content`.
+    // A `<details>` whose contents are in a block of their own (`details_apart`): its summary — a line for the one its UA
+    // shadow tree holds, where it has none — and its generated boxes around HTML's `::details-content`.
     fn contents_apart(&mut self, id: NodeId, idx: i32, style: &ComputedValues, skips: Skips) -> Step {
         let ws_mode = ws_mode_of(style)?;
         if self.lacks_summary(id) {
