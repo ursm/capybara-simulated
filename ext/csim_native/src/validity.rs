@@ -948,7 +948,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "selectedIndex", selected_index, context_id);
     crate::dom::register(scope, ns, "selectIndex", select_index, context_id);
     crate::dom::register(scope, ns, "selectValue", select_value, context_id);
-    crate::dom::register(scope, ns, "isSubmitButton", is_submit_button, context_id);
+    crate::dom::register(scope, ns, "checkSubmitter", check_submitter, context_id);
     crate::dom::register(scope, ns, "buttonType", button_type, context_id);
     crate::dom::register(scope, ns, "optionConnecting", option_connecting, context_id);
     crate::dom::register(scope, ns, "askForReset", ask_for_reset, context_id);
@@ -956,6 +956,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "elementAncestor", element_ancestor_op, context_id);
     crate::dom::register(scope, ns, "initialiseOptions", initialise_options, context_id);
     crate::dom::register(scope, ns, "formOwner", form_owner, context_id);
+    crate::dom::register(scope, ns, "formAttribute", form_attribute, context_id);
+    crate::dom::register(scope, ns, "listAttribute", list_attribute, context_id);
     crate::dom::register(scope, ns, "formListed", form_listed, context_id);
     crate::dom::register(scope, ns, "formReset", form_reset, context_id);
     crate::dom::register(scope, ns, "optionPick", option_pick, context_id);
@@ -1038,6 +1040,26 @@ fn editing_host(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.formOwner(nid) -> [the control's form owner] or [] (`element_state::form_owner`).
 fn form_owner(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     nodes_answer(scope, &args, rv, |arena, id| arena.form_owner(id).into_iter().collect());
+}
+
+// __dom.formAttribute(nid) -> what its `form` answers, a form or null (`element_state::form_attribute`).
+fn form_attribute(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    node_answer(scope, &args, rv, RealmArena::form_attribute);
+}
+// __dom.listAttribute(inputNid) -> what its `list` answers, a datalist or null (`element_state::list_attribute`).
+fn list_attribute(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    node_answer(scope, &args, rv, RealmArena::list_attribute);
+}
+// (…the one node `answer` gives of a node, or null)
+fn node_answer(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: &v8::FunctionCallbackArguments<'_>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+    answer: impl FnOnce(&RealmArena, NodeId) -> Option<NodeId>,
+) {
+    let cid = crate::dom::realm_id(scope, args);
+    let node = crate::dom::nid_arg(scope, args, 0).and_then(|id| answer(crate::dom::realm(scope, cid), id));
+    rv.set(crate::dom::node_value(scope, node));
 }
 
 // __dom.formSupportedNames(formNid) -> the names its named elements are reachable by (`form_supported_names`).
@@ -1328,11 +1350,19 @@ fn initialise_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     rv.set(crate::dom::nodes_value(scope, cid, &changed));
 }
 
-// __dom.isSubmitButton(nid) -> whether the element is a submit button (element_state.rs `is_submit_button`).
-fn is_submit_button(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.checkSubmitter(formNid, submitterNid, words): `requestSubmit()`'s and `new FormData()`'s submitter is a submit
+// button (element_state.rs `is_submit_button`) — a TypeError for any other element — whose form owner is the form: a
+// NotFoundError for another's. `words` begins the message.
+fn check_submitter(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope, &args);
-    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    rv.set_bool(crate::dom::realm(scope, cid).is_submit_button(id));
+    let (form, submitter) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1));
+    let words = args.get(2).to_rust_string_lossy(scope);
+    let arena = crate::dom::realm(scope, cid);
+    if !submitter.is_some_and(|s| arena.is_submit_button(s)) {
+        crate::clone::throw_type_error(scope, &format!("{words}: The specified element is not a submit button."));
+    } else if submitter.and_then(|s| arena.form_owner(s)) != form {
+        crate::clone::throw_named(scope, "NotFoundError", &format!("{words}: The specified element is not owned by this form element."));
+    }
 }
 
 // __dom.buttonType(nid) -> what a `<button>`'s `type` IDL attribute answers (element_state.rs `button_type`).

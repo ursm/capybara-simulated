@@ -125,7 +125,7 @@ impl NodeData {
 }
 
 impl RealmArena {
-    // A submit button (form-helpers.js `isSubmitButton`): an `<input type=submit|image>`, or a `<button>` whose type
+    // A submit button: an `<input type=submit|image>`, or a `<button>` whose type
     // is `submit` (`button_type`).
     pub(crate) fn is_submit_button(&self, id: NodeId) -> bool {
         let Some(n) = self.get(id) else { return false };
@@ -536,6 +536,28 @@ impl RealmArena {
         }
         let hint = self.parser_form_owner(id)?;
         (self.get(hint).is_some() && self.root_of(hint) == self.root_of(id)).then_some(hint)
+    }
+    // What an element's `form` IDL attribute answers: its form owner — but a label's its labeled control's, where that
+    // is a form-associated element (no meter nor progress bar is), and a legend's its parent's, where that is a
+    // fieldset.
+    pub(crate) fn form_attribute(&self, id: NodeId) -> Option<NodeId> {
+        let n = self.get(id)?;
+        if n.is_html_named("label") {
+            let control = self.labeled_control(id)?;
+            return self.get(control).filter(|c| is_form_associated(c)).and_then(|_| self.form_owner(control));
+        }
+        if n.is_html_named("legend") {
+            let parent = self.parent_of(id)?;
+            return self.get(parent).filter(|p| p.is_html_named("fieldset")).and_then(|_| self.form_owner(parent));
+        }
+        self.form_owner(id)
+    }
+    // The `<datalist>` an input's `list` IDL attribute answers: the element of its tree its `list` attribute names,
+    // where that is one and the attribute applies to its type (none for a password field, a checkbox, a button…).
+    pub(crate) fn list_attribute(&self, input: NodeId) -> Option<NodeId> {
+        let n = self.get(input).filter(|n| n.input_has(crate::input_types::LIST))?;
+        let list = self.element_by_id(self.root_of(input), &n.plain_attr_units("list")?)?;
+        self.get(list).filter(|l| l.is_html_named("datalist")).map(|_| list)
     }
     // The tree a form's controls are in: its root's when it is connected, else its own subtree (form-associated ones
     // share its tree).
