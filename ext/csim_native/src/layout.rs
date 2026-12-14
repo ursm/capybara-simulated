@@ -504,6 +504,9 @@ pub(crate) struct Input {
     // auto), resolved against the CB's padding box with `inset_frac`, and which of its margins are `auto` (bit 1
     // left, 2 right, 4 top, 8 bottom — they take the slack between two insets).
     pub(crate) cb_index: i32,
+    // …where that record is a grid whose lines the box names, the offset of those in the `grids` buffer (−1 for none):
+    // its containing block is the area between them (CSS Grid 2 §10.1), which the grid's layout leaves in `cb_rect`.
+    pub(crate) area_start: i32,
     // …and whether that block's block axis is the horizontal one, its own writing mode's or the principal one.
     pub(crate) cb_block_axis_is_x: bool,
     pub(crate) inset_top: f64,
@@ -563,7 +566,8 @@ pub(crate) struct Input {
     // and does the same arithmetic either way, so the only difference between a viewport-positioned box and an
     // in-pass one is where the rectangle came from. A relatively-positioned INLINE of the pass is neither: it has
     // no record, but the line layout lays its fragments out, so `cb_index` is CB_INLINE and `cb_rect[0]` its index in the
-    // pass's inline table (`inline_padding_box`).
+    // pass's inline table (`inline_padding_box`). And where it is an area of a grid (`area_start`), these are its left, top,
+    // right and bottom edges from the corner of that grid's padding box, NaN for one that is that box's own.
     pub(crate) cb_rect: [f64; 4],
 }
 
@@ -614,7 +618,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, min_h_kw, bound_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, min_h_kw, bound_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -753,6 +757,7 @@ impl Input {
             && intrinsic_w.bit_eq(&o.intrinsic_w)
             && intrinsic_h.bit_eq(&o.intrinsic_h)
             && cb_index.bit_eq(&o.cb_index)
+            && area_start.bit_eq(&o.area_start)
             && cb_block_axis_is_x.bit_eq(&o.cb_block_axis_is_x)
             && inset_top.bit_eq(&o.inset_top)
             && inset_right.bit_eq(&o.inset_right)
@@ -1239,11 +1244,14 @@ pub(crate) struct Box {
     // The rectangle its LINES' content covers, `[left, top, right, bottom]` from its border box's origin — what of it
     // overflows the box is scrollable overflow (geometry.rs `extent`) — none for a box that lays out no lines.
     pub(crate) line_rect: Option<[f64; 4]>,
+    // …and, an out-of-flow box in the area of a grid that is its containing block, that area — `[left, top, width, height]`
+    // from the grid's padding box — which its insets are of (CSS Grid 2 §10.1).
+    pub(crate) area: Option<[f64; 4]>,
 }
 impl Box {
     // The box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, area: None }
     }
 }
 pub(crate) const CLIP_X: u8 = 1;
@@ -4282,7 +4290,8 @@ struct MInfo {
 // more than one size in a pass) and dropped with the chunk. What a put-back measure does NOT reproduce, on purpose: the
 // intrinsic-width memo (`IW_MEMO`, pass-local — a later question asks again), and in the records it writes back, every
 // field that names a POSITION in this pass — a record's parent, its run and grid start (the chunk may sit elsewhere
-// than when it was kept) and the containing block an out-of-flow box names (this pass's patch, read only by `place`).
+// than when it was kept) and the containing block an out-of-flow box names (this pass's patch, read only by `place`) —
+// though not the area of a grid in the chunk, which the grid's measure leaves in it.
 pub(crate) struct Measured {
     root: Input,
     w: u64,
@@ -4372,6 +4381,7 @@ impl Input {
             self.grid_start -= root.grids_at as i32;
         }
         self.cb_index = CB_NONE;
+        self.area_start = -1;
         self.cb_rect = [0.0; 4];
         self
     }
@@ -4692,7 +4702,8 @@ fn measure_chunk(
                 run_start: now.run_start,
                 grid_start: now.grid_start,
                 cb_index: now.cb_index,
-                cb_rect: now.cb_rect,
+                area_start: now.area_start,
+                cb_rect: if now.area_start >= 0 { kept_in.cb_rect } else { now.cb_rect },
                 ..*kept_in
             });
         }
@@ -9026,6 +9037,7 @@ fn place_out_of_flow(
     // inline box of the pass, else the rectangle the walk wrote into `cb_rect` for a CB outside the pass (the
     // viewport, an ancestor above the root).
     let declared = inputs[c].get();
+    let mut area = None;
     let (cb_x, cb_y, cb_w, cb_h) = if declared.cb_index == CB_RECT {
         (declared.cb_rect[0], declared.cb_rect[1], declared.cb_rect[2], declared.cb_rect[3])
     } else if declared.cb_index == CB_INLINE {
@@ -9039,12 +9051,18 @@ fn place_out_of_flow(
     } else {
         let cb_i = declared.cb_index as usize;
         let cbn = inputs[cb_i].get();
-        (
-            boxes[cb_i].x + cbn.bl,
-            boxes[cb_i].y + cbn.bt,
-            (boxes[cb_i].w - cbn.bl - cbn.br).max(0.0),
-            (boxes[cb_i].h - cbn.bt - cbn.bb).max(0.0),
-        )
+        let (w, h) = ((boxes[cb_i].w - cbn.bl - cbn.br).max(0.0), (boxes[cb_i].h - cbn.bt - cbn.bb).max(0.0));
+        let (x, y) = (boxes[cb_i].x + cbn.bl, boxes[cb_i].y + cbn.bt);
+        if declared.area_start < 0 {
+            (x, y, w, h)
+        } else {
+            // (…the area of a grid the box names lines of)
+            let [left, top, right, bottom] = declared.cb_rect;
+            let [(left, right), (top, bottom)] = [(left, right, w), (top, bottom, h)].map(|(start, end, full)| (if is_auto(start) { 0.0 } else { start }, if is_auto(end) { full } else { end }));
+            let rect = [left, top, (right - left).max(0.0), (bottom - top).max(0.0)];
+            area = Some(rect);
+            (x + rect[0], y + rect[1], rect[2], rect[3])
+        }
     };
     // …which is what this box's percentages resolve against — its sizes and edges (`with_percent_sizes`) and its
     // insets — written back before it is measured.
@@ -9170,11 +9188,17 @@ fn place_out_of_flow(
             (ix + along(cross_far, inner_w, cross, w), iy + along(pn.flex_main_reverse, inner_h, main, main_box))
         }
     } else if pn.display == DISPLAY_GRID {
-        // …or for a grid container the box aligned in its content box as its sole item (CSS Grid 2 §9.1: by its own
-        // `justify-self` and `align-self`).
-        let (x, _) = item_place(w, pn.content_w(boxes[parent].w), [ml, mr], [false; 2], n.grid_self[0], pn.from_right());
-        let (y, _) = item_place(h, (boxes[parent].h - pn.edges_y()).max(0.0), [mt, mb], [false; 2], n.grid_self[1], false);
-        (px + pn.bl + pn.pl + x, py + pn.bt + pn.pt + y)
+        // …or for a grid container the box aligned by its own `justify-self` and `align-self`, as its sole item: in its
+        // content box, or — its containing block — in the area the box is in there (CSS Grid 2 §10.1, §10.2; Chrome and
+        // Firefox).
+        let (at_x, at_y, room_w, room_h) = if n.cb_index == parent as i32 {
+            (cb_x, cb_y, cb_w, cb_h)
+        } else {
+            (px + pn.bl + pn.pl, py + pn.bt + pn.pt, pn.content_w(boxes[parent].w), (boxes[parent].h - pn.edges_y()).max(0.0))
+        };
+        let (x, _) = item_place(w, room_w, [ml, mr], [false; 2], n.grid_self[0], pn.from_right());
+        let (y, _) = item_place(h, room_h, [mt, mb], [false; 2], n.grid_self[1], false);
+        (at_x + x, at_y + y)
     } else if pn.from_right() && pn.display != DISPLAY_TABLE {
         // …and an inline axis running from the RIGHT puts the static corner at the content's right edge, less
         // the box (`from_right`, which asks for that physical side — a vertical mode's rtl has none).
@@ -9205,6 +9229,7 @@ fn place_out_of_flow(
     boxes[c].x = x;
     boxes[c].y = y;
     boxes[c].used_margins = if am != 0 { Some([my_lead, mx_trail, my_trail, mx_lead]) } else { None };
+    boxes[c].area = area;
     shift_frags(c, x, y);   // …and its own lines' inline fragments with it, as `place` moves a flowed box's
     for &cc in &children[c] {
         if inputs[cc].get().out_of_flow != 0 {
@@ -9579,6 +9604,7 @@ mod tests {
             intrinsic_w: 0.0,
             intrinsic_h: 0.0,
             cb_index: CB_NONE,
+            area_start: -1,
             cb_block_axis_is_x: false,
             cb_rect: [0.0, 0.0, 0.0, 0.0],
             inset_top: f64::NAN,
@@ -9616,8 +9642,8 @@ mod tests {
         b.height = 30.0;
         let inputs = vec![blk(0.0, -1), a, b];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
-        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None });
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None });
+        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, area: None });
+        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, area: None });
         assert_eq!(bx[0].h, 80.0); // root auto height = 50 + 30
     }
 
@@ -9790,7 +9816,7 @@ mod tests {
         let inputs = vec![blk(0.0, -1), owner, f];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
         assert_eq!(bx[1].h, 120.0); // owner contains the float
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None });
+        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, area: None });
     }
 
     #[test]

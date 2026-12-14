@@ -1369,17 +1369,26 @@ pub(crate) fn used_insets(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
     Some(out)
 }
 // The block an inset resolves against, `[x, y, w, h]` in document coordinates — the one the placement used: an
-// absolutely positioned box's containing block's PADDING box (the viewport where it was placed against that), a sticky
-// one's nearest scroller's content box (the viewport's, with none — css-position §sticky-pos: Chrome resolves `top:
-// 10%` in a 100px block in a 200px `overflow: hidden` scroller to 20px), and a relative one's parent box's content box.
+// absolutely positioned box's containing block's PADDING box, or the grid area in it whose lines it names (the viewport
+// where it was placed against that), a sticky one's nearest scroller's content box (the viewport's, with none —
+// css-position §sticky-pos: Chrome resolves `top: 10%` in a 100px block in a 200px `overflow: hidden` scroller to 20px),
+// and a relative one's parent box's content box.
 fn inset_containing_block(arena: &RealmArena, id: NodeId, position: style::computed_values::position::T) -> Option<[f64; 4]> {
     use style::computed_values::position::T as Position;
     let [vw, vh] = arena.viewport;
     match position {
         Position::Absolute | Position::Fixed => {
-            let cb = arena.get(id)?.containing_block;
-            Some(match cb {
-                Some(cb) => padding_rect(arena, cb)?,
+            let node = arena.get(id)?;
+            Some(match node.containing_block {
+                // (…of the grid area it was placed in, where it names lines of a grid: Chrome and Firefox answer `left: 0px`
+                // for a box at the start of the second column)
+                Some(cb) => match laid(arena, node).and_then(|b| b.area) {
+                    Some([left, top, w, h]) => {
+                        let [x, y, ..] = padding_rect(arena, cb)?;
+                        [x + left, y + top, w, h]
+                    }
+                    None => padding_rect(arena, cb)?,
+                },
                 None => [0.0, 0.0, vw, vh],
             })
         }

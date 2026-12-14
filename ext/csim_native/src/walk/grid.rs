@@ -16,6 +16,44 @@ const AUTO: Side = [SIDE_AUTO, 0.0, 0.0];
 // A line of the explicit grid with a name, and where it stands (`layout::grid::NAME_*`).
 type NamedLine = (Atom, f64, usize);
 
+// The four lines a box names, its columns' and its rows'.
+fn lines_of(style: &ComputedValues) -> [GridLine; 4] {
+    let pos = style.get_position();
+    [&pos.grid_column_start, &pos.grid_column_end, &pos.grid_row_start, &pos.grid_row_end].map(GridLine::clone)
+}
+// The named lines of a grid, and the names of them that are used, numbered from 1.
+struct LineNames {
+    lines: [Vec<NamedLine>; 2],
+    used: Vec<Atom>,
+}
+impl LineNames {
+    // A box's lines by their names' numbers: `<name>` alone is an area's line, `<name>-start` or `<name>-end`, where there is
+    // one (§8.3).
+    fn number(&mut self, lines: &[GridLine; 4]) -> [Line; 4] {
+        std::array::from_fn(|k| {
+            let GridLine { ident, line_num, is_span } = &lines[k];
+            if ident.0.is_empty() {
+                return [*is_span as u8 as f64, *line_num as f64, 0.0];
+            }
+            let side = || Atom::from(format!("{}-{}", ident.0, if k % 2 == 0 { "start" } else { "end" }));
+            let area = (!is_span && *line_num == 0).then(side).filter(|side| self.lines[k / 2].iter().any(|(name, ..)| name == side));
+            let name = area.unwrap_or_else(|| ident.0.clone());
+            let at = self.used.iter().position(|n| *n == name).unwrap_or_else(|| {
+                self.used.push(name);
+                self.used.len() - 1
+            });
+            [*is_span as u8 as f64, *line_num as f64, at as f64 + 1.0]
+        })
+    }
+    // …each axis's lines of the names used (`AxisSpec::names`).
+    fn used(&self) -> [Vec<[f64; 3]>; 2] {
+        self.lines.each_ref().map(|lines| {
+            let used = |(name, place, at): &NamedLine| Some([self.used.iter().position(|n| n == name)? as f64 + 1.0, *place, *at as f64]);
+            lines.iter().filter_map(used).collect()
+        })
+    }
+}
+
 impl Walk<'_> {
     fn length_side(&mut self, lp: &LengthPercentage, [length, percent, math]: [f64; 3]) -> Result<Side, &'static str> {
         let s = spec(lp)?;
@@ -45,41 +83,69 @@ impl Walk<'_> {
         })
     }
     // A `grid-template-columns` / `grid-template-rows` track list, its `repeat(<number>, …)`s written out and its auto
-    // repeat as one copy, and its named lines into `names` where they are asked for.
-    fn template(&mut self, template: &GridTemplateComponent, axis: &mut AxisSpec, mut names: Option<&mut Vec<NamedLine>>) -> Step {
+    // repeat as one copy.
+    fn template(&mut self, template: &GridTemplateComponent, axis: &mut AxisSpec) -> Step {
         // (…a `subgrid` has its parent's tracks — `subgrid_columns` — and is `none` where it has no grid to join;
         // `masonry` is unratified)
         let Template::TrackList(list) = template else { return Ok(()) };
-        let mut name = |idents: Option<&[CustomIdent]>, place: f64, at: usize| {
-            if let Some(names) = names.as_deref_mut() {
-                names.extend(idents.unwrap_or_default().iter().map(|ident| (ident.0.clone(), place, at)));
-            }
-        };
-        for (k, value) in list.values.iter().enumerate() {
-            name(list.line_names.get(k).map(|n| &n[..]), grid::NAME_IN_TEMPLATE, axis.tracks.len());
+        for value in &*list.values {
             match value {
                 TrackListValue::TrackSize(size) => axis.tracks.push(self.track(size)?),
                 TrackListValue::TrackRepeat(repeat) => {
                     let body = repeat.track_sizes.iter().map(|size| self.track(size)).collect::<Result<Vec<_>, _>>()?;
-                    let mut copy = |axis: &mut AxisSpec, place: f64, from: usize| {
-                        for (k, idents) in repeat.line_names.iter().enumerate() {
-                            name(Some(&idents[..]), place, from + k);
-                        }
-                        axis.tracks.extend(&body);
-                    };
-                    match repeat.count {
-                        RepeatCount::Number(n) => (0..n.max(1)).for_each(|_| copy(axis, grid::NAME_IN_TEMPLATE, axis.tracks.len())),
+                    let copies = match repeat.count {
+                        RepeatCount::Number(n) => n.max(1),
                         RepeatCount::AutoFill | RepeatCount::AutoFit => {
                             let kind = if matches!(repeat.count, RepeatCount::AutoFill) { grid::REPEAT_FILL } else { grid::REPEAT_FIT };
                             axis.repeat = [axis.tracks.len() as f64, body.len() as f64, kind];
-                            copy(axis, grid::NAME_IN_REPEAT, 0);
+                            1
                         }
-                    }
+                    };
+                    (0..copies).for_each(|_| axis.tracks.extend(&body));
                 }
             }
         }
-        name(list.line_names.get(list.values.len()).map(|n| &n[..]), grid::NAME_IN_TEMPLATE, axis.tracks.len());
         Ok(())
+    }
+    // The named lines of the grid `style` declares, columns' and rows': its templates', and its areas'.
+    fn named_lines(style: &ComputedValues) -> [Vec<NamedLine>; 2] {
+        use style::values::computed::GridTemplateAreas as Areas;
+        let pos = style.get_position();
+        let mut names = [&pos.grid_template_columns, &pos.grid_template_rows].map(|template| {
+            let mut lines: Vec<NamedLine> = Vec::new();
+            let Template::TrackList(list) = template else { return lines };
+            let mut name = |idents: &[CustomIdent], place: f64, at: usize| lines.extend(idents.iter().map(|ident| (ident.0.clone(), place, at)));
+            let mut at = 0;
+            for (k, idents) in list.line_names.iter().enumerate() {
+                name(idents, grid::NAME_IN_TEMPLATE, at);
+                let Some(value) = list.values.get(k) else { break };
+                let TrackListValue::TrackRepeat(repeat) = value else {
+                    at += 1;
+                    continue;
+                };
+                let (copies, place) = match repeat.count {
+                    RepeatCount::Number(n) => (n.max(1), grid::NAME_IN_TEMPLATE),
+                    RepeatCount::AutoFill | RepeatCount::AutoFit => (1, grid::NAME_IN_REPEAT),
+                };
+                for _ in 0..copies {
+                    let from = if place == grid::NAME_IN_REPEAT { 0 } else { at };
+                    repeat.line_names.iter().enumerate().for_each(|(k, idents)| name(idents, place, from + k));
+                    at += repeat.track_sizes.len();
+                }
+            }
+            lines
+        });
+        if let Areas::Areas(areas) = &pos.grid_template_areas {
+            for area in areas.0.areas.iter() {
+                let [start, end] = ["start", "end"].map(|side| Atom::from(format!("{}-{side}", area.name)));
+                for (names, range) in names.iter_mut().zip([&area.columns, &area.rows]) {
+                    // (…counted from 1)
+                    names.push((start.clone(), grid::NAME_OF_AREA, range.start as usize - 1));
+                    names.push((end.clone(), grid::NAME_OF_AREA, range.end as usize - 1));
+                }
+            }
+        }
+        names
     }
 
     // The columns of a `grid-template-columns: subgrid`: the ones it spans where the grid it is an item of places it (CSS
@@ -146,14 +212,11 @@ impl Walk<'_> {
             .iter()
             .map(|(_, item)| {
                 let FlexItem::Element(c) = item else { return Ok(None) };
-                let pos = self.style(*c)?;
-                let pos = pos.get_position();
-                Ok(Some([&pos.grid_column_start, &pos.grid_column_end, &pos.grid_row_start, &pos.grid_row_end].map(GridLine::clone)))
+                Ok(Some(lines_of(&*self.style(*c)?)))
             })
             .collect::<Result<Vec<_>, &'static str>>()?;
         // (…the lines' names only where an item names one)
         let named = lines.iter().flatten().flatten().any(|line| !line.ident.0.is_empty());
-        let mut names: [Vec<NamedLine>; 2] = Default::default();
         let mut spec = GridSpec {
             by_column: pos.grid_auto_flow.contains(GridAutoFlow::COLUMN),
             dense: pos.grid_auto_flow.contains(GridAutoFlow::DENSE),
@@ -167,7 +230,7 @@ impl Walk<'_> {
             match &subgrid {
                 Some((tracks, gap)) if a == 0 => (axis.tracks, axis.gap) = (tracks.clone(), *gap),
                 _ => {
-                    self.template(template, axis, named.then_some(&mut names[a]))?;
+                    self.template(template, axis)?;
                     axis.gap = self.grid_gap(gap)?;
                 }
             }
@@ -175,48 +238,30 @@ impl Walk<'_> {
         }
         if let Areas::Areas(areas) = &pos.grid_template_areas {
             [spec.axes[0].areas, spec.axes[1].areas] = [areas.0.width as usize, areas.0.strings.len()];
-            if named {
-                for area in areas.0.areas.iter() {
-                    let [start, end] = ["start", "end"].map(|side| Atom::from(format!("{}-{side}", area.name)));
-                    for (names, range) in names.iter_mut().zip([&area.columns, &area.rows]) {
-                        // (…counted from 1)
-                        names.push((start.clone(), grid::NAME_OF_AREA, range.start as usize - 1));
-                        names.push((end.clone(), grid::NAME_OF_AREA, range.end as usize - 1));
-                    }
-                }
-            }
         }
-        // The names the items use, numbered from 1: `<name>` alone is an area's line, `<name>-start` or `<name>-end`, where
-        // there is one (§8.3).
-        let mut used: Vec<Atom> = Vec::new();
-        let mut number = |name: &Atom| {
-            let at = used.iter().position(|n| n == name).unwrap_or_else(|| {
-                used.push(name.clone());
-                used.len() - 1
-            });
-            at as f64 + 1.0
-        };
-        spec.items = lines
-            .iter()
-            .map(|lines| {
-                let Some(lines) = lines else { return [[0.0; 3]; 4] };
-                std::array::from_fn(|k| -> Line {
-                    let GridLine { ident, line_num, is_span } = &lines[k];
-                    let name = if ident.0.is_empty() {
-                        0.0
-                    } else {
-                        let side = || Atom::from(format!("{}-{}", ident.0, if k % 2 == 0 { "start" } else { "end" }));
-                        let area = (!is_span && *line_num == 0).then(side).filter(|side| names[k / 2].iter().any(|(name, ..)| name == side));
-                        number(area.as_ref().unwrap_or(&ident.0))
-                    };
-                    [*is_span as u8 as f64, *line_num as f64, name]
-                })
-            })
-            .collect();
-        for (axis, names) in spec.axes.iter_mut().zip(&names) {
-            axis.names = names.iter().filter_map(|(name, place, at)| Some([used.iter().position(|n| n == name)? as f64 + 1.0, *place, *at as f64])).collect();
-        }
+        let mut names = LineNames { lines: if named { Self::named_lines(style) } else { Default::default() }, used: Vec::new() };
+        spec.items = lines.iter().map(|lines| lines.as_ref().map_or([[0.0; 3]; 4], |lines| names.number(lines))).collect();
+        [spec.axes[0].names, spec.axes[1].names] = names.used();
         Ok((spec, items, oof))
+    }
+
+    // The lines an out-of-flow box of `style` names in `cb`, its containing block, left in the stream where that is a grid
+    // (`Input::area_start`): where in it, −1 for none.
+    pub(super) fn grid_area(&mut self, cb: NodeId, style: &ComputedValues) -> Result<i32, &'static str> {
+        let lines = lines_of(style);
+        if lines.iter().all(|line| line.is_span || line.is_auto()) {
+            return Ok(-1);
+        }
+        let Some(&at) = self.rec_index.get(&cb).filter(|&&at| self.inputs[at as usize].display == crate::layout::DISPLAY_GRID) else { return Ok(-1) };
+        let named = lines.iter().any(|line| !line.ident.0.is_empty());
+        let mut names = LineNames { lines: if named { Self::named_lines(&*self.style(cb)?) } else { Default::default() }, used: Vec::new() };
+        let [start, end, top, bottom] = names.number(&lines);
+        let [columns, rows] = names.used();
+        let holds = self.inputs[at as usize].grid_start as usize + grid::GRID_HOLDS_AREAS;
+        self.grids[holds] = 1.0;
+        let area = self.grids.len() as i32;
+        grid::write_area(&[([start, end], columns), ([top, bottom], rows)], &mut self.grids);
+        Ok(area)
     }
 
     pub(super) fn grid(&mut self, id: NodeId, idx: i32, style: &ComputedValues) -> Step {

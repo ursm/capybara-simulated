@@ -3,8 +3,7 @@
 // `size_tracks`: one algorithm, columns and rows alike), and the container's layout (`measure_grid`).
 //
 // Not modelled: a `subgrid`'s ROWS (its columns the walk gives it as its parent's tracks), baseline alignment in a row,
-// an out-of-flow child's own grid area (it is placed in the container's content box), and a vertical writing mode's
-// grid, whose columns run across as a horizontal one's do.
+// and a vertical writing mode's grid, whose columns run across as a horizontal one's do.
 use super::*;
 
 // ── the stream ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -64,14 +63,16 @@ pub(crate) struct GridSpec {
     // …and each item's lines, `[column start, column end, row start, row end]`.
     pub(crate) items: Vec<[Line; 4]>,
 }
-const GRID_HEAD: usize = 2;
+const GRID_HEAD: usize = 3;
+// …the head's value that says whether an out-of-flow box names lines of the grid (`AreaSpec`), 0 until one does.
+pub(crate) const GRID_HOLDS_AREAS: usize = 2;
 const AXIS_HEAD: usize = 10;
 const TRACK_STRIDE: usize = 6;
 const NAME_STRIDE: usize = 3;
 const ITEM_STRIDE: usize = 12;
 impl GridSpec {
     pub(crate) fn write(&self, out: &mut Vec<f64>) {
-        out.extend([self.by_column as u8 as f64, self.dense as u8 as f64]);
+        out.extend([self.by_column as u8 as f64, self.dense as u8 as f64, 0.0]);
         for axis in &self.axes {
             out.extend([axis.tracks.len() as f64, axis.auto.len() as f64, axis.names.len() as f64, axis.areas as f64]);
             out.extend(axis.repeat);
@@ -81,6 +82,23 @@ impl GridSpec {
         }
         out.extend(self.items.iter().flatten().flatten());
     }
+}
+
+// The lines an out-of-flow box names in the grid that is its containing block (`Input::area_start`): its columns' start and
+// end, then its rows', each axis's beside the grid's named lines of those names.
+pub(crate) type AreaSpec = [([Line; 2], Vec<[f64; 3]>); 2];
+pub(crate) fn write_area(area: &AreaSpec, out: &mut Vec<f64>) {
+    for (lines, names) in area {
+        out.extend(lines.iter().flatten());
+        out.push(names.len() as f64);
+        out.extend(names.iter().flatten());
+    }
+}
+// …one axis of it, read back from the head of `stream`, and what comes after it.
+fn read_area(stream: &[f64]) -> ([Line; 2], &[f64], &[f64]) {
+    let line = |at: usize| [stream[at], stream[at + 1], stream[at + 2]];
+    let (names, rest) = stream[7..].split_at(stream[6] as usize * NAME_STRIDE);
+    ([line(0), line(3)], names, rest)
 }
 
 // One axis read back from the stream.
@@ -95,6 +113,7 @@ struct Axis<'a> {
 struct Grid<'a> {
     by_column: bool,
     dense: bool,
+    holds_areas: bool,
     axes: [Axis<'a>; 2],
     items: &'a [f64],
 }
@@ -113,7 +132,7 @@ impl<'a> Grid<'a> {
             Some(Axis { head, tracks: take(head[0] as usize * TRACK_STRIDE)?, auto: take(head[1] as usize * TRACK_STRIDE)?, names: take(head[2] as usize * NAME_STRIDE)? })
         };
         let axes = [axis()?, axis()?];
-        Some(Grid { by_column: flow[0] != 0.0, dense: flow[1] != 0.0, axes, items: take(items * ITEM_STRIDE)? })
+        Some(Grid { by_column: flow[0] != 0.0, dense: flow[1] != 0.0, holds_areas: flow[GRID_HOLDS_AREAS] != 0.0, axes, items: take(items * ITEM_STRIDE)? })
     }
     fn line(&self, item: usize, axis: usize, end: usize) -> Line {
         let at = item * ITEM_STRIDE + (axis * 2 + end) * 3;
@@ -1026,15 +1045,44 @@ fn area_height_ahead(tracks: Tracks, rows: &[Track], open: Option<usize>, gap: f
     }
 }
 
-// What its rows are read off again with, where their percentages find a height to be of (`Laid::resolve_rows`).
-struct Rows<'a> {
+// One axis of the grid as it is placed: which tracks there are, in the implicit grid's `range` of them, counted from the
+// explicit grid's first.
+struct Lines<'a> {
     axis: Axis<'a>,
     copies: usize,
     at: Vec<i32>,
+    range: [i32; 2],
 }
-impl Rows<'_> {
+impl<'a> Lines<'a> {
+    fn of(placed: &mut Placement, axis: usize, spec: &Axis<'a>, copies: usize) -> Lines<'a> {
+        let from = placed.origin[axis];
+        Lines { axis: *spec, copies, at: placed.collapse(axis, spec, copies), range: [from, from + placed.count[axis] as i32] }
+    }
+    // Its tracks, with their percentages of `basis` — read off again where the rows' find a height to be of
+    // (`Laid::resolve_rows`).
     fn tracks(&self, basis: f64) -> Vec<Track> {
         self.at.iter().map(|&at| self.axis.track(at, self.copies, basis)).collect()
+    }
+    // Where an out-of-flow box's `lines` are, the axis `sized`, from its content edge: NaN for an `auto` one, as one that
+    // is not in the implicit grid is (§10.1).
+    fn area(&self, lines: [Line; 2], names: &[f64], sized: &Sized) -> [f64; 2] {
+        let axis = Axis { names, ..self.axis };
+        let span = item_span(&axis, lines[0], lines[1], self.copies, axis.explicit(self.copies)[1] as i32);
+        let Some(start) = span.start else { return [f64::NAN; 2] };
+        let end_of = |k: usize| sized.starts[k] + sized.tracks[k];
+        std::array::from_fn(|side| {
+            let line = if side == 0 { start } else { start + span.len };
+            if lines[side] == [0.0; 3] || !(self.range[0]..=self.range[1]).contains(&line) {
+                return f64::NAN;
+            }
+            // (…the gutter at a line outside the area, whichever side of it that is on)
+            let before = self.at.partition_point(|&at| at < line);
+            match before.checked_sub(1) {
+                _ if side == 0 && before < self.at.len() => sized.starts[before],
+                Some(last) => end_of(last),
+                None => sized.starts.first().copied().unwrap_or(0.0),
+            }
+        })
     }
 }
 // A grid container read for a layout: its grid, its items, and where they go.
@@ -1043,7 +1091,8 @@ struct Laid<'a> {
     cells: Vec<[Tracks; 2]>,
     // …columns, then rows
     tracks: [Vec<Track>; 2],
-    rows: Rows<'a>,
+    lines: [Lines<'a>; 2],
+    holds_areas: bool,
     gaps: [f64; 2],
     rows_room: Room,
     pass: Pass<'a>,
@@ -1066,21 +1115,40 @@ impl<'a> Laid<'a> {
         let gaps = [0, 1].map(|a| grid.axes[a].gap(if a == 0 { if is_auto(content_w) { 0.0 } else { content_w } } else { n.definite_content_h().unwrap_or(0.0) }));
         let copies = [grid.axes[0].copies(columns_room, gaps[0]), grid.axes[1].copies(rows_room, gaps[1])];
         let mut placed = Placement::of(&grid, copies, kids.len());
-        let [columns, rows] = &grid.axes;
-        let columns = placed.collapse(0, columns, copies[0]).into_iter().map(|at| columns.track(at, copies[0], content_w)).collect();
-        let rows = Rows { axis: *rows, copies: copies[1], at: placed.collapse(1, rows, copies[1]) };
-        Some(Laid { kids, cells: placed.cells, tracks: [columns, rows.tracks(height)], rows, gaps, rows_room, pass })
+        let lines = [0, 1].map(|a| Lines::of(&mut placed, a, &grid.axes[a], copies[a]));
+        let tracks = [lines[0].tracks(content_w), lines[1].tracks(height)];
+        Some(Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, gaps, rows_room, pass })
     }
     // The rows' percentages, and their gap's, of `height`, the one they came to as `auto` (§7.2.1; CSS Box Alignment 3
     // §8.3): whether there are any.
     fn resolve_rows(&mut self, height: f64) -> bool {
         self.rows_room = Room { size: height, min: f64::NAN, max: f64::NAN };
-        if !self.rows.axis.has_percentage() {
+        let [_, rows] = &self.lines;
+        if !rows.axis.has_percentage() {
             return false;
         }
-        self.tracks[1] = self.rows.tracks(height);
-        self.gaps[1] = self.rows.axis.gap(height);
+        self.tracks[1] = rows.tracks(height);
+        self.gaps[1] = rows.axis.gap(height);
         true
+    }
+    // The areas of the out-of-flow boxes that name lines of the grid, at record `i` and `n` there, left in their records.
+    fn place_areas(&self, i: usize, n: &Input, content_w: f64, sized: [&Sized; 2]) {
+        let mut within = vec![i];
+        while let Some(box_) = within.pop() {
+            for &c in &self.pass.children[box_] {
+                within.push(c);
+                let held = self.pass.inputs[c].get();
+                if held.cb_index != i as i32 || held.area_start < 0 {
+                    continue;
+                }
+                let (columns, column_names, rest) = read_area(&self.pass.grids[held.area_start as usize..]);
+                let (rows, row_names, _) = read_area(rest);
+                let [start, end] = self.lines[0].area(columns, column_names, sized[0]);
+                let [top, bottom] = self.lines[1].area(rows, row_names, sized[1]);
+                let [left, right] = if n.from_right() { [content_w - end, content_w - start] } else { [start, end] };
+                self.pass.inputs[c].set(Input { cb_rect: [n.pl + left, n.pt + top, n.pl + right, n.pt + bottom], ..held });
+            }
+        }
     }
     // What an item asks of the rows it spans, `height` tall in its margins.
     fn row_contribution(&self, k: usize, item: &Input, height: f64) -> Contribution {
@@ -1315,6 +1383,9 @@ pub(super) fn measure_grid(
         boxes[c].x = content_left + left + x;
         boxes[c].y = content_top + rows.starts[down.start] + y;
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);
+    }
+    if laid.holds_areas {
+        laid.place_areas(i, &n, content_w, [&columns, &rows]);
     }
 
     // …its baselines its first and its last row's, by the items aligned by theirs in it, else by the first and the last

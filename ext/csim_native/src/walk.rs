@@ -2458,6 +2458,9 @@ impl<'a> Walk<'a> {
             if crate::walk_reuse::has_grid(&x) {
                 x.grid_start += d_grid;
             }
+            if x.area_start >= 0 {
+                x.area_start += d_grid;
+            }
             if x.cb_index >= 0 {
                 x.cb_index += d_rec;
             } else if x.cb_index == crate::layout::CB_INLINE {
@@ -4077,6 +4080,10 @@ impl<'a> Walk<'a> {
         let style = self.style(id)?;
         let fixed = style.get_box().clone_position() == Position::Fixed;
         let cb = self.containing_block(id, fixed)?;
+        let area_start = match cb {
+            Some(cb) => self.grid_area(cb, &style)?,
+            None => -1,
+        };
         let at = self.inputs.len() as i32;
         self.record_as(id, parent, Role::OutOfFlow)?;
         let mut insets = [(f64::NAN, 0.0, crate::layout::NO_MATH); 4];
@@ -4091,6 +4098,7 @@ impl<'a> Walk<'a> {
         r.out_of_flow = if fixed { crate::layout::OOF_FIXED } else { 1 };
         r.block_level = !matches!(style.get_box().original_display.outside(), DisplayOutside::Inline);
         r.item_auto_height = false;
+        r.area_start = area_start;
         match cb {
             Some(cb) => match self.rec_index.get(&cb) {
                 Some(&at) => r.cb_index = at,
@@ -5185,6 +5193,7 @@ pub(crate) fn fresh_record() -> Input {
         intrinsic_w: 0.0,
         intrinsic_h: 0.0,
         cb_index: -1,
+        area_start: -1,
         cb_block_axis_is_x: false,
         inset_top: nan,
         inset_right: nan,
