@@ -182,7 +182,6 @@ impl RedirectTaint {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "requestClient", request_client_op, context_id);
     register(scope, ns, "navigationSource", navigation_source_op, context_id);
-    register(scope, ns, "policyContainer", policy_container_op, context_id);
     register(scope, ns, "siteForCookies", site_for_cookies_op, context_id);
     register(scope, ns, "documentCookieURL", document_cookie_url_op, context_id);
     register(scope, ns, "ancestorDocuments", ancestor_documents_op, context_id);
@@ -296,13 +295,7 @@ fn navigation_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.policyContainer(realm) -> [referrer policy, CSP list or null] of realm `realm`'s document (`policy_container`):
-// what a `javascript:` URL's result document of a frame keeps (bridge.entry.js `javascriptDocumentByRealm`).
-fn policy_container_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let r = args.get(0).int32_value(scope).unwrap_or(0);
-    let (policy, csp) = policy_container(&mut dom(scope).arena, r);
-    rv.set(container_value(scope, &policy, csp));
-}
+// …as the host takes it: [referrer policy, CSP list or null].
 fn container_value<'s>(scope: &mut v8::PinScope<'s, '_>, policy: &str, csp: Option<String>) -> v8::Local<'s, v8::Value> {
     let items = [v8::String::new(scope, policy).unwrap().into(), csp.and_then(|c| v8::String::new(scope, &c)).map_or_else(|| v8::null(scope).into(), Into::into)];
     v8::Array::new_with_elements(scope, &items).into()

@@ -11,7 +11,7 @@
 // reloads for `location.href = '/b'; location.reload()`). A frame's are its container's (frame_navigation.rs).
 
 use crate::dom::{realm, realm_id, register};
-use crate::session_history::{begin_navigation_of, navigation_ongoing_of};
+use crate::session_history::begin_navigation_of;
 
 pub(crate) struct Navigation {
     url: String,
@@ -43,7 +43,7 @@ pub(crate) struct Location {
     // one record of it, which the host goes on with as it takes it (navigate.rs `begun`).
     ongoing: u64,
     // …and, a `javascript:` URL's, the string its script returned: the markup of the document that replaces the one it ran
-    // in, at that document's URL, no request made of it (`planJavascriptDocument`).
+    // in, at that document's URL, no request made of it (`plan_javascript_document`).
     document: Option<String>,
     // …and the policy container of the document that began it, as it was then (HTML's source snapshot params: "source
     // policy container"), the one a document of a local URL it makes clones — its initiator's, else the document's own
@@ -109,7 +109,7 @@ pub(crate) struct Reload {
     // …and the mark of the document's tasks queued by the time the task that planned it ended — as the host first came
     // to take it (timers.rs `task_mark`): those its history step unloads the document after (`queued_by`, which the
     // host runs first). The traversal queue runs in parallel with the document's tasks: one of them that navigates begins
-    // a navigation before the reload's history step is taken, which that navigation supersedes (`planLocation`) —
+    // a navigation before the reload's history step is taken, which that navigation supersedes (`plan_location`) —
     // Chrome 156 and Firefox 159 measured: `setTimeout(() => location.href = x, 0); location.reload()` goes to `x`,
     // reloading nothing, on the page and in a pop-up.
     mark: Option<(u64, f64)>,
@@ -262,7 +262,7 @@ impl NavigationPlan {
     fn supersede(&mut self) {
         self.let_go();
     }
-    // …what was planned let go, by a reload (`planReload`): which is no navigation that ends a `javascript:` URL's —
+    // …what was planned let go, by a reload (`plan_reload`): which is no navigation that ends a `javascript:` URL's —
     // HTML "reload a navigable" sets no ongoing navigation, its "apply the reload history step" queued on the traversal
     // queue instead. (…not a traversal moving a frame, which is no navigation of the document's own: HTML "apply the
     // history step" sets the ongoing navigation of the navigables whose documents it changes alone)
@@ -282,6 +282,10 @@ impl NavigationPlan {
     // (document_lifecycle.rs `load_due_now`).
     pub(crate) fn javascript_document_planned(&self) -> bool {
         self.own.location.as_ref().is_some_and(|l| l.document.is_some())
+    }
+    // …and whether a location navigation is.
+    pub(crate) fn location_planned(&self) -> bool {
+        self.own.location.is_some()
     }
     pub(crate) fn plan_traversal(&mut self, traversal: Traversal) {
         self.supersede();
@@ -303,17 +307,10 @@ impl NavigationPlan {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "planNavigation", plan_navigation, context_id);
     register(scope, ns, "supersedePlanned", supersede_planned, context_id);
-    register(scope, ns, "navigationPlanned", navigation_planned, context_id);
     register(scope, ns, "takeNavigation", take_navigation, context_id);
     register(scope, ns, "takeSubmission", take_submission, context_id);
     register(scope, ns, "takeDownload", take_download, context_id);
     register(scope, ns, "takeClickIntent", take_click_intent, context_id);
-    register(scope, ns, "planLocation", plan_location, context_id);
-    register(scope, ns, "planReload", plan_reload, context_id);
-    register(scope, ns, "planJavascript", plan_javascript, context_id);
-    register(scope, ns, "javascriptOngoing", javascript_ongoing, context_id);
-    register(scope, ns, "planJavascriptDocument", plan_javascript_document, context_id);
-    register(scope, ns, "navigationBegun", navigation_begun, context_id);
     register(scope, ns, "takeLocation", take_location, context_id);
     register(scope, ns, "takeReload", take_reload, context_id);
     register(scope, ns, "takeTraversal", take_traversal, context_id);
@@ -322,7 +319,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "planFormSubmission", plan_form_submission, context_id);
     register(scope, ns, "planWindowSubmission", plan_window_submission, context_id);
     register(scope, ns, "takeRoutedSubmission", take_routed_submission, context_id);
-    register(scope, ns, "holdRoutedSubmission", hold_routed_submission, context_id);
     register(scope, ns, "submissionRoute", submission_route, context_id);
     register(scope, ns, "takeFrameSubmission", take_frame_submission, context_id);
     register(scope, ns, "ownPlanned", own_planned, context_id);
@@ -345,7 +341,7 @@ fn plan<'a>(scope: &'a mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgu
 // was followed (blob_urls.rs `navigation_blob`) — where the navigable its target chooses (HTML "follow the
 // hyperlink") is its own or its tree's top, superseding what the page planned before where that is the page's own. None
 // for any other the bindings route before they plan (navigables.rs `linkRoute`): a frame's, which they navigate where
-// they reach it (dom-nodes.js `namedFrameNavigate`), another top-level traversable's, a new one — made as the link is
+// they reach it (dom-nodes.js `anchorActivateNavigate`), another top-level traversable's, a new one — made as the link is
 // followed — or one its sandbox keeps it from navigating.
 fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     use crate::navigables::Choice;
@@ -393,15 +389,12 @@ fn supersede_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     begin_navigation_of(arena, cid, None);
 }
 
-// __dom.navigationPlanned() -> whether a navigation or a submission of its navigable is planned, which the host is yet
-// to take: one a javascript: URL's script planned outranks the document its string result would make (url-parse.js `runJavascriptURL`).
-fn navigation_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let arena = &crate::dom::dom(scope).arena;
+// Whether a navigation or a submission of realm `cid`'s navigable is planned, which the host is yet to take: one a
+// `javascript:` URL's script planned outranks the document its string result would make (javascript_urls.rs).
+pub(crate) fn navigation_planned(arena: &crate::dom::RealmArena, cid: i32) -> bool {
     // (…a frame's: its container's to plan)
-    let framed = arena.live_container(cid).is_some_and(|c| arena.frame_navigations.submission_planned(c));
-    let plan = plan(scope, &args);
-    rv.set_bool(framed || plan.navigation.is_some() || plan.submission.is_some());
+    arena.live_container(cid).is_some_and(|c| arena.frame_navigations.submission_planned(c))
+        || arena.realm_state(cid).is_some_and(|st| st.navigation_plan.navigation.is_some() || st.navigation_plan.submission.is_some())
 }
 
 // __dom.takeNavigation() -> [url, referrerPolicy, blob, activated] of the navigation planned, which the realm plans no
@@ -473,27 +466,28 @@ fn take_click_intent(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set(v8::Array::new_with_elements(scope, &[kind, a, b, c, d]).into());
 }
 
-// __dom.planLocation(url, replace, initiatorRealm, policy, activated): the calling realm's document's own
-// navigation planned by its `location` (`Location`), superseding what it planned before — `initiatorRealm` the realm
-// whose script began it, undefined for the document's own, whose Referer under `policy` (a link's, '' its document's) is
-// taken now (referrer.rs `navigation_referrer`) — and a `blob:` URL's blob as it begins (blob_urls.rs
-// `navigation_blob`). None while a traversal is planned (`traversal_planned`).
-fn plan_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let url = args.get(0).to_rust_string_lossy(scope);
-    let replace = args.get(1).is_true();
-    let initiator = args.get(2).int32_value(scope).filter(|_| !args.get(2).is_null_or_undefined());
-    let policy = args.get(3).to_rust_string_lossy(scope);
-    let activated = args.get(4).is_true();
-    let cid = realm_id(scope, &args);
-    let initiator = initiator.map(|r| {
-        let (source, policy) = crate::referrer::navigation_referrer(&mut crate::dom::dom(scope).arena, r, &policy);
-        (r, source, policy)
-    });
-    let container = crate::referrer::policy_container(&mut crate::dom::dom(scope).arena, initiator.as_ref().map_or(cid, |i| i.0));
+// The navigation of realm `cid`'s top-level document to `url` planned (`Location`), superseding what it planned before —
+// `initiator` the realm whose script began it, none for the document's own, whose Referer under `policy` (a link's, '' its
+// document's) is taken now (referrer.rs `navigation_referrer`) — and a `blob:` URL's blob as it begins, which a revoke
+// after it does not take back (blob_urls.rs `navigation_blob`). None while a traversal is planned (`traversal_planned`).
+pub(crate) fn plan_location(
+    scope: &mut v8::PinScope<'_, '_>,
+    cid: i32,
+    url: String,
+    replace: bool,
+    initiator: Option<i32>,
+    policy: &str,
+    activated: bool,
+) {
     let arena = realm(scope, cid);
     if arena.navigation_plan.traversal_planned() {
         return;
     }
+    let initiator = initiator.map(|r| {
+        let (source, policy) = crate::referrer::navigation_referrer(arena, r, policy);
+        (r, source, policy)
+    });
+    let container = crate::referrer::policy_container(arena, initiator.as_ref().map_or(cid, |i| i.0));
     let blob = crate::blob_urls::navigation_blob(scope, &url);
     let arena = realm(scope, cid);
     arena.navigation_plan.supersede();
@@ -505,9 +499,9 @@ fn plan_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     plan.own.location = Some(Location { url, replace, initiator, activated, blob, ongoing, document: None, container });
     plan.own.planned = next_planned();
 }
-// __dom.planJavascript() -> a navigation of the calling realm's navigable — its page's, a window's of this isolate, a
-// frame's — to a `javascript:` URL begun, its task to come (url-parse.js `runJavascriptURL`), and the count of
-// supersessions it is to be judged by (`javascriptOngoing`); -1, none, while a traversal is planned. It is the navigable's
+// A navigation of realm `cid`'s navigable — its page's, a window's of this isolate, a frame's — to a `javascript:` URL begun,
+// its task to come (javascript_urls.rs `run`), and the number it is judged ongoing by (session_history.rs
+// `navigation_ongoing_of`); none while a traversal is planned. It is the navigable's
 // ongoing navigation from now on (HTML "navigate", step 20 before step 21's `javascript:` branch: "Set the ongoing
 // navigation for navigable to navigationId."), which ends the one before it, whichever document began it: a location
 // navigation, a hyperlink's of this navigable, another `javascript:` URL's ("navigate to a javascript: URL" step 2: "If
@@ -519,12 +513,10 @@ fn plan_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // (`Reload::mark`). (Chrome and Firefox go on with a location navigation set before it — whatwg/html#2590 — and with the first
 // of two `javascript:` URLs — whatwg/html#12120, "Browsers only cancel pending js url navigations in form submission", which
 // calls step 2's text wrong — the spec's text the ruling here.)
-fn plan_javascript(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
+pub(crate) fn plan_javascript(arena: &mut crate::dom::RealmArena, cid: i32) -> Option<u64> {
     let plan = &mut arena.navigation_plan;
     if plan.traversal_planned() {
-        return rv.set_double(-1.0);
+        return None;
     }
     let (submission, reload) = (plan.own.submission.take(), plan.own.reload.take());
     plan.navigation = None;
@@ -535,67 +527,44 @@ fn plan_javascript(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     // (…not a traversal moving a frame, no navigation of this navigable's: `let_go`)
     let frame_traversal = plan.own.frame_traversal.take();
     plan.own = Own { submission, reload, location, planned, frame_traversal, ..Own::default() };
-    rv.set_double(begin_navigation_of(arena, cid, None) as f64);
+    Some(begin_navigation_of(arena, cid, None))
 }
-// __dom.navigationBegun() — a navigation of the calling realm's navigable planned elsewhere than in its plan (a frame's,
-// whose container's plan holds it: frame_navigation.rs), which ends a `javascript:` URL's begun before it as the ones its
-// plan holds do (`supersede`).
-fn navigation_begun(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    begin_navigation_of(realm(scope, cid), cid, None);
-}
-// __dom.javascriptOngoing(at) -> whether a `javascript:` URL's navigation begun at supersession count `at` goes on as
-// its task runs: no navigation planned since superseded it ("if targetNavigable's ongoing navigation is no longer
-// navigationId, then return").
-// (…of realm `realm`'s navigable where one is given: the frame whose `javascript:` URL ran, its document to replace — the
-// calling realm its container's — url-parse.js `evaluateJavascriptURL`)
-fn javascript_ongoing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let at = args.get(0).number_value(scope).map_or(0, |n| n as u64);
-    let cid = realm_id(scope, &args);
-    let of = if args.get(1).is_int32() { args.get(1).int32_value(scope).unwrap_or(cid) } else { cid };
-    rv.set_bool(navigation_ongoing_of(realm(scope, cid), of, at));
-}
-// __dom.planJavascriptDocument(markup, url): the string a top-level document's `javascript:` URL's script returned, planned
-// as the document that replaces it at `url`, its own — HTML "navigate to a javascript: URL" finalizing its navigation with a
+// The string realm `cid`'s top-level document's `javascript:` URL's script returned, `markup`, planned as the document that
+// replaces it at its URL — HTML "navigate to a javascript: URL" finalizing its navigation with a
 // new entry in place of the active one, on the traversal queue, so off the stack of the script that made it. The text judges
-// the ongoing navigation at its step 2 alone, before it evaluates, and clears it at step 3 (`javascriptOngoing`), so what its
+// the ongoing navigation at its step 2 alone, before it evaluates, and clears it at step 3 (javascript_urls.rs `javascriptURLSource`), so what its
 // script did to it is no reason for none: a `stop()` in it, a `document.open()`, a `history.back()` make the document all the
 // same (Chrome, and for the traversal Firefox, measured). None beside a location navigation its script began, which would
 // replace it at once (both browsers make none, the state they end in the same), nor a reload or a window's traversal planned,
 // whose document its navigable goes on to make. It is its navigable's navigation from here, which a later one ends.
-fn plan_javascript_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let markup = args.get(0).to_rust_string_lossy(scope);
-    let url = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
+pub(crate) fn plan_javascript_document(arena: &mut crate::dom::RealmArena, cid: i32, markup: String) {
     let own = &arena.navigation_plan.own;
     if own.location.is_some() || own.reload.is_some() || own.traversal.is_some() {
         return;
     }
     let ongoing = begin_navigation_of(arena, cid, None);
+    let url = arena.location.href().to_owned();
     let plan = &mut arena.navigation_plan;
     plan.own.location = Some(Location { url, replace: true, initiator: None, activated: false, blob: None, ongoing, document: Some(markup), container: Default::default() });
     plan.own.planned = next_planned();
 }
-// __dom.planReload(activated): the calling realm's document's reload planned, superseding what it planned before —
-// `activated` whether its window had transient activation as it began, and its document's blob where that is at a
-// `blob:` URL (`Reload`, blob_urls.rs `navigation_blob`). None while a traversal is planned. (…which ends a location
-// navigation or a hyperlink's before it as its history step is applied — "apply the history step" step 8.4: "Set
-// navigable's ongoing navigation to "traversal"" — but no `javascript:` URL's, which a reload never makes the ongoing
-// navigation of: `let_go`)
-fn plan_reload(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let activated = args.get(0).is_true();
-    if plan(scope, &args).traversal_planned() {
+// Realm `cid`'s top-level document's reload planned, superseding what it planned before — `activated` whether its window
+// had transient activation as it began, and its document's blob where that is at a `blob:` URL (`Reload`, blob_urls.rs
+// `navigation_blob`). None while a traversal is planned. (…which ends a location navigation or a hyperlink's before it as its
+// history step is applied — "apply the history step" step 8.4: "Set navigable's ongoing navigation to "traversal"" — but no
+// `javascript:` URL's, which a reload never makes the ongoing navigation of: `let_go`)
+pub(crate) fn plan_reload(scope: &mut v8::PinScope<'_, '_>, cid: i32, activated: bool) {
+    let arena = realm(scope, cid);
+    if arena.navigation_plan.traversal_planned() {
         return;
     }
-    let cid = realm_id(scope, &args);
-    let here = realm(scope, cid).location.href().to_owned();
+    let here = arena.location.href().to_owned();
     let blob = crate::blob_urls::navigation_blob(scope, &here);
-    let plan = plan(scope, &args);
-    plan.let_go();
-    plan.own.reload = Some(Reload { activated, blob, mark: None });
-    plan.own.planned = next_planned();
-    realm(scope, cid).frame_navigations.drop_submissions_of(cid);
+    let arena = realm(scope, cid);
+    arena.navigation_plan.let_go();
+    arena.navigation_plan.own.reload = Some(Reload { activated, blob, mark: None });
+    arena.navigation_plan.own.planned = next_planned();
+    arena.frame_navigations.drop_submissions_of(cid);
 }
 // __dom.takeLocation() -> [url, replace, initiatorRealm, referrerSource, referrerPolicy, activated, blob, ongoing, document,
 // [source referrer policy, source CSP list]]
@@ -651,7 +620,7 @@ fn windows_planned(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallback
 }
 // __dom.takeWindowNavigations() -> the navigations the windows `window.open` made in this isolate planned of their own,
 // in the order they were planned, which they plan no more: `[realm, "location", …takeLocation's]` — `"javascript"` for a
-// `javascript:` URL's document (`planJavascriptDocument`) — `[realm, "reload", activated, blob]` and `[realm, "traverse",
+// `javascript:` URL's document (`plan_javascript_document`) — `[realm, "reload", activated, blob]` and `[realm, "traverse",
 // step, entry, by user]` (`Traversal`) — after the
 // traversals that move a frame of one, whose tasks ran before them: `[realm, "traverse_navigables", step,
 // navigable, entry, same document, …]` (`FrameTraversal`). A window closed is stepped no more,
@@ -940,13 +909,6 @@ fn plan_window_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let referrer = form_referrer(&mut crate::dom::dom(scope).arena, cid, &rel);
     let request = v8::Global::new(scope, args.get(1));
     plan_top_level_submission(scope, window, cid, request, referrer);
-}
-// __dom.holdRoutedSubmission(): the calling frame realm's document about to make way for another in place (a javascript:
-// URL's string result): what it planned into another navigable goes on past it, where it goes as the document goes
-// (`take_submission`).
-fn hold_routed_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    crate::frame_navigation::FrameNavigations::hold_planned_of(&mut crate::dom::dom(scope).arena, cid);
 }
 // A submission as the host carries it out (HTML "submit" steps 20-23, "plan to navigate"), of realm `source`'s document,
 // its target having chosen `route`, its action `action`: `[how, at, own, script, referrerSource, referrerPolicy,

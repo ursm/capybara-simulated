@@ -93,7 +93,7 @@ fn client_id_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 }
 
 // __dom.realmWindowKey() -> the window key of the calling realm — a window `window.open` made — or undefined for a realm
-// of none: a window's key its realm's id then (window.js `windowKey`).
+// of none: a window's key its realm's id then (navigables.rs `window_key`).
 fn window_key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope, &args);
     if let Some(Some(key)) = of(scope, cid, |i| i.window_key) {

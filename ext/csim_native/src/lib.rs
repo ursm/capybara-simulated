@@ -185,6 +185,8 @@ mod load_gates;
 mod navigables;
 mod observation_list;
 mod namespaces;
+mod javascript_urls;
+mod location_navigation;
 mod navigation_plan;
 mod navigator;
 mod node_handle;

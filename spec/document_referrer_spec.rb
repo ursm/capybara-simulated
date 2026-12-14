@@ -169,6 +169,29 @@ RSpec.describe 'document.referrer' do
     expect(session.evaluate_script('document.referrer')).to eq('')
   end
 
+  # …and a link's `referrerpolicy` sets the policy its navigation's Referer is determined by (HTML "follow the hyperlink":
+  # "referrerPolicy: the subject's referrer policy attribute"), a link in a window `window.open` made navigating that
+  # window as any document's link does its own.
+  it "is a pop-up's link's, under its referrer policy, navigating the pop-up" do
+    referers = {}
+    s = simulated_session(lambda {|env|
+      referers[env['PATH_INFO']] = env['HTTP_REFERER']
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{env['PATH_INFO']}"]]
+    })
+    s.visit '/p'
+    s.execute_script("window.popup = open('/w', 'pop')")
+    expect(s.evaluate_script('popup.location.pathname')).to eq('/w')
+    s.execute_script(<<~JS)
+      const a = popup.document.createElement('a');
+      a.href = '/o?x=1';
+      a.referrerPolicy = 'origin';
+      popup.document.body.append(a);
+      a.click();
+    JS
+    expect(s.evaluate_script('popup.location.pathname')).to eq('/o')
+    expect([referers['/o'], s.evaluate_script('popup.document.referrer')]).to eq(%w[http://www.example.com/ http://www.example.com/])
+  end
+
   # An initial about:blank document's is its creator's URL (HTML "create a new browsing context and document"): a
   # frame with no `src`, a window `window.open` made with no URL.
   it "is an initial about:blank document's creator's URL" do

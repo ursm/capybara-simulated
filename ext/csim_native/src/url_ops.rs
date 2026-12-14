@@ -13,11 +13,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "urlParse", url_parse, context_id);
     register(scope, ns, "urlSet", url_set, context_id);
     register(scope, ns, "urlCanRewrite", url_can_rewrite, context_id);
-    register(scope, ns, "locationSet", location_set_op, context_id);
     register(scope, ns, "postMessageTarget", post_message_target_op, context_id);
     register(scope, ns, "postMessageReaches", post_message_reaches_op, context_id);
     register(scope, ns, "urlencodedParse", urlencoded_parse, context_id);
-    register(scope, ns, "javascriptUrlSource", javascript_url_source_op, context_id);
     register(scope, ns, "metaReferrerSteps", meta_referrer_steps_op, context_id);
     register(scope, ns, "noteRequestPolicy", note_request_policy_op, context_id);
     register(scope, ns, "requestPolicy", request_policy_op, context_id);
@@ -550,26 +548,6 @@ pub(crate) fn location_set(current: &str, part: &str, value: &str, label: Option
     }
     Ok(Some(url.href().to_owned()))
 }
-// __dom.locationSet(href, part, value, encoding) -> the URL `location_set` navigates to, null for none; a SyntaxError
-// for a protocol that is none.
-fn location_set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (current, value) = (usv(scope, args.get(0)), usv(scope, args.get(2)));
-    let part = args.get(1).to_rust_string_lossy(scope);
-    let label = args.get(3).is_string().then(|| args.get(3).to_rust_string_lossy(scope));
-    match location_set(&current, &part, &value, label.as_deref()) {
-        Ok(Some(url)) => match v8::String::new(scope, &url) {
-            Some(url) => rv.set(url.into()),
-            None => rv.set_null(),
-        },
-        Ok(None) => rv.set_null(),
-        Err(()) => {
-            let message = format!("Failed to set the 'protocol' property on 'Location': '{value}' is an invalid protocol.");
-            if let Some(message) = v8::String::new(scope, &message) {
-                crate::clone::throw_dom_exception(scope, message, "SyntaxError");
-            }
-        }
-    }
-}
 
 fn url_can_rewrite(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (current, target) = (usv(scope, args.get(0)), usv(scope, args.get(1)));
@@ -670,13 +648,6 @@ fn urlencoded_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 pub(crate) fn javascript_url_source(href: &str) -> String {
     let encoded = href.get(..11).filter(|s| s.eq_ignore_ascii_case("javascript:")).map_or(href, |_| &href[11..]);
     percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned()
-}
-// __dom.javascriptUrlSource(href) -> the script the `javascript:` URL `href` (serialized) runs (`javascript_url_source`).
-fn javascript_url_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let href = usv(scope, args.get(0));
-    if let Some(string) = v8::String::new(scope, &javascript_url_source(&href)) {
-        rv.set(string.into());
-    }
 }
 
 #[cfg(test)]

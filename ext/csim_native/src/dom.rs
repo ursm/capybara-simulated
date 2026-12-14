@@ -3650,6 +3650,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::viewport::install(scope, ns, context_id);
     crate::navigator::install(scope, ns, context_id);
     crate::navigation_plan::install(scope, ns, context_id);
+    crate::location_navigation::install(scope, ns, context_id);
+    crate::javascript_urls::install(scope, ns, context_id);
     crate::module_map::install(scope, ns, context_id);
     crate::canvas_path::install(scope, ns, context_id);
     crate::dom_matrix::install(scope, ns, context_id);
@@ -3718,7 +3720,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     // Free a disposed realm's state and nodes — csim calls this before tearing down a frame realm (main
     // reuses id 0). Takes an explicit id (the realm being dropped), not the caller's own.
     register(scope, ns, "dropRealm", drop_realm, context_id);
-    register(scope, ns, "discardRealm", discard_realm, context_id);
+    register(scope, ns, "discardRealm", discard_realm_op, context_id);
     register(scope, ns, "forgetRealmObjects", forget_realm_objects, context_id);
     // The layout walk's reuse counts (the pass itself, `ensureLayout`, is walk_ops.rs's).
     register(scope, ns, "layoutMeasureCounts", layout_measure_counts, context_id);
@@ -6271,16 +6273,19 @@ fn forget_realm_objects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         dom(scope).forget_realm_objects(cid);
     }
 }
-fn discard_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+fn discard_realm_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     if let Some(cid) = args.get(0).int32_value(scope) {
-        crate::pointer::realm_gone(scope, cid);
-        dom(scope).arena.discard_realm(cid);
-        // (…its channels and ports, which a document no longer fully active delivers nothing to — its signals stay: a
-        // removed frame's script, which its parent may still call, aborts what it made as before)
-        dom(scope).forget_realm_objects(cid);
-        crate::agents::drop_realm(scope, cid);   // (…and the agent it was: nothing of it can run any more)
-        crate::html_parse::drop_realm(scope, cid, true);   // (…and its parses, aborted: its document is destroyed)
+        discard_realm(scope, cid);
     }
+}
+pub(crate) fn discard_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    crate::pointer::realm_gone(scope, cid);
+    dom(scope).arena.discard_realm(cid);
+    // (…its channels and ports, which a document no longer fully active delivers nothing to — its signals stay: a
+    // removed frame's script, which its parent may still call, aborts what it made as before)
+    dom(scope).forget_realm_objects(cid);
+    crate::agents::drop_realm(scope, cid);   // (…and the agent it was: nothing of it can run any more)
+    crate::html_parse::drop_realm(scope, cid, true);   // (…and its parses, aborted: its document is destroyed)
 }
 fn drop_realm(
     scope: &mut v8::PinScope<'_, '_>,

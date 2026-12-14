@@ -1411,9 +1411,8 @@ module Capybara
         # leaves the about:blank document, so only its side effects (e.g.
         # `parent.foo()`) take effect — run as every javascript: URL is (url-parse.js `evaluateJavascriptSource`:
         # a top-level Script, an object result never walked, a throw reported at the frame's `onerror`) — and
-        # evaluated as nothing in a frame sandboxed against scripts, where scripting is disabled
-        # (document-origin.js `scriptsSandboxed`).
-        unless (js_url_source = load['jsUrlSource']).nil? || V8Runtime.engine_call(realm, 'scriptsSandboxed')
+        # evaluated as nothing in a frame sandboxed against scripts, where scripting is disabled.
+        if (js_url_source = load['jsUrlSource'])
           begin
             result = V8Runtime.engine_call(realm, 'evaluateJavascriptSource', js_url_source.to_s)
             walks_guarded { V8Runtime.engine_call(realm, 'loadDocument', result, 'text/html') } if result.is_a?(String)
@@ -1519,7 +1518,7 @@ module Capybara
         # Mark it a top-level window realm: its location's navigations planned in its own realm's plan, which the host
         # takes for it (`consume_pending_window_nav`), as the page's are its own. That a script may close it, and the
         # realm that opened it (its `window.opener`), are the engine's (`setSteppedWindow` below), by the window's key:
-        # the realm of its first document, which a document it navigates to keeps (window.js `windowKey`).
+        # the realm of its first document, which a document it navigates to keeps (navigables.rs `window_key`).
         window_key ||= realm.id
         V8Runtime.engine_call(realm, 'realmIdentify', 'windowKey', window_key.to_i)
         # `window.open()` with no URL opens about:blank — that IS the new document's URL, and a
@@ -1783,7 +1782,7 @@ module Capybara
           end
           nil
         })
-        # A javascript: URL's source (url-parse.js `runJavascriptURL`), run as a top-level Script, as HTML runs it — its
+        # A javascript: URL's source (url-parse.js `evaluateJavascriptSource`), run as a top-level Script, as HTML runs it — its
         # declarations the global's wherever they sit — its completion value handed back only where it is a primitive:
         # a string replaces the document, and an object it ends with (`javascript:window.open(…)`'s Window) is never
         # walked. A throw is rethrown as the value thrown, which the caller reports.

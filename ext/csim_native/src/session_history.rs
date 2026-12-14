@@ -404,7 +404,7 @@ struct Traversable {
     // way a navigation begins writing it: a location, hyperlink or form navigation planned, a `javascript:` URL's
     // (navigation_plan.rs), a frame's `src` (frame_navigation.rs), the host's own (navigate.rs, `begin_navigation`) —
     // one begun replacing the one before it, a traversal applied making it "traversal" (`go_to`). What a `javascript:`
-    // URL's task (navigation_plan.rs `javascriptOngoing`) and a navigation waiting to be made again (one deferred on an
+    // URL's task (javascript_urls.rs `javascriptURLSource`) and a navigation waiting to be made again (one deferred on an
     // activating service worker: navigate.rs `defer`) are judged by.
     ongoing: HashMap<u32, u64>,
     next_ongoing: u64,
@@ -2987,7 +2987,6 @@ fn plan_on(t: &mut Traversable, planned: Planned) {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "traversableClosing", traversable_closing_op, context_id);
     crate::dom::register(scope, ns, "setSessionHistory", set_session_history, context_id);
     crate::dom::register(scope, ns, "sessionStorageShed", session_storage_shed_op, context_id);
     crate::dom::register(scope, ns, "historyLength", history_length_op, context_id);
@@ -2996,23 +2995,19 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "applyTraversal", apply_traversal_op, context_id);
     crate::dom::register(scope, ns, "windowsTraversing", windows_traversing_op, context_id);
     crate::dom::register(scope, ns, "historyUpdate", history_update_op, context_id);
-    crate::dom::register(scope, ns, "navigateToFragment", navigate_to_fragment_op, context_id);
     crate::dom::register(scope, ns, "historyScrollRestoration", history_scroll_restoration_op, context_id);
     crate::dom::register(scope, ns, "frameNavigable", frame_navigable_op, context_id);
     crate::dom::register(scope, ns, "frameEntry", frame_entry_op, context_id);
     crate::dom::register(scope, ns, "beginFrameEntry", begin_frame_entry_op, context_id);
 }
 
-// __dom.traversableClosing() -> whether the top-level traversable of the isolate's page is closing or closed (HTML's
-// `closed` getter: its "is closing", which a `close()` set as it was asked), or gone.
-fn traversable_closing_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let id = crate::dom::realm(scope, 0).navigables.history;
-    let traversable = histories().1.get(&id).and_then(Weak::upgrade);
-    let closing = traversable.is_none_or(|t| {
-        let t = t.lock().unwrap_or_else(PoisonError::into_inner);
+// Whether top-level traversable `id` — the isolate's page's — is closing or closed (HTML's `closed` getter: its "is
+// closing", which a `close()` set as it was asked), or gone.
+pub(crate) fn traversable_closing(id: u64) -> bool {
+    histories().1.get(&id).and_then(Weak::upgrade).is_none_or(|t| {
+        let t = lock(&t);
         t.closed || t.asked.closing
-    });
-    rv.set_bool(closing);
+    })
 }
 
 // __dom.setSessionHistory(id) — the session history of the isolate's window (`SessionHistory#id`), the host's to say.
@@ -3479,31 +3474,26 @@ fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state
         lock(&frame.traversable).update(frame.nav, frame.parent_nav, url, state, push);
     }
 }
-// __dom.navigateToFragment(url, replace) -> [oldURL, newURL], the calling realm's document navigated to a fragment of its
-// own — HTML "navigate to a fragment" — or undefined where `url` (resolved against the document's URL) is none of its
-// fragments (HTML "navigate": a URL with a fragment, `#` too, equal to the document's but for their fragments).
-// Its history entry pushed — but for the URL the document is at already, which REPLACES it ("auto" history handling),
-// and a `location.replace()`'s, `replace` — in the session history of the realm's navigable (`historyUpdate`), its
-// classic history state none, while its location is still the one the document is at (a frame's first entry is made of
-// it: `frame_entry`); then the document's URL the new one. The rest of "update document for history step application"
-// — the state restored, `popstate`, `hashchange` queued — and the scroll to the fragment are the bindings'
-// (location.js `tryFragmentNavigate`).
-fn navigate_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let dest = args.get(0).to_rust_string_lossy(scope);
-    let replace = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
+// Realm `cid`'s document navigated to a fragment of its own — HTML "navigate to a fragment" — as `(oldURL, newURL)`, or none
+// where `url` (resolved against the document's URL) is none of its fragments (HTML "navigate": a URL with a fragment, `#`
+// too, equal to the document's but for their fragments): assigning a fragmentless URL its own reloads. Its history entry
+// pushed — but for the URL the document is at already, which REPLACES it ("auto" history handling), and a
+// `location.replace()`'s, `replace` — in the session history of the realm's navigable (`history_update`), its classic
+// history state none, while its location is still the one the document is at (a frame's first entry is made of it:
+// `frame_entry`); then the document's URL the new one. The rest of "update document for history step application" — the
+// state restored, `popstate`, `hashchange` queued — and the scroll to the fragment are the bindings' (location.js
+// `navigatedToFragment`).
+pub(crate) fn navigate_to_fragment(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, replace: bool) -> Option<(String, String)> {
     let old = arena.location.href().to_owned();
-    let Ok(new) = ada_url::Url::parse(&dest, Some(&old)).map(|url| url.href().to_owned()) else { return };
+    let new = ada_url::Url::parse(url, Some(&old)).ok()?.href().to_owned();
     if !crate::url_ops::is_fragment_navigation(&old, &new) {
-        return;
+        return None;
     }
     history_update(arena, cid, &new, None, !replace && new != old);
     arena.location.set_url(&new);
     // (…a URL change observable progress: the settle generation moves on it as on a DOM mutation, as `setLocationURL`)
     arena.note_state_changed();
-    let (Some(old), Some(new)) = (v8::String::new(scope, &old), v8::String::new(scope, &new)) else { return };
-    rv.set(v8::Array::new_with_elements(scope, &[old.into(), new.into()]).into());
+    Some((old, new))
 }
 // __dom.historyScrollRestoration(manual) -> the scroll restoration mode of the active session history entry of the calling
 // realm's navigable — 'manual' or 'auto' — or, `manual` given, that one made it (HTML's History `scrollRestoration`: the

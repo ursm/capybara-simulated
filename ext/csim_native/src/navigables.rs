@@ -697,6 +697,9 @@ impl RealmArena {
     pub(crate) fn stepped_windows(&self) -> Vec<i32> {
         self.navigables.windows.clone()
     }
+    pub(crate) fn is_stepped_window(&self, realm: i32) -> bool {
+        self.navigables.windows.contains(&realm)
+    }
     // …and the realms whose documents are the active documents of child navigables now (each frame's), in no order.
     pub(crate) fn linked_frame_realms(&self) -> Vec<i32> {
         self.navigables.containers.keys().copied().filter(|&r| self.live_container(r).is_some()).collect()
@@ -1389,6 +1392,11 @@ impl RealmArena {
             _ => LinkRoute::Plan(target),
         }
     }
+    // Whether realm `realm`'s window is the isolate's page, the top-level window the host made it for, not one `window.open`
+    // made in it nor a frame's.
+    fn page_window(&self, realm: i32) -> bool {
+        self.window_key(realm) == 0 && self.top_level_realm(realm) == realm
+    }
     // Whether realm `cid`'s document is the page's: a top-level one's that no `window.open` made.
     pub(crate) fn is_page(&self, cid: i32) -> bool {
         self.top_level_realm(cid) == cid && !self.realm_state(cid).is_some_and(|s| s.identity.is_window())
@@ -1646,7 +1654,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "auxiliaryRefused", auxiliary_refused, context_id);
     crate::dom::register(scope, ns, "linkRoute", link_route, context_id);
     crate::dom::register(scope, ns, "followHyperlink", follow_hyperlink, context_id);
-    crate::dom::register(scope, ns, "navigationVerdict", navigation_verdict, context_id);
     crate::dom::register(scope, ns, "downloadAllowed", download_allowed, context_id);
     crate::dom::register(scope, ns, "secureContext", secure_context_op, context_id);
     crate::dom::register(scope, ns, "swMayControlNavigation", sw_may_control_navigation_op, context_id);
@@ -1655,27 +1662,29 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "steppedRealms", stepped_realms, context_id);
     crate::dom::register(scope, ns, "realmInTree", realm_in_tree, context_id);
     crate::dom::register(scope, ns, "setSteppedWindow", set_stepped_window, context_id);
-    crate::dom::register(scope, ns, "isSteppedWindow", is_stepped_window, context_id);
-    crate::dom::register(scope, ns, "closeWindow", close_window, context_id);
+    crate::dom::register(scope, ns, "isSteppedWindow", is_stepped_window_op, context_id);
+    crate::dom::register(scope, ns, "closeWindow", close_window_op, context_id);
+    crate::dom::register(scope, ns, "closeWindowNow", close_window_now, context_id);
     crate::dom::register(scope, ns, "reopenWindow", reopen_window, context_id);
-    crate::dom::register(scope, ns, "closeAllowed", close_allowed_op, context_id);
+    crate::dom::register(scope, ns, "windowState", window_state, context_id);
     crate::dom::register(scope, ns, "forgetPageOpenings", forget_page_openings_op, context_id);
     crate::dom::register(scope, ns, "releaseWindowHistory", release_window_history_op, context_id);
     crate::dom::register(scope, ns, "discardWindow", discard_window, context_id);
-    crate::dom::register(scope, ns, "windowClosed", window_closed, context_id);
-    crate::dom::register(scope, ns, "windowOpener", window_opener, context_id);
+    crate::dom::register(scope, ns, "windowClosed", window_closed_op, context_id);
+    crate::dom::register(scope, ns, "opener", opener_op, context_id);
     crate::dom::register(scope, ns, "windowKeyOf", window_key_of, context_id);
+    crate::dom::register(scope, ns, "windowHasOpener", window_has_opener, context_id);
     crate::dom::register(scope, ns, "windowRealmOf", window_realm_of, context_id);
     crate::dom::register(scope, ns, "enterRealm", enter_realm, context_id);
     crate::dom::register(scope, ns, "exitRealm", exit_realm, context_id);
-    crate::dom::register(scope, ns, "entryRealm", entry_realm, context_id);
-    crate::dom::register(scope, ns, "enteredGlobal", entered_global, context_id);
-    crate::dom::register(scope, ns, "locationAccess", location_access, context_id);
+    crate::dom::register(scope, ns, "entryRealm", entry_realm_op, context_id);
+    crate::dom::register(scope, ns, "listenerRealm", listener_realm_op, context_id);
+    crate::dom::register(scope, ns, "checkLocationAccess", check_location_access, context_id);
     crate::dom::register(scope, ns, "incumbentOperation", incumbent_operation, context_id);
     crate::dom::register(scope, ns, "disownOpener", disown_opener, context_id);
-    crate::dom::register(scope, ns, "childOpener", child_opener, context_id);
-    crate::dom::register(scope, ns, "disownChildOpener", disown_child_opener, context_id);
     crate::dom::register(scope, ns, "ownContainer", own_container, context_id);
+    crate::dom::register(scope, ns, "frameElement", frame_element_op, context_id);
+    crate::dom::register(scope, ns, "ancestorOrigins", ancestor_origins_op, context_id);
     crate::dom::register(scope, ns, "unloading", unloading, context_id);
     crate::dom::register(scope, ns, "targetUnloading", target_unloading, context_id);
     let linked = crate::dom::dom(scope).arena.navigables.linked.store();
@@ -1873,10 +1882,11 @@ fn download_allowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // __dom.followHyperlink(nid, newWindow) -> what HTML "follow the hyperlink" of the hyperlink `nid` comes to, in the calling
 // realm — its node document's, whose bindings follow it — as `[how, url, target, features]`, undefined for nothing more to
 // do: nothing from a document that is not fully active (step 1: an `<a>`'s "cannot navigate"), nor for an `href` (an SVG
-// `<a>`'s XLink one where it has none) that parses to no URL against its document's base URL. Its target `_blank` where
+// `<a>`'s XLink one where it has none) that parses to no URL against its document's base URL, nor for a `javascript:` URL
+// whose script this navigable runs (javascript_urls.rs `run`). Its target `_blank` where
 // the user asked for a new window (`newWindow`: a trusted click with Control, Meta or Shift held), else its own
-// (url_ops.rs `element_target`). A `javascript:` URL's script run in the navigable that target chooses: this one's
-// ("script"), or another's through the window open steps ("open", `features` its noopener's: a new window with none has
+// (url_ops.rs `element_target`). A `javascript:` URL's script run in another navigable that target
+// chooses goes through the window open steps ("open", `features` its noopener's: a new window with none has
 // an opaque origin, which runs no javascript: URL of this document's — Chrome); a `download` link's resource planned to
 // be saved (none from a document sandboxed against downloads: HTML "allowed to download"), under the referrer policy its
 // `rel` / `referrerpolicy` set (Firefox 159 follows both and Chrome 156 the attribute: measured 2026-10-31); anything
@@ -1896,11 +1906,11 @@ fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Some(url) = href.and_then(|href| arena.parse_document_url(doc, &href)) else { return };
     let (how, features) = if url.protocol() == "javascript:" {
         if arena.targets_own(cid, &target) {
-            ("script", "")
-        } else {
-            let rel = arena.get(id).and_then(|n| n.plain_attr("rel")).unwrap_or_default();
-            ("open", if crate::token_list::noopener(crate::token_list::link_types(rel), &String::from_utf16_lossy(&target)) { "noopener" } else { "" })
+            crate::javascript_urls::run(scope, cid, url.href());
+            return;
         }
+        let rel = arena.get(id).and_then(|n| n.plain_attr("rel")).unwrap_or_default();
+        ("open", if crate::token_list::noopener(crate::token_list::link_types(rel), &String::from_utf16_lossy(&target)) { "noopener" } else { "" })
     } else if let Some(download) = download {
         let realm = arena.get(id).map_or(cid, |n| n.realm);
         if !arena.sandboxed(realm, crate::sandbox::DOWNLOADS) {
@@ -1952,20 +1962,8 @@ fn link_route(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // A realm id argument — none for anything but an int32 (no `valueOf` run to make one).
-fn realm_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<i32> {
+pub(crate) fn realm_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<i32> {
     value.is_int32().then(|| value.int32_value(scope)).flatten()
-}
-// __dom.navigationVerdict(source, target, url, checkAllowed) -> `RealmArena::navigation_verdict` — "refused" for a
-// source or target that is no realm id.
-fn navigation_verdict(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(source), Some(target)) = (realm_arg(scope, args.get(0)), realm_arg(scope, args.get(1))) else {
-        return rv.set(v8::String::new(scope, "refused").unwrap().into());
-    };
-    let url = args.get(2).to_rust_string_lossy(scope);
-    let check_allowed = args.get(3).is_true();
-    let cid = realm_id(scope, &args);
-    let verdict = crate::dom::realm(scope, cid).navigation_verdict(source, target, &url, check_allowed);
-    rv.set(v8::String::new(scope, verdict).unwrap().into());
 }
 // A new window as the bindings and the host take it: `{opener, name, sandbox}` (`NewWindow`).
 fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) -> [(&'static str, v8::Local<'s, v8::Value>); 3] {
@@ -2150,30 +2148,101 @@ fn set_stepped_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 }
 
 // __dom.isSteppedWindow() -> whether the calling realm is such a window's: one whose tasks the page's event loop runs.
-fn is_stepped_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn is_stepped_window_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::dom(scope).arena.navigables.windows.contains(&cid));
+    rv.set_bool(crate::dom::dom(scope).arena.is_stepped_window(cid));
 }
 
-// The ops below take a window by its key (`window_keys`): the one the host told its realm (realm_identity.rs
-// `realmIdentify('windowKey', …)`), else the realm's id.
-// __dom.closeWindow(key) -> whether the window, one a script opened, closed (`close_window`).
-// __dom.reopenWindow(key) — `reopen_window`.
+// The ops below are of the calling realm's window — by its key: that of the window `window.open` made whose document it is,
+// which outlives the realms its navigations replace it with, so a reference held across one still asks about the window it
+// is, else the realm's id (`window_key`).
+// __dom.closeWindow() -> what a script's `close()` of it comes to: `CLOSE_QUEUED`, closing at once — `closed`, no window its
+// name finds — keeping the system focus until its browsing context is discarded (`focus_chain`, `discard_window`), and
+// closed as a task of its event loop (HTML "close a top-level traversable"), which the bindings queue; `CLOSE_PAGE`, the
+// isolate's page — a window of a browsing context group of its own — the host's to close the same way, where it is
+// script-closable (Browser#script_close); or `CLOSE_NONE`: one the user opened, as a browser ignores it, a frame's, one
+// closing already, and any where the calling script's browsing context — the entry realm's — may not (`close_allowed`).
+const CLOSE_NONE: u32 = 0;
+const CLOSE_QUEUED: u32 = 1;
+const CLOSE_PAGE: u32 = 2;
+fn close_window_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let source = entry_realm(scope, cid).unwrap_or(cid);
+    let arena = crate::dom::realm(scope, cid);
+    let key = arena.window_key(cid);
+    rv.set_uint32(if !arena.close_allowed(source, cid) {
+        CLOSE_NONE
+    } else if arena.close_window(key) {
+        CLOSE_QUEUED
+    } else if arena.page_window(cid) {
+        CLOSE_PAGE
+    } else {
+        CLOSE_NONE
+    });
+}
+// __dom.closeWindowNow() -> whether it was, closed by the user (Capybara's `Window#close`) with no page asked: false for one
+// gone already.
+fn close_window_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let open = !arena.navigables.lost_navigable(cid);
+    if open {
+        arena.close_window(arena.window_key(cid));
+    }
+    rv.set_bool(open);
+}
+// __dom.reopenWindow() — `reopen_window`.
 fn reopen_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(key) = args.get(0).int32_value(scope) else { return };
     let cid = realm_id(scope, &args);
-    crate::dom::realm(scope, cid).reopen_window(key);
+    let arena = crate::dom::realm(scope, cid);
+    arena.reopen_window(arena.window_key(cid));
 }
-fn close_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(realm) = args.get(0).int32_value(scope) else { return rv.set_bool(false) };
+// __dom.windowState() -> whether it is gone — its browsing context discarded, 2 — or closing, 1, or neither, 0.
+fn window_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).close_window(realm));
+    let arena = crate::dom::realm(scope, cid);
+    rv.set_uint32(if arena.navigables.lost_navigable(cid) { 2 } else { u32::from(arena.window_closing(cid)) });
 }
-// __dom.closeAllowed(source, target) -> `close_allowed`.
-fn close_allowed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(source), Some(target)) = (args.get(0).int32_value(scope), args.get(1).int32_value(scope)) else { return rv.set_bool(false) };
+// __dom.windowClosed() -> HTML's Window `closed`: its browsing context gone, or it or — the page's — its top-level traversable
+// closing (session_history.rs `traversable_closing`).
+fn window_closed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).close_allowed(source, target));
+    let arena = crate::dom::realm(scope, cid);
+    let closing = arena.navigables.lost_navigable(cid) || arena.window_closing(cid);
+    rv.set_bool(closing || arena.page_window(cid) && crate::session_history::traversable_closing(arena.navigables.history));
+}
+// __dom.opener() -> the realm of the document its browsing context's opener shows now — the window that opened a top-level one,
+// or the one whose `window.open` last chose it, a frame's too, which has one only so (`set_opener`) — -1 for none: its own
+// browsing context gone, or one its page disowned. __dom.disownOpener(): it did (`opener = null`).
+fn opener_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let opener = if arena.navigables.lost_navigable(cid) {
+        None
+    } else if arena.top_level_realm(cid) == cid {
+        arena.window_opener(arena.window_key(cid))
+    } else {
+        arena.child_opener(cid)
+    };
+    rv.set_int32(opener.unwrap_or(-1));
+}
+fn disown_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    if arena.top_level_realm(cid) == cid {
+        arena.disown_opener(arena.window_key(cid));
+    } else {
+        arena.disown_child(cid);
+    }
+}
+// __dom.windowHasOpener(realm) -> whether the browsing context of the window realm `realm` is an auxiliary one whose opener is
+// there, not disowned (`window_opener`): one whose target name a navigation to another origin keeps (navigation_commit.rs).
+fn window_has_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let realm = args.get(0).int32_value(scope).unwrap_or(-1);
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let key = arena.navigables.window_keys.get(&realm).copied();
+    rv.set_bool(key.is_some_and(|key| arena.window_opener(key).is_some()));
 }
 // __dom.releaseWindowHistory() — `release_window_history` of the calling realm's window.
 fn release_window_history_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -2185,27 +2254,16 @@ fn forget_page_openings_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let cid = realm_id(scope, &args);
     crate::dom::realm(scope, cid).forget_page_openings();
 }
-// __dom.discardWindow(key) — the window a script closed discarded (`discard_window`), the system focus it had given back
-// with its events (focus_update.rs `window_takes_system_focus`).
+// __dom.discardWindow() — the window closed discarded (`discard_window`), the system focus it had given back with its events
+// (focus_update.rs `window_takes_system_focus`), and its realm inert (dom.rs `discard_realm`): no task of it runs after, a
+// message posted to it after its close among them (HTML: a task whose document is not fully active is not runnable).
 fn discard_window(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(realm) = args.get(0).int32_value(scope) else { return };
     let cid = realm_id(scope, &args);
-    if let Some(top) = crate::dom::realm(scope, cid).discard_window(realm) {
+    let arena = crate::dom::realm(scope, cid);
+    if let Some(top) = arena.discard_window(arena.window_key(cid)) {
         crate::focus_update::window_takes_system_focus(scope, top);
     }
-}
-// __dom.windowClosed(key) -> whether a script closed the window (`window_closed`).
-fn window_closed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(realm) = args.get(0).int32_value(scope) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).window_closed(realm));
-}
-// __dom.windowOpener(key) -> the realm that opened the window, -1 for none or for one its page disowned
-// (`window_opener`).
-fn window_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(realm) = args.get(0).int32_value(scope) else { return rv.set_int32(-1) };
-    let cid = realm_id(scope, &args);
-    rv.set_int32(crate::dom::realm(scope, cid).window_opener(realm).unwrap_or(-1));
+    crate::dom::discard_realm(scope, cid);
 }
 // __dom.windowKeyOf(realm) -> the key of the window realm `realm`'s document is a document of, -1 for a realm that is no
 // window's (`window_keys`).
@@ -2222,10 +2280,8 @@ fn window_realm_of(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set_int32(crate::dom::realm(scope, cid).navigables.window_realms.get(&key).copied().unwrap_or(-1));
 }
 // __dom.enterRealm(realm) -> the entry realm before — realm `realm`'s script about to run, the entry realm while it does
-// (`Navigables::entry`; -1 none: no realm entered by name, the entered context's — `enteredGlobal`) — and
+// (`Navigables::entry`; -1 none: no realm entered by name, the entered context's — `entry_realm`) — and
 // __dom.exitRealm(before): it ran, the one before the entry realm again (-1 none).
-// __dom.entryRealm() -> the entry realm, -1 for none: the document whose URL a Location's `href` setter, `assign()` and
-// `replace()` parse theirs against (location.js `entryURL`).
 fn enter_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = args.get(0).int32_value(scope).filter(|&r| r >= 0);
     let cid = realm_id(scope, &args);
@@ -2238,42 +2294,44 @@ fn exit_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let cid = realm_id(scope, &args);
     crate::dom::realm(scope, cid).navigables.entry = before;
 }
-fn entry_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// The entry realm — that of HTML's entry settings object: the one entered by name, else that of V8's entered — or, as a
+// microtask runs, its — context, the host having entered the context of the script it runs and of the task it dispatches, a
+// promise job its handler's (HTML: a job's script's settings object is its entry): realm `cid`, whose op is asking, where
+// that is the current one, asked of nothing more. None for a context of no realm's (`realm_of_global`).
+pub(crate) fn entry_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<i32> {
+    if let Some(entry) = crate::dom::dom(scope).arena.navigables.entry {
+        return Some(entry);
+    }
+    let entered = scope.get_entered_or_microtask_context();
+    if entered == scope.get_current_context() {
+        return Some(cid);
+    }
+    let global = entered.global(scope);
+    crate::dom::realm_of_global(scope, global)
+}
+// __dom.entryRealm() -> `entry_realm`, -1 for none.
+fn entry_realm_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    rv.set_int32(crate::dom::realm(scope, cid).navigables.entry.unwrap_or(-1));
+    rv.set_int32(entry_realm(scope, cid).unwrap_or(-1));
 }
-// __dom.enteredGlobal() -> the global of V8's entered — or, as a microtask runs, its — context: the entry realm where
-// none is entered by name (`entryRealm`), the host having entered the context of the script it runs and of the task it
-// dispatches, a promise job its handler's (HTML: a job's script's settings object is its entry).
-fn entered_global(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let context = scope.get_entered_or_microtask_context();
-    let global = context.global(scope);
-    rv.set(global.into());
+// __dom.listenerRealm() -> the realm entered by name — of the event listener running, of the script the host runs — -1 for
+// none.
+fn listener_realm_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_int32(crate::dom::dom(scope).arena.navigables.entry.unwrap_or(-1));
 }
-// __dom.locationAccess() -> whether the entry settings object's script may use the members of the calling realm's
-// Location (HTML: "If this's relevant Document is non-null and its origin is not same origin-domain with the entry
+// __dom.checkLocationAccess(): a SecurityError where the entry settings object's script may not use the members of the calling
+// realm's Location (HTML: "If this's relevant Document is non-null and its origin is not same origin-domain with the entry
 // settings object's origin, then throw"): it may where its browsing context is gone, its relevant Document null; where
-// the entry realm — the one the host entered by name, else the entered context's — is this one, the entered context the
-// current one asked of nothing more; and where it is same origin-domain with this one (realm_location.rs
-// `same_origin_domain`). An entered context of no realm's (`realm_of_global`) may not: fail CLOSED.
-fn location_access(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// the entry realm (`entry_realm`) is this one; and where it is same origin-domain with this one (realm_location.rs
+// `same_origin_domain`). An entered context of no realm's may not: fail CLOSED.
+fn check_location_access(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let named = crate::dom::dom(scope).arena.navigables.entry;
-    let entry = match named {
-        Some(entry) => Some(entry),
-        None => {
-            let entered = scope.get_entered_or_microtask_context();
-            if entered == scope.get_current_context() {
-                Some(cid)
-            } else {
-                let global = entered.global(scope);
-                crate::dom::realm_of_global(scope, global)
-            }
-        }
-    };
+    let entry = entry_realm(scope, cid);
     let arena = &crate::dom::dom(scope).arena;
     let allowed = arena.navigables.lost_navigable(cid) || entry.is_some_and(|e| e == cid || arena.realms_same_origin_domain(cid, e));
-    rv.set_bool(allowed);
+    if !allowed {
+        crate::clone::throw_named(scope, "SecurityError", "Blocked a frame from accessing a cross-origin frame.");
+    }
 }
 // __dom.incumbentOperation(steps, name, length) -> an operation `name` of `length` arguments, a native function of this
 // realm, whose call is `steps.call(this, incumbent, ...args)` — `incumbent` the global of the incumbent realm, HTML's
@@ -2287,7 +2345,7 @@ fn location_access(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // JavaScript is on the stack — where HTML's HostMakeJobCallback keeps the incumbent of the `then` that queued it. V8
 // records no incumbent with a promise reaction job (a justified gap, CLAUDE.md).
 // (Whose it is: `postMessage`'s source — HTML "window post message steps" 8 —, a Location's navigation's initiator
-// — "Location-object navigate"'s source document, location.js `navigateAs` — and the incumbent a [[Set]] on a
+// — "Location-object navigate"'s source document, location_navigation.rs `allowed_navigation` — and the incumbent a [[Set]] on a
 // Document hands its `incumbent` members: webidl.js `legacyPlatformObject`.)
 fn incumbent_operation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(steps) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
@@ -2317,24 +2375,6 @@ fn call_with_incumbent(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         rv.set(result);
     }
 }
-// __dom.disownOpener(key) — the window's page set its `opener` to null (`disown_opener`).
-fn disown_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(realm) = args.get(0).int32_value(scope) else { return };
-    let cid = realm_id(scope, &args);
-    crate::dom::realm(scope, cid).disown_opener(realm);
-}
-
-// __dom.childOpener() -> the realm whose browsing context is the calling realm's child navigable's opener, -1 for none
-// (`child_opener`); __dom.disownChildOpener(): none from here on (`opener = null`).
-fn child_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_int32(crate::dom::realm(scope, cid).child_opener(cid).unwrap_or(-1));
-}
-fn disown_child_opener(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    crate::dom::realm(scope, cid).disown_child(cid);
-}
-
 // __dom.ownContainer() -> the container whose navigable this realm's document is the active document of — its
 // `frameElement`, before its origin is asked — or null: a top-level one's, or a frame's removed or navigated away from.
 fn own_container(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -2342,6 +2382,26 @@ fn own_container(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let arena = crate::dom::realm(scope, cid);
     let container = arena.live_container(cid).filter(|&c| arena.frame_realm(c) == Some(cid));
     rv.set(crate::dom::node_value(scope, container));
+}
+
+// __dom.frameElement() -> the same — null to a document not same origin-domain with its node document, a cross-origin or a
+// sandboxed one (HTML §7.2.3.4: by the origins' keys and domains, an opaque one shared — a child that inherited it — same, a
+// new one not).
+fn frame_element_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let container = arena.live_container(cid).filter(|&c| arena.frame_realm(c) == Some(cid));
+    let container = container.filter(|&c| arena.get(c).is_some_and(|n| arena.realms_same_origin_domain(cid, n.realm)));
+    rv.set(crate::dom::node_value(scope, container));
+}
+// __dom.ancestorOrigins() -> the origins of the calling realm's document's ancestors, nearest first: its parent's, its
+// parent's parent's, … — "null" for an opaque one, and for one whose realm is gone (HTML's Location `ancestorOrigins`).
+fn ancestor_origins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let origins: Vec<String> = arena.ancestor_realms(cid).into_iter().map(|r| arena.realm_state_mut(r).map_or_else(|| "null".to_owned(), |st| st.location.origin().to_owned())).collect();
+    let items: Vec<v8::Local<v8::Value>> = origins.iter().filter_map(|o| v8::String::new(scope, o)).map(Into::into).collect();
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // __dom.unloading(realm) -> whether the realm's document is being unloaded or asked whether it may be now — its unload

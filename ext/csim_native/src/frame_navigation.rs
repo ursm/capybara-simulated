@@ -208,12 +208,6 @@ pub(crate) enum HostNavigation {
     Submit { request: v8::Global<v8::Value>, source: i32, referrer: (String, String), held: bool },
 }
 
-// What `planFrameLocation` made of a navigation: none (the frame has no navigable), one planned, or one to a fragment of
-// the frame's document, which navigates within it at once (HTML "navigate to a fragment"), the bindings' to make.
-const PLANNED_NONE: u32 = 0;
-const PLANNED: u32 = 1;
-const PLANNED_FRAGMENT: u32 = 2;
-
 type Hosted = HashMap<NodeId, (u64, HostNavigation)>;
 
 #[derive(Default)]
@@ -423,14 +417,10 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "frameSrcdocCommits", frame_srcdoc_commits, context_id);
     crate::dom::register(scope, ns, "frameLoadingSrcdoc", frame_loading_srcdoc, context_id);
     crate::dom::register(scope, ns, "frameTraversalSrcdoc", frame_traversal_srcdoc, context_id);
-    crate::dom::register(scope, ns, "frameSubmissionPlanned", frame_submission_planned, context_id);
     crate::dom::register(scope, ns, "frameDestination", frame_destination, context_id);
     crate::dom::register(scope, ns, "cancelFrameNavigation", cancel_frame_navigation, context_id);
     crate::dom::register(scope, ns, "stopFrameLoading", stop_frame_loading, context_id);
     crate::dom::register(scope, ns, "stopChildFramesLoading", stop_child_frames_loading, context_id);
-    crate::dom::register(scope, ns, "cancelFrameLocation", cancel_frame_location, context_id);
-    crate::dom::register(scope, ns, "planFrameLocation", plan_frame_location, context_id);
-    crate::dom::register(scope, ns, "planFrameReload", plan_frame_reload, context_id);
     crate::dom::register(scope, ns, "navigationTurnQueued", navigation_turn_queued, context_id);
     crate::dom::register(scope, ns, "navigationTurnDelay", navigation_turn_delay, context_id);
     crate::dom::register(scope, ns, "navigationTurnKey", navigation_turn_key, context_id);
@@ -603,7 +593,7 @@ fn frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 
 // The blob a navigation of container `container`'s navigable to a `blob:` URL took as it began, `(url, bytes, type)`,
 // carried as its pending blob (`CONTENT_PENDING_BLOB`) — none where it took none, an earlier one's dropped all the same
-// (blob_urls.rs `frameNavBlob`).
+// (blob_urls.rs `carry_navigation_blob`).
 pub(crate) fn carry_pending_blob(scope: &mut v8::PinScope<'_, '_>, container: NodeId, blob: Option<(String, Vec<u8>, String)>) {
     let arena = &mut crate::dom::dom(scope).arena;
     let content = blob.map(|(url, bytes, ty)| Content { url: url.encode_utf16().collect(), bytes, content_type: ty.encode_utf16().collect(), ..Content::default() });
@@ -611,6 +601,20 @@ pub(crate) fn carry_pending_blob(scope: &mut v8::PinScope<'_, '_>, container: No
         return;
     }
     arena.frame_navigation(container).contents[CONTENT_PENDING_BLOB] = content;
+}
+
+// A `javascript:` URL's string result, `markup`, the document the navigation of `container`'s navigable carries at `url`, made
+// with the policy container `policies` (`CONTENT_NAV`).
+pub(crate) fn carry_document(arena: &mut RealmArena, container: NodeId, url: &str, markup: String, (policy, csp): (String, Option<String>)) {
+    let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    arena.frame_navigation(container).contents[CONTENT_NAV] = Some(Content {
+        url: units(url),
+        bytes: markup.into_bytes(),
+        content_type: units("text/html;charset=utf-8"),
+        referrer: Vec::new(),
+        policy: units(&policy),
+        csp: units(csp.as_deref().unwrap_or_default()),
+    });
 }
 
 // __dom.setFrameContent(containerNid, slot, url, bytes, contentType[, referrer[, policy[, csp]]]) — the document the
@@ -693,13 +697,6 @@ fn frame_destination(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let frame = arena.live_container(realm).and_then(|c| arena.get(c)).is_some_and(|n| n.is_html_named("frame"));
     rv.set(crate::subresource_obtain::text(scope, if frame { "frame" } else { "iframe" }));
 }
-// __dom.frameSubmissionPlanned(containerNid) -> whether a form's submission plans to navigate the container's navigable.
-fn frame_submission_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).frame_navigations.submission_planned(container));
-}
-
 // __dom.hostCommitBegins(containerNid) -> whether a navigation its attributes began was under way: the document the host's
 // navigation made about to run — one its `load` handler begins of the frame after it the frame's next.
 fn host_commit_begins(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -744,45 +741,41 @@ fn frame_traversal_srcdoc(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 pub(crate) fn abort_document(arena: &mut crate::dom::RealmArena, realm: i32) -> bool {
     arena.realm_document(realm).is_some_and(|doc| arena.document_states.lifecycle_mut(doc).abort_parser(false))
 }
-// __dom.planFrameLocation(realm, url, replace, initiatorRealm, policy, activated) -> PLANNED_*: a navigation of frame
-// realm `realm`'s navigable — the calling realm's for undefined — to `url` planned for the host (`HostNavigation`),
-// replacing the one it planned (a form's of its parent's document among them), its Referer that of the document of
-// `initiatorRealm` — the frame's own for undefined — under `policy` (a link's, '' that document's: referrer.rs
-// `navigation_referrer`), the container's `sandbox` attribute and `activated` taken now; none for a fragment of the
-// frame's document, which the bindings navigate to at once.
-fn plan_frame_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let target = if args.get(0).is_undefined() { cid } else { args.get(0).int32_value(scope).unwrap_or(cid) };
-    let url = args.get(1).to_rust_string_lossy(scope);
-    let replace = args.get(2).is_true();
-    let initiator = if args.get(3).is_null_or_undefined() { target } else { args.get(3).int32_value(scope).unwrap_or(target) };
-    let policy = args.get(4).to_rust_string_lossy(scope);
-    let activated = args.get(5).is_true();
+// A navigation of realm `cid`'s navigable, container `container`'s, to `url` — no fragment of its document, which is navigated
+// to at once (location_navigation.rs) — planned for the host (`HostNavigation`), replacing the one it planned (a form's of its
+// parent's document among them), its Referer that of the document of realm `initiator` under `policy` (a link's, '' that
+// document's: referrer.rs `navigation_referrer`), the container's `sandbox` attribute and `activated` taken now — whether it was:
+// none of a navigable traversing, which HTML "navigate" ignores it for. It ends a `javascript:` URL's begun before it
+// (navigation_plan.rs `plan_javascript`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_location(
+    scope: &mut v8::PinScope<'_, '_>,
+    cid: i32,
+    container: NodeId,
+    url: String,
+    replace: bool,
+    initiator: i32,
+    policy: &str,
+    activated: bool,
+) -> bool {
     let arena = &mut crate::dom::dom(scope).arena;
-    // (…none of a navigable traversing: HTML "navigate" ignores it)
-    let Some(container) = arena.live_container(target).filter(|_| !crate::session_history::traversing_of(arena, target)) else {
-        return rv.set_uint32(PLANNED_NONE);
-    };
-    let here = arena.enter_known(target).map(|a| a.location.href().to_owned());
-    if here.is_some_and(|here| crate::url_ops::is_fragment_navigation(&here, &url)) {
-        return rv.set_uint32(PLANNED_FRAGMENT);
+    if crate::session_history::traversing_of(arena, cid) {
+        return false;
     }
-    let referrer = crate::referrer::navigation_referrer(arena, initiator, &policy);
+    let referrer = crate::referrer::navigation_referrer(arena, initiator, policy);
     let source = crate::referrer::policy_container(arena, initiator);
     let sandbox = arena.get(container).and_then(|n| n.plain_attr("sandbox")).map(str::to_owned);
-    let aborted = abort_document(arena, target);
+    let aborted = abort_document(arena, cid);
     arena.stop_attribute_navigation(container);
     let nav = arena.frame_navigation(container);
     nav.aborted_document = aborted;
     let host = HostNavigation::Navigate { url, replace, initiator, referrer, sandbox, activated, container: source };
     nav.host = Some((crate::navigation_plan::next_planned(), host));
-    rv.set_uint32(PLANNED);
+    crate::session_history::begin_navigation_of(arena, cid, None);
+    true
 }
-// __dom.planFrameReload(): a reload of the calling frame realm's document planned for the host, replacing the navigation
-// its navigable planned.
-fn plan_frame_reload(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let arena = &mut crate::dom::dom(scope).arena;
+// …and a reload of its document, replacing the navigation its navigable planned.
+pub(crate) fn plan_reload(arena: &mut crate::dom::RealmArena, cid: i32) {
     let Some(container) = arena.live_container(cid) else { return };
     let aborted = abort_document(arena, cid);
     let url = arena.enter_known(cid).map(|a| a.location.href().to_owned()).unwrap_or_default();
@@ -905,16 +898,12 @@ impl RealmArena {
     }
 }
 
-// __dom.cancelFrameLocation(containerNid) — a `javascript:` URL's navigation of the container's navigable begun, its ongoing
-// one now, HTML "navigate" setting it before it branches on the URL's scheme (url-parse.js `runJavascriptURL`, dom-nodes.js
-// `_javascriptNavigation`): the navigation the host plans to make of it let go, and the one its attributes began — but not
+// A `javascript:` URL's navigation of container `container`'s navigable begun, its ongoing one now, HTML "navigate" setting it
+// before it branches on the URL's scheme (javascript_urls.rs): the navigation the host plans to make of it let go, and the one its attributes began — but not
 // the form submission it plans to navigate to (`planned`), whose navigation HTML "plan to navigate" begins in a task after,
 // ending that one, nor a reload, which is no ongoing navigation (navigation_plan.rs `let_go`). Chrome and Firefox go on with
 // the one under way; the spec wins, ursm's ruling.
-fn cancel_frame_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
+pub(crate) fn cancel_location(arena: &mut RealmArena, container: NodeId) {
     arena.stop_attribute_navigation(container);
     if let Some(nav) = arena.frame_navigations.0.get_mut(&container) {
         nav.host.take_if(|(_, host)| matches!(host, HostNavigation::Navigate { .. }));

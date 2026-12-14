@@ -55,7 +55,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "blobUrlDelete", blob_url_delete, context_id);
     register(scope, ns, "blobResolve", blob_resolve, context_id);
     register(scope, ns, "navigationBlob", navigation_blob_op, context_id);
-    register(scope, ns, "frameNavBlob", frame_nav_blob, context_id);
 }
 
 // What a `blob:` URL names, as window `window` knows it: a blob of this isolate's store — while the window's registry, the
@@ -142,20 +141,16 @@ fn blob_resolve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     }
 }
 
-// __dom.frameNavBlob(containerNid, url, navigatorRealm) -> whether the navigation of container `containerNid`'s
-// navigable to `blob:` URL `url` took its blob as it began (HTML "navigate": the URL's blob URL entry, which a revoke
-// after it does not take back; File API "obtain a blob object"), carried as its pending blob (frame_navigation.rs
-// `CONTENT_PENDING_BLOB`) — resolved by the realm whose document navigates it, `navigatorRealm`, as the isolate's
-// window knows it (`find`): a URL that realm may not resolve an empty document's, one that names no blob none, the
-// navigation then loading what such a URL loads — false, none carried, where neither the isolate nor the registry knows
-// it (the bindings ask the host: another window of the session may have made it).
-fn frame_nav_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_bool(true);
-    let Some(container) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let url = args.get(1).to_rust_string_lossy(scope);
-    let Some(navigator) = args.get(2).int32_value(scope) else { return };
-    let Some(window) = crate::blob_registry::window_here(scope) else { return };
-    let key = entry_key(&url);
+// Whether the navigation of container `container`'s navigable to `blob:` URL `url` took its blob as it began (HTML
+// "navigate": the URL's blob URL entry, which a revoke after it does not take back; File API "obtain a blob object"),
+// carried as its pending blob (frame_navigation.rs `CONTENT_PENDING_BLOB`), an earlier one's never consumed dropped —
+// resolved by the realm whose document navigates it, `navigator`, as the isolate's window knows it (`find`): a URL that
+// realm may not resolve — of another storage key, a frame's navigation no top-level one — an empty document's, one that
+// names no blob none, the navigation then loading what such a URL loads — false, none carried, where neither the isolate
+// nor the registry knows it (the bindings ask the host: another window of the session may have made it).
+pub(crate) fn carry_navigation_blob(scope: &mut v8::PinScope<'_, '_>, container: crate::dom::NodeId, url: &str, navigator: i32) -> bool {
+    let Some(window) = crate::blob_registry::window_here(scope) else { return true };
+    let key = entry_key(url);
     // (…a navigator whose realm is gone — a script of a document navigated away since — judges nothing)
     let site = crate::blob_registry::site_of(window, &key);
     let usable = match crate::dom::dom(scope).arena.enter_known(navigator) {
@@ -166,15 +161,16 @@ fn frame_nav_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         match find(scope, window, &key, None) {
             None => {
                 crate::frame_navigation::carry_pending_blob(scope, container, None);
-                return rv.set_bool(false);
+                return false;
             }
             Some(found) => found.and_then(|found| found_bytes(scope, found)),
         }
     } else {
         Some((Vec::new(), String::new()))
     };
-    let blob = blob.map(|(bytes, ty)| (url, bytes, if ty.is_empty() { "text/html".to_owned() } else { ty }));
+    let blob = blob.map(|(bytes, ty)| (url.to_owned(), bytes, if ty.is_empty() { "text/html".to_owned() } else { ty }));
     crate::frame_navigation::carry_pending_blob(scope, container, blob);
+    true
 }
 
 // __dom.blobUrlKey(url, revoking) -> `entry_key` — or, `revoking`, `revoked_key` — what the host's registry knows the

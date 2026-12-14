@@ -387,7 +387,7 @@ RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host
   end
 
   # (…a navigation to a javascript: URL its ongoing one until its task runs: one planned before it aborted, one after it
-  # aborting it — HTML "navigate to a javascript: URL", navigation_plan.rs `planJavascript`)
+  # aborting it — HTML "navigate to a javascript: URL", navigation_plan.rs `plan_javascript`)
   it 'runs a javascript: URL its opener navigates it to in place of the navigation planned before it, none planned after' do
     session.execute_script("window.w = window.open(); w.location = '/second';")
     session.within_window(session.windows.last) { expect(session).to have_css('#second') }

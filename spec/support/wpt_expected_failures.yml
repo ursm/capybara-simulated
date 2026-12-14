@@ -53765,15 +53765,6 @@ html/browsers/history/the-location-interface/location_port.html:
 html/browsers/history/the-location-interface/location_replace_session_history.html:
 - "[harness] TIMEOUT"
 - location.replace replaces the active session history entry
-html/browsers/history/the-location-interface/no-browsing-context.window.js:
-- Getting `ancestorOrigins` of a `Location` object sans browsing context should be
-  []
-- Invoking `assign` with `http://test:test/` on a `Location` object sans browsing
-  context is a no-op
-- Invoking `replace` with `http://test:test/` on a `Location` object sans browsing
-  context is a no-op
-- Setting `href` to `http://test:test/` of a `Location` object sans browsing context
-  is a no-op
 html/browsers/history/the-location-interface/per-global.window.js:
 - Navigating from the initial about:blank must not replace window.location
 html/browsers/history/the-location-interface/reload_document_write_onload.html:

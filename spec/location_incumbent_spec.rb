@@ -132,4 +132,14 @@ RSpec.describe 'Location navigations made by another realm' do
     expect(session.evaluate_script('location.href')).to eq('about:blank')
     expect(session.evaluate_script('document.baseURI')).to eq('http://www.example.com/framebase/')
   end
+  # (…another origin's Location too: its URL the entry document's to resolve, HTML's "encoding-parse a URL … relative to
+  # the entry settings object" — Chrome and Firefox alike)
+  it "resolves a cross-origin Location's URL by the script's own document", :every_host_local do
+    session.visit '/top'
+    session.execute_script("document.body.append(Object.assign(document.createElement('iframe'), {src: 'http://other.example/o/p'}))")
+    session.within_frame(1) { expect(session).to have_text('/o/p') }
+    session.execute_script("frames[1].location.href = 'next'")
+    session.within_frame(1) { expect(session).to have_text('/pagebase/next') }
+    expect(referers['/pagebase/next']).to eq('http://www.example.com/top')
+  end
 end

@@ -598,7 +598,7 @@ module Capybara
         # (…no Referer for a driver-initiated visit — address-bar semantics, site 'none' — one of no `referer` but an
         # `initiator` referred as that document refers: navigate.rs `Machine::new`)
         # (…one to a fragment of the page's document navigated in it, no request made — HTML "navigate", the realm's to say:
-        # location.js `tryFragmentNavigate`)
+        # location_navigation.rs `navigateToFragment`)
         url = resolve_visit_url(url)
         return if window_has_document? && in_top_context { @runtime.call('fragmentNavigate', url, replace) } == true
 
@@ -7809,7 +7809,7 @@ module Capybara
       end
 
       # …and the navigation it was opened for, to `url`, by the document of realm `initiator` — planned for the window as
-      # `open()`'s script runs, or as a hyperlink is followed (location.js `navigateFrom`), its source snapshot's
+      # `open()`'s script runs, or as a hyperlink is followed (location_navigation.rs `navigateFrom`), its source snapshot's
       # activation `activated`: whether that document's window had it before the new window consumed it — under the
       # referrer policy `policy`, a hyperlink's ('' for the document's).
       def plan_window_realm_navigation(realm, url, initiator, activated, policy = '')
@@ -10411,14 +10411,14 @@ module Capybara
       private def own_planned = @runtime.call('ownPlanned').to_i
       # The navigation of the page its `location` planned, taken: its URL, whether it replaces the current entry, the
       # document that began it where that is another's than the page's with the Referer it sends, its source's
-      # activation, a `blob:` one's blob as it began (location.js `dispatchNav`).
+      # activation, a `blob:` one's blob as it began (location_navigation.rs `navigate`).
       def consume_pending_location
         url, replace, initiator_realm, source, policy, activated, blob, ongoing, document, container = @runtime.call('takeLocation')
         return unless url
         return in_top_context { commit_javascript_document(url, document) } if document
 
         # The page's `location` navigates the page, whichever realm's script set it — a frame's own is its container's to
-        # navigate (location.js `dispatchNav`), an entered one's too — each judged against the document it navigates, by
+        # navigate (location_navigation.rs `navigate`), an entered one's too — each judged against the document it navigates, by
         # the document that began it, else the page's own. (…none to a fragment of its document, which its realm navigated
         # in place before it planned any: session_history.rs `navigateToFragment`; nor one a top-level traversable
         # refuses: `navigate_top_from`)
@@ -10429,7 +10429,7 @@ module Capybara
         end
       end
       # The document a `javascript:` URL's string result makes of the page (HTML "navigate to a javascript: URL", navigation_plan.rs
-      # `planJavascriptDocument`) — its realm's task over, the realm free to go — unasked, as no such navigation "checks if
+      # `plan_javascript_document`) — its realm's task over, the realm free to go — unasked, as no such navigation "checks if
       # unloading is canceled": at the URL of the document it replaces, in a new entry in place of that one's
       # (session_history.rs `commit_javascript_document`). Of that document's origin, policy container and opener policy,
       # no browsing context group left; its own referrer none, of no request (Chrome keeps the last, Firefox none), and no
@@ -10529,7 +10529,7 @@ module Capybara
           next run_queued_before_reload(realm_id, plan[0]) if kind == 'queued'
           # (…a traversal that keeps the window's document, moving a frame of it, applied as the page's frames' are)
           next traverse_navigables_of(realm_id, *plan) if kind == 'traverse_navigables'
-          # (…a `javascript:` URL's document, its URL and its markup: `planJavascriptDocument`)
+          # (…a `javascript:` URL's document, its URL and its markup: `plan_javascript_document`)
           next commit_window_javascript_document(realm_id, *plan.values_at(0, 8)) if kind == 'javascript'
           # (…a form's, of its own document or another's: its realm, its request, and its route and Referer:
           # `submission_route`)
@@ -10601,17 +10601,11 @@ module Capybara
           defers:         true,
           client:         (navigation_source(realm_id) if by_user),
           leaving_origin: document_origin(realm_id),
-          opened:         window_opened?(realm_id),
+          opened:         @runtime.call('windowHasOpener', realm_id) == true,
           blob:           (blob = host_blob(blob)) && [blob[:type], blob[:bytes].to_s]
         }) { [true, nil, sw_replaced_document(realm_id)] }
         plan = {kind: kind, referred: replayed&.fetch(:referer, nil)}
         navigate_with(navigation, NavigationHost.new(kind: :window, realm: realm_id, history: history, initiator: initiator, source: source, by_user: by_user, plan: plan, replayed: id))
-      end
-      # …whether window realm `realm`'s browsing context is an auxiliary one whose opener is there, not disowned
-      # (navigables.rs `window_opener`): one whose target name a navigation to another origin keeps (navigation_commit.rs).
-      private def window_opened?(realm)
-        key = @runtime.window_key(realm) or return false
-        @runtime.call('windowOpener', key.to_i).to_i >= 0
       end
       # …its navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that
       # says): the document it makes replacing the one the window is at — of its last hop `hop`'s response (`document`
@@ -10750,7 +10744,7 @@ module Capybara
       # The session history of window realm `realm`'s document — its traversable's, a window `window.open` made in this
       # isolate (`traversable_history`).
       private def window_history(realm) = traversable_history(@runtime.frame_realm_tree(realm)[4])
-      # The page's reload its `location.reload()` planned (navigation_plan.rs `planReload`), taken after the call returns:
+      # The page's reload its `location.reload()` planned (navigation_plan.rs `plan_reload`), taken after the call returns:
       # running it inside the V8 call would rebuild the Context under it, which V8 terminates with a
       # `ScriptTerminatedError`. (…`activated` whether the page had transient activation as it was called)
       # (…the tasks queued on the page's event loop before it run first: `run_queued_before_reload`)
@@ -10799,7 +10793,7 @@ module Capybara
       private def run_queued_before_reload(realm, mark)
         @runtime.realm_call(realm, 'runQueued', mark.to_i)
       end
-      # The reloads of frames planned for the host (frame_navigation.rs `planFrameReload`), taken at the event loop's
+      # The reloads of frames planned for the host (frame_navigation.rs `plan_reload`), taken at the event loop's
       # navigation turn, behind the tasks queued before it.
       def consume_pending_frame_reload
         reloads = @runtime.call('takeFrameNavigations', 'reload', true)
@@ -11142,7 +11136,7 @@ module Capybara
         return unless %i[page window frame].include?(how)
 
         # (…a `javascript:` action its target navigated to it — the URL's script run there, where the form's document may
-        # run it (location.js `navigateFrom`): no request is made of it — HTML "submit", "navigate to a javascript:
+        # run it (location_navigation.rs `navigateFrom`): no request is made of it — HTML "submit", "navigate to a javascript:
         # URL")
         return javascript_form_action(at, spec['action'].to_s, realm_id) if route[:script]
 
