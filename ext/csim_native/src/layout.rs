@@ -7875,9 +7875,9 @@ fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         return Some(suggested(w));
     }
     // A TABLE answers for itself, and its figure is already a BORDER box (the frame included), so no edges go on
-    // top of it — `intrinsic_widths` returns its own algorithm's, a declared width still pinning it.
+    // top of it.
     if n.display == DISPLAY_TABLE {
-        return Some(intrinsic_widths(i, inputs, runs, run_texts, grids, children)?.0);
+        return Some(suggested(table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?.0));
     }
     // The box's own edges RESOLVED: this is a floor on a used size, not an intrinsic contribution, so a
     // percentage padding counts here as it does in the box (Chrome floors a `padding: 0 10%` item in a 100px row

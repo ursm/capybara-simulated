@@ -1632,4 +1632,19 @@ RSpec.describe 'native layout table' do
         [[0, 0, 300, 10], [0, 0, 10, 10], [0, 0, 10, 22]]
     )
   end
+
+  # A table's automatic minimum as a flex item is its columns' min-content width, no more than the width it declares (CSS
+  # Flexbox §4.5). Chrome's and Firefox's figures.
+  it 'shrinks a flex item that is a table to its columns' do
+    expect_boxes(
+      '<div style="display:flex;width:30px"><div class="m" style="width:20px;display:table">a</div><div class="m" style="width:20px"></div></div>' =>
+        [[0, 0, 15, 22], [15, 0, 15, 22]],
+      '<div style="display:flex;width:30px"><div class="m" style="width:60px;display:table">aaa</div><div class="m" style="width:20px"></div></div>' =>
+        [[0, 0, 29, 22], [29, 0, 1, 22]],
+      '<div style="display:flex;width:30px"><table class="m" style="width:60px"><tr><td class="m">aa</table><div class="m" style="width:20px"></div></div>' =>
+        [[0, 0, 25, 28], [2, 2, 21, 24], [25, 0, 5, 28]],
+      '<div style="display:flex;width:30px"><table class="m" style="width:60px;min-width:50px"><tr><td class="m">aa</table><div class="m" style="width:20px"></div></div>' =>
+        [[0, 0, 50, 28], [2, 2, 46, 24], [50, 0, 0, 28]]
+    )
+  end
 end
