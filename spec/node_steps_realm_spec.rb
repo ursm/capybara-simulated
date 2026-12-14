@@ -155,6 +155,65 @@ RSpec.describe "a node's steps, by the realm they are of" do
     JS
   end
 
+  # …and what its members answer with, the one object of a [SameObject] attribute or a new one each time (Chrome 159,
+  # 2026-12-15: every one of them the frame's, its wrapper of the receiver's realm).
+  it "answers with a frame's node's objects in the frame, from a parent's member" do
+    session.visit '/'
+    expect(session.evaluate_script("document.getElementById('fr').contentDocument.body.textContent")).to eq('frame')
+    expect(session.evaluate_script(<<~JS)).to eq([])
+      (() => {
+        const fw = document.getElementById('fr').contentWindow, fd = fw.document, wrong = [];
+        const made = (tag) => fd.body.appendChild(fd.createElement(tag));
+        const check = (name, object, again) => {
+          if (!(object instanceof fw.Object)) wrong.push(name);
+          if (again !== undefined && object !== again) wrong.push(name + ' twice');
+        };
+        const attribute = (Interface, name, node) => {
+          const { get } = Object.getOwnPropertyDescriptor(Interface.prototype, name);
+          check(Interface.name + '.' + name, get.call(node), node[name]);
+        };
+        for (const name of ['children', 'classList', 'part', 'attributes']) attribute(Element, name, made('p'));
+        attribute(Node, 'childNodes', made('p'));
+        for (const name of ['dataset', 'style']) attribute(HTMLElement, name, made('p'));
+        for (const name of ['validity', 'labels']) attribute(HTMLInputElement, name, made('input'));
+        attribute(HTMLInputElement, 'files', Object.assign(made('input'), {type: 'file'}));
+        for (const name of ['elements', 'relList']) attribute(HTMLFormElement, name, made('form'));
+        for (const name of ['options', 'selectedOptions']) attribute(HTMLSelectElement, name, made('select'));
+        for (const name of ['rows', 'tBodies']) attribute(HTMLTableElement, name, made('table'));
+        attribute(HTMLTableSectionElement, 'rows', made('tbody'));
+        attribute(HTMLTableRowElement, 'cells', made('tr'));
+        attribute(HTMLMapElement, 'areas', made('map'));
+        attribute(HTMLDataListElement, 'options', made('datalist'));
+        attribute(HTMLFieldSetElement, 'elements', made('fieldset'));
+        attribute(HTMLOutputElement, 'htmlFor', made('output'));
+        const svg = fd.body.appendChild(fd.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+        attribute(SVGElement, 'className', svg);
+        attribute(SVGSVGElement, 'currentTranslate', svg);
+        for (const name of ['all', 'embeds', 'forms', 'styleSheets', 'fonts', 'timeline']) attribute(Document, name, fd);
+        const el = made('p');
+        for (const [name, ...args] of [['getElementsByTagName', 'a'], ['getElementsByTagNameNS', null, 'a'], ['getElementsByClassName', 'a'], ['querySelectorAll', 'a'], ['getClientRects'], ['getBoundingClientRect']]) {
+          check(name, Element.prototype[name].apply(el, args));
+        }
+        check('getElementsByName', Document.prototype.getElementsByName.call(fd, 'a'));
+        check('cloneRange', Range.prototype.cloneRange.call(fd.createRange()));
+        for (const refused of [document, document.createElement('p').attachShadow({mode: 'open'})]) {
+          try {
+            Document.prototype.adoptNode.call(fd, refused);
+            wrong.push('adoptNode');
+          } catch (e) {
+            if (!(e instanceof DOMException)) wrong.push('adoptNode');
+          }
+        }
+        try {
+          Element.prototype.querySelectorAll.call(el, '!');
+        } catch (e) {
+          if (!(e instanceof DOMException)) wrong.push('exception');
+        }
+        return wrong;
+      })()
+    JS
+  end
+
   it "focuses a frame's autofocus candidate in the frame" do
     session.visit '/af'
     expect(session).to have_css('#out', text: '[')
