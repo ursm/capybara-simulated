@@ -149,4 +149,28 @@ RSpec.describe 'layout insets' do
     # (…and its UA `max-height` computes to its canonical sum: Chrome, `calc(100% - 38px)`)
     expect(s.evaluate_script("getComputedStyle(document.getElementById('m')).maxHeight")).to eq('calc(100% - 38px)')
   end
+
+  # Which axis is the inline one is the containing block's to say: the principal writing mode's for the viewport — the body's
+  # — and for an inline box that of the block it is in. (Chrome and Firefox.)
+  {
+    'the viewport of a vertical body' => [
+      'body { writing-mode: vertical-rl }',
+      '<div id=x style="position:fixed;inset:0;margin:0 auto;width:2000px;height:20px"></div><div id=y style="position:fixed;inset:0;margin:auto 0;width:20px;height:3000px"></div>',
+      [-488, 0]
+    ],
+
+    'an inline box of a horizontal block in a vertical page' => [
+      'html { writing-mode: vertical-rl }',
+      '<div style="writing-mode:horizontal-tb;font:16px/22px monospace;position:absolute;left:50px;top:100px">x<span style="position:relative">abc<b id=x style="position:absolute;inset:0;margin:0 auto;width:250px;height:20px"></b><b id=y style="position:absolute;inset:0;margin:auto 0;width:20px;height:50px"></b></span></div>',
+      [60, 86]
+    ]
+  }.each do |what, (css, markup, figures)|
+    it "shares less than no room between `auto` margins in the axes of #{what}" do
+      page = "<!doctype html><meta charset=utf-8><style>body { margin: 0 } #{css}</style><body>#{markup}</body>"
+      s    = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] })
+      s.visit '/'
+
+      expect(s.evaluate_script('[Math.round(x.getBoundingClientRect().x), Math.round(y.getBoundingClientRect().y)]')).to eq(figures)
+    end
+  end
 end

@@ -38,6 +38,20 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
     expect(x.call).to eq(0)
   end
 
+  # The axes of a viewport-placed box's `auto` margins are the principal writing mode's, which changes nothing of a subtree
+  # of a writing mode of its own. (Chrome and Firefox: a page loaded so, 0 and -488.)
+  it 'places a fixed box by the principal writing mode as it changes' do
+    s = session_for('body { margin: 0 }', '<section>zz</section><div style="writing-mode:horizontal-tb;width:300px">aaa' \
+                                          '<div id="x" style="position:fixed;inset:0;margin:0 auto;width:2000px;height:20px"></div></div>')
+    x = -> { s.evaluate_script("Math.round(document.getElementById('x').getBoundingClientRect().x)") }
+
+    expect(x.call).to eq(0)
+    s.execute_script("document.body.style.writingMode = 'vertical-rl'")
+    expect(x.call).to eq(-488)
+    s.execute_script("document.body.style.writingMode = ''")
+    expect(x.call).to eq(0)
+  end
+
   it 'stops reporting a rect when an ancestor is hidden between reads' do
     s = session_for('.x { width: 40px; height: 10px }', '<div id="a"><p id="x" class="x">x</p></div>')
     got = s.evaluate_script(<<~JS)

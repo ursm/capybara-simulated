@@ -345,8 +345,8 @@ pub(crate) struct Extent {
 // from the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side
 // when it began (whether its `clear` separates it), the parent's `align` / `<center>` (`legacy_align`) and direction
 // (an inline-start float's side), whether it makes its children items, each of a context of its own, though it skips them
-// and lays them out as blocks (`establishes_bfc`), the viewport (a fixed box's containing block) and the root font size
-// (an `<svg>`'s em attributes).
+// and lays them out as blocks (`establishes_bfc`), the viewport (a fixed box's containing block), whether its writing
+// mode, the principal one, is vertical, and the root font size (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
@@ -354,6 +354,7 @@ pub(crate) struct Ctx {
     parent_rtl: bool,
     items: bool,
     basis: [u64; 2],
+    vertical: bool,
     root_font_size: u64,
 }
 
@@ -465,6 +466,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         generated: &generated,
         faces,
         basis,
+        vertical: principal_style(arena, root).is_some_and(|s| !s.writing_mode.is_horizontal()),
         inputs: Vec::new(),
         runs: Vec::new(),
         run_texts: Vec::new(),
@@ -678,6 +680,8 @@ struct Walk<'a> {
     generated: &'a Generated<'a>,
     faces: &'a SharedFaces,
     basis: Basis,
+    // …and whether the principal writing mode, which is that block's, is vertical.
+    vertical: bool,
     inputs: Vec<Input>,
     runs: Vec<Run>,
     run_texts: Vec<RunText>,
@@ -2339,6 +2343,7 @@ impl<'a> Walk<'a> {
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
             items: parent_style.get_box().clone_display().is_item_container(),
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
+            vertical: self.vertical,
             root_font_size: root_font_size.to_bits(),
         })
     }
@@ -3948,7 +3953,9 @@ impl<'a> Walk<'a> {
         // (…in the containing block's axes, where its own alignment is not `auto`, which is `normal` there: CSS Box Alignment 3
         // §6.1.1, §6.2.1)
         // (…and `normal` fits a table to its content, §6.1.2 there)
-        let reversed = cb.and_then(|cb| self.style(cb).ok()).is_some_and(|cb| starts_at_right(&cb));
+        let cb_style = cb.and_then(|cb| self.style(cb).ok());
+        let reversed = cb_style.as_ref().is_some_and(|cb| starts_at_right(cb));
+        let vertical = cb_style.map_or(self.vertical, |cb| !cb.writing_mode.is_horizontal());
         let table = self.inputs[at as usize].display == crate::layout::DISPLAY_TABLE;
         let code = |flags, reversed, own_reversed| {
             let kw = align_kw(flags);
@@ -3956,6 +3963,7 @@ impl<'a> Walk<'a> {
             let run_back = if reversed { crate::layout::GRID_REVERSED } else { 0 };
             safe_code(flags, self_code(kw, false, reversed, own_reversed)) | own_size | run_back
         };
+        self.inputs[at as usize].cb_block_axis_is_x = vertical;
         self.inputs[at as usize].inset_self = [code(pos.justify_self.0, reversed, starts_at_right(&style)), code(pos.align_self.0, false, false)];
         Ok(at)
     }
@@ -5010,6 +5018,7 @@ pub(crate) fn fresh_record() -> Input {
         intrinsic_w: 0.0,
         intrinsic_h: 0.0,
         cb_index: -1,
+        cb_block_axis_is_x: false,
         inset_top: nan,
         inset_right: nan,
         inset_bottom: nan,

@@ -1645,4 +1645,14 @@ x</div>))
         [[0, 0, 200, 100], [0, 0, 200, 100]]
     )
   end
+
+  # …the containing block's inline axis, which runs down in a vertical writing mode (CSS Position 3 §4.2).
+  it 'gives the inline axis its own rule for `auto` margins that are less than none' do
+    expect_boxes(
+      '<div class="m" style="position:relative;height:100px;writing-mode:vertical-lr"><div class="m" style="position:absolute;inset:0;margin:auto 0;width:20px;height:130px"></div></div>' =>
+        [[0, 0, 0, 100], [0, 0, 20, 130]],
+      '<div class="m" style="position:relative;height:100px;width:200px;writing-mode:vertical-rl"><div class="m" style="position:absolute;inset:0;margin:0 auto;width:250px;height:20px"></div></div>' =>
+        [[0, 0, 200, 100], [-25, 0, 250, 20]]
+    )
+  end
 end
