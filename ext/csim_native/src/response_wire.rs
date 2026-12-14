@@ -7,7 +7,7 @@
 // figures its Resource Timing entry reports. A header value holding a NUL is no HTTP message a server can put on the
 // wire: the response is a network error.
 
-use magnus::{encoding::EncodingCapable, prelude::*, r_hash::ForEach, Error, RHash, RString, Ruby, Value};
+use magnus::{encoding::EncodingCapable, prelude::*, r_hash::ForEach, Error, RArray, RHash, RString, Ruby, Value};
 
 use crate::fetch_rules::ruby_bytes;
 use crate::http_cache::combine;
@@ -423,12 +423,31 @@ pub(crate) fn preload_response_wire(status: i64, headers: Value, body: RString, 
     Ok(Some(out.to_string()))
 }
 
+// Capybara::Simulated::Native.fetched_module(wire, requested) -> what a worker's module graph takes of the record a
+// module script's fetch of the URL `requested` was answered by (HTML "fetch a single module script"): `[body, URL,
+// Content-Type]`, its URL the response's — a redirect's end, which its own imports resolve against — where it has one;
+// nil for a script the graph cannot have: none (a network error), one the wire cut short, or of no ok status. (Its MIME
+// type is its module type's, held to it as the graph takes it.)
+fn fetched_module(ruby: &Ruby, wire: Option<RHash>, requested: String) -> Result<Option<RArray>, Error> {
+    let Some(wire) = wire else { return Ok(None) };
+    let field = |name: &str| wire.get(name).filter(|v: &Value| !v.is_nil());
+    let status = field("status").map_or(Ok(0), |v| v.funcall::<_, _, i64>("to_i", ()))?;
+    if field("body_error").is_some_and(|v| v.to_bool()) || !(200..300).contains(&status) {
+        return Ok(None);
+    }
+    let body = field("body").map_or_else(|| ruby.str_new("").as_value(), |v| v);
+    let url = field("url").and_then(|v| String::try_convert(v).ok()).filter(|u| !u.is_empty()).unwrap_or(requested);
+    let headers = field("headers").and_then(RHash::from_value).map_or(Ok(String::new()), content_type)?;
+    Ok(Some(ruby.ary_new_from_values(&[body, ruby.into_value(url), ruby.into_value(headers)])))
+}
+
 pub(crate) fn define(native: magnus::RModule) -> Result<(), Error> {
     use magnus::function;
     native.define_module_function("response_wire", function!(response_wire, 5))?;
     native.define_module_function("opaque_response_wire", function!(opaque_response_wire, 6))?;
     native.define_module_function("opaque_redirect_wire", function!(opaque_redirect_wire, 4))?;
     native.define_module_function("preload_response_wire", function!(preload_response_wire, 6))?;
+    native.define_module_function("fetched_module", function!(fetched_module, 2))?;
     native.define_module_function("resource_timing_meta", function!(resource_timing_meta, 1))?;
     Ok(())
 }

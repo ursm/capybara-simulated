@@ -24,6 +24,9 @@ RSpec.describe "a worker's script request", :https do
       case path
       when '/m.js'       then [200, {'content-type' => 'text/javascript'}, ["import '/lib/im.js'; import('/lib/dyn.js').then(() => self.postMessage?.('ran'));"]]
       when '/sw.js'      then [200, {'content-type' => 'text/javascript'}, ["import '/lib/im.js';"]]
+      when '/sw2.js'     then [200, {'content-type' => 'text/javascript'}, ["import '/moved2.js';"]]
+      when '/moved2.js'  then [302, {'location' => '/other/m2.js'}, []]
+      when '/other/m2.js' then [200, {'content-type' => 'text/javascript'}, ["import './beside.js';"]]
       when '/classic.js' then [200, {'content-type' => 'text/javascript'}, ["importScripts('/lib/i.js');"]]
       when '/lib/im.js', '/lib/dyn.js' then [200, {'content-type' => 'text/javascript'}, ["import './#{path[%r{/(\w+)\.js}, 1]}deep.js';"]]
       when '/import.js'  then [200, {'content-type' => 'text/javascript'}, ["importScripts('/moved.js'); imported.then(postMessage, (e) => postMessage(String(e)));"]]
@@ -92,6 +95,13 @@ RSpec.describe "a worker's script request", :https do
     seen.clear
     expect(update).to be(true)
     expect(seen.map {|path, _, cookie| [path, cookie] }).to match_array(graph.map {|path, _, cookie| [path, cookie] })
+  end
+
+  # (…a module of it whose URL redirects is the module of the URL it led to — its base URL, what it imports resolved
+  # against and referred by it: HTML "fetch a single module script". Chrome 157 starts no service worker of such a graph.)
+  it "resolves what a service worker's redirected module imports against where it came from" do
+    expect(register('/sw2.js', 'module')).to be(true)
+    expect(seen.map {|path, referrer, _| [path, referrer] }).to include(%w[/other/m2.js /sw2.js], %w[/other/beside.js /other/m2.js])
   end
 
   it "refers a classic service worker's script by the page, and its update's imports" do

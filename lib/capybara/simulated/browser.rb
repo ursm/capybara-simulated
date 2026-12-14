@@ -6432,8 +6432,6 @@ module Capybara
       # The credentials mode a service worker's scripts of type `script_type` are requested in: a module one's graph is
       # fetched in "omit" (Service Workers "Update": "fetch a module worker script graph given …, "omit""; Chrome alike).
       private def sw_script_credentials(script_type) = script_type.to_s == 'module' ? 'omit' : 'same-origin'
-      # A response's header `name`, as `rack_fetch` hands them over.
-      private def response_field(response, name) = (response['headers'] || {}).find {|k, _| k.to_s.casecmp(name).zero? }&.last&.to_s
 
       # Whether a Content-Type is a JavaScript MIME type's ("fetch a classic worker script" requires one; a service worker
       # script with any other fails with a SecurityError) — the engine's (script.rs), the type extracted as Fetch does.
@@ -9378,28 +9376,22 @@ module Capybara
               # update-bytecheck's time-varying imports).
               # (…`referrer` the base URL of the module that imports it: HTML "fetch the descendants of a module script")
               sw_import_fetch = lambda do |abs, _type, referrer|
-                rec  = sw_imports_map && sw_imports_map[abs]
-                if rec
-                  raise "module import failed: #{abs} (#{rec['status']})" unless (200..299).cover?(rec['status'].to_i)
-
-                  ct    = response_field(rec, 'content-type')
-                  body2 = rec['body'].to_s
-                else
+                response = sw_imports_map && sw_imports_map[abs]
+                unless response
                   # (…of the worker's destination, a module script's CORS request: HTML's fetch of a module worker script graph)
                   # (…its server's sleeps counted: the time the worker's clock moves on by as its graph comes in)
-                  r, slept = server_timed_sleeps {
+                  response, slept = server_timed_sleeps {
                     rack_fetch('GET', abs, '', {}, 'follow', 'cors', cache_mode: sw_uvc == 'none' ? 'no-cache' : 'default', client_url: url.to_s, referrer: referrer,
                                                                     referrer_policy: @worker_host.worker_module_policy(handle), credentials: sw_script_credentials('module'), dest: 'serviceworker')
                   }
-                  raise "module import failed: #{abs}" unless resource_loaded?(r) && (200..299).cover?(r['status'].to_i)
-
-                  ct    = response_field(r, 'content-type')
-                  body2 = r['body'].to_s
                 end
+                source, from, type = Native.fetched_module(response, abs)
+                raise "module import failed: #{abs}" unless source
+
                 # (…its MIME type its module type's, held to it as the graph takes it: WorkerRuntime — strict, unlike classic
                 # importScripts' `reaches_app?`-gated check, the Mastodon-Tesseract concession)
-                sw_note_import(handle, abs, body2)
-                [body2, abs, ct.to_s, slept.to_f]
+                sw_note_import(handle, abs, source)
+                [source, from, type, slept.to_f]
               end
               # (…the time its graph's servers took, its clock moved on by as each module came in: how much later on the
               # window's clock its job learns of the evaluation — Update's "fetch a module worker script graph" waits for
@@ -9863,12 +9855,9 @@ module Capybara
 
             next [answer['body'].to_s, answer['url'].to_s.empty? ? abs : answer['url'].to_s, answer['contentType'].to_s]
           end
-          r = rack_fetch('GET', abs, '', {}, 'follow', 'cors', credentials: credentials, client_url: worker_url, client_origin: origin, initiator: origin,
-                                                               referrer: referrer, referrer_policy: policy, dest: destination)
-          raise ModuleScriptUnavailable, abs unless resource_loaded?(r) && (200..299).cover?(r['status'].to_i)
-
-          ct = r['headers'].find {|k, _| k.to_s.casecmp('content-type').zero? }&.last
-          [r['body'].to_s, r['url'].to_s.empty? ? abs : r['url'].to_s, ct.to_s]
+          response = rack_fetch('GET', abs, '', {}, 'follow', 'cors', credentials: credentials, client_url: worker_url, client_origin: origin, initiator: origin,
+                                                                      referrer: referrer, referrer_policy: policy, dest: destination)
+          Native.fetched_module(response, abs) or raise ModuleScriptUnavailable, abs
         end
       end
       # (…a module script the graph cannot have: unfetched or failed)
