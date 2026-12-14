@@ -62,8 +62,10 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "cacheHas", has_op, context_id);
     register(scope, ns, "cacheDelete", delete_op, context_id);
     register(scope, ns, "cacheNames", names_op, context_id);
-    register(scope, ns, "cacheSelect", select_op, context_id);
-    register(scope, ns, "cacheResponse", response_op, context_id);
+    register(scope, ns, "cacheMatch", match_op, context_id);
+    register(scope, ns, "cacheMatchNamed", match_named_op, context_id);
+    register(scope, ns, "cacheMatchAll", match_all_op, context_id);
+    register(scope, ns, "cacheKeys", keys_op, context_id);
     register(scope, ns, "cachePutAll", put_all_op, context_id);
     register(scope, ns, "cacheRemove", remove_op, context_id);
 }
@@ -113,74 +115,88 @@ fn delete_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     rv.set_bool(caches.names.len() != before);
 }
 
-// __dom.cacheNames(partition, origin) -> `[name, cache, …]`: the names mapped, in the order each was created, each with
-// the number of the cache it maps.
+// __dom.cacheNames(partition, origin) -> the names mapped, in the order each was created.
 fn names_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let key = key(scope, &args);
-    let names: Vec<(Vec<u16>, u32)> = lock().get(&key).map(|c| c.names.clone()).unwrap_or_default();
-    let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(names.len() * 2);
-    for (name, id) in &names {
-        items.push(utf16_value(scope, name));
-        items.push(v8::Integer::new_from_unsigned(scope, *id).into());
-    }
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    let names: Vec<Vec<u16>> = lock().get(&key).map(|c| c.names.iter().map(|(name, _)| name.clone()).collect()).unwrap_or_default();
+    let names: Vec<v8::Local<v8::Value>> = names.iter().map(|name| utf16_value(scope, name)).collect();
+    rv.set(v8::Array::new_with_elements(scope, &names).into());
 }
 
-// __dom.cacheSelect(partition, origin, cache, url, headers, method, ignoreSearch, ignoreVary, ignoreMethod) ->
-// `[entry, meta, …]`: the entries of `cache` a request of `url`, `headers` (a flat `[name, value, …]` list, names
-// lowercased) and `method` selects ("Query Cache", in stored order) — every entry where `url` is undefined (matchAll and
-// keys allow no request), none for a request that is not a GET unless `ignoreMethod`, and none of a cache that is gone.
-fn select_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = key(scope, &args);
-    let id = u32_arg(scope, &args, 2);
-    let request = if args.get(3).is_undefined() {
-        None
-    } else {
-        let url = args.get(3).to_rust_string_lossy(scope);
-        let headers = crate::cache_matching::headers(scope, args.get(4));
-        let method = args.get(5).to_rust_string_lossy(scope);
-        Some((url, headers, method))
-    };
-    let (ignore_search, ignore_vary, ignore_method) = (args.get(6).is_true(), args.get(7).is_true(), args.get(8).is_true());
-    let selected: Vec<(u32, String)> = {
-        let reg = lock();
-        let Some(cache) = reg.get(&key).and_then(|s| s.caches.get(&id)) else { return rv.set(v8::Array::new(scope, 0).into()) };
-        match &request {
-            None => cache.entries.iter().map(|e| (e.id, e.meta.clone())).collect(),
-            Some((_, _, method)) if method != "GET" && !ignore_method => Vec::new(),
-            Some((url, headers, _)) => query(url, headers, ignore_search, ignore_vary, &cache.entries)
-                .into_iter()
-                .map(|i| (cache.entries[i].id, cache.entries[i].meta.clone()))
-                .collect(),
+// What an op queries a cache for, its arguments 3 to 8: `url, headers, method, ignoreSearch, ignoreVary, ignoreMethod`,
+// the headers a flat `[name, value, …]` list, names lowercased — no request where `url` is undefined.
+struct Query {
+    request: Option<(String, HashMap<String, String>, String)>,
+    ignore_search: bool,
+    ignore_vary: bool,
+    ignore_method: bool,
+}
+impl Query {
+    fn of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Query {
+        let request = (!args.get(3).is_undefined())
+            .then(|| (args.get(3).to_rust_string_lossy(scope), crate::cache_matching::headers(scope, args.get(4)), args.get(5).to_rust_string_lossy(scope)));
+        Query { request, ignore_search: args.get(6).is_true(), ignore_vary: args.get(7).is_true(), ignore_method: args.get(8).is_true() }
+    }
+    // The entries of `cache` it selects ("Query Cache", in stored order) — every one where there is no request
+    // (matchAll and keys allow none), none for a request that is no GET unless `ignoreMethod`.
+    fn of_cache<'c>(&self, cache: &'c Cache) -> Vec<&'c Stored> {
+        match &self.request {
+            None => cache.entries.iter().collect(),
+            Some((_, _, method)) if method != "GET" && !self.ignore_method => Vec::new(),
+            Some((url, headers, _)) => query(url, headers, self.ignore_search, self.ignore_vary, &cache.entries).into_iter().map(|i| &cache.entries[i]).collect(),
         }
-    };
-    let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(selected.len() * 2);
-    for (entry, meta) in &selected {
-        let Some(meta) = v8::String::new(scope, meta) else { continue };
-        items.push(v8::Integer::new_from_unsigned(scope, *entry).into());
-        items.push(meta.into());
     }
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
-
-// __dom.cacheResponse(partition, origin, cache, entry) -> the response the entry stores (its wire form), or null where it
-// is gone.
-fn response_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = key(scope, &args);
-    let (id, entry) = (u32_arg(scope, &args, 2), u32_arg(scope, &args, 3));
-    let response = lock().get(&key).and_then(|s| s.caches.get(&id)).and_then(|c| c.entries.iter().find(|e| e.id == entry)).map(|e| e.response.clone());
-    match response.and_then(|r| v8::String::new(scope, &r)) {
-        Some(r) => rv.set(r.into()),
-        None => rv.set_null(),
+fn answer(scope: &mut v8::PinScope<'_, '_>, rv: &mut v8::ReturnValue<'_, v8::Value>, response: Option<String>) {
+    if let Some(response) = response.and_then(|r| v8::String::new(scope, &r)) {
+        rv.set(response.into());
     }
 }
 
-// __dom.cachePutAll(partition, origin, cache, items) -> whether the batch was stored: Batch Cache Operations' "put" of
-// every item — each `[url, headers, vary, meta, response]`, the request of `url` and `headers` (a flat list, names
-// lowercased) whose response's `Vary` is `vary`, stored as `meta` and `response` — each in place of every entry its
-// request matches, all at once (no other realm sees half of it); none where two of them are one request
-// (`has_duplicate`: an InvalidStateError, the bindings').
-fn put_all_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.cacheMatch(partition, origin, cache, …query) -> the response of the first entry of `cache` the query selects
+// (its wire form), undefined where it selects none or the cache is gone.
+fn match_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let (key, id, query) = (key(scope, &args), u32_arg(scope, &args, 2), Query::of(scope, &args));
+    let response = lock().get(&key).and_then(|s| s.caches.get(&id)).and_then(|c| query.of_cache(c).first().map(|e| e.response.clone()));
+    answer(scope, &mut rv, response);
+}
+
+// __dom.cacheMatchNamed(partition, origin, name, …query) -> …of the cache `name` maps — none where it maps none — or,
+// where `name` is undefined, of every cache mapped, in the order each was created: CacheStorage's match (§5.5.1).
+fn match_named_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let (key, query) = (key(scope, &args), Query::of(scope, &args));
+    let name = (!args.get(2).is_undefined()).then(|| utf16_arg(scope, args.get(2)));
+    let response = lock().get(&key).and_then(|s| {
+        let mut caches = s.names.iter().filter(|(n, _)| name.as_ref().is_none_or(|name| n == name)).filter_map(|(_, id)| s.caches.get(id));
+        caches.find_map(|c| query.of_cache(c).first().map(|e| e.response.clone()))
+    });
+    answer(scope, &mut rv, response);
+}
+
+// __dom.cacheMatchAll(partition, origin, cache, …query) -> the responses of every entry the query selects (their wire
+// forms), in stored order.
+fn match_all_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    selected_op(scope, args, rv, |e| &e.response);
+}
+
+// __dom.cacheKeys(partition, origin, cache, …query) -> …the metadata of their requests.
+fn keys_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    selected_op(scope, args, rv, |e| &e.meta);
+}
+fn selected_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>, part: fn(&Stored) -> &String) {
+    let (key, id, query) = (key(scope, &args), u32_arg(scope, &args, 2), Query::of(scope, &args));
+    let parts: Vec<String> =
+        lock().get(&key).and_then(|s| s.caches.get(&id)).map(|c| query.of_cache(c).into_iter().map(|e| part(e).clone()).collect()).unwrap_or_default();
+    let parts: Vec<v8::Local<v8::Value>> = parts.iter().filter_map(|part| v8::String::new(scope, part)).map(Into::into).collect();
+    rv.set(v8::Array::new_with_elements(scope, &parts).into());
+}
+
+// __dom.cachePutAll(partition, origin, cache, items, op): Batch Cache Operations' "put" of every item — each `[url,
+// headers, vary, meta, response]`, the request of `url` and `headers` (a flat list, names lowercased) whose response's
+// `Vary` is `vary`, stored as `meta` and `response` — each in place of every entry its request matches, all at once (no
+// other realm sees half of it); none where two of them are one request (`has_duplicate`): an InvalidStateError thrown,
+// the method `op`'s.
+fn put_all_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let key = key(scope, &args);
     let id = u32_arg(scope, &args, 2);
     let mut batch = Vec::new();
@@ -194,10 +210,11 @@ fn put_all_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         }
     }
     if has_duplicate(&batch) {
-        return rv.set_bool(false);
+        let op = args.get(4).to_rust_string_lossy(scope);
+        return crate::clone::throw_named(scope, "InvalidStateError", &format!("Failed to execute '{op}' on 'Cache': duplicate requests"));
     }
     let mut reg = lock();
-    let Some(cache) = reg.get_mut(&key).and_then(|c| c.caches.get_mut(&id)) else { return rv.set_bool(true) };
+    let Some(cache) = reg.get_mut(&key).and_then(|c| c.caches.get_mut(&id)) else { return };
     for mut stored in batch {
         let replaced = query(stored.request.url(), stored.request.headers(), false, false, &cache.entries);
         let mut at = 0;
@@ -209,21 +226,15 @@ fn put_all_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         stored.id = cache.last_entry;
         cache.entries.push(stored);
     }
-    rv.set_bool(true);
 }
 
-// __dom.cacheRemove(partition, origin, cache, entries) -> how many of `entries` (their numbers) the cache held, which it
-// holds no more.
+// __dom.cacheRemove(partition, origin, cache, …query) -> whether the query selected any entry of `cache`, which holds
+// those no more.
 fn remove_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = key(scope, &args);
-    let id = u32_arg(scope, &args, 2);
-    let gone: Vec<u32> = match v8::Local::<v8::Array>::try_from(args.get(3)) {
-        Ok(list) => (0..list.length()).filter_map(|i| list.get_index(scope, i)?.uint32_value(scope)).collect(),
-        Err(_) => Vec::new(),
-    };
+    let (key, id, query) = (key(scope, &args), u32_arg(scope, &args, 2), Query::of(scope, &args));
     let mut reg = lock();
-    let Some(cache) = reg.get_mut(&key).and_then(|s| s.caches.get_mut(&id)) else { return rv.set_uint32(0) };
-    let before = cache.entries.len();
+    let Some(cache) = reg.get_mut(&key).and_then(|s| s.caches.get_mut(&id)) else { return rv.set_bool(false) };
+    let gone: Vec<u32> = query.of_cache(cache).into_iter().map(|e| e.id).collect();
     cache.entries.retain(|e| !gone.contains(&e.id));
-    rv.set_uint32((before - cache.entries.len()) as u32);
+    rv.set_bool(!gone.is_empty());
 }
