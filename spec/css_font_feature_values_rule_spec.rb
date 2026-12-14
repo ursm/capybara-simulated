@@ -73,4 +73,43 @@ RSpec.describe 'CSSFontFeatureValuesRule' do
       'cvSize'         => 0      # cleared
     )
   end
+  # A write is the rule's: its text says it (Chrome), names serialized as identifiers, whole values modulo 2³². More
+  # values than the feature type takes, or none, an InvalidAccessError (css-fonts-4 §CSSFontFeatureValuesMap) that
+  # changes nothing.
+  it 'writes the maps through to the rule' do
+    session = simulated_session(app)
+    session.visit '/'
+    got = session.evaluate_script(<<~'JS')
+      (() => {
+        const sheet = document.styleSheets[0];
+        const written = (write) => {
+          while (sheet.cssRules.length) sheet.deleteRule(0);
+          sheet.insertRule('@font-feature-values fam { @annotation { a: 6; } @styleset { yo: 7; di: 10 9; } }');
+          const rule = sheet.cssRules[0], maps = [rule.annotation, rule.styleset];
+          let threw = '';
+          try { write(rule); } catch (e) { threw = e.name + ' '; }
+          if (rule !== sheet.cssRules[0] || maps[0] !== rule.annotation || maps[1] !== rule.styleset) return 'another object';
+          return threw + rule.cssText.replace(/\s+/g, ' ').replace('@font-feature-values ', '');
+        };
+        return [
+          written((rule) => { rule.styleset.set('di', 43); rule.styleset.set('new', [1, 2]); }),
+          written((rule) => rule.annotation.delete('a')),
+          written((rule) => rule.styleset.clear()),
+          written((rule) => rule.annotation.set('b c', -1)),
+          written((rule) => { rule.fontFamily = 'x, "y z"'; }),
+          written((rule) => rule.annotation.set('b', [1, 2])),
+          written((rule) => rule.styleset.set('yo', []))
+        ];
+      })()
+    JS
+    expect(got).to eq([
+      'fam { @annotation { a: 6; } @styleset { yo: 7; di: 43; new: 1 2; } }',
+      'fam { @styleset { yo: 7; di: 10 9; } }',
+      'fam { @annotation { a: 6; } }',
+      'fam { @annotation { a: 6; b\\ c: 4294967295; } @styleset { yo: 7; di: 10 9; } }',
+      'x, "y z" { @annotation { a: 6; } @styleset { yo: 7; di: 10 9; } }',
+      'InvalidAccessError fam { @annotation { a: 6; } @styleset { yo: 7; di: 10 9; } }',
+      'InvalidAccessError fam { @annotation { a: 6; } @styleset { yo: 7; di: 10 9; } }'
+    ])
+  end
 end

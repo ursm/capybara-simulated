@@ -4,7 +4,7 @@
 // "adopting a shadow host will empty adoptedStyleSheets" — every one of them was constructed in the document it
 // leaves), a custom element's adoptedCallback enqueued and a template's adopting steps run (HTML §4.12.3), its contents
 // adopted into the new document's inert template document. What a node adopted has to do besides is the bindings': the
-// names of its elements the new realm's named properties answer by, and the cascade of a shadow root whose sheets went;
+// names of its elements the new realm's named properties answer by;
 // the op hands back the nodes that have it to do. And "clone a node"'s registries and documents for an imported clone.
 
 use crate::ce_reactions::{ADOPTED, FIRST_REGISTRY, NULL, TRACKING, UNSET};
@@ -40,8 +40,7 @@ struct Adoption {
 // __dom.adoptInto(node, document) -> undefined where `node`'s node document is `document` already (the template
 // contents' null registry it may have had no more its: an explicit adopt takes a node out of them), else `[queue, node,
 // …]` — DOM "adopt" past the removal from its parent: whether the backup element queue's microtask is to be queued, and
-// the nodes with steps of the bindings': the elements with an `id` or a `name`, and the shadow roots whose adopted
-// stylesheets it emptied.
+// the nodes with steps of the bindings': the elements with an `id` or a `name`.
 fn adopt_into<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let Ok(doc) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
@@ -178,7 +177,7 @@ fn adopt_tree<'s>(
         }
         (handles, registries, steps, shadow_roots)
     };
-    // (…a shadow root's adopted list emptied — handed back too where it had sheets, as a change to its cascade)
+    // (…a shadow root's adopted list emptied, and the cascade it moves stale where it had sheets)
     for sr in shadow_roots {
         let arena = &mut crate::dom::dom(scope).arena;
         if arena.adopted_sheets.remove(&sr).is_none() {
@@ -186,9 +185,9 @@ fn adopt_tree<'s>(
         }
         let handle = arena.get(sr).and_then(|n| crate::node_handle::holding(&n.link));
         if let Some(objects) = handle.as_ref().and_then(|h| h.get()).and_then(|h| crate::node_handle::adopted_sheet_objects(scope, h, false)) {
-            crate::dom::set_array_length(scope, objects, 0);
+            crate::adopted_sheets::set_array_length(scope, objects, 0);
         }
-        adoption.named.push(sr);
+        realm(scope, cid).stale_cascade(cid, true);
     }
     // (…the references set once the arena is let go of: setting one needs the scope)
     for h in handles {

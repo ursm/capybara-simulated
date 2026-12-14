@@ -198,6 +198,18 @@ impl SheetStore {
         self.rules.get(&handle)
     }
 
+    // …and the rule a CSSOM object names by `handle` made another of its kind, in its place (font_feature_rule.rs).
+    pub(crate) fn set_rule(&mut self, handle: u32, rule: Rule) {
+        if let Some(r) = self.rules.get_mut(&handle) {
+            r.rule = rule;
+        }
+    }
+    // The URL the sheet `id` was fetched at, where it was: a `<link>`'s, an `@import`ed one's.
+    pub(crate) fn location(&self, lock: &SharedRwLock, id: u32) -> Option<String> {
+        let stored = self.sheets.get(&id).filter(|s| s.located || s.imported)?;
+        Some(stored.sheet.0.contents.read_with(&lock.read()).url_data.as_str().to_owned())
+    }
+
     // A handle on `rule` of the sheet `sheet`, for a CSSOM object.
     pub(crate) fn hand_out(&mut self, sheet: u32, rule: Rule, containing: CssRuleTypes) -> u32 {
         let handle = self.next_rule;

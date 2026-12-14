@@ -343,7 +343,7 @@ fn refusal(error: RulesMutateError) -> &'static str {
 
 // The rule list a CSSOM mutation is of: the sheet's own (`parent` None) or the rule `parent`'s, with the rule types it
 // is inside.
-fn target_list(store: &SheetStore, lock: &SharedRwLock, sheet: u32, parent: Option<u32>) -> Option<(Arc<Locked<CssRules>>, CssRuleTypes)> {
+pub(crate) fn target_list(store: &SheetStore, lock: &SharedRwLock, sheet: u32, parent: Option<u32>) -> Option<(Arc<Locked<CssRules>>, CssRuleTypes)> {
     let guard = lock.read();
     match parent {
         None => Some((store.get(sheet)?.sheet.contents(&guard).rules.clone(), CssRuleTypes::default())),

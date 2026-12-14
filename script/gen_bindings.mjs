@@ -794,7 +794,7 @@ const INTERFACES = [
   ['css-transitions-2', 'CSSStartingStyleRule', { shell: true, platform: 4 }],
   ['css-fonts-5', 'CSSFontFaceRule', { shell: true, platform: 4 }],
   ['css-fonts', 'CSSFontFeatureValuesRule', { shell: true, platform: 4 }],
-  ['css-fonts', 'CSSFontFeatureValuesMap', { shell: true, platform: 0 }],
+  ['css-fonts', 'CSSFontFeatureValuesMap', { shell: true, platform: 2 }],
   ['css-fonts', 'CSSFontPaletteValuesRule', { shell: true, platform: 4 }],
   ['css-animations', 'CSSKeyframeRule', { shell: true, platform: 4 }],
   ['css-animations', 'CSSKeyframesRule', { shell: true, platform: 4 }],
@@ -2272,7 +2272,7 @@ function installInterface(def, iface, { body, statics, unforgeables, incumbentSe
   }
   if (maplike) {
     const own = maplike.readonly ? [] : ['set', 'delete', 'clear'].filter((n) => !maplike.declared.includes(n));
-    lines.push(`  defineMaplike(${iface}.prototype, '${name}', (self) => impl.mapOf(self), IS_SELF, ${own.length ? JSON.stringify(own) : 'NO_ARGUMENTS'}, ${maplike.keys}, ${maplike.value});`);
+    lines.push(`  defineMaplike(${iface}.prototype, '${name}', (self) => impl.mapOf(self), IS_SELF, ${own.length ? JSON.stringify(own) : 'NO_ARGUMENTS'}, ${maplike.keys}, ${maplike.value}, impl.mapRemoved);`);
   }
   if (constants.length) {
     const list = JSON.stringify(constants.map(([n]) => n));

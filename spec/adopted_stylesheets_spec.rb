@@ -251,4 +251,30 @@ RSpec.describe 'adoptedStyleSheets ObservableArray + shadow encapsulation' do
     JS
     expect(out).to eq(['rgb(10, 0, 0)', 0, 'rgb(0, 0, 0)'])
   end
+  # A constructed sheet's media list is the one its option says, and applies by whatever is written to it since (Chrome
+  # and Firefox).
+  it 'applies a constructed sheet by its media list as it stands' do
+    session = simulated_session(app)
+    session.visit '/'
+    out = session.evaluate_script(<<~JS)
+      (() => {
+        const target = document.getElementById('target'), sheet = new CSSStyleSheet({media: 'PRINT , screen'});
+        const now = () => [sheet.media.mediaText, getComputedStyle(target).color];
+        sheet.replaceSync('#target { color: rgb(1, 2, 3) }');
+        document.adoptedStyleSheets = [sheet];
+        const seen = [now()];
+        sheet.media.mediaText = 'print';
+        seen.push(now());
+        sheet.media.appendMedium('all');
+        seen.push(now());
+        sheet.media = 'speech';
+        seen.push(now());
+        return [...seen, new CSSStyleSheet({media: sheet.media}).media.mediaText, new CSSStyleSheet({media: '&&, foo'}).media.mediaText];
+      })()
+    JS
+    expect(out).to eq([
+      ['print, screen', 'rgb(1, 2, 3)'], ['print', 'rgb(0, 0, 0)'], ['print, all', 'rgb(1, 2, 3)'], ['speech', 'rgb(0, 0, 0)'],
+      'speech', 'not all, foo'
+    ])
+  end
 end

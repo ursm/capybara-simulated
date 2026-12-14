@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::dom::{realm, realm_id, register, NodeId};
+use crate::dom::{realm, NodeId};
 use crate::font_files::Terminated;
 use crate::subresource_judge::{facts_of, judge, Consumer, Facts, J_CSS_MODULE, J_SHEET, SRC_ASSET, SRC_NETWORK, SRC_SCHEME, SRC_SW_SYNC, S_NO_BODY, V_CROSS_ORIGIN, V_FETCHED, V_OK};
 use crate::subresource_obtain::{call, now, H_ASSET, H_CONTROLLER, H_DOCUMENT, H_FILE, H_SW_ANSWER};
@@ -109,12 +109,6 @@ struct Import {
     env: Option<String>,
     depth: usize,
     since: f64,
-}
-
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "sheetEncodingOf", sheet_encoding_of_op, context_id);
-    register(scope, ns, "styleResolveImports", resolve_imports_op, context_id);
-    register(scope, ns, "cssModuleText", css_module_text_op, context_id);
 }
 
 // How many ms after now the response of the `<link>` `el`'s style sheet at `url` comes in, its request `plan`: HTML "fetch
@@ -721,7 +715,7 @@ pub(crate) fn owner_integrity(arena: &mut crate::dom::RealmArena, id: NodeId) ->
 // charset, `@charset` or a UTF-16 BOM says (Encoding's "UTF-8 decode", which removes a UTF-8 BOM alone). A `data:` URL's,
 // a `blob:` URL's, a controlling service worker's answer (asked once per URL in the realm, as the module map would:
 // `worker_answer`), else the network's through the asset cache — None for none.
-fn css_module_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str) -> Result<Option<String>, Terminated> {
+pub(crate) fn css_module_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str) -> Result<Option<String>, Terminated> {
     use crate::fetch_rules::{fetch_route, ROUTE_BLOB, ROUTE_DATA};
     let judged = |facts: &Facts, source: u32| judge(&Consumer { mode: "cors", ..Consumer::of(J_CSS_MODULE) }, source, facts) & V_OK != 0;
     let bytes = match fetch_route(url, 0, "") {
@@ -756,46 +750,11 @@ fn css_module_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
     };
     Ok(bytes.map(|b| encoding_rs::UTF_8.decode_with_bom_removal(&b).0.into_owned()))
 }
-// __dom.cssModuleText(url) -> `css_module_text`, null for none.
-fn css_module_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let url = args.get(0).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
-    let Some(host) = crate::dom::host_step(scope, "subresourceHost") else { return rv.set_null() };
-    match css_module_text(scope, cid, host, &url) {
-        Ok(Some(text)) => rv.set(text_value(scope, &text)),
-        _ => rv.set_null(),
-    }
-}
-
-
-// __dom.sheetEncodingOf(url) -> the encoding the realm's sheet at `url` decoded in, undefined for none.
-fn sheet_encoding_of_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let url = args.get(0).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
-    let Some(e) = encoding_of(realm(scope, cid), cid, &url) else { return };
-    rv.set(text_value(scope, e));
-}
-// …that encoding (an `@import`'s environment: CSS Cascade 5 §2.2).
+// The encoding realm `cid`'s sheet at `url` decoded in (an `@import`'s environment: CSS Cascade 5 §2.2).
 pub(crate) fn encoding_of(arena: &mut crate::dom::RealmArena, cid: i32, url: &str) -> Option<&'static str> {
     arena.realm_state_mut(cid).and_then(|s| s.sheet_fetches.encodings.get(url).copied())
 }
 
-// __dom.styleResolveImports([url, referrer, …], docNid, environment, host): the sheets the style engine's `@import`s
-// wait for (`resolve_imports`).
-fn resolve_imports_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return };
-    let waiting = match v8::Local::<v8::Array>::try_from(args.get(0)) {
-        Ok(list) => {
-            let items: Vec<String> = (0..list.length()).filter_map(|i| list.get_index(scope, i)).map(|v| v.to_rust_string_lossy(scope)).collect();
-            items.chunks_exact(2).map(|p| (p[0].clone(), Some(p[1].clone()).filter(|r| !r.is_empty()))).collect()
-        },
-        Err(_) => Vec::new(),
-    };
-    let doc = crate::dom::nid_arg(scope, &args, 1);
-    let environment = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
-    let _ = resolve_imports(scope, cid, host, waiting, doc, environment, None);
-}
 // The sheets the style engine's `@import`s wait for — `waiting` (url, referrer), each referred by the location of the
 // sheet importing it (none its document's: a `<style>`'s, CSS Values 4 "fetch a style resource") — fetched and handed
 // over until none is: each request fetched once however many sheets make it, its entry filed (`file_import`), decoded in

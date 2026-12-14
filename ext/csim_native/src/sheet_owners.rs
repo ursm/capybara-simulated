@@ -229,7 +229,7 @@ impl RealmArena {
         // one that does not as a marker, so toggling `disabled` or a media change re-keys too)
         let mut adopted = Vec::new();
         for &id in self.adopted_of(doc, cid) {
-            match self.sheets.get(id).filter(|_| crate::dom::sheet_applies_at(engine, self, screen, id)) {
+            match self.sheets.get(id).filter(|_| crate::adopted_sheets::applies_at(engine, self, screen, id)) {
                 Some(stored) => adopted.extend([u64::from(id), u64::from(stored.version)]),
                 None => adopted.push(u64::MAX),
             }

@@ -295,10 +295,14 @@ fn unresolved(specifier: &str) -> Rethrow {
 fn module_resolve_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (specifier, base) = (args.get(0).to_rust_string_lossy(scope), args.get(1).to_rust_string_lossy(scope));
     let cid = realm_id(scope, &args);
-    match map_of(scope, cid).and_then(|map| map.resolve(&specifier, &base)) {
+    match resolve(scope, cid, &specifier, &base) {
         Some(url) => rv.set(text(scope, &url)),
         None => rv.set_null(),
     }
+}
+// …by realm `cid`'s import map.
+pub(crate) fn resolve(scope: &mut v8::PinScope<'_, '_>, cid: i32, specifier: &str, base: &str) -> Option<String> {
+    map_of(scope, cid).and_then(|map| map.resolve(specifier, base))
 }
 
 // ── fetching a graph ──

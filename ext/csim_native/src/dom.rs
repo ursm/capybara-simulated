@@ -957,7 +957,7 @@ pub(crate) struct RealmArena {
     pub(crate) custom_validity: std::collections::HashMap<NodeId, crate::validity::CustomValidity>,
     // Each document's and shadow root's `adoptedStyleSheets` (CSSOM §6.6: the list the bindings' ObservableArray reads
     // and writes through `adoptedSheet*`) — the only one there is.
-    pub(crate) adopted_sheets: std::collections::HashMap<NodeId, AdoptedSheets>,
+    pub(crate) adopted_sheets: std::collections::HashMap<NodeId, crate::adopted_sheets::AdoptedSheets>,
     // The `<link>`s whose `disabled` attribute was removed — "explicitly enabled" (HTML): an alternate style sheet one
     // applies then, whatever the selected set (sheet_owners.rs).
     pub(crate) explicitly_enabled: std::collections::HashSet<NodeId>,
@@ -3428,7 +3428,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::referrer::install(scope, ns, context_id);
     crate::font_resolve::install(scope, ns, context_id);
     crate::subresource_obtain::install(scope, ns, context_id);
-    crate::sheet_fetch::install(scope, ns, context_id);
     crate::sheet_feed::install(scope, ns, context_id);
     crate::geolocation::install(scope, ns, context_id);
     crate::resize_observers::install(scope, ns, context_id);
@@ -3493,7 +3492,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "setShadowHost", set_shadow_host, context_id);
     register(scope, ns, "shadowInit", shadow_init, context_id);
     register(scope, ns, "setShadowInit", set_shadow_init, context_id);
-    register(scope, ns, "shadowAdoptedSheets", shadow_adopted_sheets, context_id);
     // Slot assignment (slots.rs): what each slot is assigned, run over a shadow tree as what it depends on changes, and
     // read back by its slots and its slottables.
     register(scope, ns, "assignSlots", assign_slots, context_id);
@@ -3512,12 +3510,10 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "resetArena", reset_arena, context_id);
     // The style engine (stylo): the `@font-face` rules of a document's sheets (which sheet_feed.rs hands it).
     // …the realm's sheets they are made of (sheets.rs).
-    register(scope, ns, "sheetMake", sheet_make, context_id);
-    register(scope, ns, "sheetReplace", sheet_replace, context_id);
     register(scope, ns, "sheetDrop", sheet_drop, context_id);
+    crate::style_sheet_object::install(scope, ns, context_id);
     // …and CSSOM's rules over them (cssom_rule.rs).
-    register(scope, ns, "sheetRules", sheet_rules, context_id);
-    register(scope, ns, "sheetVersion", sheet_version, context_id);
+    crate::font_feature_rule::install(scope, ns, context_id);
     register(scope, ns, "ruleRules", rule_rules, context_id);
     register(scope, ns, "ruleText", rule_text, context_id);
     register(scope, ns, "ruleGet", rule_get, context_id);
@@ -3534,12 +3530,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "sheetDisabled", sheet_disabled, context_id);
     register(scope, ns, "mediaText", media_text, context_id);
     register(scope, ns, "sheetMediaText", sheet_media_text, context_id);
-    register(scope, ns, "adoptedSheetCount", adopted_sheet_count, context_id);
-    register(scope, ns, "adoptedSheetAt", adopted_sheet_at, context_id);
-    register(scope, ns, "adoptedSheetPut", adopted_sheet_put, context_id);
-    register(scope, ns, "adoptedSheetsTruncate", adopted_sheets_truncate, context_id);
-    register(scope, ns, "sheetModificationDisallowed", sheet_modification_disallowed, context_id);
-    register(scope, ns, "sheetOriginClean", sheet_origin_clean, context_id);
+    crate::adopted_sheets::install(scope, ns, context_id);
     register(scope, ns, "mediaQueries", media_queries, context_id);
     register(scope, ns, "mediaAppend", media_append, context_id);
     register(scope, ns, "mediaDelete", media_delete, context_id);
@@ -4488,25 +4479,6 @@ fn set_shadow_init(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         n.shadow_init = if on { n.shadow_init | bit } else { n.shadow_init & !bit };
     }
 }
-// __dom.shadowAdoptedSheets(root[, value]) -> its `shadowrootadoptedstylesheets` as written, null for none — or, given a
-// `value` (a string, or null), that written.
-fn shadow_adopted_sheets(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_null() };
-    if args.length() > 1 {
-        let value = args.get(1);
-        let value = (!value.is_null_or_undefined()).then(|| utf16_arg(scope, value).into_boxed_slice());
-        if let Some(n) = dom(scope).arena.get_mut_quietly(id) {
-            n.adopted_sheets_attr = value;
-        }
-        return;
-    }
-    let value = dom(scope).arena.get(id).and_then(|n| n.adopted_sheets_attr.clone());
-    match value {
-        Some(v) => rv.set(utf16_value(scope, &v)),
-        None => rv.set_null(),
-    }
-}
-
 // __dom.setShadowHost(rootNid, hostNid, init): the shadow root `rootNid` is attached to `hostNid`, with the init
 // (`SHADOW_*`) `attachShadow` was told.
 fn set_shadow_host(
@@ -5057,9 +5029,11 @@ fn effect_pseudo_element(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 
 // ---- CSSOM rules over the realm's sheets (cssom_rule.rs): a rule is named by its handle, a sheet by its id ----
 
-// `[handle, interface, …]` for a list of handed-out rules (cssom_rule.rs `kind` names the interface).
-fn rule_array<'s>(scope: &mut v8::PinScope<'s, '_>, rules: &[(u32, &'static str)]) -> v8::Local<'s, v8::Value> {
-    let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(rules.len() * 2);
+// `[handle, interface, …]` for a list of handed-out rules (cssom_rule.rs `kind` names the interface) — a sheet's after its
+// `version`.
+pub(crate) fn rule_array<'s>(scope: &mut v8::PinScope<'s, '_>, version: Option<u32>, rules: &[(u32, &'static str)]) -> v8::Local<'s, v8::Value> {
+    let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(rules.len() * 2 + 1);
+    items.extend(version.map(|v| v8::Local::<v8::Value>::from(v8::Integer::new_from_unsigned(scope, v))));
     for &(handle, kind) in rules {
         items.push(v8::Integer::new_from_unsigned(scope, handle).into());
         items.push(v8::String::new(scope, kind).unwrap().into());
@@ -5067,12 +5041,12 @@ fn rule_array<'s>(scope: &mut v8::PinScope<'s, '_>, rules: &[(u32, &'static str)
     v8::Array::new_with_elements(scope, &items).into()
 }
 // An argument that names a handle or an id: a non-negative integer (-1 for none).
-fn handle_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> Option<u32> {
+pub(crate) fn handle_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> Option<u32> {
     let v = args.get(at);
     v.is_number().then(|| v.number_value(scope)).flatten().filter(|n| *n >= 0.0).map(|n| n as u32)
 }
 // `f` over the realm's sheets and the lock they are read under; and — after a mutation — its engine told the rules moved.
-fn with_sheets<R>(
+pub(crate) fn with_sheets<R>(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments<'_>,
     f: impl FnOnce(&mut crate::sheets::SheetStore, &style::shared_lock::SharedRwLock) -> R,
@@ -5084,7 +5058,7 @@ fn with_sheets<R>(
 }
 // CSSOM is about to reach the sheet `id`'s rules: one sharing a kept parse takes a copy of its own (sheets.rs `own`),
 // which the engine cascades in its place.
-fn own_sheet(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, id: u32) {
+pub(crate) fn own_sheet(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, id: u32) {
     let cid = realm_id(scope, args);
     own_sheet_in(scope, cid, id);
 }
@@ -5103,12 +5077,17 @@ fn sheet_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgume
 fn sheet_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, handle: u32) -> Option<u32> {
     with_sheets(scope, args, |store, _| store.rule(handle).map(|r| r.sheet))
 }
-// …the sheet `sheet`'s rules moved: the engine restyles where it cascades that sheet (an `@import`ed one is the sheet
-// that imports it — `None`, any sheet), and is left alone for one no document has.
-fn rules_moved(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, sheet: Option<u32>) {
+// …the sheet `sheet`'s rules moved by a CSSOM write: the cascade stale and its rule set another (sheet_feed.rs
+// `stale_cascade`), a shadow root's sheet's as much as the document's.
+pub(crate) fn rules_moved(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, sheet: Option<u32>) {
     let cid = realm_id(scope, args);
     rules_moved_in(scope, cid, sheet);
+    let arena = realm(scope, cid);
+    arena.stale_cascade(cid, false);
+    arena.stale_cascade(cid, true);
 }
+// …and its engine told: it restyles where it cascades that sheet (an `@import`ed one is the sheet that imports it —
+// `None`, any sheet), and is left alone for one no document has.
 pub(crate) fn rules_moved_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, sheet: Option<u32>) {
     let d = dom(scope);
     let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
@@ -5121,26 +5100,11 @@ pub(crate) fn rules_moved_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, sheet: 
     }
 }
 
-// __dom.sheetRules(sheetId) -> [handle, interface, …]: the sheet's rules; null with no such sheet.
-fn sheet_rules(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(sheet) = handle_arg(scope, &args, 0) else { return rv.set_null() };
-    own_sheet(scope, &args, sheet);
-    match with_sheets(scope, &args, |store, lock| crate::cssom_rule::sheet_rules(store, lock, sheet)) {
-        Some(rules) => rv.set(rule_array(scope, &rules)),
-        None => rv.set_null(),
-    }
-}
-// __dom.sheetVersion(sheetId) -> a number that moves whenever the sheet is made of other text (-1: no such sheet).
-fn sheet_version(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let sheet = handle_arg(scope, &args, 0);
-    let version = with_sheets(scope, &args, |store, _| sheet.and_then(|id| store.get(id)).map(|s| s.version));
-    rv.set_double(version.map_or(-1.0, |v| v as f64));
-}
 // __dom.ruleRules(handle) -> [handle, interface, …]: the rules (or keyframes) the rule holds; null where it holds none.
 fn rule_rules(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return rv.set_null() };
     match with_sheets(scope, &args, |store, lock| crate::cssom_rule::child_rules(store, lock, handle)) {
-        Some(rules) => rv.set(rule_array(scope, &rules)),
+        Some(rules) => rv.set(rule_array(scope, None, &rules)),
         None => rv.set_null(),
     }
 }
@@ -5179,20 +5143,25 @@ fn rule_items(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         .collect();
     rv.set(v8::Array::new_with_elements(scope, &values).into());
 }
-// __dom.ruleSet(handle, what, value) -> whether the rule took it (cssom_rule.rs `set`).
-fn rule_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(handle) = handle_arg(scope, &args, 0) else { return rv.set_bool(false) };
+// __dom.ruleSet(handle, what, value): one of the rule's attributes set, where the rule takes the value (cssom_rule.rs `set`)
+// — a keyframe's key it does not take a SyntaxError (css-animations-1 §CSSKeyframeRule).
+fn rule_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(handle) = handle_arg(scope, &args, 0) else { return };
     let what = args.get(1).to_rust_string_lossy(scope);
     let value = args.get(2).to_rust_string_lossy(scope);
     let took = with_sheets(scope, &args, |store, lock| crate::cssom_rule::set(store, lock, handle, &what, &value));
     if took {
         let sheet = sheet_of(scope, &args, handle);
         rules_moved(scope, &args, sheet);
+    } else if what == "key" {
+        let words = format!("Failed to set the 'keyText' property on 'CSSKeyframeRule': The key '{value}' is invalid and cannot be parsed");
+        crate::clone::throw_named(scope, "SyntaxError", &words);
     }
-    rv.set_bool(took);
 }
-// __dom.ruleInsert(sheetId, parentHandle, css, index) -> [handle, interface, …what an `@import` in it waits for: `waiting_items`], or
-// the name of the DOMException the insertion is refused with. `parentHandle` -1: the sheet's own list.
+// __dom.ruleInsert(sheetId, parentHandle, css, index, host) -> [handle, interface] of the rule inserted (cssom_rule.rs
+// `insert`), what an `@import` in it waits for fetched through `host` (sheet_fetch.rs `resolve_imports`) — decoded in the
+// sheet's encoding, a fetched one's as it decoded (CSS Cascade 5 §2.2) — or the DOMException it is refused with, thrown.
+// `parentHandle` -1: the sheet's own list.
 fn rule_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let parent = handle_arg(scope, &args, 1);
     let Some(sheet) = sheet_arg(scope, &args, parent) else { return };
@@ -5204,26 +5173,31 @@ fn rule_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     match with_sheets(scope, &args, |store, lock| crate::cssom_rule::insert(store, lock, sheet, parent, &css, index)) {
         Ok((handle, kind, pending)) => {
             rules_moved(scope, &args, Some(sheet));
-            let mut items: Vec<v8::Local<v8::Value>> =
-                vec![v8::Integer::new_from_unsigned(scope, handle).into(), v8::String::new(scope, kind).unwrap().into()];
-            items.extend(waiting_items(scope, &pending));
-            rv.set(v8::Array::new_with_elements(scope, &items).into());
+            if let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) {
+                let location = with_sheets(scope, &args, |store, lock| store.location(lock, sheet));
+                let arena = realm(scope, cid);
+                let environment = location.and_then(|url| crate::sheet_fetch::encoding_of(arena, cid, &url)).map(str::to_owned);
+                let doc = arena.realm_document(cid);
+                if crate::sheet_fetch::resolve_imports(scope, cid, host, pending, doc, environment, None).is_err() {
+                    return;
+                }
+            }
+            rv.set(rule_array(scope, None, &[(handle, kind)]));
         }
-        Err(name) => set_str(scope, &mut rv, name),
+        Err(name) => crate::clone::throw_named(scope, name, &format!("Failed to insert the rule: {name}")),
     }
 }
-// __dom.ruleDelete(sheetId, parentHandle, index) -> '' or the name of the DOMException the removal is refused with (a
-// sheet id of -1: the parent's, `sheet_arg`).
-fn rule_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.ruleDelete(sheetId, parentHandle, index): the rule at `index` removed, or the DOMException it is refused with thrown
+// (a sheet id of -1: the parent's, `sheet_arg`).
+fn rule_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let parent = handle_arg(scope, &args, 1);
     let Some(sheet) = sheet_arg(scope, &args, parent) else { return };
     own_sheet(scope, &args, sheet);
     let index = args.get(2).uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    let refused = with_sheets(scope, &args, |store, lock| crate::cssom_rule::delete(store, lock, sheet, parent, index).err());
-    if refused.is_none() {
-        rules_moved(scope, &args, Some(sheet));
+    match with_sheets(scope, &args, |store, lock| crate::cssom_rule::delete(store, lock, sheet, parent, index)) {
+        Ok(()) => rules_moved(scope, &args, Some(sheet)),
+        Err(name) => crate::clone::throw_named(scope, name, &format!("Failed to delete the rule: {name}")),
     }
-    set_str(scope, &mut rv, refused.unwrap_or(""));
 }
 // __dom.keyframeAppend(handle, css) -> the appended keyframe's handle, or null where `css` is no keyframe.
 fn keyframe_append(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -5276,31 +5250,35 @@ fn sheet_media(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     });
     rules_moved(scope, &args, Some(sheet));
 }
-// __dom.sheetDisabled(handle[, disabled]) -> whether the sheet is disabled (sheets.rs `disabled`); with `disabled`, that
-// set (which sheets take part is the document's to say again: the bindings feed the engine anew).
+// __dom.sheetDisabled(handle[, disabled]) -> whether the sheet is disabled (`sheet_disabled_in`); with `disabled`, that set
+// first, where it is another — which sheets take part is the document's to say again.
 fn sheet_disabled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sheet) = handle_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let value = (args.length() > 1).then(|| args.get(1).boolean_value(scope));
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
-    let owner = arena.owner_of_sheet(sheet);
-    if let Some(value) = value {
-        // (…the sheet's own flag — an owner's sheet enabled takes part whatever its set, an alternate one too, until the
-        // owner has another sheet, which is added anew; the owner's explicitly enabled state the element's alone)
-        if let Some(stored) = arena.sheets.stored_mut(sheet) {
-            stored.disabled = value;
-            stored.enabled = !value && owner.is_some();
-            stored.set_excluded = false;
-        }
-        arena.sheet_epoch += 1;
+    let disabled = sheet_disabled_in(arena, sheet);
+    if args.length() < 2 || args.get(1).is_true() == disabled {
+        return rv.set_bool(disabled);
     }
-    // (…an owner's sheet disabled where its document's sets leave it out — an alternate one, one of a set not selected —
-    // or its flag says so, that kept once the owner lets it go; any other by its flag)
-    let disabled = match owner.and_then(|o| arena.owner_sheet_takes_part(o)) {
+    // (…the sheet's own flag — an owner's sheet enabled takes part whatever its set, an alternate one too, until the
+    // owner has another sheet, which is added anew; the owner's explicitly enabled state the element's alone)
+    let owned = arena.owner_of_sheet(sheet).is_some();
+    if let Some(stored) = arena.sheets.stored_mut(sheet) {
+        stored.disabled = !disabled;
+        stored.enabled = disabled && owned;
+        stored.set_excluded = false;
+    }
+    arena.sheet_epoch += 1;
+    rv.set_bool(sheet_disabled_in(arena, sheet));
+    rules_moved(scope, &args, Some(sheet));
+}
+// …an owner's sheet disabled where its document's sets leave it out — an alternate one, one of a set not selected — or its
+// flag says so, that kept once the owner lets it go; any other by its flag.
+fn sheet_disabled_in(arena: &mut RealmArena, sheet: u32) -> bool {
+    match arena.owner_of_sheet(sheet).and_then(|o| arena.owner_sheet_takes_part(o)) {
         Some(takes_part) => !takes_part,
         None => arena.sheets.get(sheet).is_some_and(|s| s.disabled || s.set_excluded),
-    };
-    rv.set_bool(disabled);
+    }
 }
 // __dom.sheetMediaText(handle[, text]) -> the sheet's media list as CSSOM serializes it (sheets.rs `media_text`); with
 // `text`, that set (the media the engine applies it under is `sheetMedia`'s to set).
@@ -5315,139 +5293,6 @@ fn sheet_media_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         Some(stored.media_text.clone())
     });
     rv.set(utf16_value(scope, &current.unwrap_or_default()));
-}
-// Whether the sheet `id` contributes rules at `screen`: its disabled flag clear, no style sheet set leaving it out, and
-// its media list empty or matching — what a document's or a shadow root's `adoptedStyleSheets` hand its cascade of each.
-pub(crate) fn sheet_applies_at(engine: Option<&crate::style::StyleEngine>, arena: &RealmArena, screen: crate::style::Screen, id: u32) -> bool {
-    let Some(stored) = arena.sheets.get(id).filter(|s| !s.disabled && !s.set_excluded) else { return false };
-    let media = String::from_utf16_lossy(&stored.media_text);
-    media.is_empty() || crate::style::media_matches(engine, arena, screen, &media)
-}
-// A document's or shadow root's adopted sheets, in order: each one's id, of the store of `realm` — its node document's,
-// every sheet's constructor document being that one (the bindings' `checkAdoptable`). Their CSSStyleSheets, which the
-// list keeps alive (the store lets an id go with its object: cssom.js `SHEET_DROPS`), are the root's handle's to hold
-// (node_handle.rs `adopted_sheet_objects`). Kept beside the nodes, not in a realm's state: what the realm's cascade takes
-// of the root after its owned sheets, and emptied as the root is adopted into another document (adopt.rs), none of
-// whose sheets it can hold.
-pub(crate) struct AdoptedSheets {
-    pub(crate) realm: i32,
-    ids: Vec<u32>,
-}
-impl RealmArena {
-    // The adopted sheets of `root` the realm `cid` cascades — its list, where its sheets are of that realm's store — in
-    // order…
-    pub(crate) fn adopted_of(&self, root: NodeId, cid: i32) -> &[u32] {
-        self.adopted_sheets.get(&root).filter(|list| list.realm == cid).map_or(&[], |list| list.ids.as_slice())
-    }
-}
-// …and those of them that apply at `screen` (the arena entered in `cid`).
-pub(crate) fn adopted_applying(engine: Option<&crate::style::StyleEngine>, arena: &RealmArena, screen: crate::style::Screen, root: NodeId, cid: i32) -> Vec<u32> {
-    arena.adopted_of(root, cid).iter().copied().filter(|&id| sheet_applies_at(engine, arena, screen, id)).collect()
-}
-// __dom.adoptedSheetCount(root) -> the length of the document's or shadow root's `adoptedStyleSheets`…
-fn adopted_sheet_count(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_uint32(0) };
-    rv.set_uint32(dom(scope).arena.adopted_sheets.get(&root).map_or(0, |list| list.ids.len() as u32));
-}
-// __dom.adoptedSheetAt(root, index) -> …the CSSStyleSheet at `index` in it, undefined past its end…
-fn adopted_sheet_at(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(ptr) = crate::node_handle::handle_of(scope, args.get(0)) else { return };
-    let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
-    let index = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
-    if !dom(scope).arena.adopted_sheets.get(&root).is_some_and(|list| (index as usize) < list.ids.len()) {
-        return;
-    }
-    // SAFETY: the handle lives while the object, an argument, does.
-    let Some(objects) = crate::node_handle::adopted_sheet_objects(scope, unsafe { ptr.as_ref() }, false) else { return };
-    if let Some(sheet) = objects.get_index(scope, index) {
-        rv.set(sheet);
-    }
-}
-// __dom.adoptedSheetPut(root, docNid, index, sheet, id) — …`sheet`, the engine's sheet `id` of the store of the realm
-// whose document `docNid` (the root's node document) is, at `index` in it — in place of the one there, or at its end
-// (`index` its length)…
-fn adopted_sheet_put(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(ptr) = crate::node_handle::handle_of(scope, args.get(0)) else { return };
-    let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
-    let doc = nid_arg(scope, &args, 1);
-    let index = args.get(2).uint32_value(scope).unwrap_or(u32::MAX);
-    let sheet = args.get(3);
-    let id = args.get(4).uint32_value(scope).unwrap_or(0);
-    let caller = realm_id(scope, &args);
-    let d = dom(scope);
-    let realm = doc.and_then(|doc| d.arena.get(doc)).map_or(caller, |n| n.realm);
-    let list = d.arena.adopted_sheets.entry(root).or_insert_with(|| AdoptedSheets { realm, ids: Vec::new() });
-    // (…a list another realm's store made none of this one's: its sheets were dropped as it was adopted)
-    if list.realm != realm {
-        *list = AdoptedSheets { realm, ids: Vec::new() };
-    }
-    let i = index as usize;
-    if i < list.ids.len() {
-        list.ids[i] = id;
-    } else if i == list.ids.len() {
-        list.ids.push(id);
-    } else {
-        return;
-    }
-    let length = list.ids.len() as u32;
-    // SAFETY: the handle lives while the object, an argument, does.
-    let Some(objects) = crate::node_handle::adopted_sheet_objects(scope, unsafe { ptr.as_ref() }, true) else { return };
-    // (…defined, not set: a setter a page put on `Array.prototype` is never handed the array)
-    let Some(key) = v8::String::new(scope, &index.to_string()) else { return };
-    objects.create_data_property(scope, key.into(), sheet);
-    set_array_length(scope, objects, length);
-}
-// __dom.adoptedSheetsTruncate(root, length) — …and its sheets past `length` gone.
-fn adopted_sheets_truncate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(ptr) = crate::node_handle::handle_of(scope, args.get(0)) else { return };
-    let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
-    let length = args.get(1).uint32_value(scope).unwrap_or(0);
-    let sheets = &mut dom(scope).arena.adopted_sheets;
-    if length == 0 {
-        sheets.remove(&root);
-    } else if let Some(list) = sheets.get_mut(&root) {
-        list.ids.truncate(length as usize);
-    }
-    // SAFETY: the handle lives while the object, an argument, does.
-    if let Some(objects) = crate::node_handle::adopted_sheet_objects(scope, unsafe { ptr.as_ref() }, false) {
-        set_array_length(scope, objects, length);
-    }
-}
-// …the array `objects` cut to `length` (none grown: a list's length only ever drops to its ids').
-pub(crate) fn set_array_length(scope: &mut v8::PinScope<'_, '_>, objects: v8::Local<'_, v8::Array>, length: u32) {
-    if objects.length() > length {
-        let key = v8::String::new(scope, "length").unwrap();
-        let value = v8::Integer::new_from_unsigned(scope, length);
-        objects.set(scope, key.into(), value.into());
-    }
-}
-// __dom.sheetModificationDisallowed(handle[, on]) -> whether the sheet's disallow modification flag is set (a
-// `replace()` pending); with `on`, that set.
-fn sheet_modification_disallowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(sheet) = handle_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let on = (args.length() > 1).then(|| args.get(1).boolean_value(scope));
-    let set = with_sheets(scope, &args, |store, _| {
-        let stored = store.stored_mut(sheet)?;
-        if let Some(on) = on {
-            stored.modification_disallowed = on;
-        }
-        Some(stored.modification_disallowed)
-    });
-    rv.set_bool(set.unwrap_or(false));
-}
-// __dom.sheetOriginClean(handle[, clean]) -> whether the sheet's origin-clean flag is set (`StoredSheet::origin_dirty`);
-// with `clean`, that set or unset — as its owner's response decides (the bindings' `linkElementSheet`).
-fn sheet_origin_clean(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(sheet) = handle_arg(scope, &args, 0) else { return rv.set_bool(true) };
-    let clean = (args.length() > 1).then(|| args.get(1).boolean_value(scope));
-    let dirty = with_sheets(scope, &args, |store, _| {
-        let stored = store.stored_mut(sheet)?;
-        if let Some(clean) = clean {
-            stored.origin_dirty = !clean;
-        }
-        Some(stored.origin_dirty)
-    });
-    rv.set_bool(!dirty.unwrap_or(false));
 }
 // __dom.mediaText(text) -> `text` as a media list, as the engine serializes one.
 fn media_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -5472,17 +5317,17 @@ fn media_append(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         None => rv.set_null(),
     }
 }
-// __dom.mediaDelete(list, medium) -> [text] once `medium` is removed (`cssom_rule::media_delete`), null for no change, or
-// the medium's serialization (a string) where the list holds none of it.
+// __dom.mediaDelete(list, medium) -> the media list's text once `medium` is removed (`cssom_rule::media_delete`), or null for
+// no change — a NotFoundError where the list holds none of it.
 fn media_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (list, medium) = (args.get(0).to_rust_string_lossy(scope), args.get(1).to_rust_string_lossy(scope));
     match crate::cssom_rule::media_delete(&list, &medium) {
         Ok(None) => rv.set_null(),
-        Ok(Some(text)) => {
-            let Some(text) = v8::String::new(scope, &text) else { return };
-            rv.set(v8::Array::new_with_elements(scope, &[text.into()]).into());
+        Ok(Some(text)) => set_str(scope, &mut rv, &text),
+        Err(missing) => {
+            let words = format!("Failed to execute 'deleteMedium' on 'MediaList': Failed to delete '{missing}'.");
+            crate::clone::throw_named(scope, "NotFoundError", &words);
         }
-        Err(missing) => set_str(scope, &mut rv, &missing),
     }
 }
 // __dom.ruleDrop(handle): the CSSOM object naming the rule is gone.
@@ -5614,21 +5459,6 @@ fn xpath_evaluate(
     rv.set(v8::Array::new_with_elements(scope, &[made, value, keys]).into());
 }
 
-// A JS array of `urls`.
-// The `@import`s a sheet waits for as the bindings take them: [url, referrer, …], the referrer '' for its document.
-fn waiting_items<'s>(scope: &mut v8::PinScope<'s, '_>, waiting: &[(String, Option<String>)]) -> Vec<v8::Local<'s, v8::Value>> {
-    waiting
-        .iter()
-        .flat_map(|(url, referrer)| [url.as_str(), referrer.as_deref().unwrap_or("")])
-        .filter_map(|t| v8::String::new(scope, t))
-        .map(Into::into)
-        .collect()
-}
-fn waiting_array<'s>(scope: &mut v8::PinScope<'s, '_>, waiting: &[(String, Option<String>)]) -> v8::Local<'s, v8::Value> {
-    let items = waiting_items(scope, waiting);
-    v8::Array::new_with_elements(scope, &items).into()
-}
-
 // Run a style-engine op, catching a panic (a bug) where it would otherwise unwind into V8's callback frame and abort
 // the process: the realm's engine is dropped with every style it made, so the next op starts from a clean one.
 pub(crate) fn style_op(scope: &mut v8::PinScope<'_, '_>, cid: i32, op: impl FnOnce(&mut v8::PinScope<'_, '_>)) {
@@ -5664,18 +5494,8 @@ pub(crate) fn style_op(scope: &mut v8::PinScope<'_, '_>, cid: i32, op: impl FnOn
     }
 }
 
-// A sheet as the page hands one over: `(css, baseUrl, media, constructed)` from argument `at` on.
-fn sheet_source(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> crate::sheets::SheetSource {
-    let text = |scope: &mut v8::PinScope<'_, '_>, k: i32| {
-        let v = args.get(at + k);
-        if v.is_string() { v.to_rust_string_lossy(scope) } else { String::new() }
-    };
-    let (css, base, media) = (text(scope, 0), text(scope, 1), text(scope, 2));
-    crate::sheets::SheetSource { css, base, media, constructed: args.get(at + 3).is_true(), located: false }
-}
-
 // The realm document's sheets `ids` (the realm's: sheet_feed.rs), in document order, and after them its adopted ones
-// that apply (`adopted_applying`), handed to its style engine — which is made again only when the document's base URL
+// that apply (adopted_sheets.rs `applying`), handed to its style engine — which is made again only when the document's base URL
 // `base`, mode, kind (an HTML document or not: `document_mode`) or viewport moved.
 pub(crate) fn set_document_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, base: &str, mut ids: Vec<u32>) {
     let [w, h] = crate::viewport::of(scope, cid);
@@ -5688,7 +5508,7 @@ pub(crate) fn set_document_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, do
     let screen = crate::style::Screen { viewport, touch: d.touch_input };
     let arena = d.arena.enter(cid);
     // (…its owned sheets, then its adopted ones that apply)
-    ids.extend(adopted_applying(d.styles.get(&cid), arena, screen, doc, cid));
+    ids.extend(crate::adopted_sheets::applying(d.styles.get(&cid), arena, screen, doc, cid));
     let mut engine = crate::style::StyleEngine::for_document(d.styles.remove(&cid), arena, base, quirks, html_document, screen);
     let sheets: Vec<_> = ids.iter().filter_map(|&id| arena.sheets.get(id)).collect();
     engine.set_sheets(doc, &sheets);
@@ -5696,14 +5516,14 @@ pub(crate) fn set_document_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, do
 }
 
 // …and a shadow root's own sheets `ids` (the realm's), in its tree order, and after them its adopted ones that apply at
-// the realm's viewport (`adopted_applying`).
+// the realm's viewport (adopted_sheets.rs `applying`).
 pub(crate) fn set_shadow_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, mut ids: Vec<u32>) {
     let viewport = crate::viewport::of(scope, cid).map(|v| v as f32);
     {
         let d = dom(scope);
         let screen = crate::style::Screen { viewport: (viewport[0], viewport[1]), touch: d.touch_input };
         if let Some(arena) = d.arena.enter_known(cid) {
-            ids.extend(adopted_applying(d.styles.get(&cid), arena, screen, root, cid));
+            ids.extend(crate::adopted_sheets::applying(d.styles.get(&cid), arena, screen, root, cid));
         }
     }
     let (arena, engine) = arena_and_engine(scope, cid);
@@ -5772,32 +5592,6 @@ pub(crate) fn style_import_in(
     pending
 }
 
-// __dom.sheetMake(css, baseUrl, media, constructed, docNid) -> [sheetId, …what its `@import`s wait for: `waiting_items`]: a new sheet
-// of the realm's (sheets.rs), for a `<style>` / `<link>` or a constructed sheet, in the document's mode (`quirks_arg`).
-fn sheet_make(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let source = sheet_source(scope, &args, 0);
-    let quirks = quirks_arg(scope, &args, 4);
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
-    let lock = arena.style_lock.0.clone();
-    let (id, pending) = arena.sheets.make(&lock, &source, quirks);
-    let mut items: Vec<v8::Local<v8::Value>> = vec![v8::Integer::new_from_unsigned(scope, id).into()];
-    items.extend(waiting_items(scope, &pending));
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
-// __dom.sheetReplace(sheetId, css, baseUrl, media, constructed, docNid) -> what its `@import`s wait for (`waiting_items`): the sheet
-// made of other text (or under another base or media). The engine takes it as the new sheet it is at its next set.
-fn sheet_replace(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = args.get(0).uint32_value(scope) else { return };
-    let source = sheet_source(scope, &args, 1);
-    let quirks = quirks_arg(scope, &args, 5);
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
-    let lock = arena.style_lock.0.clone();
-    let pending = arena.sheets.replace(&lock, id, &source, quirks);
-    let urls = waiting_array(scope, &pending);
-    rv.set(urls);
-}
 // __dom.sheetDrop(sheetId): the page let go of the sheet.
 fn sheet_drop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return };

@@ -9,6 +9,7 @@
 // The Web Animations model: the timeline, animations and their effects' timing; and the ops a JS handle asks it with.
 mod abort_signal;
 mod adopt;
+mod adopted_sheets;
 mod agent_clock;
 mod agents;
 mod animation_ops;
@@ -219,6 +220,7 @@ mod slots;
 mod structured_field;
 mod style;
 mod style_fonts;
+mod style_sheet_object;
 mod sheet_feed;
 mod sheet_fetch;
 mod subresource_judge;
@@ -250,6 +252,7 @@ mod toggle_tasks;
 mod selected_coordinates;
 mod realm_location;
 mod referrer;
+mod font_feature_rule;
 mod font_files;
 mod token_list;
 mod traversal;

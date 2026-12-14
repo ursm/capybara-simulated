@@ -96,4 +96,27 @@ RSpec.describe 'declarative shadow roots' do
       })()
     JS
   end
+  # The specifiers of `shadowrootadoptedstylesheets` are module specifiers: resolved against the document's base URL, and
+  # what a sheet names itself against its module's own.
+  it "resolves the sheets a declarative root adopts against the document's base URL" do
+    asked = []
+    s = simulated_session(lambda {|env|
+      asked << env['PATH_INFO']
+      next [200, {'content-type' => 'text/css'}, ['p { color: rgb(1, 2, 3); background-image: url("i.png") }']] if env['PATH_INFO'].end_with?('.css')
+
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><base href="/based/"><body>
+        <div id=h><template shadowrootmode=open shadowrootadoptedstylesheets="./css/a.css"><p>x</p></template></div>
+      HTML
+    })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const {color, backgroundImage} = getComputedStyle(document.getElementById('h').shadowRoot.querySelector('p'));
+        return [color, backgroundImage];
+      })()
+    JS
+    expect(asked).to include('/based/css/a.css')
+    expect(got).to eq(['rgb(1, 2, 3)', 'url("http://www.example.com/based/css/i.png")'])
+  end
 end
