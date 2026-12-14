@@ -8978,19 +8978,17 @@ fn place_out_of_flow(
     // intrinsic-size keyword measures against. A keyword width is no `auto`, though: it takes its own figure of that
     // room rather than filling it.
     let fill_w = (avail_w - ml - mr).max(0.0);
-    // A stretched AUTO height is imposed as the box's height where it is non-zero — a zero one is taken as no
-    // stretch, and the height back-fills from the content.
-    // (…an intrinsic-size KEYWORD height is no `auto`: it is the content's, between the insets or not, and the auto
-    // margins centre it in what is left.)
-    let auto_h = if stretched_v && !n.height_kw { (avail_h - mt - mb).max(0.0) } else { 0.0 };
     // A box with a preferred aspect ratio takes its height through it from a width it has — declared, or between its
     // insets — whatever its block insets say (Chrome and Firefox: `top: 0; bottom: 0; width: 40px; aspect-ratio: 2` is
     // 40 x 20); with neither, its width through it from the height its block insets stretch it to (`top: 0; bottom: 0;
     // aspect-ratio: 1` in a 300px box is 300 x 300).
     let ratio_sets_height = n.aspect > 0.0 && (!is_auto(n.width) || stretched);
     // …a REPLACED box excepted: its height is its own intrinsic size, which §10.6.5 keeps whatever the insets say
-    // (an inset `<input>` / list box keeps its own height rather than stretching to the inset one).
-    let imposed = if is_auto(n.height) && auto_h > 0.0 && !n.replaced && !ratio_sets_height { auto_h } else { f64::NAN };
+    // (an inset `<input>` / list box keeps its own height rather than stretching to the inset one). An intrinsic-size
+    // KEYWORD height is no `auto` either: it is the content's, between the insets or not, and the auto margins centre it in
+    // what is left.
+    let fills_v = stretched_v && is_auto(n.height) && !n.height_kw && !n.replaced && !ratio_sets_height;
+    let imposed = if fills_v { (avail_h - mt - mb).max(0.0) } else { f64::NAN };
     // (…the height it has while its width is asked, which a percentage in it may hang on)
     let sized = n.with_imposed_height(imposed);
     let mut held = Held::new(inputs);

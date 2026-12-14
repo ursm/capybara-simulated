@@ -1,6 +1,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 
 # `right` / `bottom` insets, and the `inset` shorthand. An out-of-flow box with
 # both insets on an axis and an auto size stretches between them — which is what
@@ -172,5 +173,20 @@ RSpec.describe 'layout insets' do
 
       expect(s.evaluate_script('[Math.round(x.getBoundingClientRect().x), Math.round(y.getBoundingClientRect().y)]')).to eq(figures)
     end
+  end
+
+  # (CSS 2.2 §10.6.4; Chrome and Firefox.)
+  it 'leaves a box no height where its insets leave it no room' do
+    expect_boxes(
+      '<div style="height:0;position:relative"><div class="m" style="position:absolute;inset:0"><div class="m" style="height:50%">z</div></div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 0]],
+      '<div style="height:10px;position:relative"><div class="m" style="display:flex;position:absolute;inset:8px 0"><canvas class="m" width="20" height="60"></canvas></div></div>' =>
+        [[0, 8, 300, 0], [0, 8, 0, 0]],
+      '<div style="height:0;position:relative"><div class="m" style="position:absolute;inset:0;padding:3px;min-height:5px">z</div></div>' =>
+        [[0, 0, 300, 11]],
+      # (…a table as tall as its rows all the same)
+      '<div style="height:0;position:relative"><table class="m" style="position:absolute;inset:0"><tr><td class="m">z</table></div>' =>
+        [[0, 0, 16, 28], [2, 2, 12, 24]]
+    )
   end
 end
