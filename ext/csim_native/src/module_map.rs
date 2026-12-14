@@ -86,7 +86,8 @@ impl ModuleType {
         }
     }
 }
-// The destination a module of the module type `code` is fetched with (HTML "fetch destination from module type").
+// Capybara::Simulated::Native.module_destination(type) -> the destination a module of the module type `code` is fetched
+// with (HTML "fetch destination from module type").
 pub(crate) fn destination(code: u32) -> &'static str {
     match ModuleType::of_code(code) {
         ModuleType::JavaScript => "script",

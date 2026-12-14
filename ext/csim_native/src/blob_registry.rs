@@ -104,19 +104,40 @@ pub(crate) fn get_for_ruby(ruby: &magnus::Ruby, window: u64, url: magnus::RStrin
 }
 
 // …the window of window `asker`'s session whose context made the URL `url` resolves to (`entry_key`: its fragment aside)
-// and its storage partition — or nil for none (revoked, never made, a copy alone, or another session's).
-pub(crate) fn partition(asker: u64, url: magnus::RString) -> Option<(u64, String)> {
-    let (url, session) = (entry_key(&url_text(url)), session_of(asker));
+// and its storage partition: none of one revoked, never made, a copy alone, or another session's.
+fn partition(asker: u64, url: &str) -> Option<(u64, String)> {
+    let (url, session) = (entry_key(url), session_of(asker));
     lock().iter().filter(|(w, _)| session_of(**w) == session).find_map(|(&window, entries)| {
         entries.get(&url).and_then(|e| e.site.clone()).map(|site| (window, site))
     })
+}
+// …that window, as the host asks (nil for none).
+pub(crate) fn maker(asker: u64, url: magnus::RString) -> Option<u64> {
+    partition(asker, &url_text(url)).map(|(window, _)| window)
+}
+// …that window, where its context is of the storage partition `site`, a context of window `asker`'s — the top-level
+// site the two are under (File API "check for same-partition blob URL usage"): nil for none, and for another
+// partition's.
+pub(crate) fn maker_in_partition(asker: u64, url: magnus::RString, site: magnus::RString) -> Option<u64> {
+    partition(asker, &url_text(url)).filter(|(_, made_in)| *made_in == url_text(site)).map(|(window, _)| window)
+}
+// …whether the URL is one of another storage partition than `site`: not one no context is known to have made.
+pub(crate) fn cross_partition(asker: u64, url: magnus::RString, site: magnus::RString) -> bool {
+    partition(asker, &url_text(url)).is_some_and(|(_, made_in)| made_in != url_text(site))
+}
+// …and what it resolves to for a worker of window `asker`, of the storage partition `site` and at `worker_url`: the
+// bytes and the type its maker entered — by a worker of the URL's own origin (blob_rules.rs `usable`) — nil for none.
+pub(crate) fn get_for_worker(ruby: &magnus::Ruby, asker: u64, url: magnus::RString, site: magnus::RString, worker_url: magnus::RString) -> Option<(magnus::RString, String)> {
+    let here = ada_url::Url::parse(url_text(worker_url), None).map(|u| u.origin().to_owned()).unwrap_or_default();
+    let maker = maker_in_partition(asker, url, site).filter(|_| crate::blob_rules::usable(&url_text(url), &here, || true))?;
+    get_for_ruby(ruby, maker, url)
 }
 // …a revoke of the URL from a context of window `asker` whose storage partition is `site` (File API §8.3.2
 // `revokeObjectURL`: "if url's blob URL entry's environment's partition is not the current settings object's, return"):
 // whether it goes through — none of another partition's — and the window whose context made the URL, its entry to drop
 // there too (nil for none: revoked already, never made, a copy alone, another session's).
 pub(crate) fn revoke_partitioned(asker: u64, url: magnus::RString, site: magnus::RString) -> (bool, Option<u64>) {
-    match partition(asker, url) {
+    match partition(asker, &url_text(url)) {
         Some((maker, made_in)) => (made_in == url_text(site), Some(maker)),
         None => (true, None),
     }

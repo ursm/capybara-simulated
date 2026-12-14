@@ -326,7 +326,10 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("blob_registry_copy", magnus::function!(blob_registry::copy, 4))?;
     native.define_module_function("blob_registry_forget_copies", magnus::function!(blob_registry::forget_copies, 1))?;
     native.define_module_function("blob_registry_get", magnus::function!(blob_registry::get_for_ruby, 2))?;
-    native.define_module_function("blob_registry_partition", magnus::function!(blob_registry::partition, 2))?;
+    native.define_module_function("blob_registry_maker", magnus::function!(blob_registry::maker, 2))?;
+    native.define_module_function("blob_registry_maker_in_partition", magnus::function!(blob_registry::maker_in_partition, 3))?;
+    native.define_module_function("blob_registry_cross_partition?", magnus::function!(blob_registry::cross_partition, 3))?;
+    native.define_module_function("blob_registry_get_for_worker", magnus::function!(blob_registry::get_for_worker, 4))?;
     native.define_module_function("blob_registry_revoke_partitioned", magnus::function!(blob_registry::revoke_partitioned, 3))?;
     // The display a window starts out filling (viewport.rs `SCREEN`), the page's `screen` too.
     native.define_module_function("screen_size", magnus::function!(viewport::screen_size_for_ruby, 0))?;
@@ -491,6 +494,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("javascript_content", magnus::function!(script::javascript_content_for_ruby, 1))?;
     native.define_module_function("referring_number", magnus::function!(module_map::referring_number_for_ruby, 2))?;
     native.define_module_function("module_response", magnus::function!(module_map::module_response_for_ruby, 4))?;
+    native.define_module_function("module_destination", magnus::function!(module_map::destination, 1))?;
     // What a module script of a module type compiles as (module_map.rs).
     // A driver session's IndexedDB, Cache Storage, Web Locks, system clipboard and emulated position: a new partition of
     // their registries (idb_databases.rs, cache_storage.rs, web_locks.rs, system_clipboard.rs, geolocation.rs), cleared

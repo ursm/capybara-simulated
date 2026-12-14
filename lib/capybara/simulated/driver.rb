@@ -812,12 +812,9 @@ module Capybara
       # Is this blob: URL in a different storage partition than `accessor`'s top-level
       # site? Unknown blobs (no entry) are treated as same-partition (no extra gating
       # beyond the existing same-origin behaviour).
-      # (…the storage-partition site the URL was created in — its creator's top-level site, in a window of the
-      # accessor's session: blob_registry.rs `partition`, its fragment aside, as a fetch of it resolves)
-      # (…the accessor the document of `accessor`'s realm `realm`, whose partition it is judged by)
+      # (…`accessor` a window of this session, the document of whose realm `realm` asks: blob_registry.rs)
       def cross_partition_blob?(url, accessor, realm = 0)
-        site = Native.blob_registry_partition(accessor.blob_window, url.to_s)&.last
-        !site.nil? && site != accessor.blob_partition_site(realm)
+        Native.blob_registry_cross_partition?(accessor.blob_window, url.to_s, accessor.blob_partition_site(realm))
       end
 
       # Resolve a blob: URL's bytes from whichever Browser created it (the bytes live
@@ -829,7 +826,7 @@ module Capybara
       # Falls back to the accessor's own store for an unpartitioned URL (worker / legacy
       # path).
       def blob_bytes_for(url, accessor)
-        maker = Native.blob_registry_partition(accessor.blob_window, url.to_s)&.first
+        maker = Native.blob_registry_maker(accessor.blob_window, url.to_s)
         creator = (maker && browser_of_blob_window(maker)) || accessor
         creator.respond_to?(:read_blob_for_window) ? creator.read_blob_for_window(url) : nil
       end

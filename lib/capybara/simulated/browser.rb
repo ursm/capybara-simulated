@@ -8342,12 +8342,11 @@ module Capybara
       # module's worker context: subresource-host.js `moduleWorkerContext`) from its `fetch` event, any other through the
       # asset cache — its document's module map's memo, which a modulepreload's fetch fills — on the network. How long its
       # server took, the virtual milliseconds after `began` it lands at; nil for a URL that resolves to none.
-      MODULE_DESTINATIONS = %w[script json style text].freeze
       def module_fetch_start(url, realm, plan, document, referrer, type, began, id, sw)
         realm    = realm.to_i
         url      = url.to_s
         referrer = nil if referrer.to_s.empty?
-        dest     = MODULE_DESTINATIONS[type.to_i] || 'script'
+        dest     = Native.module_destination(type.to_i)
         if (local = local_module_source(url, realm))
           @script_fetches[id.to_i] = {began: began.to_f, slept: 0.0, cookies: nil, request: nil, realm: realm, result: {local: local}}
           return 0.0
@@ -8845,8 +8844,8 @@ module Capybara
       # checked) — nil otherwise: the maker window's registry's bytes (`blob_shared?` had them entered), else its
       # isolate's — which a worker's thread cannot reach.
       def partition_blob(url, site)
-        maker, made_in = Native.blob_registry_partition(@blob_window, url.to_s)
-        return nil unless maker && maker != @blob_window && made_in == site.to_s
+        maker = Native.blob_registry_maker_in_partition(@blob_window, url.to_s, site.to_s)
+        return nil if maker.nil? || maker == @blob_window
 
         if (entry = Native.blob_registry_get(maker, url.to_s))
           return {'bytes' => entry[0], 'type' => entry[1]}
@@ -8865,18 +8864,9 @@ module Capybara
       rescue StandardError
         nil
       end
-      # …and as a worker of this window, of origin `worker_url`'s, reads one from its thread (its module graph's): the
-      # registry's bytes — this window's entry, or another window's of this one's partition — by a worker of the URL's own
-      # origin (blob_rules.rs `usable`): [bytes, type], or nil.
-      private def worker_blob(url, worker_url)
-        origin = ->(u) { url_origin(u.to_s.delete_prefix('blob:')) }
-        return nil unless origin.(url) == origin.(worker_url)
-
-        maker, site = Native.blob_registry_partition(@blob_window, url)
-        return nil unless maker && site == blob_partition_site
-
-        Native.blob_registry_get(maker, url)
-      end
+      # …and as a worker of this window, at `worker_url`, reads one from its thread (its module graph's): the registry's
+      # bytes, [bytes, type], or nil.
+      private def worker_blob(url, worker_url) = Native.blob_registry_get_for_worker(@blob_window, url, blob_partition_site, worker_url.to_s)
       # A blob the page hands the host, `{'bytes' => …, 'type' => …}`, as `{bytes:, type:}` — nil for none.
       def host_blob(blob) = blob.is_a?(Hash) && blob['bytes'] ? {bytes: blob['bytes'], type: blob['type'].to_s} : nil
 
@@ -9865,7 +9855,7 @@ module Capybara
         origin = @worker_host.worker_request_client(handle)&.[](1)
         lambda do |abs, type, referrer|
           # (…a JSON, CSS or text module's of its type's destination: HTML "fetch destination from module type")
-          destination = type.positive? ? MODULE_DESTINATIONS[type] : dest
+          destination = type.positive? ? Native.module_destination(type) : dest
           if abs.start_with?('blob:')
             bytes, blob_type = worker_blob(abs, worker_url)
             raise ModuleScriptUnavailable, abs unless bytes
@@ -11870,8 +11860,7 @@ module Capybara
       # The origin of realm `realm`'s document, serialized — `null` an opaque one's: the origin of the client a traversal
       # of its navigable is made by (HTML "apply the history step": its active document's source snapshot params).
       private def document_origin(realm)
-        url, _, opaque = request_client(realm)
-        opaque ? 'null' : url_origin(url)
+        @runtime.realm_direct_call(0, 'documentOrigin', realm.to_i) || url_origin(page_url)
       end
       # A navigation's response that makes no document — a download, a hand-off (navigation_fetch.rs `redirect`), a 204 /
       # 205 (`response`) — its session history as it stood (navigation_commit.rs): a window that has a document stays at
