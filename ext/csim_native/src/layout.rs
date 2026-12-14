@@ -9014,6 +9014,11 @@ fn place_out_of_flow(
     // what is left.
     let fills_v = stretched_v && is_auto(n.height) && !n.height_kw && !n.replaced && !ratio_sets_height;
     let imposed = if fills_v { (avail_h - mt - mb).max(0.0) } else { f64::NAN };
+    // (…no shorter than its content where it has a ratio and its `min-height` is `auto`: the automatic minimum, CSS Sizing 4
+    // §4.3 — Chrome's and Firefox's `top: 0; bottom: 0; aspect-ratio: 1` box of a 22px line in a 10px block is 10 x 22)
+    if fills_v && n.aspect > 0.0 && n.clip == 0 && n.has_automatic_min_h() {
+        inputs[c].set(Input { height_is_floor: true, ..n });
+    }
     // (…the height it has while its width is asked, which a percentage in it may hang on)
     let sized = n.with_imposed_height(imposed);
     let mut held = Held::new(inputs);

@@ -242,4 +242,32 @@ RSpec.describe 'layout insets' do
       expect(rect_of(s, 'x')).to eq([*corner, 50, 10])
     end
   end
+
+  # (CSS Sizing 4 §4.3: the automatic minimum, where its `min-height` is `auto` and it is no scroll container. Chrome and Firefox.)
+  it 'makes a box of a ratio no shorter than its content between its insets' do
+    expect_boxes(
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1">a</div></div>' =>
+        [[0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;overflow:hidden">a</div></div>' =>
+        [[0, 0, 10, 10]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;min-height:0">a</div></div>' =>
+        [[0, 0, 10, 10]],
+      '<div style="position:relative;height:50px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1">a</div></div>' =>
+        [[0, 0, 50, 50]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;max-height:15px">a</div></div>' =>
+        [[0, 0, 10, 15]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:flex"><div class="m">a</div></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:flex;flex-direction:column"><div class="m" style="flex:1">a</div></div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:grid"><div class="m">a</div></div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1"><div class="m" style="height:50%"></div>a</div></div>' =>
+        [[0, 0, 10, 27], [0, 0, 10, 5]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;bottom:auto;height:10px">a</div></div>' =>
+        [[0, 0, 10, 10]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1">a<br>b</div></div>' =>
+        [[0, 0, 10, 44]]
+    )
+  end
 end
