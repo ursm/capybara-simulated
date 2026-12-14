@@ -4834,7 +4834,7 @@ fn measure_uncached(
         boxes[i].w = w;
         boxes[i].h = box_h;
         boxes[i].clamped_h = is_auto(n.height) && box_h != flowed;
-        boxes[i].natural_h = Some(flow_h);
+        boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
         let top = CMargin::of(Input::m(n.mt));
         // A text block whose stream put NOTHING on a line — only markers, an out-of-flow box's or a float's — holds
         // a line of nothing, which is zero-height and separates no margins (§9.4.2): with no edges or height of
@@ -5274,7 +5274,7 @@ fn measure_uncached(
     boxes[i].inline_block_baseline = ib;
 
     let mut bottom_m = CMargin::of(Input::m(n.mb));
-    // What the flow alone came to: the auto height, and every box's `natural_h` (only a table cell reads it).
+    // What the flow alone came to: the auto height, and a table cell's `natural_h`.
     let flow_h = if is_auto(n.height) || n.height_is_floor {
         let flow_bottom = if !has_child {
             content_top_rel // empty block: just its own vertical edges (0 when all open)
@@ -5315,7 +5315,7 @@ fn measure_uncached(
     boxes[i].w = w;
     boxes[i].h = box_h;
     boxes[i].clamped_h = is_auto(n.height) && box_h != flowed;
-    boxes[i].natural_h = if flow_h.is_nan() { None } else { Some(flow_h) };
+    boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
 
     // §8.3.1: a block collapses THROUGH — its top and bottom margins are one adjoining set that passes
     // to its neighbours — when it has no border/padding, an adjoining height and min-height (auto or

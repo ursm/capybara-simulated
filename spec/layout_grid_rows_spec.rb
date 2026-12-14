@@ -384,6 +384,28 @@ RSpec.describe 'grid rows' do
     )
   end
 
+  # CSS Grid 2 §12.6: where the tracks' growth "would cause the grid to be larger than the grid container's inner size as
+  # limited by its max-width/height", they grow in that size instead. Chrome and Firefox let them past it: the scroll
+  # containers below are 80 and 200 tall there — cut, or overflowing the grid — and the bounded row 60.
+  it 'stops its rows growing at its `max-height`' do
+    expect_boxes(
+      '<div class="m" style="display:grid;max-height:60px"><div class="m" style="overflow:auto"><div style="height:80px"></div></div></div>' =>
+        [[0, 0, 300, 60], [0, 0, 300, 60]],
+      '<div class="m" style="display:grid;max-height:100px"><div class="m">head</div><div class="m" style="overflow:auto"><div style="height:200px"></div></div><div class="m">foot</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 22], [0, 22, 300, 56], [0, 78, 300, 22]],
+      '<div class="m" style="display:grid;max-height:70px;grid-template-rows:minmax(30px,60px) auto"><div class="m">a</div><div class="m">b</div></div>' =>
+        [[0, 0, 300, 70], [0, 0, 300, 48], [0, 48, 300, 22]]
+    )
+  end
+
+  # A grid in a grid in a grid …, each level's rows asking its items' heights at more than one width: the innermost is
+  # laid out as often as there are levels, not twice as often for each.
+  it 'lays out grids nested deep' do
+    levels = 30
+    grid   = '<div style="display:grid;justify-items:start"><p style="margin:0;height:100%;min-height:0;aspect-ratio:1">a</p>'
+    expect_boxes("#{grid * levels}<b class=m>x</b>#{'</div>' * levels}" => [[0, 288, 10, 22]])
+  end
+
   # The rows are sized again as an item, or the template, changes after a layout.
   it 'sizes its rows again after a change' do
     html = <<~HTML

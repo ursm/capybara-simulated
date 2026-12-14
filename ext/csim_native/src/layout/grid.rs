@@ -296,6 +296,11 @@ impl Taken {
             })
         })
     }
+    // Whether the first `minors` cells of track `major` are all taken.
+    fn full(&self, major: i32, minors: i32) -> bool {
+        let bits = self.majors.get((major - self.origin[0]) as usize);
+        bits.is_some_and(|bits| (0..minors as usize).all(|b| bits.get(b / 64).is_some_and(|word| word >> (b % 64) & 1 == 1)))
+    }
     fn take(&mut self, at: [i32; 2], len: [i32; 2]) {
         let (major, minor) = ((at[0] - self.origin[0]) as usize, (at[1] - self.origin[1]) as usize);
         let end = minor + len[1] as usize;
@@ -388,10 +393,15 @@ impl Placement {
             minor_hi = minor_hi.max(minor_lo + s[1].len);
         }
         let mut cursor = [major_lo, minor_lo];
+        // (…a `dense` flow looking from the first major track with a cell left)
+        let mut open = major_lo;
         for (s, at) in spans.iter().zip(at.iter_mut()).filter(|(_, at)| at.is_none()) {
             let len = [s[0].len, s[1].len];
             if grid.dense {
-                cursor = [major_lo, minor_lo];
+                while taken.full(open, minor_hi - minor_lo) {
+                    open += 1;
+                }
+                cursor = [open, minor_lo];
             }
             if let Some(minor) = s[1].start {
                 if minor < cursor[1] {
@@ -855,7 +865,8 @@ fn distribute(code: u8, free: f64, n: usize) -> (f64, f64) {
 // puts there, which an item across two tracks is as much wider by (§11.1).
 struct Sized {
     tracks: Vec<f64>,
-    lead: f64,
+    // …where each starts
+    starts: Vec<f64>,
     gutter: f64,
 }
 impl Sized {
@@ -863,13 +874,13 @@ impl Sized {
     fn new(tracks: Vec<f64>, gap: f64, room: f64, code: u8) -> Sized {
         let free = room - total(&tracks, gap);
         let (lead, between) = if is_auto(free) || tracks.is_empty() { (0.0, 0.0) } else { distribute(code, free, tracks.len()) };
-        Sized { tracks, lead, gutter: gap + between }
+        let gutter = gap + between;
+        let sums = tracks.iter().scan(0.0, |sum, track| Some(std::mem::replace(sum, *sum + track)));
+        let starts = sums.enumerate().map(|(at, sum)| lead + sum + gutter * at as f64).collect();
+        Sized { tracks, starts, gutter }
     }
     fn area(&self, tracks: Tracks) -> f64 {
         self.tracks[tracks.range()].iter().sum::<f64>() + self.gutter * (tracks.len as f64 - 1.0)
-    }
-    fn start(&self, track: usize) -> f64 {
-        self.lead + self.tracks[..track].iter().sum::<f64>() + self.gutter * track as f64
     }
 }
 // How long `tracks` are with `gap` between them.
@@ -884,10 +895,19 @@ struct Kept {
     // under them — the only ones whose width may hang on the height of the grid area they are in. Found the first time a
     // grid asks.
     height_readers: Option<Vec<bool>>,
-    // How tall an item with content of its own came out when last laid out to size its rows, with the record and the
+    // How tall an item with content of its own came out each time it was laid out to size its rows, by the record and the
     // width it was laid out with: a grid is laid out again at the height its own parent gives it, and its rows ask the
-    // same of its items (a grid in a grid in a grid … would lay the innermost out twice as often each level down).
-    row_heights: std::collections::HashMap<usize, (Input, f64, f64, bool)>,
+    // same of its items, at each width its columns come to (a grid in a grid in a grid … would lay the innermost out
+    // twice as often each level down).
+    row_heights: std::collections::HashMap<usize, Vec<RowHeight>>,
+}
+#[derive(Clone, Copy)]
+struct RowHeight {
+    item: Input,
+    w: f64,
+    height: f64,
+    // …whether a percentage in it found no height to be of
+    indefinite: bool,
 }
 thread_local! {
     static KEPT: std::cell::RefCell<Option<Kept>> = const { std::cell::RefCell::new(None) };
@@ -999,14 +1019,14 @@ fn minimum_contribution(min_content: f64, declared: bool, min_size: Option<f64>,
 // How tall the area of an item across `tracks` is known to be before the rows are sized: as its rows' definite maxima say
 // (§11.1) — or, where one row of no such maximum is all that is left to fill a definite height, what the others leave
 // it, which the item's own content may still exceed.
-fn area_height_ahead(tracks: Tracks, rows: &[Track], gap: f64, size: f64, stretch: bool) -> f64 {
+// `open`: that one row.
+fn area_height_ahead(tracks: Tracks, rows: &[Track], open: Option<usize>, gap: f64, size: f64, stretch: bool) -> f64 {
     let gaps = gap * (tracks.len as f64 - 1.0);
     if let Some(sum) = rows[tracks.range()].iter().map(Track::definite_max).sum::<Option<f64>>() {
         return sum + gaps;
     }
-    let open: Vec<usize> = (0..rows.len()).filter(|&at| rows[at].definite_max().is_none()).collect();
-    match open[..] {
-        [at] if tracks.range().contains(&at) && (rows[at].flex().is_some() || (stretch && rows[at].max == Max::Auto)) => {
+    match open {
+        Some(at) if tracks.range().contains(&at) && (rows[at].flex().is_some() || (stretch && rows[at].max == Max::Auto)) => {
             let others = (0..rows.len()).filter(|k| !tracks.range().contains(k)).filter_map(|k| rows[k].definite_max()).sum::<f64>();
             (size - others - gap * (rows.len() - tracks.len) as f64).max(0.0)
         }
@@ -1073,13 +1093,15 @@ impl<'a> Laid<'a> {
     // The columns' contributions before the rows are sized.
     fn column_contributions_ahead(&self, n: &Input, definite: bool) -> Option<Vec<Contribution>> {
         let [columns, rows] = &self.tracks;
+        let mut open = (0..rows.len()).filter(|&at| rows[at].definite_max().is_none());
+        let open = open.next().filter(|_| open.next().is_none());
         self.pass.column_contributions(&self.kids, &self.cells, columns, self.gaps[0], definite, &|k| {
             let tracks = self.cells[k][1];
             // (…not a replaced item's, whose own height may be what its row is sized by)
             if self.pass.inputs[self.kids[k]].get().replaced && rows[tracks.range()].iter().any(|t| t.definite_max().is_none()) {
                 return f64::NAN;
             }
-            area_height_ahead(tracks, rows, self.gaps[1], self.rows_room.size, n.grid_align == GRID_STRETCH)
+            area_height_ahead(tracks, rows, open, self.gaps[1], self.rows_room.size, n.grid_align == GRID_STRETCH)
         })
     }
     fn size_columns(&self, n: &Input, items: &[Contribution], content_w: f64) -> Sized {
@@ -1108,9 +1130,9 @@ impl<'a> Laid<'a> {
             inputs[c].set(item);
             let w = item_width(c, &item, [area_w, f64::NAN], pass, failed);
             let nested = !children[c].is_empty();
-            let kept = if nested { KEPT.with(|m| m.borrow().as_ref().and_then(|m| m.row_heights.get(&c)).filter(|(n, at, ..)| *at == w && n.same(&item)).map(|k| (k.2, k.3))) } else { None };
+            let kept = if nested { KEPT.with(|m| m.borrow().as_ref()?.row_heights.get(&c)?.iter().find(|k| k.w == w && k.item.same(&item)).copied()) } else { None };
             let height = match kept {
-                Some((height, indefinite)) => {
+                Some(RowHeight { height, indefinite, .. }) => {
                     // (…in no box: only its height is known, and that a percentage in it found none to be of)
                     laid_out[k].measured = false;
                     INDEF_PCT_H_READS.with(|n| n.set(n.get() + indefinite as u64));
@@ -1122,7 +1144,7 @@ impl<'a> Laid<'a> {
                     let indefinite = INDEF_PCT_H_READS.with(|n| n.get()) != reads;
                     laid_out[k] = LaidItem { measured: true, w, indefinite };
                     if nested {
-                        KEPT.with(|m| if let Some(m) = m.borrow_mut().as_mut() { m.row_heights.insert(c, (item, w, boxes[c].h, indefinite)); });
+                        KEPT.with(|m| if let Some(m) = m.borrow_mut().as_mut() { m.row_heights.entry(c).or_default().push(RowHeight { item, w, height: boxes[c].h, indefinite }); });
                     }
                     boxes[c].h
                 }
@@ -1272,11 +1294,11 @@ pub(super) fn measure_grid(
         }
         let auto = item.auto_margins;
         // (…its area counted from the right where the inline axis runs from there)
-        let left = if from_right { content_w - columns.start(across.start) - area_w } else { columns.start(across.start) };
+        let left = if from_right { content_w - columns.starts[across.start] - area_w } else { columns.starts[across.start] };
         let (x, [ml, mr]) = item_place(item_w, area_w, [Input::m(item.ml), Input::m(item.mr)], [auto & 1 != 0, auto & 2 != 0], item.grid_self[0], from_right);
         let (y, [mt, mb]) = item_place(boxes[c].h, area_h, [Input::m(item.mt), Input::m(item.mb)], [auto & 4 != 0, auto & 8 != 0], item.grid_self[1], false);
         boxes[c].x = content_left + left + x;
-        boxes[c].y = content_top + rows.start(down.start) + y;
+        boxes[c].y = content_top + rows.starts[down.start] + y;
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);
     }
 
