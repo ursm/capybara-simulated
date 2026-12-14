@@ -440,9 +440,9 @@ pub(crate) fn typed_number(raw: &str) -> String {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "inputSanitize", input_sanitize, context_id);
     crate::dom::register(scope, ns, "inputValueOf", input_value_of, context_id);
-    crate::dom::register(scope, ns, "inputNumber", input_number, context_id);
-    crate::dom::register(scope, ns, "inputValueFromNumber", input_value_from_number, context_id);
-    crate::dom::register(scope, ns, "inputDate", input_date, context_id);
+    crate::dom::register(scope, ns, "inputValueWrite", input_value_write, context_id);
+    crate::dom::register(scope, ns, "inputValueAs", input_value_as, context_id);
+    crate::dom::register(scope, ns, "inputValueFrom", input_value_from, context_id);
     crate::dom::register(scope, ns, "inputStep", input_step, context_id);
 }
 
@@ -470,11 +470,6 @@ impl crate::dom::RealmArena {
     }
 }
 
-fn set_string(scope: &mut v8::PinScope<'_, '_>, rv: &mut v8::ReturnValue<'_, v8::Value>, s: &str) {
-    if let Some(s) = v8::String::new(scope, s) {
-        rv.set(s.into());
-    }
-}
 const NO_ATTRS: Attrs<'static> = Attrs { min: None, max: None, step: None, value: None, multiple: false };
 
 // A colour input's value for `v`: the colour the style engine parses it as, opaque sRGB `#rrggbb` — `#000000` for none.
@@ -509,58 +504,92 @@ fn input_sanitize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // __dom.inputValueOf(input) -> what its `value` getter returns (`input_value`) — null for a file input, whose files the
 // bindings hold.
 fn input_value_of(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_null();
-    let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let caller = crate::dom::realm_id(scope, &args);
+    let text = crate::node_handle::nid_of(scope, args.get(0)).and_then(|id| value_in(scope, caller, id));
+    match text {
+        Some(text) => rv.set(text.value(scope)),
+        None => rv.set_null(),
+    }
+}
+// …the input `id`'s, asked by realm `caller`: in the realm whose tree it is in — the calling one's where that realm is gone.
+fn value_in(scope: &mut v8::PinScope<'_, '_>, caller: i32, id: crate::dom::NodeId) -> Option<Text> {
     let d = crate::dom::dom(scope);
-    // (…in the realm whose tree it is in — the calling one's where that realm is gone)
-    let Some(cid) = d.arena.get(id).map(|n| n.realm) else { return };
+    let cid = d.arena.get(id)?.realm;
     let cid = if d.arena.enter_known(cid).is_some() { cid } else { caller };
     let arena: &crate::dom::RealmArena = d.arena.enter(cid);
     let engine = d.styles.get(&cid);
     let colour = |v: &str| colour_value(engine, arena, v);
-    let Some(text) = arena.get(id).and_then(|n| arena.input_value(n, n.input_type(), &colour)) else { return };
-    let value = text.value(scope);
-    rv.set(value);
+    let n = arena.get(id)?;
+    arena.input_value(n, n.input_type(), &colour)
 }
-// __dom.inputNumber(type, value) -> the value as `type`'s number (`number_of`), NaN for none.
-fn input_number(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let ty = args.get(0).to_rust_string_lossy(scope);
-    let value = args.get(1).to_rust_string_lossy(scope);
-    rv.set_double(number_of(&ty, &value).unwrap_or(f64::NAN));
+// The input an op's argument 0 is, its type state, and its value as a number or a step reads it ('' for a file input).
+fn input_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(crate::dom::NodeId, &'static str, String)> {
+    let caller = crate::dom::realm_id(scope, args);
+    let id = crate::node_handle::nid_of(scope, args.get(0))?;
+    let value = value_in(scope, caller, id).map_or_else(String::new, |text| String::from_utf16_lossy(&text.into_units()));
+    let ty = crate::dom::dom(scope).arena.get(id)?.input_type();
+    Some((id, ty, value))
+}
+fn invalid_state(scope: &mut v8::PinScope<'_, '_>, words: &str) {
+    crate::clone::throw_named(scope, "InvalidStateError", words);
 }
 
-// __dom.inputValueFromNumber(type, n, fromDate) -> `n` written as `type`'s value (`value_of`) — with `fromDate`, a Date's time
-// value as a month's (`month_of_date`).
-fn input_value_from_number(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let ty = args.get(0).to_rust_string_lossy(scope);
+// __dom.inputValueWrite(input, value) -> how its `value` setter writes `value`, by its type's value mode (input_types.rs
+// `MODE_*`): its live value, its `value` attribute, or — a file input's, to '' alone, else an InvalidStateError — its files
+// cleared.
+fn input_value_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let id = crate::node_handle::nid_of(scope, args.get(0));
+    let mode = id.and_then(|id| crate::dom::dom(scope).arena.get(id)).map_or(crate::input_types::MODE_DEFAULT, |n| crate::input_types::value_mode(n.input_type()));
+    if mode == crate::input_types::MODE_FILENAME && args.get(1).to_rust_string_lossy(scope) != "" {
+        let words = "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.";
+        return invalid_state(scope, words);
+    }
+    rv.set_uint32(mode);
+}
+// __dom.inputValueAs(input, date) -> its `valueAsNumber` (`number_of`) — or, `date`, its `valueAsDate`'s time value
+// (`date_of`: a date's and a week's UTC midnight, a month's first day's, a time's ms past the epoch's midnight) — NaN for
+// none, as for a type that has none.
+fn input_value_as(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let date = args.get(1).is_true();
+    let read = input_arg(scope, &args).and_then(|(_, ty, value)| {
+        let applies = crate::input_types::facts(ty) & if date { crate::input_types::DATE } else { crate::input_types::NUMERIC } != 0;
+        if !applies { None } else if date { date_of(ty, &value) } else { number_of(ty, &value) }
+    });
+    rv.set_double(read.unwrap_or(f64::NAN));
+}
+// __dom.inputValueFrom(input, n, date) -> the value its `valueAsNumber` set to `n` — or, `date`, its `valueAsDate` set to the
+// Date of the time value `n` — writes (`value_of`; a month of a Date's `month_of_date`), '' for NaN: an InvalidStateError for
+// a type that has none.
+fn input_value_from(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let n = args.get(1).number_value(scope).unwrap_or(f64::NAN);
-    let out = if args.get(2).is_true() && ty == "month" { month_of_date(n) } else { value_of(&ty, n) };
-    set_string(scope, &mut rv, &out);
+    let date = args.get(2).is_true();
+    let id = crate::node_handle::nid_of(scope, args.get(0));
+    let ty = id.and_then(|id| crate::dom::dom(scope).arena.get(id)).map_or("text", |n| n.input_type());
+    let (fact, member) = if date { (crate::input_types::DATE, "valueAsDate") } else { (crate::input_types::NUMERIC, "valueAsNumber") };
+    if crate::input_types::facts(ty) & fact == 0 {
+        let words = format!("Failed to set the '{member}' property: The input element's type ('{ty}') does not support this property.");
+        return invalid_state(scope, &words);
+    }
+    let value = match n {
+        n if n.is_nan() => String::new(),
+        n if date && ty == "month" => month_of_date(n),
+        n => value_of(ty, n),
+    };
+    rv.set(crate::subresource_obtain::text(scope, &value));
 }
-
-// __dom.inputDate(type, value) -> `valueAsDate`'s time value of the value (`date_of`), NaN for none.
-fn input_date(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let ty = args.get(0).to_rust_string_lossy(scope);
-    let value = args.get(1).to_rust_string_lossy(scope);
-    rv.set_double(date_of(&ty, &value).unwrap_or(f64::NAN));
-}
-
-// __dom.inputStep(nid, type, value, delta) -> the value `stepUp(delta)` makes (`step`): a string, null for no change,
-// undefined where the type has no allowed step.
+// __dom.inputStep(input, delta, method) -> the value `stepUp(delta)` makes of its own (`step`), in the type's unit, from the
+// step base onto the step grid within min and max: a string, null for no change; an InvalidStateError, named for the `method`
+// that asked, for a type with no allowed value step.
 fn input_step(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let id = crate::dom::nid_arg(scope, &args, 0);
-    let ty = args.get(1).to_rust_string_lossy(scope);
-    let value = args.get(2).to_rust_string_lossy(scope);
-    let delta = args.get(3).number_value(scope).unwrap_or(0.0);
-    let arena = crate::dom::realm(scope, cid);
-    let attrs = id.and_then(|id| arena.get(id)).map_or(NO_ATTRS, Attrs::of);
-    let answer = step(&ty, &value, &attrs, delta);
-    match answer {
-        Ok(Some(next)) => set_string(scope, &mut rv, &next),
-        Ok(None) => rv.set_null(),
-        Err(()) => {}
+    let delta = args.get(1).number_value(scope).unwrap_or(0.0);
+    let Some((id, ty, value)) = input_arg(scope, &args) else { return rv.set_null() };
+    let attrs = crate::dom::dom(scope).arena.get(id).map_or(NO_ATTRS, Attrs::of);
+    match step(ty, &value, &attrs, delta) {
+        Ok(next) => rv.set(crate::subresource_obtain::text_or_null(scope, next.as_deref())),
+        Err(()) => {
+            let method = args.get(2).to_rust_string_lossy(scope);
+            invalid_state(scope, &format!("Failed to execute '{method}' on 'HTMLInputElement': This form element does not have an allowed value step."));
+        }
     }
 }
 
