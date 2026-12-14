@@ -1612,4 +1612,24 @@ RSpec.describe 'native layout table' do
     session.visit '/'
     expect(session.evaluate_script("(r => document.elementFromPoint(r.x + 50, r.y + 10).localName)(m.getBoundingClientRect())")).to eq('td')
   end
+
+  # `overflow` scrolls block, flex and grid containers alone (CSS Overflow 3 §3): a table's `auto` and `scroll` are ignored (CSS
+  # Tables 3 §3.6.1), and its `hidden` only clips. Chrome's and Firefox's figures; the two part on a `hidden` grid item, a scroll
+  # container in Chrome.
+  it 'makes no scroll container of a table' do
+    expect_boxes(
+      '<div style="display:grid;height:10px;align-items:center"><div class="m" style="display:table;overflow:auto;height:100%">aaaa bb</div></div>' =>
+        [[0, 0, 300, 22]],
+      '<div style="display:grid;height:10px;align-items:center"><div class="m" style="display:table;overflow-x:hidden;height:100%">aaaa bb</div></div>' =>
+        [[0, 0, 300, 22]],
+      '<div class="m" style="display:grid;width:min-content"><div class="m" style="display:table;overflow:scroll">aaaa bb</div></div>' =>
+        [[0, 0, 38, 44], [0, 0, 38, 44]],
+      '<div class="m">x<div class="m" style="display:inline-table;overflow:hidden">aaaa<br>bb</div></div>' =>
+        [[0, 0, 300, 44], [10, 0, 38, 44]],
+      '<div class="m">x<div class="m" style="display:inline-table;overflow:auto">aaaa<br>bb</div></div>' =>
+        [[0, 0, 300, 44], [10, 0, 38, 44]],
+      '<div style="height:140px"><div class="m" style="display:grid;grid-template-rows:fit-content(30px) auto;grid-template-columns:min-content auto;align-content:center;overflow:auto"><div class="m" style="display:grid;align-items:center;align-content:space-between;aspect-ratio:1;overflow:auto"><div class="m" style="display:table;height:100%;grid-row:span 2;overflow:auto"><div style="height:calc(100% - 8px)">d</div></div></div></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 10, 10], [0, 0, 10, 22]]
+    )
+  end
 end

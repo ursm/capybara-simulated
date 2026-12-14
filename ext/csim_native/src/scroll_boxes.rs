@@ -10,7 +10,7 @@ use style::values::computed::Display;
 use crate::dom::{nid_arg, NodeId, NodeKind, RealmArena};
 use crate::rendered::{rendered, with_engine};
 use crate::style::{primary_style, StyleEngine};
-use crate::walk::{replaced_or_control, scrolls, WalkDisplay};
+use crate::walk::{replaced_or_control, scrolls, used_overflow, WalkDisplay};
 
 // The document element of `doc`.
 pub(crate) fn document_element(arena: &RealmArena, doc: NodeId) -> Option<NodeId> {
@@ -99,7 +99,7 @@ fn propagated_overflow(arena: &RealmArena, id: NodeId, style: &ComputedValues) -
             return VISIBLE;
         }
     }
-    overflows(style)
+    used_overflow(style)
 }
 
 // The box whose padding edge a mouse event's offset is measured from: `id`'s own, or — a non-replaced inline box having

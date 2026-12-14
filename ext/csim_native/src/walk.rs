@@ -2127,8 +2127,7 @@ impl<'a> Walk<'a> {
         rec.rtl = rtl as u8;
         // (…and whether its BLOCK axis is the horizontal one: a vertical writing mode, whose auto width is its content's)
         rec.block_axis_is_x = !style.writing_mode.is_horizontal();
-        rec.scrolls_x = scrolls(b.overflow_x);
-        rec.scrolls_y = scrolls(b.overflow_y);
+        [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         rec.contained = self.takes_layout_containment(id, &style);
         // (…and its preferred aspect ratio, which a non-replaced box's automatic height goes through: a replaced one's is in
@@ -4822,15 +4821,15 @@ impl<'a> Walk<'a> {
             }
             _ => {}
         }
-        let b = style.get_box();
+        let [x, y] = used_overflow(style);
         let mut flags = 0;
-        if b.overflow_x != Overflow::Visible {
+        if x != Overflow::Visible {
             flags |= CLIP_X;
         }
-        if b.overflow_y != Overflow::Visible {
+        if y != Overflow::Visible {
             flags |= CLIP_Y;
         }
-        if scrolls(b.overflow_x) || scrolls(b.overflow_y) {
+        if scrolls(x) || scrolls(y) {
             flags |= CLIP_SCROLLS;
         }
         flags
@@ -5638,6 +5637,18 @@ fn auto_or_zero(v: &style::values::computed::Size) -> bool {
 }
 pub(crate) fn scrolls(o: Overflow) -> bool {
     matches!(o, Overflow::Scroll | Overflow::Auto | Overflow::Hidden)
+}
+// The overflow a box has in each axis: as computed — but a table is never a scroll container (CSS Overflow 3 §3: `overflow`
+// is of block, flex and grid containers). One of `auto` or `scroll` in either axis is ignored there (CSS Tables 3 §3.6.1), and
+// `hidden` clips alone: Firefox throughout, Chrome on a line and in a flex container.
+pub(crate) fn used_overflow(style: &ComputedValues) -> [Overflow; 2] {
+    let b = style.get_box();
+    match [b.overflow_x, b.overflow_y] {
+        computed if b.clone_display().inside() != DisplayInside::Table => computed,
+        [Overflow::Hidden, Overflow::Hidden] => [Overflow::Clip; 2],
+        computed if computed.into_iter().any(scrolls) => [Overflow::Visible; 2],
+        computed => computed,
+    }
 }
 // The white-space mode (`WS_MODE[whiteSpaceOf(el)]`) — the six `white-space` values the longhands spell.
 fn ws_mode_of(style: &ComputedValues) -> Result<u8, &'static str> {
