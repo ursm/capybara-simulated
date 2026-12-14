@@ -398,6 +398,18 @@ RSpec.describe 'grid rows' do
     )
   end
 
+  # CSS Grid 2 §12.1, step 4: "if the min-content contribution of any grid item has changed based on the column sizes and
+  # alignment calculated in step 3, re-resolve the sizes of the grid rows" — the text is four lines tall beside the column
+  # its neighbour's ratio made 22px wider than its first one, its row as tall. Chrome and Firefox leave the row at the 88
+  # of the first round, and the text past it.
+  it 'sizes its rows again where its columns changed' do
+    text = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr ssss tttt uuuu vvvv wwww'
+    expect_boxes(
+      %(<div class="m" style="display:grid;grid-template-columns:auto 1fr"><div style="aspect-ratio:1"></div><p class="m" style="margin:0">#{text}</p></div>) =>
+        [[0, 0, 300, 132], [88, 0, 212, 132]]
+    )
+  end
+
   # A grid in a grid in a grid …, each level's rows asking its items' heights at more than one width: the innermost is
   # laid out as often as there are levels, not twice as often for each.
   it 'lays out grids nested deep' do
