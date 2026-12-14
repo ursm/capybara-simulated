@@ -717,43 +717,110 @@ fn tx_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     }
     rv.set_uint32(was);
 }
-// The preconditions an IndexedDB method checks before it runs, each method's in the order its steps list them: its
-// transaction an upgrade transaction (InvalidStateError), its store not deleted (InvalidStateError), its index nor its
-// store deleted (InvalidStateError), its transaction active (TransactionInactiveError), not finished or neither
-// committing nor finished (InvalidStateError), not read-only (ReadOnlyError).
-const CHECK_UPGRADE: u32 = 1;
-const CHECK_STORE: u32 = 2;
-const CHECK_INDEX: u32 = 3;
-const CHECK_ACTIVE: u32 = 4;
-const CHECK_UNFINISHED: u32 = 5;
-const CHECK_WRITABLE: u32 = 6;
-const CHECK_UNCOMMITTED: u32 = 7;
-// __dom.idbCheck(tx, mode, store, index, checks) -> the first of `checks` — their codes four bits each, the first the
-// lowest — that fails, 0 where none does. A transaction gone is a finished one, its mode the one it was made with.
-fn check_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (tx, mode, store, index) = (u32_arg(scope, &args, 0), u32_arg(scope, &args, 1), u32_arg(scope, &args, 2), u32_arg(scope, &args, 3));
-    let mut checks = u32_arg(scope, &args, 4);
-    let reg = lock();
-    let state = reg.transactions.get(&tx).map_or(FINISHED, |t| t.state);
-    while checks != 0 {
-        let code = checks & 0xF;
-        checks >>= 4;
-        let holds = match code {
-            CHECK_UPGRADE => mode == VERSIONCHANGE,
-            CHECK_STORE => reg.store_live(store),
-            CHECK_INDEX => reg.index_live(store, index),
-            CHECK_ACTIVE => state == ACTIVE,
-            CHECK_UNFINISHED => state != FINISHED,
-            CHECK_WRITABLE => mode != READONLY,
-            CHECK_UNCOMMITTED => state < COMMITTING,
-            // (…no check of the driver's, but `__dom` is a page's to call: a refusal, not a panic)
-            _ => false,
-        };
-        if !holds {
-            return rv.set_uint32(code);
+// What a method checks before it runs (`idbCheck`): its transaction an upgrade transaction, its store — its index and its
+// store — not deleted, the transaction active, not finished, neither committing nor finished, not read-only.
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    Upgrade,
+    Source,
+    Active,
+    Unfinished,
+    Uncommitted,
+    Writable,
+}
+use Check::*;
+impl Check {
+    fn holds(self, reg: &Registry, tx: u32, mode: u32, store: u32, index: u32) -> bool {
+        let state = reg.transactions.get(&tx).map_or(FINISHED, |t| t.state);
+        match self {
+            Upgrade => mode == VERSIONCHANGE,
+            Source if index != 0 => reg.index_live(store, index),
+            Source => reg.store_live(store),
+            Active => state == ACTIVE,
+            Unfinished => state != FINISHED,
+            Uncommitted => state < COMMITTING,
+            Writable => mode != READONLY,
         }
     }
-    rv.set_uint32(0);
+    // The exception it fails with.
+    fn error(self) -> &'static str {
+        match self {
+            Active => "TransactionInactiveError",
+            Writable => "ReadOnlyError",
+            _ => "InvalidStateError",
+        }
+    }
+}
+// The methods, each with its checks in the order its steps list them.
+const TRANSACTION_OBJECT_STORE: u32 = 0;
+const TRANSACTION_ABORT: u32 = 1;
+const CREATE_OBJECT_STORE: u32 = 2;
+const DELETE_OBJECT_STORE: u32 = 3;
+const READ: u32 = 4;
+const WRITE: u32 = 5;
+const RENAME_STORE: u32 = 6;
+const GET_INDEX: u32 = 7;
+const CREATE_INDEX: u32 = 8;
+const DELETE_INDEX: u32 = 9;
+const RENAME_INDEX: u32 = 10;
+const CURSOR_ADVANCE: u32 = 11;
+const CURSOR_CONTINUE: u32 = 12;
+const CURSOR_CONTINUE_PRIMARY_KEY: u32 = 13;
+const CURSOR_UPDATE: u32 = 14;
+const CURSOR_DELETE: u32 = 15;
+fn checks_of(method: u32) -> &'static [Check] {
+    match method {
+        TRANSACTION_OBJECT_STORE => &[Unfinished],
+        TRANSACTION_ABORT => &[Uncommitted],
+        CREATE_OBJECT_STORE | DELETE_OBJECT_STORE => &[Upgrade, Active],
+        WRITE => &[Source, Active, Writable],
+        RENAME_STORE | CREATE_INDEX | DELETE_INDEX | RENAME_INDEX => &[Upgrade, Source, Active],
+        GET_INDEX => &[Source, Unfinished],
+        CURSOR_ADVANCE | CURSOR_CONTINUE | CURSOR_CONTINUE_PRIMARY_KEY => &[Active, Source],
+        CURSOR_UPDATE | CURSOR_DELETE => &[Active, Writable, Source],
+        _ => &[Source, Active],
+    }
+}
+// The words `method`'s `failed` check is refused in, of a source that is an index (`of_index`) or not.
+fn refusal_words(method: u32, failed: Check, of_index: bool) -> String {
+    let (interface, member) = match method {
+        CREATE_OBJECT_STORE => ("IDBDatabase", "createObjectStore"),
+        DELETE_OBJECT_STORE => ("IDBDatabase", "deleteObjectStore"),
+        CURSOR_ADVANCE => ("IDBCursor", "advance"),
+        CURSOR_CONTINUE => ("IDBCursor", "continue"),
+        CURSOR_CONTINUE_PRIMARY_KEY => ("IDBCursor", "continuePrimaryKey"),
+        CURSOR_UPDATE => ("IDBCursor", "update"),
+        CURSOR_DELETE => ("IDBCursor", "delete"),
+        _ => ("", ""),
+    };
+    let words = match (failed, method) {
+        (Upgrade, CREATE_OBJECT_STORE | DELETE_OBJECT_STORE) => "The database is not running a version change transaction.",
+        (Upgrade, RENAME_STORE) => "The object store can only be renamed in a version change transaction.",
+        (Upgrade, CREATE_INDEX) => "Indexes can only be created in a version change transaction.",
+        (Upgrade, DELETE_INDEX) => "Indexes can only be deleted in a version change transaction.",
+        (Upgrade, _) => "The index can only be renamed in a version change transaction.",
+        (Source, _) if interface == "IDBCursor" => "The cursor's source or effective object store has been deleted.",
+        (Source, _) if of_index => "The index or its object store has been deleted.",
+        (Source, _) => "The object store has been deleted.",
+        (Active, _) => "The transaction is not active.",
+        (Unfinished | Uncommitted, _) => "The transaction has finished.",
+        (Writable, CURSOR_UPDATE) => "The record may not be updated inside a read-only transaction.",
+        (Writable, CURSOR_DELETE) => "The record may not be deleted inside a read-only transaction.",
+        (Writable, _) => "The transaction is read-only.",
+    };
+    if member.is_empty() { words.to_owned() } else { format!("Failed to execute '{member}' on '{interface}': {words}") }
+}
+// __dom.idbCheck(method, tx, mode, store, index): what `method` (`READ` …) checks before it runs, the first that fails
+// thrown. A transaction gone is a finished one, its mode the one it was made with; no index 0.
+fn check_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let [method, tx, mode, store, index] = [0, 1, 2, 3, 4].map(|i| u32_arg(scope, &args, i));
+    let failed = {
+        let reg = lock();
+        checks_of(method).iter().copied().find(|check| !check.holds(&reg, tx, mode, store, index))
+    };
+    if let Some(failed) = failed {
+        crate::idb::throw(scope, failed.error(), &refusal_words(method, failed, index != 0));
+    }
 }
 // __dom.idbTxEnter(tx): active while a request's event's listeners run, where it was inactive.
 fn tx_enter(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {

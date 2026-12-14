@@ -1044,15 +1044,23 @@ fn structured_discard(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     }
 }
 
+// `value` serialized for storage (StructuredSerializeForStorage), as its bytes, and bytes read back in this realm: an
+// IndexedDB record's value (idb.rs). None where that threw.
+pub(crate) fn storage_bytes(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Vec<u8>> {
+    write(scope, value, &[], &[], None, ModuleRule::Refuse).map(Written::joined)
+}
+pub(crate) fn from_storage_bytes<'s>(scope: &mut v8::PinScope<'s, '_>, bytes: &[u8]) -> Option<v8::Local<'s, v8::Value>> {
+    let written = Written::split(bytes).unwrap_or_default();
+    receive_and_read(scope, Serialized { written, ..Default::default() }, &mut Vec::new())
+}
 // A serialization's bytes taken out of the isolate's keeping — one serialized for storage, which shares and transfers
-// nothing — and bytes kept again as one, to be read back by its number: an IndexedDB record's value (idb.rs), and
-// (`structuredBytes`, `structuredFromBytes`) what the host keeps of a session history entry's state and a document's
-// persisted form state.
-pub(crate) fn take_bytes(scope: &mut v8::PinScope<'_, '_>, number: u32) -> Option<Vec<u8>> {
+// nothing — and bytes kept again as one, to be read back by its number (`structuredBytes`, `structuredFromBytes`): what
+// the host keeps of a session history entry's state and a document's persisted form state.
+fn take_bytes(scope: &mut v8::PinScope<'_, '_>, number: u32) -> Option<Vec<u8>> {
     let serialized = dom(scope).serialized.remove(&number)?;
     Some(serialized.written.joined())
 }
-pub(crate) fn keep_bytes(scope: &mut v8::PinScope<'_, '_>, bytes: &[u8]) -> u32 {
+fn keep_bytes(scope: &mut v8::PinScope<'_, '_>, bytes: &[u8]) -> u32 {
     let written = Written::split(bytes).unwrap_or_default();
     keep(scope, Serialized { written, ..Default::default() })
 }
