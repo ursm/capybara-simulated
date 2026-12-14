@@ -264,8 +264,6 @@ css/css-conditional/container-queries/dialog-backdrop-create.html:
 css/css-conditional/container-queries/display-none.html:
 - getComputedStyle when display:none inner container has forced style
 - getComputedStyle when intermediate ancestor is display:none
-css/css-conditional/container-queries/font-relative-units-dynamic.html:
-- rlh units respond to changes
 css/css-conditional/container-queries/font-relative-units.html:
 - cap relative inline-size
 - ex relative inline-size

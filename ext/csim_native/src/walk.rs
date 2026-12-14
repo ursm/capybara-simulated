@@ -175,7 +175,8 @@ impl Faces {
     pub(crate) fn learn(&mut self, key: FaceKey, face: Option<Face>) -> Told {
         let asked = self.metrics_missing.iter().position(|k| *k == key).map(|at| self.metrics_missing.remove(at)).is_some();
         let unchanged = self.prior.remove(&key).is_some_and(|was| same_face(was, face));
-        let root_line = self.root_line.as_ref().is_some_and(|(k, _)| *k == key);
+        // (…no stand-in from here on: the caller computes the line height again with it, unless the root declares one by now)
+        let root_line = self.root_line.as_mut().filter(|(k, _)| *k == key).map(|(_, stood_in)| *stood_in = false).is_some();
         self.known.insert(key, face);
         Told { restyle: asked && !unchanged, root_line }
     }
@@ -5879,6 +5880,9 @@ mod tests {
         assert_eq!(faces.metrics_missing(), [key()]);
         let told = faces.learn(key(), Some(face));
         assert!(told.restyle && told.root_line);
+        // (…told, it is asked for no more, where the root has a line height of its own by now and computes none from it)
+        faces.root_line_read();
+        assert!(faces.metrics_missing().is_empty());
 
         // …one a style of the root read is noted at once, and so is one of another face: a pseudo-element's `lh`
         let mut faces = Faces::default();

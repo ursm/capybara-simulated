@@ -191,6 +191,30 @@ RSpec.describe 'font-relative units' do
       expect(got).to eq(%w[54px 69px])
     end
 
+    # …and once the root declares a line height of its own, none is computed from its face: an `rlh` read since asks for
+    # that face no more, and a family new to the page is laid out with it (Chrome's and Firefox's figures) — the pass
+    # never ran out of rounds to be told the same face in, which left the page its root box alone, every rect 0x0.
+    it "lays out a new family where an rlh reads the root's declared line height" do
+      page = <<~HTML
+        <style id="s">body { margin: 0; font: 16px/22px monospace }</style><p id="p" style="margin:0">a</p><div id="t"></div>
+      HTML
+      sizes = "[p, t].flatMap((e) => (r => [r.width, r.height])(e.getBoundingClientRect()))"
+      {
+        [[1024, 22, 1024, 0], [1024, 22, 1024, 30]] => [
+          "document.documentElement.style.lineHeight = '30px'",
+          "t.innerHTML = '<div style=\"font:2rem/1rlh serif\">x</div>'"
+        ],
+        [[360, 22, 1024, 66], [360, 22, 1024, 66]] => [
+          "s.textContent += 'html { font: 3em/1.5 Arial }'; t.style.font = '2lh/1.5 monospace'; t.textContent = 'x'; p.style.width = '5rlh'",
+          "p.style.fontFamily = 'serif'"
+        ]
+      }.each do |figures, steps|
+        s = lh_session(page)
+        s.visit '/'
+        expect(steps.map {|step| s.evaluate_script("(() => { #{step}; return #{sizes} })()") }).to eq(figures)
+      end
+    end
+
     # The root's pseudo-elements are styled with it, their own `lh` theirs (Chrome 36 and 23) — and an `rlh` read only in a
     # style no traversal computes, an undisplayed element's, is the root's all the same (Chrome 23).
     it "resolves lh in the root's pseudo-elements and rlh in an undisplayed element" do
