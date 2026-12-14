@@ -53183,10 +53183,6 @@ encoding/streams/realms.window.js:
   same realm as the constructor of TextDecoderStream
 fetch/api/abort/keepalive.html:
 - aborting a keepalive fetch should work
-fetch/api/abort/serviceworker-intercepted.https.html:
-- Abort reason serialization happens on abort
-- Service Worker can observe the fetch abort and associated abort reason
-- "[harness] TIMEOUT"
 fetch/api/basic/error-after-response.any.js:
 - Response reader closed promise should reject after a network error happening after
   resolving fetch promise

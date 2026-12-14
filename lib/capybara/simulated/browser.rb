@@ -5436,7 +5436,10 @@ module Capybara
         # (…asked by another worker, whose wait the window's event loop goes on beside: the asked one due now, to take it at
         # the window's time — set once it is in the inbox, so the tick that clears it comes behind it: worker_records.rs)
         @worker_host.worker_asked(sw_handle.to_i) unless Thread.current == @main_thread
-        await_worker_reply(fid, sw_handle.to_i, budget: WORKER_ANSWER_GUARD, follower:, timeout_ms:) || NETWORK_ERROR_REPLY
+        reply = await_worker_reply(fid, sw_handle.to_i, budget: WORKER_ANSWER_GUARD, follower:, timeout_ms:)
+        # (…one given up on, a sync XHR's timeout among them, its fetch terminated)
+        sw_fetch_abort(sw_handle, fid, realm, '') if reply.nil? || reply.equal?(TIMEOUT_REPLY)
+        reply || NETWORK_ERROR_REPLY
       ensure
         if fid
           @worker_host.forget_reply(fid)
@@ -5650,16 +5653,20 @@ module Capybara
         activated
       end
 
-      # A controlled client cancelled a streaming respondWith body (`response.body.cancel()` or an
-      # AbortController abort): route the cancel to the worker that owns this [realm, fetch] stream so
-      # it cancels the reader it's draining — firing the SW source stream's `cancel()`. The host knows
-      # the stream's emitting worker (`WorkerHost#stream_worker`); its terminal frame still releases the fetch.
-      def sw_stream_cancel(fetch_id, realm_id)
-        return sw_host.sw_stream_cancel(fetch_id, sw_realm_key(realm_id)) unless sw_host?
+      # A controlled client's fetch the worker `handle` was asked aborted — its signal's, an XHR's, its document's — or the
+      # streaming respondWith body it answers with cancelled (`response.body.cancel()`), for `reason`, the wire of its abort
+      # reason ('' for none): the worker told behind the request itself, at the time it was aborted at, the abort its
+      # request's signal's or its source stream's `cancel()` (workers.js `swFetchAborted`); its answer, a stream's
+      # terminal frame, still releases the fetch.
+      def sw_fetch_abort(handle, fetch_id, realm_id, reason)
+        return sw_host.sw_fetch_abort(handle, fetch_id, sw_realm_key(realm_id), reason) unless sw_host?
 
-        handle = @worker_host.stream_worker(realm_id.to_i, fetch_id.to_i)
-        return unless handle && (w = @workers[handle])
-        w[:inbox] << {kind: 'fetch_cancel', fetch_id: fetch_id.to_i}
+        w = @workers[handle.to_i]
+        return Native.structured_drop(@session_partition, reason.to_s) unless w
+        return if @worker_host.parked_fetch_aborted(handle.to_i, fetch_id.to_i, realm_id.to_i, reason.to_s)
+
+        w[:inbox] << {kind: 'fetch_abort', fetch_id: fetch_id.to_i, realm_id: realm_id.to_i, data: reason.to_s}
+        @worker_host.worker_asked(handle.to_i)
       end
 
       # Run the NETWORK LEG of a race-network-and-fetch-handler route — called by the worker (its own thread) just before
@@ -6271,11 +6278,13 @@ module Capybara
         return if list.nil? || list.empty?
 
         alive = !fallthrough && sw_live?(handle)
-        list.each do |req, fetch_id, realm_id|
+        list.each do |req, fetch_id, realm_id, aborted|
           @worker_host.owe(WorkerHost::FETCH, 1)
           if alive && w
             w[:inbox] << {kind: 'fetch', req:, fetch_id:, realm_id:}
+            w[:inbox] << {kind: 'fetch_abort', fetch_id:, realm_id:, data: aborted} if aborted
           else
+            Native.structured_drop(@session_partition, aborted) if aborted
             sw_deliver_fetch_response(handle.to_i, fetch_id, WorkerHost::FALLTHROUGH, @worker_host, realm_id)
           end
         end
@@ -7401,8 +7410,8 @@ module Capybara
       end
 
       # A message to a worker that no isolate will read — a postMessage's wire, or a message of the inbox that carries one
-      # (a service worker's, a port's, a client's): what its wire holds let go of (clone.rs `drop_wire`).
-      UNREAD_MESSAGE_KINDS = %w[sw_message port_msg sw_client_message].freeze
+      # (a service worker's, a port's, a client's, an abort's reason): what its wire holds let go of (clone.rs `drop_wire`).
+      UNREAD_MESSAGE_KINDS = %w[sw_message port_msg sw_client_message fetch_abort].freeze
       private_constant :UNREAD_MESSAGE_KINDS
       private def drop_unread_message(msg)
         data = msg.is_a?(Hash) ? (msg[:data] if UNREAD_MESSAGE_KINDS.include?(msg[:kind])) : msg
@@ -9669,12 +9678,10 @@ module Capybara
               # (…each a task of its own, as the window-side delivery's: workers.js `deliverWorkerEvent`)
               rt.call('deliverWorkerMessages', msg[:events])
               drive_worker_to_quiescence(rt, stopping)
-            elsif msg.is_a?(Hash) && msg[:kind] == 'fetch_cancel'
-              # The client cancelled this streaming respondWith body — cancel the reader
-              # streamDeliver is draining, firing the SW source stream's `cancel()`. Fire-and-forget:
-              # the reader's cancellation resolves its read as done, emitting the terminal frame that
-              # releases the fetch owed; no ack/counter of its own.
-              rt.call('swStreamCancel', msg[:fetch_id])
+            elsif msg.is_a?(Hash) && msg[:kind] == 'fetch_abort'
+              # A client's fetch aborted, or the streaming body answering it cancelled: no ack or count of its own, the
+              # fetch owed held by the request until it is answered (a cancelled reader's read, done, sends the last frame).
+              rt.call('swFetchAborted', msg[:fetch_id], msg[:realm_id], msg[:data])
             elsif msg
               # Mark BUSY for the whole span of this postMessage handler. Unlike the SW /
               # broadcast branches above (each tracked by its own pending counter),

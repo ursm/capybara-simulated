@@ -155,9 +155,9 @@ module Capybara
         # …a synchronous request's (a sync XHR, `timeout` its own), its answer awaited in place: the wire JSON, or nil for
         # the network.
         'serviceWorkerSyncFetch'       => ->(b, handle, request, realm, timeout) { b.service_worker_sync_fetch(handle, request, realm, timeout.to_i) },
-        # A controlled client cancelled a streaming respondWith body → cancel the SW's source stream (routed to the worker
-        # that owns this [realm, fetch] stream). See sw_stream_cancel.
-        'swStreamCancel'               => ->(b, realm, fetch_id) { b.sw_stream_cancel(realm, fetch_id); nil },
+        # A controlled client aborted a fetch the worker `handle` was asked, or cancelled the stream it answers with, for
+        # `reason` (a message's wire). See sw_fetch_abort.
+        'swFetchAbort'                 => ->(b, handle, fetch_id, realm, reason) { b.sw_fetch_abort(handle, fetch_id, realm, reason); nil },
         # A registration's versions `[installing, waiting, active]` (each a worker's handle or null) — what every realm's
         # registration objects read — and a worker's `[script URL, type, state, registration]`.
         'swVersions'                   => ->(b, registration) { b.sw_versions(registration) },

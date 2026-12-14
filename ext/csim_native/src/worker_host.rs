@@ -285,10 +285,6 @@ impl WorkerHost {
         }
         Ok(())
     }
-    // #stream_worker(realm, fetch_id) -> the worker streaming the response to that fetch, nil for none.
-    fn stream_worker(&self, realm: i64, fetch_id: i64) -> Option<i64> {
-        self.lock().streams.iter().find(|(_, open)| open.contains(&(realm, fetch_id))).map(|(handle, _)| *handle)
-    }
     // #streams_gone(handle) -> the `[realm, fetch id]` of each response worker `handle` was streaming, which it never
     // ends now — the fetch each held answered.
     fn streams_gone(&self, handle: i64) -> Vec<(i64, i64)> {
@@ -474,7 +470,6 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("shared_forget", method!(WorkerHost::shared_forget, 1))?;
     class.define_method("workers_doomed", method!(WorkerHost::workers_doomed, 2))?;
     class.define_method("stream_framed", method!(WorkerHost::stream_framed, 4))?;
-    class.define_method("stream_worker", method!(WorkerHost::stream_worker, 2))?;
     class.define_method("streams_gone", method!(WorkerHost::streams_gone, 1))?;
     class.define_method("race_leg", method!(WorkerHost::race_leg, 4))?;
     class.define_method("race_winner", method!(WorkerHost::race_winner, 3))?;
@@ -566,10 +561,9 @@ mod tests {
         host.stream_opened(7, 0, 1);
         host.stream_opened(7, 3, 1);
         host.stream_closed(7, 3, 1);
-        assert_eq!(host.stream_worker(0, 1), Some(7));
         assert_eq!(host.streams_gone(7), vec![(0, 1)]);
         assert_eq!(host.owed_of(FETCH), 1);
-        assert_eq!(host.stream_worker(0, 1), None);
+        assert_eq!(host.streams_gone(7), vec![]);
     }
 
     #[test]

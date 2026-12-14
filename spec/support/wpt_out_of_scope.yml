@@ -51847,6 +51847,15 @@ fetch/api/abort/general.any.js:
     response - no-cors"
   reason: Server-side connection-close detection on abort; no persistent connection
     in the in-process Rack model (rule 1).
+fetch/api/abort/serviceworker-intercepted.https.html:
+- name: Abort reason serialization happens on abort
+  reason: 'The TEST contradicts the spec and every engine: it expects the name "error1"
+    of the Error it aborts with to reach the worker, where HTML''s StructuredSerialize
+    says "If name is not one of "Error", "EvalError", "RangeError", "ReferenceError",
+    "SyntaxError", "TypeError", or "URIError", then set name to "Error"" — Chrome 159
+    and Firefox 162 read "Error" back from `structuredClone` of it too (measured 2026-12-15;
+    neither aborts `event.request.signal` at all). That the reason is serialized as the abort
+    comes: spec/sw_fetch_abort_spec.rb.'
 fetch/api/basic/keepalive.any.js:
 - name: "[keepalive] simple GET request on 'pagehide' [no payload]"
   reason: The test sends its beacon from the frame's `unload` / `pagehide` handler

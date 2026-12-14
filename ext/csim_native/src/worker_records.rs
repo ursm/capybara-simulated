@@ -87,6 +87,10 @@ impl Liveness {
     }
 }
 
+// A controlled client's request parked on a service worker's activation: `(request, fetch id, realm, abort)`, `abort` the wire
+// of the reason the client aborted it for meanwhile ('' for none), where it did.
+type ParkedFetch = (String, i64, i64, Option<String>);
+
 #[derive(Debug)]
 pub(crate) struct Record {
     kind: Kind,
@@ -131,9 +135,8 @@ pub(crate) struct Record {
     // its inbox: the messages in it, and whether its thread waits on it now
     queued: usize,
     at_inbox: bool,
-    // the requests of controlled clients it was sent while activating, parked until it activates: each `[request, fetch
-    // id, realm]`
-    parked: Vec<(String, i64, i64)>,
+    // the requests of controlled clients it was sent while activating, parked until it activates
+    parked: Vec<ParkedFetch>,
     // ── What it owes ──
     in_flight: usize,
     channels: HashMap<String, i64>,
@@ -294,7 +297,7 @@ impl WorkerHost {
     // which the host lets go of, and the requests parked on its activation, which the network answers now — its record
     // gone; nil for none.
     #[allow(clippy::type_complexity)]
-    fn worker_drop(&self, handle: i64) -> Option<(&'static str, usize, Vec<(String, i64, i64)>)> {
+    fn worker_drop(&self, handle: i64) -> Option<(&'static str, usize, Vec<ParkedFetch>)> {
         let gone = self.records().map.remove(&handle);
         if let Some(r) = &gone {
             r.life.end();
@@ -903,11 +906,20 @@ impl WorkerHost {
         if crate::sw_registry::worker_activated_for_ruby(partition, handle as u32) {
             return false;
         }
-        r.parked.push((request, fetch_id, realm));
+        r.parked.push((request, fetch_id, realm, None));
         true
     }
-    // #fetches_unparked(handle) -> the requests parked on its activation, `[request, fetch id, realm]` each, taken.
-    fn fetches_unparked(&self, handle: i64) -> Vec<(String, i64, i64)> {
+    // #parked_fetch_aborted(handle, fetch_id, realm, reason) -> whether the request a client aborted is one parked on it: the
+    // reason's wire kept with it, the worker told as it takes the request.
+    fn parked_fetch_aborted(&self, handle: i64, fetch_id: i64, realm: i64, reason: String) -> bool {
+        self.with(handle, false, |r| {
+            let Some(parked) = r.parked.iter_mut().find(|p| (p.1, p.2) == (fetch_id, realm)) else { return false };
+            parked.3 = Some(reason);
+            true
+        })
+    }
+    // #fetches_unparked(handle) -> the requests parked on its activation, taken.
+    fn fetches_unparked(&self, handle: i64) -> Vec<ParkedFetch> {
         self.with(handle, Vec::new(), |r| std::mem::take(&mut r.parked))
     }
     // #worker_activate_done(handle) — its `activate` event's lifetime promises settled, at its time.
@@ -1039,6 +1051,7 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("activation_wait", method!(WorkerHost::activation_wait, 3))?;
     class.define_method("activation_wait_end", method!(WorkerHost::activation_wait_end, 2))?;
     class.define_method("fetch_parked", method!(WorkerHost::fetch_parked, 5))?;
+    class.define_method("parked_fetch_aborted", method!(WorkerHost::parked_fetch_aborted, 4))?;
     class.define_method("fetches_unparked", method!(WorkerHost::fetches_unparked, 1))?;
     class.define_method("worker_activate_done", method!(WorkerHost::worker_activate_done, 1))?;
     class.define_method("worker_posted", method!(WorkerHost::worker_posted, 1))?;
@@ -1190,7 +1203,10 @@ mod tests {
         host.worker_posts_answered(vec![1, 3]);
         assert!(!host.worker_stopping(1));
         assert!(host.fetch_parked(1, u64::MAX, "{}".into(), 4, 0));
-        assert_eq!(host.worker_drop(1), Some(("dedicated", 1, vec![("{}".to_owned(), 4, 0)])));
+        assert!(host.fetch_parked(1, u64::MAX, "{}".into(), 4, 7));
+        assert!(host.parked_fetch_aborted(1, 4, 7, "why".into()));
+        assert!(!host.parked_fetch_aborted(1, 5, 0, "why".into()));
+        assert_eq!(host.worker_drop(1), Some(("dedicated", 1, vec![("{}".to_owned(), 4, 0, None), ("{}".to_owned(), 4, 7, Some("why".to_owned()))])));
         assert!(host.worker_stopping(1));
         assert_eq!(host.worker_drop(1), None);
         assert!(!host.fetch_parked(1, u64::MAX, "{}".into(), 5, 0));
