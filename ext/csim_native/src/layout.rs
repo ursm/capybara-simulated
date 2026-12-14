@@ -924,7 +924,7 @@ impl Input {
         // column of a 300px item is 300 tall — where a wrapping one breaks its lines at the ratio's, a definite main
         // size, flex-aspect-ratio-008)
         if n.display == DISPLAY_FLEX && !n.flex_main_is_x && !n.flex_wrap && n.clip == 0 && n.has_automatic_min_h() {
-            n.min_h = h;
+            n.min_h = if is_auto(n.max_h) || n.max_h < 0.0 { h } else { h.min(n.max_h) }; // (…no more than the box may be)
             return n;
         }
         n.height = h;
@@ -991,8 +991,14 @@ impl Input {
         let border_h = clamp_min_max(to_border(self.height), to_border(self.min_h), to_border(self.max_h));
         Some((border_h.max(0.0) - self.edges_y()).max(0.0))
     }
-    // The content height a flex COLUMN's percentage basis and a grid's free space are measured in: the definite
-    // content height, else a positive min-height FLOOR, else NaN (nothing to measure against).
+    // The content height percentages of this box's are of: its definite one, or the one its aspect ratio gives a single-line
+    // flex column, a floor to its content (`with_ratio_height`, which leaves no other's height automatic) — NaN where it has
+    // neither: a `min-height` makes no height definite.
+    fn percentage_h(&self) -> f64 {
+        self.definite_content_h().unwrap_or(if self.aspect > 0.0 && is_auto(self.height) { self.content_h_or_floor() } else { f64::NAN })
+    }
+    // The content height a flex COLUMN's free space is measured in: the definite content height, else a positive min-height
+    // FLOOR, else NaN (nothing to measure against).
     fn content_h_or_floor(&self) -> f64 {
         if let Some(h) = self.definite_content_h() {
             return h;
@@ -1426,8 +1432,8 @@ impl Drop for MathStore {
 thread_local! {
     static MATH: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
     static FRAG_PASS: std::cell::RefCell<Option<FragPass>> = const { std::cell::RefCell::new(None) };
-    // How many percentage heights (and vertical relative offsets and gaps, and widths a ratio makes of a height) have met an
-    // INDEFINITE basis so far: a running count, so a measure can tell whether its own subtree read one.
+    // How many percentage heights (and vertical relative offsets, bases and gaps, and widths a ratio makes of a height) have
+    // met an INDEFINITE basis so far: a running count, so a measure can tell whether its own subtree read one.
     static INDEF_PCT_H_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 struct FragStore(Option<FragPass>);
@@ -4801,10 +4807,8 @@ fn measure_uncached(
         n.group_pct_h
     } else if cell_first_pass {
         f64::NAN
-    } else if n.display == DISPLAY_FLEX && !n.flex_main_is_x {
-        n.content_h_or_floor()
     } else {
-        n.definite_content_h().unwrap_or(f64::NAN)
+        n.percentage_h()
     };
     for &c in &children[i] {
         let k = inputs[c].get();
@@ -5823,6 +5827,7 @@ fn flex_column_sizes(
     line_crosses: &mut Vec<f64>,
     content_w: f64,
     main: f64,
+    percentage_h: f64,
     height_definite: bool,
     capacity: f64,
     cap: f64,
@@ -5901,11 +5906,18 @@ fn flex_column_sizes(
     for &p in flow {
         let k = inputs[kids[p]].get();
         let extra = if k.border_box { 0.0 } else { k.edges_y() };
-        let basis = k.flex_basis_at(main);
+        let basis = k.flex_basis_at(percentage_h);
+        // (…a percentage of an indefinite size is `content`, not `auto`, whatever height the item declares, §7.2.3)
         base[p] = if k.flex_basis_kw == 0 && !is_auto(basis) {
             basis + extra
-        } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 {
+        } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && k.flex_basis_frac.is_nan() {
             decl_h[p]
+        } else if k.replaced {
+            // (…its content's the height it has of its own, at the width it is stretched to or has of its own)
+            let own = Input { height: f64::NAN, ..k };
+            let room = (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
+            let w = if k.flex_stretch && !multiline { width[p] } else { used_width(&own, replaced_own_width(&own, Some(room))?) };
+            replaced_height(&own, w)
         } else {
             base_measured[p] = true;
             measure_of(p, &width, &mut measured, boxes)
@@ -6063,7 +6075,7 @@ fn flex_column_sizes(
             // that is laid out at auto like any measured item — Chrome: a `height: 50%` child of a `flex: 1 1 content;
             // height: 200px` item that flexed to its 50px content is 0 tall, not 25.)
             let imposed = restretched[p] || (!is_auto(decl_h[p]) && !base_measured[p]) ||
-                          measured[p].map_or(true, |(m, stale, _)| m != h || (height_definite && stale));
+                          measured[p].map_or(true, |(m, stale, _)| m != h || (!percentage_h.is_nan() && stale));
             let stands = measured[p].is_some_and(|(_, _, stands)| stands);
             out[p] = (width[p], if imposed { Some(h) } else { (!stands).then_some(MEASURE_AUTO_HEIGHT) });
         }
@@ -6128,7 +6140,7 @@ fn measure_flex(
     let main_is_x = n.flex_main_is_x; // row: main = X/width; column: main = Y/height
     // The gaps' percentage parts resolve here: the MAIN gap against a row's content width or a column's main size
     // (nothing where that is indefinite), the CROSS gap against a row's definite content height or a column's width.
-    let main_basis = if main_is_x { content_w } else { n.content_h_or_floor() };
+    let main_basis = if main_is_x { content_w } else { n.percentage_h() };
     // (…never below zero: a gap is non-negative, and a math function that comes out negative is clamped to it, as
     // Chrome does.)
     let gap = bounded(
@@ -6139,11 +6151,12 @@ fn measure_flex(
     .max(0.0);
     // (…a percentage of its height that finds none is one read, as a child's is, and so is the width a ratio makes of an
     // item stretched to its one line: the box is laid out again where it is given the height it came to)
-    let finds_none = if main_is_x {
-        n.definite_content_h().is_none()
-            && if n.flex_wrap { n.flex_cross_gap_frac != 0.0 || n.flex_cross_gap_math != NO_MATH } else { children[i].iter().any(|&c| inputs[c].get().takes_width_of_cross()) }
+    let finds_none = n.percentage_h().is_nan() && if !main_is_x {
+        n.flex_main_gap_frac != 0.0 || n.flex_main_gap_math != NO_MATH || children[i].iter().any(|&c| !inputs[c].get().flex_basis_frac.is_nan())
+    } else if n.flex_wrap {
+        n.flex_cross_gap_frac != 0.0 || n.flex_cross_gap_math != NO_MATH
     } else {
-        is_auto(main_basis) && (n.flex_main_gap_frac != 0.0 || n.flex_main_gap_math != NO_MATH)
+        children[i].iter().any(|&c| inputs[c].get().takes_width_of_cross())
     };
     if finds_none {
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
@@ -6179,7 +6192,7 @@ fn measure_flex(
         let cap_main = if is_auto(n.max_h) || n.max_h < 0.0 { f64::NAN } else { (to_border_y(n.max_h) - edges_y).max(0.0).max(min_main) };
         let main = n.content_h_or_floor();
         let capacity = if height_definite { main } else { cap_main };
-        let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, main, height_definite, capacity, cap_main, gap, cross_gap, n.flex_wrap, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
+        let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, main, main_basis, height_definite, capacity, cap_main, gap, cross_gap, n.flex_wrap, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
             Some(sz) => sz,
             None => {
                 failed.set(true);

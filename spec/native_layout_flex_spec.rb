@@ -260,7 +260,7 @@ RSpec.describe 'native layout flex' do
     expect_layout('<div style="display:flex;flex-direction:column-reverse;min-height:200px;width:100px"><div style="height:30px"></div><div style="height:30px"></div></div>')
   end
 
-  it 'matches a % main-gap in a min-height column resolving against the floor' do
+  it 'matches a % main-gap in a min-height column (nothing: the floor makes its height no definite one)' do
     expect_layout('<div style="display:flex;flex-direction:column;min-height:200px;row-gap:10%;width:100px"><div style="height:30px"></div><div style="height:30px"></div></div>')
   end
 
@@ -1626,18 +1626,19 @@ RSpec.describe 'native layout flex' do
         expect(laid_out_rect(body)[index]).to eq(size)
       end
     end
-    # …where two bases part from Chrome (the review of 34298827), pinned: a negative linear
-    # basis is not floored at zero (the grown item 100 wide, Chrome 135); and a column with only a `min-height` resolves
-    # a percentage basis against it (30, Chrome 18 — its main size is indefinite there).
-    it 'resolves two percentage bases apart from Chrome (shared gaps)' do
-      {
-        '<div style="display:flex;width:300px"><div id="m" style="flex-basis:calc(10% - 100px);flex-grow:1;min-width:0">a</div>' \
-        '<div style="flex:none;width:30px"></div><div style="flex:1 1 0px;min-width:0">b</div></div>'                                  => [2, 100, 135],
-        '<div style="display:flex;flex-direction:column;width:200px;min-height:150px"><div id="m" style="flex-basis:20%">a</div></div>' => [3, 30, 18]
-      }.each do |body, (index, shared, chrome)|
-        expect_layout(body)
-        expect_shared_gap(laid_out_rect(body)[index], shared: shared, chrome: chrome, what: "#{body}: #m rect[#{index}]")
-      end
+    # …where one parts from Chrome (the review of 34298827), pinned: a negative linear basis is not floored at zero (the
+    # grown item 100 wide, Chrome 135).
+    it 'resolves a negative percentage basis apart from Chrome (shared gap)' do
+      body = '<div style="display:flex;width:300px"><div id="m" style="flex-basis:calc(10% - 100px);flex-grow:1;min-width:0">a</div>' \
+             '<div style="flex:none;width:30px"></div><div style="flex:1 1 0px;min-width:0">b</div></div>'
+      expect_layout(body)
+      expect_shared_gap(laid_out_rect(body)[2], shared: 100, chrome: 135, what: "#{body}: #m width")
+    end
+    # …and a column with only a `min-height` has no definite main size for one to be of.
+    it 'resolves a percentage basis of a column that has only a min-height as its content' do
+      body = '<div style="display:flex;flex-direction:column;width:200px;min-height:150px"><div id="m" style="flex-basis:20%">a</div></div>'
+      expect_layout(body)
+      expect(laid_out_rect(body)[3]).to eq(18)
     end
     # …and a column stretched to its GRID row is definite for one, as Chrome's is.
     it 'resolves a percentage basis against the grid row a column is stretched to' do
@@ -1726,6 +1727,58 @@ RSpec.describe 'native layout flex' do
         [[0, 0, 10, 22], [0, 0, 44, 22]],
       '<div style="display:flex"><div class="m" style="display:flex">a<canvas class="m" width="40" height="20"></canvas></div></div>' =>
         [[0, 0, 50, 22], [10, 0, 44, 22]]
+    )
+  end
+
+  # A `min-height` makes no height definite, so a percentage of the column is none — a size's, a bound's, a `flex-basis`'s
+  # or a gap's.
+  it 'gives a percentage nothing of a column that has only a min-height' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;min-height:120px"><canvas class="m" width="20" height="10" style="height:50%;align-self:start"></canvas><div class="m" style="height:50%">a</div><div class="m" style="flex:0 0 50%">b</div></div>' =>
+        [[0, 0, 20, 10], [0, 10, 300, 22], [0, 32, 300, 22]],
+      '<div style="display:flex;flex-direction:column;min-height:120px;gap:10%"><div class="m" style="flex:0 0 calc(50% + 10px)">a</div><div class="m" style="min-height:50%">b</div></div>' =>
+        [[0, 0, 300, 22], [0, 22, 300, 22]],
+      '<div style="display:flex;flex-direction:column;min-height:120px"><div class="m" style="max-height:10%">a<br>b</div><div class="m">b</div></div>' =>
+        [[0, 0, 300, 44], [0, 44, 300, 22]]
+    )
+  end
+
+  # …but the height its aspect ratio gives a column is one, no taller than the column may be.
+  it 'gives a percentage the height of a column of an aspect ratio' do
+    expect_boxes(
+      '<div class="m" style="display:flex;flex-direction:column;aspect-ratio:2;width:200px"><div class="m" style="height:50%">a</div><div class="m" style="flex:0 0 30%">b</div></div>' =>
+        [[0, 0, 200, 100], [0, 0, 200, 50], [0, 50, 200, 30]],
+      '<div class="m" style="display:flex;flex-direction:column;aspect-ratio:2;width:200px;row-gap:20%"><div class="m" style="min-height:50%">a</div><div class="m">b</div></div>' =>
+        [[0, 0, 200, 100], [0, 0, 200, 50], [0, 70, 200, 22]],
+      '<div class="m" style="display:flex;flex-direction:column;aspect-ratio:2;width:200px;max-height:60px"><div class="m" style="height:50%">a</div><div class="m">b</div></div>' =>
+        [[0, 0, 200, 60], [0, 0, 200, 30], [0, 30, 200, 22]]
+    )
+  end
+
+  # …and so is the one its container gives it, be it the height it came to without: a grid's row, a line's cross size, the
+  # main size of a column (CSS Flexbox §9.8).
+  it 'gives a percentage the height a column is stretched or flexed to' do
+    expect_boxes(
+      '<div style="display:grid"><div class="m" style="display:flex;flex-direction:column;min-height:90px"><div class="m" style="flex:1;overflow:auto">a<br>b<br>c</div><div class="m" style="flex:1">d</div></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 300, 45], [0, 45, 300, 45]],
+      '<div style="display:flex"><div class="m" style="display:flex;flex-direction:column;min-height:90px;row-gap:10%"><div class="m" style="flex:0 0 50%">a</div><div class="m">d</div></div></div>' =>
+        [[0, 0, 10, 90], [0, 0, 10, 45], [0, 54, 10, 22]],
+      '<div style="display:flex;flex-direction:column;height:150px"><div class="m" style="display:flex;flex-direction:column;min-height:90px"><div class="m" style="flex:0 0 50%">a</div></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 300, 45]],
+      '<div style="display:flex;flex-direction:column;aspect-ratio:2"><div class="m" style="display:flex;flex-direction:column;min-height:90px"><div class="m" style="height:50%">a</div><div class="m" style="flex:0 0 30%">a</div></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 300, 45], [0, 45, 300, 27]]
+    )
+  end
+
+  # CSS Flexbox §7.2.3: a percentage `flex-basis` of an indefinite size is `content` — the item's height is set aside.
+  it 'sizes an item of a percentage basis by its content in a column of no definite height' do
+    expect_boxes(
+      '<div class="m" style="display:flex;flex-direction:column;min-height:200px"><div>h</div><main class="m" style="flex:1;height:300px">x</main><div>f</div></div>' =>
+        [[0, 0, 300, 200], [0, 22, 300, 156]],
+      '<div class="m" style="display:flex;flex-direction:column"><div class="m" style="flex:1;height:120px">a</div></div>' =>
+        [[0, 0, 300, 22], [0, 0, 300, 22]],
+      '<div class="m" style="display:flex;flex-direction:column"><canvas class="m" width="20" height="10" style="flex:1;width:60px;height:120px"></canvas></div>' =>
+        [[0, 0, 300, 30], [0, 0, 60, 30]]
     )
   end
 
