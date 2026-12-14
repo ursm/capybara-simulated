@@ -11324,13 +11324,11 @@ module Capybara
         load = seed.merge(
           'url'          => url,
           'body'         => document_payload(bytes),
-          'contentType'  => content_type,
           'parent'       => parent.to_i,
           'clientId'     => client_id,
           'historyState' => history_state,
-          'referrer'     => referrer,
           'headers'      => headers,
-          'inline'       => inline
+          'init'         => seed['init'].merge('content_type' => content_type, 'referrer' => referrer, 'inline' => inline)
         )
         new_id = @runtime.reload_frame_realm(realm_id, load).to_i
         return if new_id.zero?
@@ -11580,7 +11578,7 @@ module Capybara
       # its policy container's CSP list adds the document's to take as it is made: v8_runtime.rb `load_frame_document`)
       private def frame_seed(parent, handle, url, doc_origin)
         seed = frame_realm_host_call(parent, 'frameSeed', handle, url.to_s) or return
-        seed['docOrigin'] = doc_origin if doc_origin
+        seed['init']['origin'] = doc_origin if doc_origin
         seed
       end
 

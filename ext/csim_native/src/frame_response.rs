@@ -36,16 +36,15 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // __dom.frameResponse(container, host, initial) -> what a build of the frame `container`'s document makes of its response
 // — `host` the bindings' (subresource-host.js); `initial`, the build of its initial about:blank document, made as its
 // window is read before the navigation under way has its response, which this leaves to that navigation's build —
-// `[FRAME_DEFERRED]`, `[FRAME_KEPT]`, or `[FRAME_BUILD, {url, body, contentType, jsUrlSource, aboutBase, clientId,
-// referrer, docOrigin, locationOrigin, sandbox, response, source, keepsWindow}]` — the realm load the host takes
-// (`FRAME_LOAD`): the document's URL as its location reports it (about:srcdoc, about:blank), its body (its bytes, a
-// srcdoc's text), its type, the script a javascript: URL runs in it, the base URL an about: document inherits from its
-// creator, the client id its navigation reserved, the Referer its request sent (null for none), its origins
-// (`frame_origins`), its sandboxing flags, the fields of its response the document is made of — as the host's are read
-// (response_headers.rs `document_response`'s, its Content-Type the body's to say: `contentType`), document_init.rs
-// `documentInit`'s `response` — and, a document of a local URL's, the policy container `[referrer policy, csp]` of the
-// document that began its navigation where another than its container's did (null: that one), which it clones — and
-// whether the document keeps the Window of the one the frame is at (`keeps_window_of`).
+// `[FRAME_DEFERRED]`, `[FRAME_KEPT]`, or `[FRAME_BUILD, {url, body, jsUrlSource, clientId, keepsWindow, init}]` — the realm
+// load the host takes (v8_runtime.rb `create_frame_realm`): the document's URL as its location reports it (about:srcdoc,
+// about:blank), its body (its bytes, a srcdoc's text), the script a javascript: URL runs in it, the client id its
+// navigation reserved, whether the document keeps the Window of the one the frame is at (`keeps_window_of`) — and what of
+// it the engine makes the document of, as document_init.rs `documentInit` reads that: its type, its origins
+// (`frame_origins`), the base URL an about: document inherits from its creator, its sandboxing flags, the Referer its
+// request sent (null for none), the fields of its response (response_headers.rs `document_response`'s, its Content-Type
+// the body's to say) and, a document of a local URL's, its `initiator`: the policy container `[referrer policy, csp]` of
+// the document that began its navigation where another than its container's did (null: that one), which it clones.
 fn frame_response_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     // (…a container of no node, or no host: no document made, as for a build parked)
     let deferred = |scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>| {
@@ -238,10 +237,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         r.url.clone()
     };
     let about = href.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("about:"));
-    let base = match arena.realm_document(cid).filter(|_| about) {
-        Some(doc) => arena.document_base_url(doc),
-        None => String::new(),
-    };
+    let base = arena.realm_document(cid).filter(|_| about).map(|doc| arena.document_base_url(doc));
     // (…a document of a local URL made of no response's policy container but the one of the document that initiated it —
     // HTML "determine navigation params policy container": a carried one's that it carried, else this one's, its
     // container's: document_init.rs `policy_container` — which a navigation of any other URL has no use for)
@@ -272,51 +268,44 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         Some(active) => crate::realm_location::keeps_window_of(realm(scope, cid), active, &href, r.csp.as_deref(), created.document.as_deref()),
         None => false,
     };
-    let values = [
-        text(scope, &href),
-        r.body,
-        text(scope, &r.content_type),
-        text_or_null(scope, r.javascript.as_deref()),
-        text(scope, &base),
-        text_or_null(scope, r.client_id.as_deref()),
-        text_or_null(scope, r.referrer.as_deref()),
-        text_or_null(scope, created.document.as_deref()),
-        text_or_null(scope, created.location),
-        v8::Integer::new_from_unsigned(scope, created.sandbox).into(),
-        v8::Array::new_with_elements(scope, &response).into(),
-        match source {
-            Some((policy, csp)) => {
-                let policy = text(scope, &policy);
-                let csp = text_or_null(scope, csp.as_deref());
-                v8::Array::new_with_elements(scope, &[policy, csp]).into()
-            }
-            None => v8::null(scope).into(),
-        },
-        v8::Boolean::new(scope, keeps).into(),
+    let source = match source {
+        Some((policy, csp)) => {
+            let policy = text(scope, &policy);
+            let csp = text_or_null(scope, csp.as_deref());
+            v8::Array::new_with_elements(scope, &[policy, csp]).into()
+        }
+        None => v8::null(scope).into(),
+    };
+    let init = [
+        ("content_type", text(scope, &r.content_type)),
+        ("origin", text_or_null(scope, created.document.as_deref())),
+        ("location_origin", text_or_null(scope, created.location)),
+        ("about_base", text_or_null(scope, base.as_deref())),
+        ("frame_sandbox", v8::Integer::new_from_unsigned(scope, created.sandbox).into()),
+        ("referrer", text_or_null(scope, r.referrer.as_deref())),
+        ("initiator", source),
+        ("response", v8::Array::new_with_elements(scope, &response).into()),
     ];
-    let keys: Vec<v8::Local<'_, v8::Name>> = FRAME_LOAD.iter().filter_map(|k| v8::String::new(scope, k).map(Into::into)).collect();
-    let null = v8::null(scope).into();
-    let load = v8::Object::with_prototype_and_properties(scope, null, &keys, &values).into();
+    let init = record(scope, &init);
+    let load = [
+        ("url", text(scope, &href)),
+        ("body", r.body),
+        ("jsUrlSource", text_or_null(scope, r.javascript.as_deref())),
+        ("clientId", text_or_null(scope, r.client_id.as_deref())),
+        ("keepsWindow", v8::Boolean::new(scope, keeps).into()),
+        ("init", init),
+    ];
+    let load = record(scope, &load);
     let code = v8::Integer::new_from_unsigned(scope, FRAME_BUILD).into();
     Ok(v8::Array::new_with_elements(scope, &[code, load]).into())
 }
-// The fields of the document a `FRAME_BUILD` answers, as the host's realm load takes them (v8_runtime.rb
-// `create_frame_realm`), in the order `frame_response` makes their values.
-const FRAME_LOAD: [&str; 13] = [
-    "url",
-    "body",
-    "contentType",
-    "jsUrlSource",
-    "aboutBase",
-    "clientId",
-    "referrer",
-    "docOrigin",
-    "locationOrigin",
-    "sandbox",
-    "response",
-    "source",
-    "keepsWindow",
-];
+// An object of no prototype of `fields`.
+fn record<'s>(scope: &mut v8::PinScope<'s, '_>, fields: &[(&str, v8::Local<'s, v8::Value>)]) -> v8::Local<'s, v8::Value> {
+    let keys: Vec<v8::Local<'_, v8::Name>> = fields.iter().filter_map(|(k, _)| v8::String::new(scope, k).map(Into::into)).collect();
+    let values: Vec<_> = fields.iter().map(|&(_, v)| v).collect();
+    let null = v8::null(scope).into();
+    v8::Object::with_prototype_and_properties(scope, null, &keys, &values).into()
+}
 
 // The network's response to the frame's navigation — ONE host call owning the whole chain, a service worker's per hop
 // across every window's registrations (a redirect out of one's scope entering another's) with the network after
