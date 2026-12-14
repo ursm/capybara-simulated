@@ -30,7 +30,7 @@ pub(crate) fn bindings_steps(name: &str, media: bool) -> bool {
 // those attributes (undefined for none), in tree order. A document's copy is `document`, one the bindings made of the
 // source's interface, its children's copies in it. Declined, for the bindings to clone, for a node in no tree of the
 // engine's — an attribute.
-fn clone_tree_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn clone_tree_op<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let node = args.get(0);
     let Some(src) = crate::node_handle::nid_of(scope, node) else { return };
     begin_clone(scope);
@@ -67,9 +67,9 @@ fn clone_tree_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     }
     rv.set(v8::Array::new_with_elements(scope, &out).into());
 }
-// The copies whose cloning steps are the bindings' too, each with its source and the names of the attributes whose steps
-// are theirs (`bindings_steps`) — as the page has them: `[source, copy, names, …]`; none where a node factory threw
-// (`factory_threw`, which the caller asks).
+// The copies whose cloning steps are the bindings' too, each with its source and the names of the attributes whose
+// steps are theirs (`bindings_steps`) — as the page has them: `[source, copy, names, …]`; none where a node factory
+// threw (`factory_threw`, which the caller asks).
 pub(crate) type BindingsSteps = Vec<(NodeId, NodeId, Vec<String>)>;
 pub(crate) fn bindings_value<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, steps: &BindingsSteps) -> Vec<v8::Local<'s, v8::Value>> {
     let ids: Vec<NodeId> = steps.iter().flat_map(|(s, c, _)| [*s, *c]).collect();
@@ -96,9 +96,8 @@ pub(crate) fn names_value<'s>(scope: &mut v8::PinScope<'s, '_>, names: &[String]
     v8::Array::new_with_elements(scope, &values).into()
 }
 
-
-// Whether the engine clones `src` as it is asked to: an element, character data, a processing instruction, a doctype or a
-// fragment that is no shadow root.
+// Whether the engine clones `src` as it is asked to: an element, character data, a processing instruction, a doctype or
+// a fragment that is no shadow root.
 pub(crate) fn clonable(arena: &RealmArena, src: NodeId) -> bool {
     arena.get(src).is_some_and(|n| match n.kind {
         NodeKind::Element | NodeKind::Text | NodeKind::Comment | NodeKind::ProcessingInstruction => true,
@@ -108,17 +107,104 @@ pub(crate) fn clonable(arena: &RealmArena, src: NodeId) -> bool {
     })
 }
 
-// One copy, of `src`, appended to `parent` (none: the clone's root), made by realm `maker`'s code, and — `deep` — its
+// What a clone has left to do, the last first: a list of its own, as a tree nests deeper than the stack goes.
+enum Work<'s> {
+    // `src` copied into `parent`, deep…
+    Node { src: NodeId, parent: NodeId, doc: Option<v8::Local<'s, v8::Object>> },
+    // …after its children, a shadow host's clonable shadow root onto its copy, and that tree with it, deep, whatever
+    // `deep` says: the root the bindings attach as the source's was, whose state is theirs…
+    Shadow { src: NodeId, copy: NodeId, doc: Option<v8::Local<'s, v8::Object>> },
+    // …the root's slots then assigned the copy's children, their `slotchange` signaled…
+    Slots(NodeId),
+    // …and a template's contents, deep: a fragment of their own, in the source contents' node document — the inert one
+    // — with template contents' null registry, holding copies of theirs…
+    Contents { src: NodeId, copy: NodeId },
+    // …the copy's once it holds them.
+    Filled { copy: NodeId, fragment: NodeId },
+}
+// The children of `src` to copy into `parent`, the first next.
+fn push_children<'s>(scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work<'s>>, src: NodeId, parent: NodeId, doc: Option<v8::Local<'s, v8::Object>>) {
+    if let Some(n) = crate::dom::dom(scope).arena.get(src) {
+        work.extend(n.children.iter().rev().map(|&c| Work::Node { src: c, parent, doc }));
+    }
+}
+
+// A copy of `src`, appended to `parent` (none: the clone's root), made by realm `maker`'s code, and — `deep` — its
 // children's after it: each held (`held`) until its object is made or a tree holds it, and the elements whose steps are
-// the bindings' too noted with their sources (`steps`), in tree order.
+// the bindings' too noted with their sources (`steps`), in tree order. None where a hook of the bindings threw
+// (`clone_shadow_root`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn clone_into(
-    scope: &mut v8::PinScope<'_, '_>,
+pub(crate) fn clone_into<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
     cid: i32,
     maker: i32,
     src: NodeId,
     parent: Option<NodeId>,
     deep: bool,
+    doc: Option<v8::Local<'s, v8::Object>>,
+    held: &mut Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
+    steps: &mut BindingsSteps,
+) -> Option<NodeId> {
+    let root = copy_node(scope, cid, maker, src, parent, doc, held, steps)?;
+    let mut work = Vec::new();
+    push_rest(scope, &mut work, src, root, deep, doc);
+    while let Some(next) = work.pop() {
+        match next {
+            Work::Node { src, parent, doc } => {
+                let copy = copy_node(scope, cid, maker, src, Some(parent), doc, held, steps)?;
+                push_rest(scope, &mut work, src, copy, true, doc);
+            }
+            Work::Shadow { src, copy, doc } => {
+                let shadow = crate::dom::dom(scope).arena.get(src).and_then(|n| n.shadow_root);
+                if let (Some(shadow), Some(root)) = (shadow, clone_shadow_root(scope, cid, src, copy)?) {
+                    work.push(Work::Slots(root));
+                    push_children(scope, &mut work, shadow, root, doc);
+                }
+            }
+            Work::Slots(root) => {
+                crate::dom::assign_slots_in(scope, cid, Some(root), &[]);
+            }
+            Work::Contents { src, copy } => {
+                let Some(contents) = crate::dom::dom(scope).arena.get(src).and_then(|n| n.template_content) else { continue };
+                let doc = crate::dom::dom(scope).arena.get(contents).and_then(|n| n.link.handle().map(|h| h as *const crate::node_handle::NodeHandle));
+                // SAFETY: the source's handle lives while its node is in the arena, which this op does not change.
+                let doc = doc.and_then(|h| unsafe { &*h }.document(scope));
+                let fragment = crate::dom::realm(scope, cid).create(NodeData::of_kind(NodeKind::Fragment, Vec::new()), None);
+                let handle = crate::node_handle::bare(scope, fragment, doc, maker);
+                if let Some(h) = handle.get() {
+                    h.set_registry_state(crate::ce_reactions::TRACKING);
+                }
+                held.push(handle);
+                work.push(Work::Filled { copy, fragment });
+                push_children(scope, &mut work, contents, fragment, doc);
+            }
+            Work::Filled { copy, fragment } => crate::dom::realm(scope, cid).set_template_content(copy, Some(fragment)),
+        }
+    }
+    Some(root)
+}
+// What is left of `src` once `copy` is made of it.
+fn push_rest<'s>(scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work<'s>>, src: NodeId, copy: NodeId, deep: bool, doc: Option<v8::Local<'s, v8::Object>>) {
+    let Some(n) = crate::dom::dom(scope).arena.get(src) else { return };
+    if deep && n.template_content.is_some() {
+        work.push(Work::Contents { src, copy });
+    }
+    if n.shadow_root.is_some() {
+        work.push(Work::Shadow { src, copy, doc });
+    }
+    if deep {
+        push_children(scope, work, src, copy, doc);
+    }
+}
+
+// One copy, of `src` alone, appended to `parent`: `clone_into`'s for each node.
+#[allow(clippy::too_many_arguments)]
+fn copy_node(
+    scope: &mut v8::PinScope<'_, '_>,
+    cid: i32,
+    maker: i32,
+    src: NodeId,
+    parent: Option<NodeId>,
     doc: Option<v8::Local<'_, v8::Object>>,
     held: &mut Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
     steps: &mut BindingsSteps,
@@ -128,7 +214,6 @@ pub(crate) fn clone_into(
     let (data, state, value, bindings) = copy_of(n);
     let media = crate::media::is_media(n);
     let names: Vec<String> = n.attributes.iter().map(|(k, _)| k).filter(|k| bindings_steps(k, media)).cloned().collect();
-    let children = if deep { n.children.to_vec() } else { Vec::new() };
     let attributes = (n.kind == NodeKind::Element)
         .then(|| (n.attributes.clone(), n.attr_u16.clone(), (n.attr_ns.clone(), n.attr_ns_u16.clone())));
     let copy = arena.create(data, parent);
@@ -140,8 +225,8 @@ pub(crate) fn clone_into(
     let arena = crate::dom::realm(scope, cid);
     arena.media_created(copy);
     arena.clone_nonce(src, copy);
-    // (…the copy's state and live value written as it is made, in no tree yet: nothing shows it, so no generation moves —
-    // a clone read for its text alone keeps the page's rendered memo)
+    // (…the copy's state and live value written as it is made, in no tree yet: nothing shows it, so no generation moves
+    // — a clone read for its text alone keeps the page's rendered memo)
     if let Some(c) = arena.get_mut_quietly(copy) {
         c.state |= state;
         if value.is_some() {
@@ -166,49 +251,14 @@ pub(crate) fn clone_into(
     if bindings || candidate {
         steps.push((src, copy, names));
     }
-    for c in children {
-        clone_into(scope, cid, maker, c, Some(copy), true, doc, held, steps)?;
-    }
-    // (…a shadow host's clonable shadow root onto the copy — after its children, DOM "clone a node" — and that tree with
-    // it, deep, whatever `deep` says: the root the bindings attach as the source's was, whose state is theirs; its slots
-    // assigned the copy's children, their `slotchange` signaled)
-    let shadow = crate::dom::dom(scope).arena.get(src).and_then(|n| n.shadow_root);
-    if let Some(shadow) = shadow {
-        if let Some(root) = clone_shadow_root(scope, cid, src, copy)? {
-            let kids = crate::dom::dom(scope).arena.get(shadow).map_or_else(Vec::new, |n| n.children.to_vec());
-            for c in kids {
-                clone_into(scope, cid, maker, c, Some(root), true, doc, held, steps)?;
-            }
-            crate::dom::assign_slots_in(scope, cid, Some(root), &[]);
-        }
-    }
-    // (…a template's contents, deep: a fragment of their own, in the source contents' node document — the inert one —
-    // with template contents' null registry, holding copies of theirs)
-    let content = crate::dom::dom(scope).arena.get(src).and_then(|n| n.template_content).filter(|_| deep);
-    if let Some(content) = content {
-        let content_doc = crate::dom::dom(scope).arena.get(content).and_then(|n| n.link.handle().map(|h| h as *const crate::node_handle::NodeHandle));
-        // SAFETY: as the registry's source above.
-        let content_doc = content_doc.and_then(|h| unsafe { &*h }.document(scope));
-        let frag = crate::dom::realm(scope, cid).create(NodeData::of_kind(NodeKind::Fragment, Vec::new()), None);
-        let handle = crate::node_handle::bare(scope, frag, content_doc, maker);
-        if let Some(h) = handle.get() {
-            h.set_registry_state(crate::ce_reactions::TRACKING);
-        }
-        held.push(handle);
-        let kids = crate::dom::dom(scope).arena.get(content).map_or_else(Vec::new, |n| n.children.to_vec());
-        for c in kids {
-            clone_into(scope, cid, maker, c, Some(frag), true, content_doc, held, steps)?;
-        }
-        crate::dom::realm(scope, cid).set_template_content(copy, Some(frag));
-    }
     Some(copy)
 }
 
-// The shadow root the bindings attach to `copy` for its source `src`'s, as DOM "clone a node" does a clonable one's — the
-// hook of realm `cid`, whose nodes they are (dom-nodes.js `NATIVE_REALM.cloneShadowRoot`): Some(None) where it is not clonable
-// (or the realm has no hook); None where the hook threw — what it threw kept for the bindings to rethrow once they have
-// finished what the op changed (`takeCloneException`), the clone stopping there — or making an object did, its
-// exception pending.
+// The shadow root the bindings attach to `copy` for its source `src`'s, as DOM "clone a node" does a clonable one's —
+// the hook of realm `cid`, whose nodes they are (dom-nodes.js `NATIVE_REALM.cloneShadowRoot`): Some(None) where it is
+// not clonable (or the realm has no hook); None where the hook threw — what it threw kept for the bindings to rethrow
+// once they have finished what the op changed (`takeCloneException`), the clone stopping there — or making an object
+// did, its exception pending.
 fn clone_shadow_root(scope: &mut v8::PinScope<'_, '_>, cid: i32, src: NodeId, copy: NodeId) -> Option<Option<NodeId>> {
     let source = crate::dom::node_value(scope, Some(src));
     let made = crate::dom::node_value(scope, Some(copy));
@@ -226,8 +276,8 @@ fn clone_shadow_root(scope: &mut v8::PinScope<'_, '_>, cid: i32, src: NodeId, co
         return None;
     }
     let root = crate::node_handle::nid_of(tc, root?);
-    // (…the copy as declarative as its source, with its `shadowrootadoptedstylesheets` as written — a serializable one's
-    // getHTML round-trips it — and available to element internals where either is)
+    // (…the copy as declarative as its source, with its `shadowrootadoptedstylesheets` as written — a serializable
+    // one's getHTML round-trips it — and available to element internals where either is)
     let arena = &mut crate::dom::dom(tc).arena;
     let from = arena.get(src).and_then(|s| s.shadow_root).and_then(|r| arena.get(r)).map(|r| (r.shadow_init, r.adopted_sheets_attr.clone()));
     if let (Some(copy_root), Some((init, adopted))) = (root, from) {
@@ -244,8 +294,8 @@ pub(crate) fn begin_clone(scope: &mut v8::PinScope<'_, '_>) {
     crate::dom::dom(scope).clone_exception = None;
 }
 
-// __dom.takeCloneException() -> `[exception]` where a shadow root's hook threw in the op that cloned last, the bindings to
-// throw it once they have finished what that op changed; null for none.
+// __dom.takeCloneException() -> `[exception]` where a shadow root's hook threw in the op that cloned last, the bindings
+// to throw it once they have finished what that op changed; null for none.
 fn take_clone_exception(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(exception) = crate::dom::dom(scope).clone_exception.take() else { return rv.set_null() };
     let exception = v8::Local::new(scope, exception);
@@ -279,8 +329,8 @@ fn copy_of(n: &NodeData) -> (NodeData, u32, Option<Box<[u16]>>, bool) {
         script_flags: n.script_flags & crate::script::SCRIPT_ALREADY_STARTED,
         ..NodeData::of_kind(n.kind, n.data.clone())
     };
-    // (…an image's data the bindings' to update — an `<img>`, an `<input>` (an image button is one by its type, which may
-    // change), an SVG `<image>`: dom-nodes.js `isImageElement`)
+    // (…an image's data the bindings' to update — an `<img>`, an `<input>` (an image button is one by its type, which
+    // may change), an SVG `<image>`: dom-nodes.js `isImageElement`)
     let image = n.is_html_named("img") || n.is_html_named("input") || (n.ns == ns!(svg) && &*n.local_name == "image");
     let media = crate::media::is_media(n);
     let bindings = n.kind == NodeKind::Element

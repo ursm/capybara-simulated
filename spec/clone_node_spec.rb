@@ -173,4 +173,26 @@ RSpec.describe 'cloneNode' do
       })()
     JS
   end
+
+  it 'copies a tree nested deeper than a stack goes, in its children, its template contents and its shadow trees' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body>']] }).tap {|session| session.visit '/' }
+    expect(s.evaluate_script(<<~JS)).to eq([20_001, 20_001, 2_001])
+      (() => {
+        const copied = (count, make, into, inside) => {
+          const root = make();
+          let last = root;
+          for (let i = 0; i < count; i++) last = into(last).appendChild(make());
+          let depth = 0;
+          for (let copy = root.cloneNode(true); copy; copy = inside(copy).firstChild) depth++;
+          return depth;
+        };
+        const div = () => document.createElement('div');
+        return [
+          copied(20_000, div, (el) => el, (el) => el),
+          copied(20_000, () => document.createElement('template'), (el) => el.content, (el) => el.content),
+          copied(2_000, div, (el) => el.attachShadow({mode: 'open', clonable: true}), (el) => el.shadowRoot ?? el)
+        ];
+      })()
+    JS
+  end
 end
