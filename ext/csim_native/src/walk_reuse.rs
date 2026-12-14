@@ -172,9 +172,9 @@ impl WalkReuse {
             return;
         }
         let by_nid = built.inputs.iter().enumerate().filter(|(_, r)| r.nid >= 0.0).map(|(i, r)| (r.nid.to_bits(), i)).collect();
-        let spliceable = spliceable(&built.inputs, &built.extents, &ends);
+        let reach = reaches(&built.inputs, &built.extents, &ends);
         let KeptPass { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, walked, paint } = built;
-        self.last = Some(Prior { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, by_nid, ends, ids, spliceable, walked, paint });
+        self.last = Some(Prior { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, by_nid, ends, ids, reach, walked, paint });
     }
 }
 
@@ -193,11 +193,20 @@ pub(crate) struct KeptPass {
     pub(crate) paint: Vec<crate::walk::PaintMark>,
 }
 
-// Which subtrees a later walk can splice back (`Walk::splice`): none holding an out-of-flow box whose containing block
-// is outside it — a record it names by index, or an inline box's entry — which a splice would name where it no longer is.
-// Each such box rules out the subtrees it is in up to the first that holds its containing block too.
-fn spliceable(inputs: &[Input], extents: &[Extent], ends: &[usize]) -> Vec<bool> {
-    let mut ok = vec![true; inputs.len()];
+// What the out-of-flow boxes in a subtree are placed against outside it (`Walk::splice`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Reach {
+    // A box outside it — a record named by index, or an inline box's entry — which a splice would name where it no longer
+    // is.
+    pub(crate) outside: bool,
+    // The viewport, for an absolute and for a fixed one: none of its ancestors contains one.
+    pub(crate) viewport: [bool; 2],
+}
+
+// …each subtree's: an out-of-flow box reaches out of the ones it is in up to the first that holds its containing block
+// too.
+fn reaches(inputs: &[Input], extents: &[Extent], ends: &[usize]) -> Vec<Reach> {
+    let mut reach = vec![Reach::default(); inputs.len()];
     for (k, x) in inputs.iter().enumerate() {
         let holds: Box<dyn Fn(usize) -> bool> = if x.cb_index >= 0 {
             let cb = x.cb_index as usize;
@@ -208,16 +217,23 @@ fn spliceable(inputs: &[Input], extents: &[Extent], ends: &[usize]) -> Vec<bool>
                 let e = extents[i];
                 e.end.is_some_and(|q| (e.start[2]..q[3]).contains(&entry))
             })
+        } else if x.cb_index == crate::layout::CB_RECT {
+            Box::new(|_| false)
         } else {
             continue;
         };
+        let viewport = (x.cb_index == crate::layout::CB_RECT).then_some(usize::from(x.out_of_flow == crate::layout::OOF_FIXED));
         let mut up = inputs[k].parent;
         while up >= 0 && !holds(up as usize) {
-            ok[up as usize] = false;
+            let r = &mut reach[up as usize];
+            match viewport {
+                Some(fixed) => r.viewport[fixed] = true,
+                None => r.outside = true,
+            }
             up = inputs[up as usize].parent;
         }
     }
-    ok
+    reach
 }
 
 // Where a walk that spliced subtrees back differs from one that walked them all (`CSIM_NL_REUSE_VERIFY`): None where

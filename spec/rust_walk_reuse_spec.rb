@@ -227,4 +227,38 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
       expect(got).to eq(fresh), "#{body} after #{change}"
     end
   end
+
+  # …nor is a subtree put back whose absolute or fixed box, placed against the viewport, has an ancestor outside it that
+  # contains it now — or one that did and no longer does (Chrome's and Firefox's figures of `#m`).
+  it 'places an out-of-flow box against the containing block it has now' do
+    body = <<~HTML
+      <div style="height:30px"></div>
+      <div id=outer style="margin-left:40px;width:200px"><div id=mid><div><i id=m style="position:%s;top:5px;right:10px;width:20px;height:20px"></i>text</div></div></div>
+    HTML
+    contained = [210, 35]
+    viewport  = [994, 5]
+    [
+      ['absolute', 'outer.style.position = "relative"', contained],
+      ['absolute', 'outer.style.transform = "translate(0)"', contained],
+      ['absolute', 'mid.style.position = "relative"', contained],
+      ['absolute', 'outer.style.filter = "blur(1px)"', contained],
+      ['absolute', 'outer.style.contain = "layout"', contained],
+      ['absolute', 'outer.style.willChange = "transform"', contained],
+      ['absolute', 'outer.style.color = "red"', viewport],
+      ['absolute', 'outer.style.position = "relative"; m.getBoundingClientRect(); outer.style.position = ""', viewport],
+      ['fixed', 'outer.style.position = "relative"', viewport],
+      ['fixed', 'outer.style.transform = "translate(0)"', contained],
+      ['fixed', 'outer.style.transform = "translate(0)"; m.getBoundingClientRect(); outer.style.transform = ""', viewport]
+    ].each do |position, change, at|
+      got = session(format(body, position)).evaluate_script(<<~JS)
+        (() => {
+          const at = () => { const r = m.getBoundingClientRect(); return [r.x, r.y]; };
+          at();
+          #{change};
+          return at();
+        })()
+      JS
+      expect([position, change, got]).to eq([position, change, at])
+    end
+  end
 end

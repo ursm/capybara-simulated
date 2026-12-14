@@ -380,7 +380,7 @@ pub(crate) struct Prior {
     pub(crate) by_nid: HashMap<u64, usize>,
     pub(crate) ends: Vec<usize>,
     pub(crate) ids: Vec<u32>,
-    pub(crate) spliceable: Vec<bool>,
+    pub(crate) reach: Vec<crate::walk_reuse::Reach>,
     pub(crate) walked: u64,
     // …and the marks of its text runs it has (`PaintMark`, in run order): a pass that paints made them all, a pass that
     // did not carried on those of the subtrees it spliced.
@@ -2341,7 +2341,11 @@ impl<'a> Walk<'a> {
         let Some(&j) = prior.by_nid.get(&c.to_f64().to_bits()) else { return false };
         let was = prior.extents[j];
         let (Some(end), Some(was_ctx)) = (was.end, was.ctx) else { return false };
-        if was_ctx != ctx || !prior.spliceable[j] {
+        if was_ctx != ctx || prior.reach[j].outside {
+            return false;
+        }
+        // (…nor where a box in it placed against the viewport has an ancestor that contains it now)
+        if [false, true].into_iter().any(|fixed| prior.reach[j].viewport[usize::from(fixed)] && !matches!(self.containing_block(c, fixed), Ok(None))) {
             return false;
         }
         let [end, runs_end, grids_end, inls_end] = end;
