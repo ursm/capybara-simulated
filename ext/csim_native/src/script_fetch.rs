@@ -34,11 +34,9 @@ enum Fetch {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "scriptFetchBegin", begin_op, context_id);
     register(scope, ns, "scriptFetchDue", due_op, context_id);
     register(scope, ns, "scriptFetchLanded", landed_op, context_id);
     register(scope, ns, "parserBegins", parser_begins_op, context_id);
-    register(scope, ns, "parserInputScanned", parser_input_scanned_op, context_id);
 }
 
 // __dom.parserBegins() — the calling realm's document's parser begins: the fetches it begins as it scans ahead of what it
@@ -55,6 +53,7 @@ fn parser_begins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     if let Some(state) = arena.realm_state_mut(cid) {
         state.speculative = Some(places);
         state.parse_began_at = clock;
+        (state.script_lists.sheets_parsed, state.script_lists.sheets_stale) = (false, false);
     }
 }
 // When a fetch the realm `cid` begins now began: one the parser's preload scanner saw (`scanned`: markup the parse took
@@ -75,12 +74,6 @@ pub(crate) fn parser_input_scanned(scope: &mut v8::PinScope<'_, '_>, cid: i32) -
     let active = crate::html_parse::active_parser(scope, doc, parser);
     active.live && !active.written
 }
-// __dom.parserInputScanned() -> `parser_input_scanned` of the calling realm.
-fn parser_input_scanned_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    rv.set_bool(parser_input_scanned(scope, cid));
-}
-
 fn fetches_of<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32) -> Option<&'s mut ScriptFetches> {
     realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.script_fetches)
 }
@@ -93,22 +86,7 @@ fn take(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> Option<ScriptFet
     Some(fetches.list.remove(at))
 }
 
-// __dom.scriptFetchBegin(el, doc, src, parser, host, scanned) -> the number of the fetch of the classic script `el` begun
-// (`classic_script_begin`) for its preparation-time document `doc` from `src` (resolved; null where it does not resolve,
-// the raw attribute its URL then), the parser's or not (`parser`), its request as the element is now
-// (`ClassicRequest::of_element`), 0 where none began — one the parser's preload scanner saw, `scanned`, begun as its parse
-// did (`began_at`).
-fn begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_uint32(0);
-    let (Some(el), Some(doc)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1)) else { return };
-    let src = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
-    let parser = args.get(3).is_true();
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) else { return };
-    let cid = realm_id(scope, &args);
-    let request = ClassicRequest::of_element(realm(scope, cid), el, doc, src, parser);
-    rv.set_uint32(begin_classic(scope, cid, host, request, args.get(5).is_true()).unwrap_or(0));
-}
-// …the fetch of `request` begun, its number — dated as its parse began where a preload scanner saw it (`scanned`).
+// The fetch of the classic script `request` is for begun (`classic_script_begin`), its number — dated as its parse began where a preload scanner saw it (`scanned`).
 pub(crate) fn begin_classic(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, mut request: ClassicRequest, scanned: bool) -> Result<u32, Terminated> {
     let el = request.el;
     let began = began_at(realm(scope, cid), cid, scanned);

@@ -1245,12 +1245,10 @@ pub(crate) struct RealmState {
     pub(crate) webauthn_request: Option<Box<crate::webauthn::ActiveRequest>>,
     // What its document planned for its navigable, for the host to take (navigation_plan.rs).
     pub(crate) navigation_plan: crate::navigation_plan::NavigationPlan,
-    // Its parse's list of scripts to execute after parsing (script.rs `list_parser_script`), until "the end" takes it,
-    // and the source text an inline one of them had at its end tag, until it runs.
+    // Its parse's list of scripts to execute after parsing (script.rs `list_parser_script`), until "the end" takes it.
     pub(crate) parser_list: Vec<NodeId>,
     // Whether the parser has waited on a fetch (script.rs `parser_waits`).
     pub(crate) parser_waited: bool,
-    pub(crate) parser_sources: std::collections::HashMap<NodeId, Vec<u16>>,
     // …and what its end tag decided each listed one is, until it is prepared out of the list (script.rs `Listed`).
     pub(crate) parser_decided: std::collections::HashMap<NodeId, crate::script::Listed>,
     // The script fetches its document's elements began — a classic script's, a module graph's entry's (script_fetch.rs) —
@@ -2019,7 +2017,6 @@ impl RealmArena {
         // (…nor is a list of scripts to execute after the old page's parse, one it left before its end, the new one's)
         self.parser_list.clear();
         self.parser_waited = false;
-        self.parser_sources.clear();
         self.parser_decided.clear();
         // (…nor its script fetches, which land in no document now (the host's slots left to the session's end) — its parse's
         // speculative places its own, `parserBegins`, which the new parse takes before this runs)

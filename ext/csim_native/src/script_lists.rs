@@ -27,6 +27,12 @@ pub(crate) struct ScriptLists {
     // …a sheet of it came to block since the parser last asked (`parserSheetWait`), and one ended as the parser waited.
     sheet_fetched: bool,
     sheet_ended_parsing: bool,
+    // …the mark the parser's next script waits by for it (`parserSheetWait`), which the script prepared next takes.
+    sheet_wait: f64,
+    // Whether a style sheet's element came in since the parser took its sheets (sheet_feed.rs `parsedSheets`), and whether
+    // the cascade was only marked stale for the last it took, no script waiting on them yet.
+    pub(crate) sheets_parsed: bool,
+    pub(crate) sheets_stale: bool,
     // The landings held behind those sheets, in the order they were held; those let go of as the parser waits, held until
     // it goes on (`sheetWaitersParsed`).
     sheet_waiters: Vec<u32>,
@@ -46,7 +52,7 @@ struct BlockingSheet {
     due: f64,
 }
 
-// What a landing is the landing of (`scriptLandingBegin`'s `kind`).
+// What a landing is the landing of.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     // The parser's deferred script — a `defer` one, a module: "the end" waits on its fetch (bridge.entry.js `awaitLanding`).
@@ -58,12 +64,6 @@ enum Kind {
     // An inserted classic script, or module script.
     Inserted { module: bool },
 }
-pub(crate) const KIND_DEFERRED: u32 = 0;
-pub(crate) const KIND_ASYNC: u32 = 1;
-pub(crate) const KIND_UNFETCHED: u32 = 2;
-pub(crate) const KIND_INSERTED_CLASSIC: u32 = 3;
-pub(crate) const KIND_INSERTED_MODULE: u32 = 4;
-
 // Where its landing is.
 #[derive(Clone, Copy, PartialEq)]
 enum State {
@@ -102,9 +102,9 @@ struct Landing {
     sheets_up_to: u32,
     in_order: bool,
     state: State,
-    // An inserted one's: what the bindings handed over to run it by (its URL as prepared, a module's `[url, source]`)…
-    prepared: Option<v8::Global<v8::Value>>,
-    // …what it runs, and the aborts that had come to its document as it landed: one aborted since runs nothing ("discarding
+    // An inserted external one's URL as it was prepared (script.rs `Source`)…
+    url: Option<String>,
+    // …what an inserted one runs, and the aborts that had come to its document as it landed: one aborted since runs nothing ("discarding
     // any tasks queued").
     exec: Exec,
     landed_aborts: Option<u32>,
@@ -148,7 +148,9 @@ impl ScriptLists {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "scriptLandingBegin", begin_op, context_id);
+    register(scope, ns, "unfetchedLandingBegin", unfetched_begin_op, context_id);
+    register(scope, ns, "parserScriptBegin", parser_begin_op, context_id);
+    register(scope, ns, "insertedScriptBegin", inserted_begin_op, context_id);
     register(scope, ns, "scriptLandingNext", next_op, context_id);
     register(scope, ns, "scriptLandingTake", take_op, context_id);
     register(scope, ns, "scriptLandingsWake", wake_op, context_id);
@@ -195,25 +197,12 @@ fn lists_of(arena: &mut RealmArena, cid: i32) -> Option<&mut ScriptLists> {
     arena.realm_state_mut(cid).map(|s| &mut s.script_lists)
 }
 
-// __dom.scriptLandingBegin(el, fetch, kind, speculative, prepared) -> the number of the landing of the script `el`'s fetch
-// `fetch` (0 for none), what it is the landing of `kind` (`KIND_*`), in turn as of its parse's beginning (`speculative`),
-// with what an inserted one runs by (`prepared`) — of its node document now, its preparation-time one — 0 for none: a
-// script of no document. One inserted of `async` false joins the list of scripts that will execute in order.
-fn begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_uint32(0);
-    let Some(el) = nid_arg(scope, &args, 0) else { return };
-    let fetch = args.get(1).uint32_value(scope).unwrap_or(0);
-    let kind = match args.get(2).uint32_value(scope).unwrap_or(KIND_DEFERRED) {
-        KIND_ASYNC => Kind::Async,
-        KIND_UNFETCHED => Kind::Unfetched,
-        KIND_INSERTED_CLASSIC => Kind::Inserted { module: false },
-        KIND_INSERTED_MODULE => Kind::Inserted { module: true },
-        _ => Kind::Deferred,
-    };
-    let speculative = args.get(3).is_true();
-    let prepared = (!args.get(4).is_undefined()).then(|| v8::Global::new(scope, args.get(4)));
-    let cid = realm_id(scope, &args);
-    let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return };
+// The landing of the script `el`'s fetch `fetch` (0 for none) in realm `cid` begun, its number — what it is the landing of
+// `kind`, in turn as of its parse's beginning (`speculative`), its URL as it was prepared `url` — of its node document now,
+// its preparation-time one: 0 for a script of no document. One inserted of `async` false joins the list of scripts that will
+// execute in order.
+fn begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, fetch: u32, kind: Kind, speculative: bool, url: Option<String>) -> u32 {
+    let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return 0 };
     let arena = realm(scope, cid);
     let aborts = arena.document_states.lifecycle(doc).aborts();
     let in_order = matches!(kind, Kind::Inserted { .. })
@@ -224,15 +213,91 @@ fn begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     // browsers run as soon as it lands, sheet or none: Chrome `ins i21.js-ran css`, Firefox `dcl ins i21.js-ran css`,
     // rv-sh-probe `q21_ins_during_sheet`)
     let waits = matches!(kind, Kind::Async) && arena.document_states.lifecycle(doc).is_parsing();
-    let Some(lists) = lists_of(arena, cid) else { return };
+    let Some(lists) = lists_of(arena, cid) else { return 0 };
     lists.next += 1;
     let id = lists.next;
     let sheets_up_to = if waits { lists.sheets_now() } else { 0 };
-    lists.landings.push(Landing { id, el, doc, aborts, fetch, kind, speculative, sheets_up_to, in_order, state: State::Queued, prepared, exec: Exec::Nothing, landed_aborts: None });
+    lists.landings.push(Landing { id, el, doc, aborts, fetch, kind, speculative, sheets_up_to, in_order, state: State::Queued, url, exec: Exec::Nothing, landed_aborts: None });
     if in_order {
         lists.in_order.push_back(id);
     }
+    id
+}
+// __dom.unfetchedLandingBegin(el) -> the number of the landing (`begin`) of the parser's `async` script `el` that fetches
+// nothing, its task "the end"'s to queue.
+fn unfetched_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let id = nid_arg(scope, &args, 0).map_or(0, |el| begin(scope, cid, el, 0, Kind::Unfetched, false, None));
     rv.set_uint32(id);
+}
+// The fetch of the script `el` begun in realm `cid` as "prepare the script element" begins it (script_fetch.rs), a module
+// script's graph's or a classic one's (`module`), of what it runs by (`source`) — its request as the element is now: its plan
+// (subresource_plan.rs: its CORS setting, its referrer policy, its client) and its integrity metadata
+// (`ClassicRequest::of_element`) — `parser` one of the parser's, `scanned` one its preload scanner fetched: 0 for none.
+fn fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, module: bool, source: crate::script::Source, (parser, scanned): (bool, bool), host: v8::Local<'_, v8::Function>) -> Result<u32, Terminated> {
+    use crate::script::Source;
+    let (url, text) = match source {
+        Source::External { url, .. } => (url, None),
+        Source::Inline(text) => (None, Some(String::from_utf16_lossy(&text))),
+    };
+    if module {
+        return crate::module_map::begin_script(scope, cid, el, url, text, host, scanned);
+    }
+    let Some(doc) = crate::node_handle::node_document_of(scope, el).filter(|_| text.is_none()) else { return Ok(0) };
+    let request = crate::subresource_obtain::ClassicRequest::of_element(realm(scope, cid), el, doc, url, parser);
+    crate::script_fetch::begin_classic(scope, cid, host, request, scanned)
+}
+// __dom.parserScriptBegin(el, host) -> the number of the landing of the parser's `async`, `defer` or module script `el`, at its
+// end tag (script.rs `list_parser_script`): its fetch begun, as the host's goes on as the parse does, and its landing a task
+// of its own — an `async` one's what runs it, as soon as it has landed (HTML "set of scripts that will execute as soon as
+// possible", which the load waits for), where nothing ran it first ("the end": its `Stage::Landed`); a deferred one's what
+// "the end" waits for. 0 for none, -1 for one whose `src` is empty, its `error` to queue.
+// (…one a preload scanner could have seen — of the markup the parse took from the network, none `document.write` wrote,
+// the parser's input a script's — begun as the parse did and in turn as of then: `parser_input_scanned`, `began_at`;
+// csim-bench rv-r13-probe `r3_dw5`, `r3_dw4`)
+// (…an `async` one whose document aborted — a `stop()` — its fetch cancelled, a network error: its `error`, as the
+// abort comes (`scriptLandingsWake`) — Chrome and Firefox `stopped a:e`, rv-r13-probe `r3_stopasy`)
+fn parser_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    use crate::script::EndTag;
+    rv.set_int32(0);
+    let Some(el) = nid_arg(scope, &args, 0) else { return };
+    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
+    let cid = realm_id(scope, &args);
+    let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return };
+    let (listed, source) = match realm(scope, cid).list_parser_script(cid, el, doc) {
+        EndTag::Nothing => return,
+        EndTag::Error => return rv.set_int32(-1),
+        EndTag::Listed(listed, source) => (listed, source),
+    };
+    let scanned = crate::script_fetch::parser_input_scanned(scope, cid);
+    let Ok(fetch) = fetch(scope, cid, el, listed.module, source, (true, scanned), host) else { return };
+    if fetch != 0 {
+        let kind = if listed.is_async { Kind::Async } else { Kind::Deferred };
+        rv.set_int32(begin(scope, cid, el, fetch, kind, scanned, None) as i32);
+    }
+}
+// __dom.insertedScriptBegin(el, module, url, text, host) -> the number of the landing of the script `el`, which a script
+// inserted, a module or a classic one, prepared to run by `url` and `text` (script.rs `prepareScript`): its fetch begun as it is
+// prepared — from the network: an inserted script is no parser's, which the cross-visit asset cache serves; a `blob:` URL's
+// blob the one its URL names now — and landing as a task of its preparation-time document's, the calling realm's.
+fn inserted_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    use crate::script::Source;
+    rv.set_uint32(0);
+    let Some(el) = nid_arg(scope, &args, 0) else { return };
+    let module = args.get(1).is_true();
+    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) else { return };
+    let cid = realm_id(scope, &args);
+    let source = if args.get(2).is_undefined() {
+        Source::Inline(crate::dom::utf16_arg(scope, args.get(3)))
+    } else {
+        let url = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
+        let written = realm(scope, cid).get(el).and_then(crate::script::script_source).unwrap_or_default();
+        Source::External { name: url.clone().unwrap_or_else(|| written.to_owned()), url }
+    };
+    let name = source.name().map(str::to_owned);
+    if let Ok(fetch) = fetch(scope, cid, el, module, source, (false, false), host) {
+        rv.set_uint32(begin(scope, cid, el, fetch, Kind::Inserted { module }, false, name));
+    }
 }
 
 // The phase `scriptLandingNext` is asked at: the landing begun; its task run (queued as it began, again as late as its
@@ -452,9 +517,9 @@ const RUN_LOADED: u32 = 2;
 const RUN_ERROR: u32 = 3;
 const RUN_MODULE: u32 = 4;
 
-// __dom.scriptLandingTake(id, host) -> `[el, what, body, prepared]`: the landing `id`, run now, taken — what its script runs
+// __dom.scriptLandingTake(id, host) -> `[el, what, body, url]`: the landing `id`, run now, taken — what its script runs
 // (`RUN_*`), none where it moved to another document since it landed, or its document was aborted, its source text (a
-// module script's graph's number), and what the bindings handed over to run it by — its fetch let go of where it has one still; null for none.
+// module script's graph's number), and its URL as it was prepared — its fetch let go of where it has one still; null for none.
 fn take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
@@ -491,11 +556,8 @@ fn take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         }
     };
     let el = crate::dom::node_value(scope, Some(l.el));
-    let prepared = match l.prepared {
-        Some(p) => v8::Local::new(scope, p),
-        None => v8::undefined(scope).into(),
-    };
-    let items = [el, v8::Integer::new_from_unsigned(scope, what).into(), body, prepared];
+    let url = crate::subresource_obtain::text_or_null(scope, l.url.as_deref());
+    let items = [el, v8::Integer::new_from_unsigned(scope, what).into(), body, url];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
@@ -655,13 +717,18 @@ fn sheets_blocking_late_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let arena = realm(scope, cid);
     rv.set_double(sheets_late(arena, cid).unwrap_or(-1.0));
 }
-// __dom.parserSheetWait() -> the mark the parser's next script waits by (script.rs `parser_waits`, one its `async` scripts
-// land with) where a style sheet came to block scripts since it last asked, -1 where none did.
-fn parser_sheet_wait_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.parserSheetWait(): the mark the parser's next script waits by (`ScriptLists::sheet_wait`: script.rs `parser_waits`, one
+// its `async` scripts land with) taken where a style sheet came to block scripts since it was last asked.
+fn parser_sheet_wait_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
     let fetched = lists_of(arena, cid).is_some_and(|lists| std::mem::take(&mut lists.sheet_fetched));
-    rv.set_double(if fetched { arena.parser_waits(cid, true) } else { -1.0 });
+    if fetched {
+        let mark = arena.parser_waits(cid, true);
+        if let Some(lists) = lists_of(arena, cid) {
+            lists.sheet_wait = mark;
+        }
+    }
 }
 
 // The parser's script prepared (HTML "prepare the script element", by the parser at its end tag or out of "the end"'s
@@ -677,7 +744,8 @@ struct Prepared {
     generation: u32,
     // A module script, run once its graph's every module is in (its fetch, module_map.rs).
     module: bool,
-    // An inline one's source text as it was prepared.
+    // An external one's URL (script.rs `Source`), an inline one's source text, as it was prepared.
+    url: Option<String>,
     text: Option<Vec<u16>>,
     // Its fetch (script_fetch.rs, 0 for none): a parser-blocking one's begun as it was prepared, dated as its parse began
     // where a preload scanner saw it; a deferred one's what "the end" waits on (`awaited`).
@@ -715,29 +783,30 @@ const PREPARED_IMPORT_MAP: u32 = 2;
 const PREPARED_MODULE: u32 = 3;
 const PREPARED_CLASSIC: u32 = 4;
 
-// __dom.scriptPrepare(el, by, awaited, mark, host) -> what preparing the parser's script `el` came to (`PREPARED_*`) and the
+// __dom.scriptPrepare(el, by, awaited, host) -> what preparing the parser's script `el` came to (`PREPARED_*`) and the
 // number of what it prepared: HTML "prepare the script element" as far as the element decides it (script.rs
 // `prepare_script`, `by` whom), scripting disabled where its node document has no browsing context — a parser-blocking
 // one's fetch begun now, HTML's "fetch a classic script" in parallel, which the parser's wait spins the event loop for
 // (`scriptWaitNext`), one an `async` or a deferred one's the fetch its end tag began — "the end" waiting on a deferred
-// one's (`awaited`); `mark` the mark of a style sheet that blocks an inline one, which its wait runs first.
+// one's (`awaited`).
 fn prepare_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(PREPARED_NONE);
     let Some(el) = nid_arg(scope, &args, 0) else { return };
     let by = args.get(1).uint32_value(scope).unwrap_or(crate::script::BY_PARSER);
     let awaited = args.get(2).is_true();
-    let mark = args.get(3).number_value(scope).unwrap_or(0.0);
-    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) else { return };
+    let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return };
     let cid = realm_id(scope, &args);
-    if let Ok(what) = prepare(scope, cid, el, (by, awaited, mark), host) {
+    if let Ok(what) = prepare(scope, cid, el, by, awaited, host) {
         rv.set_double(f64::from(what.0) + f64::from(what.1) * 8.0);
     }
 }
-fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited, mark): (u32, bool, f64), host: v8::Local<'_, v8::Function>) -> Result<(u32, u32), Terminated> {
+fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, by: u32, awaited: bool, host: v8::Local<'_, v8::Function>) -> Result<(u32, u32), Terminated> {
     use crate::script::{BY_PARSER_LIST, PREPARE_CLASSIC, PREPARE_ERROR, PREPARE_IMPORT_MAP, PREPARE_MODULE};
     let node_doc = crate::node_handle::node_document_of(scope, el);
     let arena = realm(scope, cid);
     let Some(doc) = arena.realm_document(cid) else { return Ok((PREPARED_NONE, 0)) };
+    // (…the mark of a style sheet that blocks it, one at its end tag, which its wait runs first)
+    let mark = lists_of(arena, cid).filter(|_| by != BY_PARSER_LIST).map_or(0.0, |lists| std::mem::take(&mut lists.sheet_wait));
     // (…one out of the lists as its end tag decided it: `take_listed`; the parser's at its end tag as it is now)
     let listed = if by == BY_PARSER_LIST {
         let Some(listed) = arena.take_listed(cid, el) else { return Ok((PREPARED_NONE, 0)) };
@@ -753,22 +822,17 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
     };
     let n = arena.get(el);
     let module = listed.as_ref().map_or_else(|| n.is_some_and(|n| crate::script::script_type(n) == crate::script::MODULE), |l| l.module);
-    let src = n.and_then(crate::script::script_source).filter(|s| !s.is_empty()).map(str::to_owned);
     let lc = arena.document_states.lifecycle(doc);
-    let mut p = Prepared { id: 0, el, doc, aborts: lc.aborts(), generation: lc.generation(), module, text: None, fetch: 0, blocking: false, waits_sheets: by == crate::script::BY_PARSER || awaited, awaited, landed: None, mark: 0.0, wait: Wait::Begin };
+    let mut p = Prepared { id: 0, el, doc, aborts: lc.aborts(), generation: lc.generation(), module, url: listed.as_ref().and_then(|l| l.url.clone()), text: None, fetch: 0, blocking: false, waits_sheets: by == crate::script::BY_PARSER || awaited, awaited, landed: None, mark: 0.0, wait: Wait::Begin };
     if module {
         // (…its graph's fetch, begun at its end tag — an inline one's descendants' too; none for a `src` that does not parse,
         // its `error` as it runs. One the parser did not list — the connection steps its end tag ran made it one — begun now
         // and landed: its graph fetched whole as it runs)
         p.fetch = crate::script_fetch::fetch_of(scope, cid, el);
         if p.fetch == 0 && listed.is_none() {
-            let arena = realm(scope, cid);
-            let (url, source) = match &src {
-                Some(src) => (node_doc.and_then(|d| arena.parse_document_url(d, src)).map(|u| u.href().to_owned()), None),
-                None => (None, Some(String::from_utf16_lossy(&arena.child_text(el)))),
-            };
-            if url.is_some() || source.is_some() {
-                p.fetch = crate::module_map::begin_script(scope, cid, el, url, source, host, false)?;
+            let source = realm(scope, cid).source_of(el, node_doc.unwrap_or(doc));
+            p.fetch = fetch(scope, cid, el, true, source, (true, false), host)?;
+            if p.fetch != 0 {
                 crate::script_fetch::landed(scope, cid, p.fetch, true);
             }
         }
@@ -779,21 +843,27 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (by, awaited,
         // (…an `async` or a deferred one's the fetch its end tag began: "prepare the script element" fetched it there —
         // none is a network error)
         p.fetch = crate::script_fetch::fetch_of(scope, cid, el);
-    } else if let Some(src) = src {
-        // (…its `src` parsed against its node document's base URL as it is prepared, one that does not parse fetched as the
-        // attribute is; the parser waiting on it, its `async` scripts landing with that — the tasks queued by now run
-        // first, or, none being, those a style sheet that blocks it does: script.rs `parser_waits`)
-        let arena = realm(scope, cid);
-        p.mark = Some(arena.parser_waits(cid, true)).filter(|&m| m != 0.0).unwrap_or(mark);
-        let url = node_doc.and_then(|d| arena.parse_document_url(d, &src)).map(|u| u.href().to_owned());
-        let scanned = crate::script_fetch::parser_input_scanned(scope, cid);
-        let mut request = crate::subresource_obtain::ClassicRequest::of_element(realm(scope, cid), el, doc, url, true);
-        request.blocking = true;
-        p.fetch = crate::script_fetch::begin_classic(scope, cid, host, request, scanned)?;
-        p.blocking = true;
     } else {
-        p.text = Some(realm(scope, cid).child_text(el));
-        p.mark = mark;
+        let source = realm(scope, cid).source_of(el, node_doc.unwrap_or(doc));
+        p.url = source.name().map(str::to_owned);
+        match source {
+            // (…its `src` parsed against its node document's base URL as it is prepared, one that does not parse fetched as
+            // the attribute is; the parser waiting on it, its `async` scripts landing with that — the tasks queued by now run
+            // first, or, none being, those a style sheet that blocks it does: script.rs `parser_waits`)
+            crate::script::Source::External { url, .. } => {
+                let arena = realm(scope, cid);
+                p.mark = Some(arena.parser_waits(cid, true)).filter(|&m| m != 0.0).unwrap_or(mark);
+                let scanned = crate::script_fetch::parser_input_scanned(scope, cid);
+                let mut request = crate::subresource_obtain::ClassicRequest::of_element(realm(scope, cid), el, doc, url, true);
+                request.blocking = true;
+                p.fetch = crate::script_fetch::begin_classic(scope, cid, host, request, scanned)?;
+                p.blocking = true;
+            }
+            crate::script::Source::Inline(text) => {
+                p.text = Some(text);
+                p.mark = mark;
+            }
+        }
     }
     let Some(lists) = lists_of(realm(scope, cid), cid) else { return Ok((PREPARED_NONE, 0)) };
     lists.next += 1;
@@ -963,7 +1033,7 @@ const RUN_PARSER_SCRIPT: u32 = 1;
 const RUN_PARSER_EVENT: u32 = 2;
 const RUN_PARSER_MODULE: u32 = 3;
 
-// __dom.scriptRun(id, host) -> `[what, el, body]`: the parser's script `id`, waited on, run — taken: its fetch landed, its
+// __dom.scriptRun(id, host) -> `[what, el, body, url]`: the parser's script `id`, waited on, run — taken: its fetch landed, its
 // Resource Timing entry filed; none of it, no event either, where it has moved to another document as the parser waited
 // (HTML "execute the script element" step 2, "If el's preparation-time document is not equal to document, then return" —
 // Chrome and Firefox, csim-bench rv-sf-probe `v_adopt`, `w_adopt_frame`, `w_dfr_adopt`; an inline one a style sheet held
@@ -1032,7 +1102,8 @@ fn run_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         }
     };
     let el = crate::dom::node_value(scope, Some(p.el));
-    let items = [v8::Integer::new_from_unsigned(scope, what).into(), el, body];
+    let url = crate::subresource_obtain::text_or_null(scope, p.url.as_deref());
+    let items = [v8::Integer::new_from_unsigned(scope, what).into(), el, body, url];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
@@ -1242,7 +1313,7 @@ mod tests {
     use super::*;
 
     fn landing(id: u32, kind: Kind) -> Landing {
-        Landing { id, el: NodeId { idx: 1, generation: 0 }, doc: NodeId { idx: 1, generation: 0 }, aborts: 0, fetch: 0, kind, speculative: false, sheets_up_to: 0, in_order: false, state: State::Queued, prepared: None, exec: Exec::Nothing, landed_aborts: None }
+        Landing { id, el: NodeId { idx: 1, generation: 0 }, doc: NodeId { idx: 1, generation: 0 }, aborts: 0, fetch: 0, kind, speculative: false, sheets_up_to: 0, in_order: false, state: State::Queued, url: None, exec: Exec::Nothing, landed_aborts: None }
     }
 
     // The scripts the page waits on are the `async` and inserted ones' landings; a deferred one's "the end" waits on itself.

@@ -8348,19 +8348,15 @@ module Capybara
       # CORS request of the module type's destination (a JSON module's `json`, a CSS module's `style`, a text module's
       # `text`), referred by `referrer` (the referring module's base URL; nil: its client), the credentials mode and referrer
       # policy of its graph's `plan` — made now, filed as slot `id` (`script_fetch_start`'s), answered as it lands
-      # (`module_fetch_take`): a `data:` or `blob:` URL's from its own bytes, a controlling service worker's (`sw`, the
-      # module's worker context: subresource-host.js `moduleWorkerContext`) from its `fetch` event, any other through the
-      # asset cache — its document's module map's memo, which a modulepreload's fetch fills — on the network. How long its
-      # server took, the virtual milliseconds after `began` it lands at; nil for a URL that resolves to none.
+      # (`module_fetch_take`): from a controlling service worker's `fetch` event (`sw`, the module's worker context:
+      # subresource-host.js `moduleWorkerContext`), any other through the asset cache — its document's module map's memo,
+      # which a modulepreload's fetch fills — on the network. How long its server took, the virtual milliseconds after
+      # `began` it lands at; nil for a URL that resolves to none.
       def module_fetch_start(url, realm, plan, document, referrer, type, began, id, sw)
         realm    = realm.to_i
         url      = url.to_s
         referrer = nil if referrer.to_s.empty?
         dest     = Native.module_destination(type.to_i)
-        if (local = local_module_source(url, realm))
-          @script_fetches[id.to_i] = {began: began.to_f, slept: 0.0, cookies: nil, request: nil, realm: realm, result: {local: local}}
-          return 0.0
-        end
         # (…a controlling service worker's asked as it lands, as a classic script's is — one still activating then has
         # activated: Handle Fetch waits for it — the network's where it lets the request through)
         if sw
@@ -8439,10 +8435,7 @@ module Capybara
             result = landed
           end
         end
-        if (local = result[:local])
-          source, content_type = local
-          base = url
-        elsif (answer = result[:sw])
+        if (answer = result[:sw])
           return nil if answer['blocked']
 
           note_module_fetch(url, answer: answer, times: result[:times], kind: kind)
@@ -9918,19 +9911,6 @@ module Capybara
       # The decoded body of a `data:` URL, by Fetch's data: URL processor (the engine's, the page's too) — empty for one
       # it fails.
       private def decode_data_url_body(url) = Native.data_url(url)&.last || ''
-
-      # A window's module script's source no network fetches — a `blob:` URL's, its blob's bytes as realm `realm` resolves
-      # the URL now (blob.js `resolveModuleBlob`: by a context of its storage key alone), a `data:` one's its own — and its
-      # MIME type, the blob's type or the URL's: [bytes, type], [nil, nil] where it names none (a revoked blob, another
-      # origin's), nil for a URL of another scheme.
-      def local_module_source(url, realm)
-        if url.start_with?('blob:')
-          blob = host_blob(@runtime.realm_direct_call(realm, 'resolveModuleBlob', url))
-          [blob&.[](:bytes), blob&.[](:type)]
-        elsif url.start_with?('data:')
-          Native.data_url(url)&.reverse || [nil, nil]
-        end
-      end
 
       # Run a worker isolate's own event loop until it goes idle NOW: drain microtasks,
       # then — if a timer is already due — fire it and loop, so the microtasks that

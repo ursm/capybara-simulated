@@ -4,7 +4,7 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # An `async` or inserted script waits for the style sheets that block scripts as it is prepared only while its document's
-# parser is at work (script_lists.rs `scriptLandingBegin`, `sheetWaitersParserDone`): HTML's branch for it states no wait
+# parser is at work (script_lists.rs `parserScriptBegin`, `insertedScriptBegin`, `sheetWaitersParserDone`): HTML's branch for it states no wait
 # at all, and where the spec is silent the browsers decide — both wait as the page parses (`rv_css_asy`); past that Firefox
 # runs it at once, while Chrome holds DOMContentLoaded itself back until the sheet is in, which HTML does not (it waits
 # for no style sheet where no deferred script is left), so Chrome shows nothing of the script's own wait.

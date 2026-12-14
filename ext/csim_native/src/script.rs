@@ -186,31 +186,48 @@ pub(crate) fn blocks_parser(n: &crate::dom::NodeData) -> bool {
 pub(crate) struct Listed {
     pub(crate) module: bool,
     pub(crate) is_async: bool,
+    pub(crate) url: Option<String>,
+}
+
+// What a script runs by, as its element was when it was prepared: its child text (an inline one's), or the URL its `src`
+// parsed to against its document's base URL — none for one that is no URL — and the script's own (`name`), the attribute
+// as written for that one.
+pub(crate) enum Source {
+    Inline(Vec<u16>),
+    External { url: Option<String>, name: String },
+}
+impl Source {
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            Source::Inline(_) => None,
+            Source::External { name, .. } => Some(name),
+        }
+    }
 }
 
 impl RealmArena {
     // The parser at the end tag of a script it does not run there — a deferred, async or module one, or one whose type
-    // runs nothing (`listParserScript`): HTML "prepare the script element" for it, once — "already started", "from an
+    // runs nothing: HTML "prepare the script element" for it, once — "already started", "from an
     // external file" where it has a `src`; a classic one marked `nomodule`, or one scripting is disabled for or its
-    // document's sandboxing blocks, nothing more (`LISTED`); one with an empty `src` its `error` queued, never listed
-    // (`LISTED_ERROR`); else on the list "the end" runs — where it is connected now, the lists kept, not the tree walked
-    // again (HTML §13.2.7) — with what was decided (`Listed`, an inline one's source text as it is now), its fetch begun by
-    // the bindings (script_fetch.rs): a classic one's (`LISTED_CLASSIC`), a module script's graph (`LISTED_MODULE`, an inline
-    // one's of the source text its end tag found). One preparing returns from before it is "already started" is left preparable
+    // document's sandboxing blocks, nothing more (`EndTag::Nothing`); one with an empty `src` its `error` queued, never listed
+    // (`EndTag::Error`); else on the list "the end" runs — where it is connected now, the lists kept, not the tree walked
+    // again (HTML §13.2.7) — with what was decided (`Listed`) and what it fetches now (`Source`: script_lists.rs
+    // `parserScriptBegin`). One preparing returns from before it is "already started" is left preparable
     // (`leave_preparable`).
-    pub(crate) fn list_parser_script(&mut self, cid: i32, id: NodeId, scripting: bool) -> u32 {
-        let Some(n) = self.get(id) else { return LISTED };
+    pub(crate) fn list_parser_script(&mut self, cid: i32, id: NodeId, doc: NodeId) -> EndTag {
+        let scripting = self.document_states.has_browsing_context(doc);
+        let Some(n) = self.get(id) else { return EndTag::Nothing };
         if n.script_flags & SCRIPT_RUN != 0 {
-            return LISTED;
+            return EndTag::Nothing;
         }
         if !self.ready_to_start(id) {
             self.leave_preparable(id);
-            return LISTED;
+            return EndTag::Nothing;
         }
-        let Some(n) = self.get(id) else { return LISTED };
+        let Some(n) = self.get(id) else { return EndTag::Nothing };
         let ty = script_type(n);
         if !matches!(ty, CLASSIC | MODULE) {
-            return LISTED;
+            return EndTag::Nothing;
         }
         let src = script_source(n).map(str::to_owned);
         // (…an inline module script `async` too: HTML "prepare the script element" lists it as soon as possible)
@@ -223,24 +240,26 @@ impl RealmArena {
             }
         }
         if skipped {
-            return LISTED;
+            return EndTag::Nothing;
         }
         if src.as_deref() == Some("") {
-            return LISTED_ERROR;
+            return EndTag::Error;
         }
-        let text = src.is_none().then(|| self.child_text(id));
+        let source = self.source_of(id, doc);
+        let listed = Listed { module: ty == MODULE, is_async, url: source.name().map(str::to_owned) };
         if let Some(state) = self.realm_state_mut(cid) {
             state.parser_list.push(id);
-            state.parser_decided.insert(id, Listed { module: ty == MODULE, is_async });
-            if let Some(text) = text {
-                state.parser_sources.insert(id, text);
-            }
+            state.parser_decided.insert(id, listed.clone());
         }
-        match (src.is_some(), ty) {
-            (_, MODULE) => LISTED_MODULE,
-            (true, _) => LISTED_CLASSIC,
-            _ => LISTED,
-        }
+        EndTag::Listed(listed, source)
+    }
+    // What the script element `id`, of document `doc`, runs by as it is now (`Source`).
+    pub(crate) fn source_of(&mut self, id: NodeId, doc: NodeId) -> Source {
+        let Some(src) = self.get(id).and_then(script_source).filter(|s| !s.is_empty()).map(str::to_owned) else {
+            return Source::Inline(self.child_text(id));
+        };
+        let url = self.parse_document_url(doc, &src).map(|u| u.href().to_owned());
+        Source::External { name: url.clone().unwrap_or(src), url }
     }
     // …and, prepared out of the list (`BY_PARSER_LIST`), what its end tag decided — taken — and it run by "the end"'s
     // reckoning: none for one that was not listed, or that ran.
@@ -598,8 +617,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "scriptEnter", script_enter_op, context_id);
     crate::dom::register(scope, ns, "runningScriptMuted", running_script_muted_op, context_id);
     crate::dom::register(scope, ns, "scriptOnStack", script_on_stack_op, context_id);
-    crate::dom::register(scope, ns, "listParserScript", list_parser_script_op, context_id);
-    crate::dom::register(scope, ns, "takeParserSource", take_parser_source_op, context_id);
     crate::dom::register(scope, ns, "scriptBlocksParser", script_blocks_parser_op, context_id);
     crate::dom::register(scope, ns, "scriptType", script_type_op, context_id);
     crate::dom::register(scope, ns, "scriptSource", script_source_op, context_id);
@@ -751,28 +768,11 @@ fn set_script_flags_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     }
 }
 
-// __dom.listParserScript(nid, scripting) -> the parser at the script's end tag, a deferred, async or module one
-// (`list_parser_script`): what fetch of its begins now (`LISTED_*`).
-pub(crate) const LISTED: u32 = 0;
-const LISTED_CLASSIC: u32 = 1;
-const LISTED_MODULE: u32 = 2;
-const LISTED_ERROR: u32 = 3;
-fn list_parser_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_uint32(LISTED) };
-    let scripting = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
-    rv.set_uint32(crate::dom::realm(scope, cid).list_parser_script(cid, id, scripting));
-}
-
-// __dom.takeParserSource(nid) -> the source text a listed inline script had at its end tag, or null for none — taken.
-fn take_parser_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_null() };
-    let cid = crate::dom::realm_id(scope, &args);
-    let text = crate::dom::realm(scope, cid).realm_state_mut(cid).and_then(|s| s.parser_sources.remove(&id));
-    match text.and_then(|t| v8::String::new_from_two_byte(scope, &t, v8::NewStringType::Normal)) {
-        Some(t) => rv.set(t.into()),
-        None => rv.set_null(),
-    }
+// What the parser's script at its end tag comes to where the parser does not run it there (`list_parser_script`).
+pub(crate) enum EndTag {
+    Nothing,
+    Error,
+    Listed(Listed, Source),
 }
 
 impl RealmArena {
@@ -847,13 +847,25 @@ fn script_blocks_parser_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     rv.set_bool(id.and_then(|id| crate::dom::dom(scope).arena.get(id)).is_some_and(blocks_parser));
 }
 
-// __dom.prepareScript(nid, scripting, by) -> what preparing the script element found it is to do, prepared `by` whom
-// (`prepare_script`: `PREPARE_NONE`, …; `BY_*`).
+// __dom.prepareScript(nid, by) -> `[what, url, text]`: what preparing the script element found it is to do, prepared `by` whom
+// (`prepare_script`: `PREPARE_NONE`, …; `BY_*`), scripting disabled for it where its node document has no browsing context —
+// and, of a module or a classic one, what it runs by as it is now (`Source`), a change of its attributes or its text before
+// it runs changing nothing: an external one's URL, null for a `src` that is none, or an inline one's text (`url` undefined).
 fn prepare_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_uint32(PREPARE_NONE) };
     let cid = crate::dom::realm_id(scope, &args);
-    let (scripting, by) = (args.get(1).is_true(), args.get(2).uint32_value(scope).unwrap_or(BY_SCRIPT));
-    rv.set_uint32(crate::dom::realm(scope, cid).prepare_script(id, scripting, by));
+    let (id, by) = (nid_arg(scope, &args, 0), args.get(1).uint32_value(scope).unwrap_or(BY_SCRIPT));
+    let found = id.and_then(|id| Some((id, crate::node_handle::node_document_of(scope, id)?)));
+    let arena = crate::dom::realm(scope, cid);
+    let what = found.map_or(PREPARE_NONE, |(id, doc)| arena.prepare_script(id, arena.document_states.has_browsing_context(doc), by));
+    let source = found.filter(|_| matches!(what, PREPARE_MODULE | PREPARE_CLASSIC)).map(|(id, doc)| arena.source_of(id, doc));
+    let undefined: v8::Local<v8::Value> = v8::undefined(scope).into();
+    let (url, text) = match source {
+        Some(Source::External { url, .. }) => (crate::subresource_obtain::text_or_null(scope, url.as_deref()), undefined),
+        Some(Source::Inline(text)) => (undefined, crate::dom::utf16_value(scope, &text)),
+        None => (undefined, undefined),
+    };
+    let items = [v8::Integer::new_from_unsigned(scope, what).into(), url, text];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 #[cfg(test)]

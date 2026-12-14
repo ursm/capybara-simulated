@@ -971,12 +971,16 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // __dom.htmlSheetsInserted(id, host): the `<link>`s and `<style>`s the parse's last batch inserted begin what the parser
 // begins for them as each comes in, before their connection steps: one whose style sheet blocks scripts blocks them from
 // now (script_lists.rs `sheet_begins`), and a preload's fetch is planned, under the policy the parse noted as it inserted
-// it — its consumers may come before its connection steps (link_loads.rs `preload_inserted`).
+// it — its consumers may come before its connection steps (link_loads.rs `preload_inserted`). The cascade is the parser's
+// to make fresh for them (sheet_feed.rs `parsedSheets`).
 fn html_sheets_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = parse_id(scope, &args);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = crate::dom::realm_id(scope, &args);
     let owners = parses(scope).live.get_mut(&id).map(|p| std::mem::take(&mut p.sheet_owners)).unwrap_or_default();
+    if let Some(state) = crate::dom::realm(scope, cid).realm_state_mut(cid) {
+        state.script_lists.sheets_parsed = true;
+    }
     for el in owners {
         let Ok(blocks) = crate::sheet_feed::blocks_scripts(scope, cid, host, el) else { return };
         if blocks {

@@ -1656,8 +1656,8 @@ module Capybara
       end
 
       # The host's steps of a realm's module scripts (subresource-host.js, bridge.entry.js), bound to it — nil the main
-      # realm, whichever Ctx it is when they are called: a module's fetch landed and made a record (`H_MODULE_TAKE`), an
-      # inline one's source compiled (`H_MODULE_INLINE`), a module script's graph run, an `import()`'s graph come to what
+      # realm, whichever Ctx it is when they are called: a module's fetch landed and made a record (`H_MODULE_TAKE`), one
+      # whose source the engine has made one (`H_MODULE_RECORD`), a module script's graph run, an `import()`'s graph come to what
       # it settles it with (`settleImport`).
       def attach_module_steps(c, realm = nil)
         c.attach('@moduleFetchTake', ->(r) {
@@ -1666,8 +1666,11 @@ module Capybara
             answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], r['type'], r['plan']) : answer
           }
         })
-        c.attach('@moduleInline', ->(source, base, plan) {
-          RuntimeShared.safe_call { module_record(realm, source, base, 0, plan, inline: true) }
+        c.attach('@moduleRecord', ->(source, base, type, plan, inline) {
+          RuntimeShared.safe_call {
+            @browser.note_module_source_map(base, source) unless inline
+            module_record(realm, source, base, type, plan, inline: inline)
+          }
         })
         c.attach('@evalModuleGraph', ->(result) { RuntimeShared.safe_call { eval_module_graph(realm, result) } })
         c.attach('@settleImport', ->(token, result) {

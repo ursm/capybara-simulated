@@ -19,6 +19,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "fetchedSheet", fetched_sheet_op, context_id);
     register(scope, ns, "styleFresh", style_fresh_op, context_id);
     register(scope, ns, "styleFlush", style_flush_op, context_id);
+    register(scope, ns, "parsedSheets", parsed_sheets_op, context_id);
     register(scope, ns, "cascadeStale", cascade_stale_op, context_id);
 }
 
@@ -382,6 +383,27 @@ pub(crate) fn blocks_scripts(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v
 fn style_fresh_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let _ = brought_up(scope, cid);
+}
+// __dom.parsedSheets(beforeScript): the cascade made fresh for the style sheets whose elements the parser inserted since it
+// last asked (`ScriptLists::sheets_parsed`) — before a script, now; before a custom element's connection or a frame's,
+// marked stale for the first read that asks (a page of `<style>`s between custom elements rebuilt it once per element). One
+// marked stale so blocks the next script all the same (HTML "has no style sheet that is blocking scripts"), though no
+// fetch of it was made: the script's timers come after it.
+fn parsed_sheets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let before_script = args.get(0).is_true();
+    let cid = realm_id(scope, &args);
+    let arena = realm(scope, cid);
+    let Some(lists) = arena.realm_state_mut(cid).map(|s| &mut s.script_lists) else { return };
+    let parsed = std::mem::take(&mut lists.sheets_parsed);
+    let stale = lists.sheets_stale;
+    lists.sheets_stale = !before_script && (parsed || stale);
+    if !parsed && !(before_script && stale) {
+        return;
+    }
+    arena.stale_cascade(cid, false);
+    if before_script {
+        let _ = brought_up(scope, cid);
+    }
 }
 // …of realm `cid`, the current one: its sheets fetched through its bindings' steps (`fresh`), none where it has none, and
 // then its containers settled (container_queries.rs `settle`).

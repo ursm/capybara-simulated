@@ -51,7 +51,7 @@ RSpec.describe 'the blob URL store', engine_global: true do
       s.evaluate_script("URL.createObjectURL(new Blob(['x']))")
     }
     s.visit '/'
-    expect(urls.map {|u| s.evaluate_script("[RustyRacer.steps.blobForHost(#{u.to_json}), RustyRacer.steps.resolveModuleBlob(#{u.to_json})]") })
+    expect(urls.map {|u| s.evaluate_script("[RustyRacer.steps.blobForHost(#{u.to_json}), RustyRacer.steps.resolveBlobBytes(#{u.to_json})]") })
       .to all(eq([nil, nil]))
     ctx = s.driver.browser.instance_variable_get(:@runtime).instance_variable_get(:@ctx)
     ctx.low_memory_notification
