@@ -6459,12 +6459,7 @@ module Capybara
       #   ''    — the result is CROSS-ORIGIN, which the spec resolves with null rather than handing
       #           back a client this worker has no business seeing
       #   error — a context we can't navigate, a TypeError rejection
-      # A frame client's navigation to an http URL that Mixed Content blocks (navigables.rs
-      # `mixed_content_navigation`) is made of no request, the frame left at its document — Chrome 158 and Firefox 162
-      # alike — and resolves with null: HTML's navigate throws nothing for it (its fetch is a network error), so
-      # navigate(url) rejects at no step 7.4, and w3c/ServiceWorker#1500 (TPAC 2026) and PR #1867 resolve such a blocked
-      # navigation with null — Firefox 162's; Chrome rejects, as WPT client-navigate's "mixed-content iframe" asks,
-      # allowlisted (measured 2026-12-11). A top-level one's is no mixed content: both navigate it.
+      # (…navigables.rs `client_navigation`: whether it is navigated at all)
       # Queued, not performed here: `deliver_worker_messages` runs inside the `@ticking` guard, and
       # navigating rebuilds a realm (a top-level one rebuilds the whole context). Doing that
       # mid-drain would pull the rug from under the rest of the batch — the sw_msgs / claims /
@@ -6506,19 +6501,14 @@ module Capybara
         realm_id = @worker_host.client_realm(client_id.to_s)
         return sw_navigate_reply(handle, nav_id, '', '', 'the client is not a navigable browsing context') if realm_id.nil?
 
-        return sw_navigate_reply(handle, nav_id, '', '', nil) if @runtime.mixed_content_navigation?(realm_id, url)
-
-        # A `data:` URL's document is of an opaque origin, no client of the worker's wherever it lands, which is a task
-        # later; a top-level traversable is navigated to none (Chrome 159 alike, 2026-12-14).
-        if url.start_with?('data:')
-          return sw_navigate_reply(handle, nav_id, '', '', "cannot navigate a top-level client to #{url}") if realm_id.zero? || @runtime.window_key(realm_id)
-
-          navigate_client_realm(realm_id, url)
-          return sw_navigate_reply(handle, nav_id, '', '', nil)
-        end
+        verdict = @runtime.client_navigation(realm_id, url)
+        return sw_navigate_reply(handle, nav_id, '', '', "cannot navigate a top-level client to #{url}") if verdict == 'refused'
+        return sw_navigate_reply(handle, nav_id, '', '', nil) if verdict == 'blocked'
 
         landed_realm = navigate_client_realm(realm_id, url)
-        landed       = client_realm_url(landed_realm)
+        return sw_navigate_reply(handle, nav_id, '', '', nil) if verdict == 'opaque'
+
+        landed = client_realm_url(landed_realm)
         # A document of another origin than the worker's — an opaque one a sandbox makes too — is reported as "no client":
         # the spec resolves navigate() with null rather than handing back a client this worker has no business seeing
         # (sw_registry.rs `client_nav_visible_for_ruby`).

@@ -934,6 +934,24 @@ impl RealmArena {
             && !crate::url_ops::potentially_trustworthy_url(url)
             && self.prohibits_mixed_security_contexts(realm)
     }
+    // What `WindowClient.navigate(url)` of the client at realm `realm` comes to (Service Workers §4.3): "refused" — a
+    // TypeError — a `data:` URL of a top-level traversable, navigated to none (Chrome 159 alike, 2026-12-14); "blocked" one
+    // that is mixed content, made of no request, its document left as it was, which resolves with null: HTML's navigate
+    // throws nothing for it (its fetch is a network error), so navigate(url) rejects at no step 7.4, and
+    // w3c/ServiceWorker#1500 (TPAC 2026) and PR #1867 resolve such a blocked navigation with null — Firefox 162's; Chrome
+    // rejects, as WPT client-navigate's "mixed-content iframe" asks, allowlisted (measured 2026-12-11); "opaque" a frame's
+    // `data:` URL, whose document is of an opaque origin, no client of the worker's wherever it lands, which is a task later:
+    // navigated, and null; else "navigate".
+    fn client_navigation(&self, realm: i32, url: &str) -> &'static str {
+        if self.mixed_content_navigation(realm, url) {
+            return "blocked";
+        }
+        match url.starts_with("data:") {
+            true if self.parent_realm(realm).is_none() => "refused",
+            true => "opaque",
+            false => "navigate",
+        }
+    }
     // Where nested realm `realm` sits in the navigable tree as it was made: [the realm of the document its container was in
     // (`parent_realm`, 0 for a top-level one's), how deep that puts it — a top-level one's 0, its frames' 1, … (HTML
     // caps nesting: `MAX_FRAME_DEPTH`) — the navigable it was the active document of (0 for none), whether its document
@@ -1636,7 +1654,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "setFrameRealm", set_frame_realm, context_id);
     crate::dom::register(scope, ns, "frameRealm", frame_realm, context_id);
     crate::dom::register(scope, ns, "realmTree", realm_tree, context_id);
-    crate::dom::register(scope, ns, "mixedContentNavigation", mixed_content_navigation, context_id);
+    crate::dom::register(scope, ns, "clientNavigation", client_navigation_op, context_id);
     crate::dom::register(scope, ns, "focusChain", focus_chain, context_id);
     crate::dom::register(scope, ns, "hasFocus", has_focus, context_id);
     crate::dom::register(scope, ns, "navigableRealms", navigable_realms, context_id);
@@ -1763,12 +1781,13 @@ fn nested(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     rv.set_bool(crate::dom::realm(scope, cid).top_level_realm(cid) != cid);
 }
 
-// __dom.mixedContentNavigation(realm, url) -> `mixed_content_navigation`.
-fn mixed_content_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.clientNavigation(realm, url) -> `client_navigation`.
+fn client_navigation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = args.get(0).int32_value(scope).unwrap_or(0);
     let url = args.get(1).to_rust_string_lossy(scope);
     let cid = realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).mixed_content_navigation(realm, &url));
+    let verdict = crate::dom::realm(scope, cid).client_navigation(realm, &url);
+    rv.set(v8::String::new(scope, verdict).unwrap().into());
 }
 // __dom.realmTree(realm) -> [parent realm, depth, navigable, first] (`Navigables::realm_tree`), and the number of the
 // top-level traversable whose session history its navigable's entries are in, 0 for none (session_history.rs

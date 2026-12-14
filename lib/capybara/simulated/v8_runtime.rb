@@ -1219,9 +1219,9 @@ module Capybara
       def first_frame_realm?(realm_id) = frame_realm_tree(realm_id)[3]
       # …and the navigable its document is the active document of, 0 for none.
       def frame_realm_navigable(realm_id) = frame_realm_tree(realm_id)[2]
-      # Whether navigating realm `realm_id`'s navigable to `url` is blocked as mixed content (navigables.rs
-      # `mixed_content_navigation`).
-      def mixed_content_navigation?(realm_id, url) = realm_direct_call(0, 'mixedContentNavigation', realm_id.to_i, url.to_s) == true
+      # What a service worker's navigation of the client at realm `realm_id` to `url` comes to (navigables.rs
+      # `client_navigation`).
+      def client_navigation(realm_id, url) = realm_direct_call(0, 'clientNavigation', realm_id.to_i, url.to_s)
       # …and the realms whose documents navigable `nav` had.
       def navigable_realms(nav) = realm_direct_call(0, 'navigableRealms', nav.to_i) || []
       # The frame realms being made, until they are registered as alive: a frame's document still parsing, whose own
