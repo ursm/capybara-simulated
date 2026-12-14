@@ -150,4 +150,25 @@ RSpec.describe 'range contents' do
       '<span id="np"><x-s id="c2"></x-s></span>', ''
     ])
   end
+
+  it 'extracts from a point nested deeper than a stack goes' do
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq([15_000, 'b', 'a'])
+      (() => {
+        const root = document.createElement('div');
+        let inner = root;
+        for (let i = 0; i < 15_000; i++) inner = inner.appendChild(document.createElement('div'));
+        inner.append('ab');
+        const range = document.createRange();
+        range.setStart(inner.firstChild, 1);
+        range.setEnd(root, 1);
+        let depth = 0, node = range.extractContents();
+        while (node.firstChild.nodeType === Node.ELEMENT_NODE) {
+          node = node.firstChild;
+          depth++;
+        }
+        return [depth, node.textContent, inner.textContent];
+      })()
+    JS
+  end
 end

@@ -17,7 +17,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "rangeSurroundContents", range_surround_contents, context_id);
 }
 
-// What is made of the contents: a copy (`CLONE`), the contents moved into a fragment (`EXTRACT`), or nothing (`DELETE`).
+// What is made of the contents: a copy (`CLONE`), the contents moved into a fragment (`EXTRACT`), or nothing
+// (`DELETE`).
 const CLONE: u32 = 0;
 const EXTRACT: u32 = 1;
 const DELETE: u32 = 2;
@@ -43,12 +44,26 @@ struct Run<'s> {
     cut_any: bool,
 }
 
+// What a run has left to do, the last first: a list of its own, as a partially contained child nests deeper than the
+// stack goes.
+enum Work {
+    // The contents from a point to another, into a fragment (none for a deletion)…
+    Contents { start: (NodeId, u32), end: (NodeId, u32), frag: Option<NodeId> },
+    // …after its first partially contained child, the contained ones…
+    Contained { children: Vec<NodeId>, frag: Option<NodeId> },
+    // …and the last partially contained one…
+    Last { child: NodeId, end: (NodeId, u32), frag: Option<NodeId> },
+    // …and a partially contained one's, gathered in a fragment, into its copy.
+    Into { copy: NodeId, gathered: NodeId },
+}
+
 // DOM's length of a node (§4.2): its data's for character data, its children's count for any other — a doctype's, none.
 pub(crate) fn node_length(arena: &RealmArena, n: NodeId) -> u32 {
     arena.get(n).map_or(0, |d| if is_character_data(arena, n) { d.data.len() } else { d.children.len() }) as u32
 }
-// What a boundary point no range may have is (DOM §5.5 "set the start or end", and the Selection API's collapse, extend and setBaseAndExtent): a doctype's
-// (InvalidNodeTypeError), or one past its node's length (IndexSizeError) — None for a point it may.
+// What a boundary point no range may have is (DOM §5.5 "set the start or end", and the Selection API's collapse, extend
+// and setBaseAndExtent): a doctype's (InvalidNodeTypeError), or one past its node's length (IndexSizeError) — None for
+// a point it may.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum PointError {
     Doctype,
@@ -116,94 +131,106 @@ impl<'s> Run<'s> {
         crate::character_data::replace_data(scope, self.caller, node, object, offset as usize, count as usize, none).ok()
     }
 
-    // The contents from (`sc`, `so`) to (`ec`, `eo`), copied or moved into `frag` (none for a deletion) or deleted — and
-    // where a range over them collapses to where not to its start, its first partially contained child's after.
+    // The contents from (`sc`, `so`) to (`ec`, `eo`), copied or moved into `frag` (none for a deletion) or deleted —
+    // and where a range over them collapses to where not to its start, its first partially contained child's after.
     fn process(&mut self, scope: &mut v8::PinScope<'s, '_>, sc: NodeId, so: u32, ec: NodeId, eo: u32, frag: Option<NodeId>) -> Option<Option<(NodeId, u32)>> {
-        if sc == ec && so == eo {
-            return Some(None);
-        }
-        let len = |scope: &mut v8::PinScope<'s, '_>, n: NodeId| node_length(realm(scope, self.cid), n);
-        // (…the one character data node it is inside: its slice)
-        if sc == ec && is_character_data(realm(scope, self.cid), sc) {
-            if let Some(frag) = frag {
-                let slice = self.slice(scope, sc, so, eo)?;
-                self.append(scope, frag, &[slice])?;
-            }
-            if self.mode != CLONE {
-                self.cut(scope, sc, so, eo - so)?;
-            }
-            return Some(None);
-        }
-        let (common, first, last, contained, _) = crate::ranges::contents_plan(realm(scope, self.cid), sc, so, ec, eo);
-        let kids = realm(scope, self.cid).get(common)?.children.to_vec();
-        let (first_pc, last_pc) = (first.and_then(|i| kids.get(i).copied()), last.and_then(|i| kids.get(i).copied()));
-        let collapse = first.map(|i| (common, i as u32 + 1));
-        // (…the first partially contained child: the start node's slice from its offset, or a copy holding what of it
-        // the range holds)
-        match first_pc {
-            Some(pc) if is_character_data(realm(scope, self.cid), pc) => {
-                let end = len(scope, sc);
-                if let Some(frag) = frag {
-                    let slice = self.slice(scope, sc, so, end)?;
-                    self.append(scope, frag, &[slice])?;
+        let mut work = Vec::new();
+        let collapse = self.contents(scope, &mut work, (sc, so), (ec, eo), frag)?;
+        while let Some(next) = work.pop() {
+            match next {
+                Work::Contents { start, end, frag } => {
+                    self.contents(scope, &mut work, start, end, frag)?;
                 }
-                if self.mode != CLONE {
-                    self.cut(scope, sc, so, end - so)?;
+                // (…copied, moved, or removed)
+                Work::Contained { children, frag } => {
+                    for child in children {
+                        match frag {
+                            Some(frag) if self.mode == CLONE => {
+                                let copy = self.copy(scope, child, true)?;
+                                self.append(scope, frag, &[copy])?;
+                            }
+                            Some(frag) => self.append(scope, frag, &[child])?,
+                            None => self.remove(scope, child)?,
+                        }
+                    }
                 }
-            }
-            Some(pc) => {
-                let end = len(scope, pc);
-                self.partial(scope, pc, sc, so, pc, end, frag)?;
-            }
-            None => {}
-        }
-        // (…the contained children: copied, moved, or removed)
-        for &child in kids.get(contained).unwrap_or(&[]) {
-            match frag {
-                Some(frag) if self.mode == CLONE => {
-                    let copy = self.copy(scope, child, true)?;
-                    self.append(scope, frag, &[copy])?;
+                // (…the end node's slice to its offset, or a copy holding what of it the range holds)
+                Work::Last { child, end: (ec, eo), frag } => {
+                    if is_character_data(realm(scope, self.cid), child) {
+                        self.take_data(scope, ec, 0, eo, frag)?;
+                    } else {
+                        self.partial(scope, &mut work, child, (child, 0), (ec, eo), frag)?;
+                    }
                 }
-                Some(frag) => self.append(scope, frag, &[child])?,
-                None => self.remove(scope, child)?,
-            }
-        }
-        // (…the last partially contained child: the end node's slice to its offset, or a copy holding what of it the
-        // range holds)
-        match last_pc {
-            Some(pc) if is_character_data(realm(scope, self.cid), pc) => {
-                if let Some(frag) = frag {
-                    let slice = self.slice(scope, ec, 0, eo)?;
-                    self.append(scope, frag, &[slice])?;
-                }
-                if self.mode != CLONE {
-                    self.cut(scope, ec, 0, eo)?;
+                // (…DOM "insert" of a fragment, its children taken out of it first)
+                Work::Into { copy, gathered } => {
+                    let kids = realm(scope, self.cid).get(gathered)?.children.to_vec();
+                    if !kids.is_empty() {
+                        let out = crate::mutation::remove_all(scope, self.cid, self.caller, gathered, self.steps)?;
+                        let into = crate::mutation::insert(scope, self.cid, self.caller, copy, &kids, None, self.steps)?;
+                        self.changes.extend([out, into]);
+                    }
                 }
             }
-            Some(pc) => self.partial(scope, pc, pc, 0, ec, eo, frag)?,
-            None => {}
         }
         Some(collapse)
     }
-    // A partially contained child `child`: a shallow copy of it in `frag`, holding what of it the range holds (from
-    // (`sc`, `so`) to (`ec`, `eo`)) — or, for a deletion, that deleted.
-    #[allow(clippy::too_many_arguments)]
-    fn partial(&mut self, scope: &mut v8::PinScope<'s, '_>, child: NodeId, sc: NodeId, so: u32, ec: NodeId, eo: u32, frag: Option<NodeId>) -> Option<()> {
-        let Some(frag) = frag else {
-            self.process(scope, sc, so, ec, eo, None)?;
-            return Some(());
-        };
-        let copy = self.copy(scope, child, false)?;
-        self.append(scope, frag, &[copy])?;
-        let sub = self.fragment(scope);
-        self.process(scope, sc, so, ec, eo, Some(sub))?;
-        // (…the sub-fragment's children into the copy: DOM "insert" of a fragment, its children taken out of it first)
-        let kids = realm(scope, self.cid).get(sub)?.children.to_vec();
-        if !kids.is_empty() {
-            let out = crate::mutation::remove_all(scope, self.cid, self.caller, sub, self.steps)?;
-            let into = crate::mutation::insert(scope, self.cid, self.caller, copy, &kids, None, self.steps)?;
-            self.changes.extend([out, into]);
+    // `process`'s first step, what follows it left in `work`.
+    fn contents(&mut self, scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work>, start: (NodeId, u32), end: (NodeId, u32), frag: Option<NodeId>) -> Option<Option<(NodeId, u32)>> {
+        if start == end {
+            return Some(None);
         }
+        let ((sc, so), (ec, eo)) = (start, end);
+        // (…the one character data node it is inside: its slice)
+        if sc == ec && is_character_data(realm(scope, self.cid), sc) {
+            self.take_data(scope, sc, so, eo, frag)?;
+            return Some(None);
+        }
+        let (common, first, last, contained, _) = crate::ranges::contents_plan(realm(scope, self.cid), sc, so, ec, eo);
+        let kids = &realm(scope, self.cid).get(common)?.children;
+        let (first_pc, last_pc) = (first.and_then(|i| kids.get(i).copied()), last.and_then(|i| kids.get(i).copied()));
+        let children = kids.get(contained).unwrap_or(&[]).to_vec();
+        work.extend(last_pc.map(|child| Work::Last { child, end, frag }));
+        work.push(Work::Contained { children, frag });
+        // (…the first partially contained child: the start node's slice from its offset, or a copy holding what of it
+        // the range holds)
+        if let Some(pc) = first_pc {
+            let arena = realm(scope, self.cid);
+            if is_character_data(arena, pc) {
+                let length = node_length(arena, sc);
+                self.take_data(scope, sc, so, length, frag)?;
+            } else {
+                let length = node_length(arena, pc);
+                self.partial(scope, work, pc, start, (pc, length), frag)?;
+            }
+        }
+        Some(first.map(|i| (common, i as u32 + 1)))
+    }
+    // The character data `node`'s from `from` to `to`: a copy holding it in `frag`, and — but for a clone — cut.
+    fn take_data(&mut self, scope: &mut v8::PinScope<'s, '_>, node: NodeId, from: u32, to: u32, frag: Option<NodeId>) -> Option<()> {
+        if let Some(frag) = frag {
+            let slice = self.slice(scope, node, from, to)?;
+            self.append(scope, frag, &[slice])?;
+        }
+        if self.mode != CLONE {
+            self.cut(scope, node, from, to - from)?;
+        }
+        Some(())
+    }
+    // A partially contained child `child`: a shallow copy of it in `frag`, to hold what of it the range holds (from
+    // `start` to `end`) — or, for a deletion, that deleted.
+    fn partial(&mut self, scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work>, child: NodeId, start: (NodeId, u32), end: (NodeId, u32), frag: Option<NodeId>) -> Option<()> {
+        let into = match frag {
+            Some(frag) => {
+                let copy = self.copy(scope, child, false)?;
+                self.append(scope, frag, &[copy])?;
+                let gathered = self.fragment(scope);
+                work.push(Work::Into { copy, gathered });
+                Some(gathered)
+            }
+            None => None,
+        };
+        work.push(Work::Contents { start, end, frag: into });
         Some(())
     }
 }
@@ -323,8 +350,8 @@ fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 }
 // …the node (None: an Attr) inserted at the range's start — before the second half of a Text start node split at its
 // offset, else before the start node's child at it — out of its parent first, a fragment's children in its place, each
-// adopted into the parent's node document; a collapsed range's end after what went in. The changes it made in `changes`;
-// a refusal comes before any.
+// adopted into the parent's node document; a collapsed range's end after what went in. The changes it made in
+// `changes`; a refusal comes before any.
 fn insert_node(
     scope: &mut v8::PinScope<'_, '_>,
     cid: i32,
@@ -464,8 +491,8 @@ fn surround<'s>(
     new_parent: Option<NodeId>,
 ) -> Result<(), Stop> {
     let cid = run.cid;
-    // (…whatever stopped the extraction — a cut a script's steps had made impossible — leaving the range at its start, as
-    // the extraction's own op does; a node factory that threw, the op's exception)
+    // (…whatever stopped the extraction — a cut a script's steps had made impossible — leaving the range at its start,
+    // as the extraction's own op does; a node factory that threw, the op's exception)
     let collapse = run.process(scope, sc, so, ec, eo, Some(frag)).flatten();
     if crate::dom::factory_threw(scope) {
         return Err(Stop::Threw);
