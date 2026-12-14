@@ -292,7 +292,7 @@ fn update_selected_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     }
     let multiple = arena.get(select).is_some_and(|n| n.plain_attr("multiple").is_some());
     let options: Vec<NodeId> = arena.selected_options(select, !multiple).into_iter().map(|(_, o)| o).collect();
-    let sources: Vec<Vec<NodeId>> = options.iter().map(|&o| arena.get(o).map_or_else(Vec::new, |n| n.children.clone())).collect();
+    let sources: Vec<Vec<NodeId>> = options.iter().map(|&o| arena.get(o).map_or_else(Vec::new, |n| n.children.to_vec())).collect();
     // (…what one shows when it is as it should be: the content serialized, each option's in a `<div>` for a multiple
     // select)
     let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();

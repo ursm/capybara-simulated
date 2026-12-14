@@ -1034,7 +1034,7 @@ fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let steps = v8::Local::new(scope, steps);
     let arena = realm(scope, cid);
     let Some((host, range)) = crate::editing::selection_host(arena, (anchor, ao), (focus, fo)).filter(|_| arena.editing_root(anchor) == Some(host)) else { return };
-    let kids = arena.get(fragment).map_or_else(Vec::new, |n| n.children.clone());
+    let kids = arena.get(fragment).map_or_else(Vec::new, |n| n.children.to_vec());
     if kids.is_empty() {
         return;
     }
@@ -1138,7 +1138,7 @@ const ANIMATIONS: [&str; 3] = ["animate", "set", "animatetransform"];
 const ANIMATED_VALUES: [&str; 4] = ["values", "to", "from", "by"];
 fn paste_removals(arena: &RealmArena, fragment: NodeId) -> (Vec<NodeId>, Vec<(NodeId, String)>) {
     let (mut nodes, mut attributes) = (Vec::new(), Vec::new());
-    let mut stack: Vec<NodeId> = arena.get(fragment).map_or_else(Vec::new, |n| n.children.clone());
+    let mut stack: Vec<NodeId> = arena.get(fragment).map_or_else(Vec::new, |n| n.children.to_vec());
     let attr = |n: &crate::dom::NodeData, wanted: &str| n.attributes.iter().find(|(k, _)| k.eq_ignore_ascii_case(wanted)).map(|(_, v)| v.clone());
     while let Some(id) = stack.pop() {
         let Some(n) = arena.get(id) else { continue };
@@ -1217,18 +1217,18 @@ fn list(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, range: ((Node
         let list = arena.parent_of(item)?;
         let parent = arena.parent_of(list)?;
         if tag_is(arena, list, tag) {
-            let items = arena.get(list)?.children.clone();
+            let items = arena.get(list)?.children.to_vec();
             // (…a point in an item or in the list itself has nowhere of its own to be kept)
             let inside = |n: NodeId| n == list || items.contains(&n);
             let caret = if inside(range.0 .0) || inside(range.1 .0) { Caret::Keep } else { kept(range, list, list) };
             for i in items {
-                let kids = realm(scope, edit.cid).get(i).map_or_else(Vec::new, |n| n.children.clone());
+                let kids = realm(scope, edit.cid).get(i).map_or_else(Vec::new, |n| n.children.to_vec());
                 edit.move_before(scope, parent, &kids, Some(list))?;
             }
             edit.remove(scope, list)?;
             return Some((true, caret, Vec::new()));
         }
-        let kids = arena.get(list)?.children.clone();
+        let kids = arena.get(list)?.children.to_vec();
         let retagged = edit.element(scope, list, tag);
         edit.move_into(scope, retagged, &kids)?;
         edit.replace(scope, list, retagged)?;
@@ -1237,7 +1237,7 @@ fn list(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, range: ((Node
     let block = selection_block(arena, edit.host, (node, offset), false).unwrap_or(edit.host);
     let (item, list) = (edit.element(scope, block, "li"), edit.element(scope, block, tag));
     edit.insert(scope, list, &[item], None)?;
-    let kids = realm(scope, edit.cid).get(block)?.children.clone();
+    let kids = realm(scope, edit.cid).get(block)?.children.to_vec();
     edit.move_into(scope, item, &kids)?;
     if block == edit.host {
         edit.insert(scope, block, &[list], None)?;
@@ -1355,7 +1355,7 @@ fn unwrap_exclusive(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, t
         }
         stack.extend(d.children.iter());
     }
-    let (parent, kids) = (arena.parent_of(conflict)?, arena.get(conflict)?.children.clone());
+    let (parent, kids) = (arena.parent_of(conflict)?, arena.get(conflict)?.children.to_vec());
     edit.move_before(scope, parent, &kids, Some(conflict))?;
     edit.remove(scope, conflict)
 }
@@ -1367,7 +1367,7 @@ fn justify(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, start: (No
     if let Some(block) = selection_block(arena, edit.host, start, true).filter(|&b| b != edit.host) {
         return Some((true, Caret::Keep, vec![block]));
     }
-    let kids = arena.get(edit.host)?.children.clone();
+    let kids = arena.get(edit.host)?.children.to_vec();
     let div = edit.element(scope, edit.host, "div");
     edit.move_into(scope, div, &kids)?;
     edit.insert(scope, edit.host, &[div], None)?;
@@ -1386,7 +1386,7 @@ fn indent(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, start: (Nod
             edit.move_into(scope, quote, &[block])?;
         }
         None => {
-            let kids = realm(scope, edit.cid).get(edit.host)?.children.clone();
+            let kids = realm(scope, edit.cid).get(edit.host)?.children.to_vec();
             edit.move_into(scope, quote, &kids)?;
             edit.insert(scope, edit.host, &[quote], None)?;
         }
@@ -1399,7 +1399,7 @@ fn outdent(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, start: (No
     let arena = realm(scope, edit.cid);
     let quote = selection_block(arena, edit.host, start, true).and_then(|b| crate::editing::blockquote_of(arena, edit.host, b));
     if let Some(quote) = quote {
-        let (parent, kids) = (arena.parent_of(quote)?, arena.get(quote)?.children.clone());
+        let (parent, kids) = (arena.parent_of(quote)?, arena.get(quote)?.children.to_vec());
         edit.move_before(scope, parent, &kids, Some(quote))?;
         edit.remove(scope, quote)?;
     }
@@ -1436,7 +1436,7 @@ fn unlink(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (start, end
     }
     for a in anchors {
         let arena = realm(scope, edit.cid);
-        let (Some(parent), Some(kids)) = (arena.parent_of(a), arena.get(a).map(|n| n.children.clone())) else { continue };
+        let (Some(parent), Some(kids)) = (arena.parent_of(a), arena.get(a).map(|n| n.children.to_vec())) else { continue };
         edit.move_before(scope, parent, &kids, Some(a))?;
         edit.remove(scope, a)?;
     }

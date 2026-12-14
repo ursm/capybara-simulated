@@ -494,7 +494,7 @@ impl XmlWriter<'_> {
             return Ok(None);
         }
         self.push(">");
-        let children = if html && local_name == "template" { n.template_content.map(|c| vec![c]).unwrap_or_default() } else { n.children.clone() };
+        let children = if html && local_name == "template" { n.template_content.map(|c| vec![c]).unwrap_or_default() } else { n.children.to_vec() };
         Ok(Some((qualified, inherited, map, children)))
     }
 

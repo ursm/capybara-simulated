@@ -27,6 +27,7 @@
 // hands it back. `attrsView(nid)` is the native-backed attribute store (`attrsOf`, a named interceptor over a node's
 // attributes Vec), installed by the Element constructor in place of the JS `{}`.
 
+use crate::child_list::{ChildList, Shift};
 use std::borrow::Cow;
 use style::Atom;
 use web_atoms::{ns, LocalName, Namespace};
@@ -214,7 +215,7 @@ pub(crate) struct NodeData {
     // name) as UTF-16.
     pub(crate) attr_ns_u16: Vec<(String, Vec<u16>, Vec<u16>)>,
     pub(crate) parent: Option<NodeId>,
-    pub(crate) children: Vec<NodeId>,
+    pub(crate) children: ChildList,
     // Where it is in `parent.children`: its index there plus the parent's `first_position` (`NodeData::index_in`,
     // `RealmArena::child_index`) — kept current on every link/unlink, so the selector engine's prev/next-sibling nav is
     // O(1) — without it `:nth-child` is O(n²) per query on a wide parent (a 500-sibling list measured 2.5x slower than
@@ -405,7 +406,7 @@ impl NodeData {
             attr_ns: Vec::new(),
             attr_ns_u16: Vec::new(),
             parent: None,
-            children: Vec::new(),
+            children: ChildList::default(),
             position: 0,
             first_position: 0,
             layout_box: None,
@@ -1066,6 +1067,8 @@ pub(crate) struct RealmArena {
     // …how many wrote a tree's edges — a node linked or unlinked, anywhere, by whichever realm's code: what the bindings'
     // collections of a parent's children key on (`edgeGen`)…
     pub(crate) edge_gen: SharedWord,
+    // How many entries the lists of children moved or renumbered, changed elsewhere than at their end (`shift_children`).
+    pub(crate) child_entries_moved: u64,
     // …and what the last change of a parent's children said of itself as it returned (mutation.rs `CHANGE_*`).
     pub(crate) change_flags: SharedWord,
     // The event types a node has ever had a listener of, and how often a node has gained a store or a type one
@@ -2503,48 +2506,51 @@ impl RealmArena {
         old
     }
 
-    // Take `child` out of its parent's children (its own subtree goes with it). Found by its position, so taking the
-    // first or the last child is O(1) and any other costs only the shift of the ones after it.
+    // Take `child` out of its parent's children (its own subtree goes with it).
     pub(crate) fn detach(&mut self, child: NodeId) {
+        self.detach_all(&[child]);
+    }
+    // …and each of `nodes`: a run of one parent's children, in their order, all at once.
+    pub(crate) fn detach_all(&mut self, nodes: &[NodeId]) {
+        let mut rest = nodes;
+        while let Some(&child) = rest.first() {
+            let parent = self.get(child).and_then(|n| n.parent);
+            let at = self.child_index(child);
+            let listed = parent.and_then(|p| self.get(p)).and_then(|p| p.children.get(at..)).unwrap_or_default();
+            let count = listed.iter().zip(rest).take_while(|(a, b)| a == b).count();
+            // (…one its parent does not list leaves it all the same)
+            let (run, after) = rest.split_at(count.max(1));
+            self.detach_run(parent, at, count, run);
+            rest = after;
+        }
+    }
+    // …`run`, the `listed` children of `parent` from index `at` on.
+    fn detach_run(&mut self, parent: Option<NodeId>, at: usize, listed: usize, run: &[NodeId]) {
         self.state_epoch += 1;
-        self.ids_moved(child);
-        self.bases_moved(child);
-        let Some(old) = self.get(child).and_then(|n| n.parent) else { return };
+        for &child in run {
+            self.ids_moved(child);
+            self.bases_moved(child);
+        }
+        let Some(old) = parent else { return };
         self.edge_gen.bump();
         if self.media.contains_key(&old) {
-            self.media_child_detached(old, child);
+            self.media_children_detached(old, run, at);
         }
-        let at = self.child_index(child);
-        let (mut from, mut one) = (at, true);
-        if let Some(o) = self.get_mut(old) {
-            match o.children.get(at) {
-                Some(&c) if c == child => {
-                    o.children.remove(at);
-                    // (…the first: the ones after it keep their positions, and the list starts one later)
-                    if at == 0 {
-                        o.first_position += 1;
-                    }
-                }
-                _ => {
-                    o.children.retain(|&c| c != child);
-                    (from, one) = (0, false);
-                }
+        if listed > 0 {
+            self.shift_children(old, at, 0, |children| children.remove(at, listed));
+        }
+        for &child in run {
+            if let Some(c) = self.get_mut(child) {
+                c.parent = None;
+                crate::node_handle::unlink(&c.link);
             }
-        }
-        if from == 0 && one {
-            self.relink(old, 0, 1);
-        } else {
-            self.reindex_children(old, from, one);
-        }
-        if let Some(c) = self.get_mut(child) {
-            c.parent = None;
-            crate::node_handle::unlink(&c.link);
         }
         // (…and the scroll offsets its subtree held go with its boxes: one put back in the tree starts at 0, Chrome's
         // answer for a scroller removed and inserted again — where one only `display: none` keeps its offset)
         if !self.scrolled_nodes.is_empty() {
+            let run: std::collections::HashSet<NodeId> = run.iter().copied().collect();
             let (gone, kept): (Vec<NodeId>, Vec<NodeId>) =
-                std::mem::take(&mut self.scrolled_nodes).into_iter().partition(|&n| self.shadow_including_ancestor(child, n));
+                std::mem::take(&mut self.scrolled_nodes).into_iter().partition(|&n| run.contains(&self.shadow_including_root(n)));
             self.scrolled_nodes = kept;
             for n in gone {
                 if let Some(node) = self.get_mut_quietly(n) {
@@ -2552,6 +2558,33 @@ impl RealmArena {
                 }
             }
         }
+    }
+    // `change` made to the list of `parent`'s children at index `at`, where it puts `put` of them, none or all: the
+    // positions of those it put and of those on the side that moved are written again — the list starting later, or
+    // earlier, where that is the front one — and the edges around the place.
+    //
+    // Quietly: the index is where to find a child in its parent's list, read by nothing a layout walk or a memo keys on
+    // — the change itself is the parent's, which `get_mut` stamped. Stamped as a change of each, every sibling after a
+    // removed child was walked again rather than spliced back (a 400-item list, `remove()` of the 200th: 203 records
+    // walked, 3 once it is not).
+    fn shift_children(&mut self, parent: NodeId, at: usize, put: usize, change: impl FnOnce(&mut ChildList) -> Shift) {
+        let Some(p) = self.get_mut(parent) else { return };
+        let before = p.children.len();
+        let shift = change(&mut p.children);
+        let len = p.children.len();
+        if shift.front {
+            p.first_position += before as i64 - len as i64;
+        }
+        let first = p.first_position;
+        let renumbered = if shift.front { 0..at + put } else { at..len };
+        self.child_entries_moved += (shift.moved + renumbered.len()) as u64;
+        for i in renumbered {
+            let Some(c) = self.get(parent).and_then(|p| p.children.get(i).copied()) else { break };
+            if let Some(node) = self.get_mut_quietly(c) {
+                node.position = first + i as i64;
+            }
+        }
+        self.relink(parent, at.saturating_sub(1), (at + put).max(1));
     }
     // HTML's removing steps of a form-associated element — `root` or one in its subtree, taken out of its tree: a form the
     // parser's form element pointer gave it that is no longer in its tree is its form owner no more ("reset the form
@@ -2613,51 +2646,19 @@ impl RealmArena {
         }
         self.detach(child);
         self.edge_gen.bump();
-        // `before`'s place, by its position when it is a child of `parent`.
-        let pos = match (before.and_then(|b| self.get(b).map(|n| (b, n))), self.get(parent)) {
-            (Some((b, bn)), Some(pn)) if bn.parent == Some(parent) => {
-                bn.index_in(pn).filter(|&i| pn.children[i] == b).or_else(|| pn.children.iter().position(|&c| c == b))
-            }
-            _ => None,
-        };
-        match pos {
-            // (…at the front: the list starts one earlier, and the ones after keep their positions)
-            Some(0) => {
-                let mut first = 0;
-                if let Some(pn) = self.get_mut(parent) {
-                    pn.children.insert(0, child);
-                    pn.first_position -= 1;
-                    first = pn.first_position;
-                }
-                if let Some(c) = self.get_mut(child) {
-                    c.parent = Some(parent);
-                    c.position = first;
-                }
-                self.relink(parent, 0, 1);
-            }
-            Some(i) => {
-                if let Some(pn) = self.get_mut(parent) {
-                    pn.children.insert(i, child);
-                }
-                if let Some(c) = self.get_mut(child) {
-                    c.parent = Some(parent);
-                }
-                self.reindex_children(parent, i, true);
-            }
-            None => {
-                if let Some(c) = self.get_mut(child) {
-                    c.parent = Some(parent);
-                }
-                self.link_child(parent, child);
-            }
+        let at = before.filter(|&b| self.parent_of(b) == Some(parent)).map(|b| self.child_index(b));
+        if let Some(c) = self.get_mut(child) {
+            c.parent = Some(parent);
+        }
+        match at {
+            Some(at) => self.shift_children(parent, at, 1, |children| children.insert(at, &[child])),
+            None => self.link_child(parent, child),
         }
     }
 
     // `nodes`, in order, `parent`'s children before `before` (the last, where it is none or no child of it) — each taken
     // from where it is first: one splice of the list, where an insertion each moved the list after it each time; and the
-    // nodes it inserted. A node that is the parent or an ancestor of it, or a second time, is left out. The positions
-    // past them move with them — none at the front, where the list starts earlier instead (as `insert_child`'s) — and of
-    // the handles' edges only the ones around them change.
+    // nodes it inserted. A node that is the parent or an ancestor of it, or a second time, is left out.
     pub(crate) fn insert_children(&mut self, parent: NodeId, nodes: &[NodeId], before: Option<NodeId>) -> Vec<NodeId> {
         if self.get(parent).is_none() {
             return Vec::new();
@@ -2672,49 +2673,19 @@ impl RealmArena {
         let mut seen = std::collections::HashSet::with_capacity(nodes.len());
         let nodes: Vec<NodeId> =
             nodes.iter().copied().filter(|&n| self.get(n).is_some() && !ancestors.contains(&n) && seen.insert(n)).collect();
-        for &n in &nodes {
-            self.detach(n);
-        }
+        self.detach_all(&nodes);
         self.edge_gen.bump();
         let len = self.get(parent).map_or(0, |p| p.children.len());
         let at = before.filter(|&b| self.parent_of(b) == Some(parent)).map_or(len, |b| self.child_index(b));
-        let count = nodes.len();
-        let Some(p) = self.get_mut(parent) else { return Vec::new() };
-        p.children.splice(at..at, nodes.iter().copied());
-        if at == 0 {
-            p.first_position -= count as i64;
-        }
-        let (first, total) = (p.first_position, p.children.len());
         for &n in &nodes {
             if let Some(c) = self.get_mut(n) {
                 c.parent = Some(parent);
             }
         }
-        let moved = if at == 0 { count } else { total };
-        for i in at..moved {
-            let Some(c) = self.get(parent).and_then(|p| p.children.get(i).copied()) else { break };
-            if let Some(node) = self.get_mut_quietly(c) {
-                node.position = first + i as i64;
-            }
+        if !nodes.is_empty() {
+            self.shift_children(parent, at, nodes.len(), |children| children.insert(at, &nodes));
         }
-        self.relink(parent, at.saturating_sub(1), at + count);
         nodes
-    }
-    // Rewrite the positions of the children of `parent` from index `from` on, from their list indexes — after an
-    // insertion or a removal there shifted them. Quietly: the index is where to find a child in its parent's list, read
-    // by nothing a layout walk or a memo keys on — the change itself is the parent's, which `get_mut` stamped. Stamped
-    // as a change of each, every sibling after a removed child was walked again rather than spliced back (a 400-item
-    // list, `remove()` of the 200th: 203 records walked, 3 once it is not).
-    fn reindex_children(&mut self, parent: NodeId, from: usize, one: bool) {
-        let (len, first) = self.get(parent).map_or((0, 0), |p| (p.children.len(), p.first_position));
-        for i in from..len {
-            let Some(c) = self.get(parent).and_then(|p| p.children.get(i).copied()) else { break };
-            if let Some(node) = self.get_mut_quietly(c) {
-                node.position = first + i as i64;
-            }
-        }
-        // (…and the handles' edges, from the child before the first that moved: its next sibling did)
-        self.relink(parent, from.saturating_sub(1), if one { from + 1 } else { usize::MAX });
     }
 
     // ── element-tree navigation (all gen-checked: a stale edge is skipped, never followed) ──
@@ -3744,6 +3715,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "forgetRealmObjects", forget_realm_objects, context_id);
     // The layout walk's reuse counts (the pass itself, `layoutBuild`, is walk_ops.rs's).
     register(scope, ns, "layoutMeasureCounts", layout_measure_counts, context_id);
+    register(scope, ns, "childEntriesMoved", child_entries_moved, context_id);
     register(scope, ns, "engineOf", engine_of, context_id);
     register(scope, ns, "functionRealm", function_realm, context_id);
     register(scope, ns, "defineLazyGlobals", define_lazy_globals, context_id);
@@ -3911,7 +3883,7 @@ fn leaving_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 fn child_nodes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let cid = realm_id(scope, &args);
-    let kids = realm(scope, cid).get(id).map(|n| n.children.clone()).unwrap_or_default();
+    let kids = realm(scope, cid).get(id).map(|n| n.children.to_vec()).unwrap_or_default();
     rv.set(nodes_value(scope, cid, &kids));
 }
 // __dom.childIndex(parentNid, childNid) -> the child's index among the parent's children, -1 for no child of it (a
@@ -4755,7 +4727,7 @@ fn inspect_node(
             NodeKind::Fragment => DOCUMENT_FRAGMENT_NODE,
             NodeKind::Other => 0,
         };
-        (kind, n.local_name.clone(), n.data.clone(), n.parent, n.state, n.host, n.value.clone(), n.children.clone())
+        (kind, n.local_name.clone(), n.data.clone(), n.parent, n.state, n.host, n.value.clone(), n.children.to_vec())
     }) else {
         rv.set_null();
         return;
@@ -4881,7 +4853,7 @@ fn remove_children(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // …the children taken out.
 pub(crate) fn take_all(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeId) -> Vec<NodeId> {
     let arena = realm(scope, cid);
-    let kids = arena.get(parent).map_or_else(Vec::new, |p| p.children.clone());
+    let kids = arena.get(parent).map_or_else(Vec::new, |p| p.children.to_vec());
     crate::mutation_observers::transients_of_children(arena, parent);
     if !kids.is_empty() {
         crate::node_iterators::removing_all(scope, cid, parent);
@@ -6419,6 +6391,13 @@ pub(crate) fn write_f64s(val: v8::Local<'_, v8::Value>, vals: &[f64]) {
     }
     // SAFETY: the view's own data past its byte offset, `n` f64s of it, aligned, and no Rust reference to it is held.
     unsafe { std::ptr::copy_nonoverlapping(vals.as_ptr(), ptr, n) };
+}
+
+// __dom.childEntriesMoved() -> how many entries the lists of children moved or renumbered so far, for a spec
+// (`RealmArena::shift_children`).
+fn child_entries_moved(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    rv.set_double(realm(scope, cid).child_entries_moved as f64);
 }
 
 // __dom.layoutMeasureCounts() -> [put back, kept, records held, records spliced, records walked]: the Rust walk's kept

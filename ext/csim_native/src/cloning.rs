@@ -113,7 +113,7 @@ pub(crate) fn clone_into(
     let (data, state, value, bindings) = copy_of(n);
     let media = crate::media::is_media(n);
     let names: Vec<String> = n.attributes.iter().map(|(k, _)| k).filter(|k| bindings_steps(k, media)).cloned().collect();
-    let children = if deep { n.children.clone() } else { Vec::new() };
+    let children = if deep { n.children.to_vec() } else { Vec::new() };
     let attributes = (n.kind == NodeKind::Element)
         .then(|| (n.attributes.clone(), n.attr_u16.clone(), (n.attr_ns.clone(), n.attr_ns_u16.clone())));
     let copy = arena.create(data, parent);
@@ -160,7 +160,7 @@ pub(crate) fn clone_into(
     let shadow = crate::dom::dom(scope).arena.get(src).and_then(|n| n.shadow_root);
     if let Some(shadow) = shadow {
         if let Some(root) = clone_shadow_root(scope, cid, src, copy)? {
-            let kids = crate::dom::dom(scope).arena.get(shadow).map_or_else(Vec::new, |n| n.children.clone());
+            let kids = crate::dom::dom(scope).arena.get(shadow).map_or_else(Vec::new, |n| n.children.to_vec());
             for c in kids {
                 clone_into(scope, cid, maker, c, Some(root), true, doc, held, steps)?;
             }
@@ -180,7 +180,7 @@ pub(crate) fn clone_into(
             h.set_registry_state(crate::ce_reactions::TRACKING);
         }
         held.push(handle);
-        let kids = crate::dom::dom(scope).arena.get(content).map_or_else(Vec::new, |n| n.children.clone());
+        let kids = crate::dom::dom(scope).arena.get(content).map_or_else(Vec::new, |n| n.children.to_vec());
         for c in kids {
             clone_into(scope, cid, maker, c, Some(frag), true, content_doc, held, steps)?;
         }

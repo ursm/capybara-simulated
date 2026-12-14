@@ -600,7 +600,7 @@ pub(crate) fn signal(scope: &mut v8::PinScope<'_, '_>, slot: NodeId) {
 // "Add transient registered observers" for each child of `parent`, as they are all removed.
 pub(crate) fn transients_of_children(arena: &mut RealmArena, parent: NodeId) {
     if !arena.observers.lists.is_empty() {
-        let children = arena.get(parent).map_or_else(Vec::new, |p| p.children.clone());
+        let children = arena.get(parent).map_or_else(Vec::new, |p| p.children.to_vec());
         for child in children {
             arena.add_transient_observers(child, parent);
         }

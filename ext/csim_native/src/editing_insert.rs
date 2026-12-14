@@ -362,7 +362,7 @@ impl<'s> Edit<'s, '_> {
             }
             let div = self.retagged(scope, node, "div")?;
             let div = self.fix_disallowed_ancestors(scope, div)?;
-            let kids = realm(scope, self.cid).get(div)?.children.clone();
+            let kids = realm(scope, self.cid).get(div)?.children.to_vec();
             for child in kids {
                 if tag_in(realm(scope, self.cid), child, &PROHIBITED_PARAGRAPH_CHILDREN) {
                     self.split_parent(scope, child)?;
@@ -396,7 +396,7 @@ impl<'s> Edit<'s, '_> {
         let made = self.element(scope, node, name);
         let (attributes, kids) = {
             let n = realm(scope, self.cid).get(node)?;
-            (n.attributes.clone(), n.children.clone())
+            (n.attributes.clone(), n.children.to_vec())
         };
         crate::dom::replace_attributes(scope, self.cid, made, attributes, Vec::new(), None);
         self.replace(scope, node, made)?;

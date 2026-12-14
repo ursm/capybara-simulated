@@ -282,7 +282,7 @@ fn join<'s>(
         }
         return Some(Some(joint));
     }
-    let kids = arena.get(end_block)?.children.clone();
+    let kids = arena.get(end_block)?.children.to_vec();
     let lone_br = matches!(kids.as_slice(), [only] if arena.get(*only).is_some_and(|n| n.is_html_named("br")));
     if within(arena, start_block, end_block) {
         // (…right after the start: after its text, or at its place between children — out of the inline elements it is

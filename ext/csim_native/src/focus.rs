@@ -170,14 +170,14 @@ impl Navigator<'_> {
         // (…a slot or a host that is a popover trigger too: its popovers in its scope, after the rest)
         let popovers = self.triggered.get(&el).cloned().unwrap_or_default();
         if n.is_html_named("slot") {
-            let mut nodes = if n.assigned.is_empty() { n.children.clone() } else { n.assigned.clone() };
+            let mut nodes = if n.assigned.is_empty() { n.children.to_vec() } else { n.assigned.clone() };
             nodes.extend(popovers);
             let sub = self.scope(Some(el), &nodes);
             return owner(Kind::Owner, sub);
         }
         if let Some(root) = n.shadow_root {
             let delegates = self.arena.get(root).is_some_and(|r| r.shadow_is(crate::dom::SHADOW_DELEGATES_FOCUS));
-            let mut children = self.arena.get(root).map(|r| r.children.clone()).unwrap_or_default();
+            let mut children = self.arena.get(root).map(|r| r.children.to_vec()).unwrap_or_default();
             children.extend(popovers);
             let sub = self.scope(Some(el), &children);
             let stop = !delegates && !negative && self.focusable(el);
@@ -252,7 +252,7 @@ impl Navigator<'_> {
                 tree.push(item);
             }
             if descend {
-                stack.extend(self.arena.get(el).map(|n| n.children.clone()).unwrap_or_default().into_iter().rev());
+                stack.extend(self.arena.get(el).map(|n| n.children.to_vec()).unwrap_or_default().into_iter().rev());
             }
         }
         let mut order: Vec<usize> = (0..tree.len()).filter(|&i| tree[i].group > 0).collect();
@@ -351,7 +351,7 @@ impl Scope {
 // document, its body the active element — Firefox, with no controls in a headless window, keeps it). With nothing focused
 // (focus came back from them), its first (last) element; none where nothing is focusable.
 pub(crate) fn next(engine: &mut StyleEngine, arena: &RealmArena, doc: NodeId, current: Option<StartingPoint>, reverse: bool, now: f64) -> Option<NodeId> {
-    let children = arena.get(doc)?.children.clone();
+    let children = arena.get(doc)?.children.to_vec();
     let mut triggered = arena.popovers.triggered();
     for popovers in triggered.values_mut() {
         popovers.sort_by(|&a, &b| tree_order(arena, a, b));

@@ -1891,7 +1891,7 @@ impl<'s> Build<'s> {
                 }
                 OP_REPARENT => {
                     let (node, to) = (self.node(int(ops.next())?)?, self.node(int(ops.next())?)?);
-                    let kids = crate::dom::realm(scope, self.cid).get(node).map_or_else(Vec::new, |n| n.children.clone());
+                    let kids = crate::dom::realm(scope, self.cid).get(node).map_or_else(Vec::new, |n| n.children.to_vec());
                     for c in kids {
                         self.take_out(scope, c);
                         self.insert(scope, to, c, None);
@@ -2113,7 +2113,7 @@ impl<'s> Build<'s> {
     // shadow trees' slots'.
     pub(crate) fn finish(&mut self, scope: &mut v8::PinScope<'s, '_>, document: Option<crate::dom::NodeId>) {
         let arena = crate::dom::realm(scope, self.cid);
-        let mut roots: Vec<crate::dom::NodeId> = document.and_then(|d| arena.get(d)).map_or_else(Vec::new, |n| n.children.clone());
+        let mut roots: Vec<crate::dom::NodeId> = document.and_then(|d| arena.get(d)).map_or_else(Vec::new, |n| n.children.to_vec());
         for &c in &self.contents {
             roots.extend(arena.get(c).map_or(&[][..], |n| &n.children[..]).iter().copied());
         }
@@ -2126,10 +2126,8 @@ impl<'s> Build<'s> {
     // The children of `parent`, a fragment parse's root, taken out of it: the nodes it answers.
     pub(crate) fn detached_children(&self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId) -> Vec<crate::dom::NodeId> {
         let arena = crate::dom::realm(scope, self.cid);
-        let children = arena.get(parent).map_or_else(Vec::new, |n| n.children.clone());
-        for &c in &children {
-            arena.detach(c);
-        }
+        let children = arena.get(parent).map_or_else(Vec::new, |n| n.children.to_vec());
+        arena.detach_all(&children);
         children
     }
     // The tree it built a change of the tree's, which its memos key on — no settle generation's: the parser's mutations are

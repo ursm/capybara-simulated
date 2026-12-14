@@ -134,7 +134,7 @@ impl<'s> Run<'s> {
             return Some(None);
         }
         let (common, first, last, contained, _) = crate::ranges::contents_plan(realm(scope, self.cid), sc, so, ec, eo);
-        let kids = realm(scope, self.cid).get(common)?.children.clone();
+        let kids = realm(scope, self.cid).get(common)?.children.to_vec();
         let (first_pc, last_pc) = (first.and_then(|i| kids.get(i).copied()), last.and_then(|i| kids.get(i).copied()));
         let collapse = first.map(|i| (common, i as u32 + 1));
         // (…the first partially contained child: the start node's slice from its offset, or a copy holding what of it
@@ -197,7 +197,7 @@ impl<'s> Run<'s> {
         let sub = self.fragment(scope);
         self.process(scope, sc, so, ec, eo, Some(sub))?;
         // (…the sub-fragment's children into the copy: DOM "insert" of a fragment, its children taken out of it first)
-        let kids = realm(scope, self.cid).get(sub)?.children.clone();
+        let kids = realm(scope, self.cid).get(sub)?.children.to_vec();
         if !kids.is_empty() {
             let out = crate::mutation::remove_all(scope, self.cid, self.caller, sub, self.steps)?;
             let into = crate::mutation::insert(scope, self.cid, self.caller, copy, &kids, None, self.steps)?;
@@ -375,7 +375,7 @@ fn insert_node(
     let fragment = arena.get(node).is_some_and(|n| n.kind == NodeKind::Fragment);
     let at = reference.map_or_else(|| node_length(arena, parent), |r| arena.child_index(r) as u32);
     let end = at + if fragment { node_length(arena, node) } else { 1 };
-    let nodes = if fragment { arena.get(node).map_or_else(Vec::new, |n| n.children.clone()) } else { vec![node] };
+    let nodes = if fragment { arena.get(node).map_or_else(Vec::new, |n| n.children.to_vec()) } else { vec![node] };
     if fragment && !nodes.is_empty() {
         changes.push(crate::mutation::remove_all(scope, cid, cid, node, steps).ok_or(Stop::Threw)?);
     }

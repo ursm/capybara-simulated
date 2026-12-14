@@ -150,20 +150,22 @@ impl RealmArena {
     fn media_mut(&mut self, id: NodeId) -> &mut Media {
         self.media.entry(id).or_default()
     }
-    // A child taken out of a media element (§4.8.11.5): the candidate it was no longer one — its failure no `error` at
-    // it — and a pointer that followed it now follows the child before it, the pointer sitting between nodes.
-    pub(crate) fn media_child_detached(&mut self, media: NodeId, child: NodeId) {
-        let Some(n) = self.get(media) else { return };
+    // `run`, a media element's children from index `at` on, taken out of it (§4.8.11.5): the candidate among them no longer
+    // one — its failure no `error` at it — and a pointer that followed one now follows the child before them, the pointer
+    // sitting between nodes.
+    pub(crate) fn media_children_detached(&mut self, media: NodeId, run: &[NodeId], at: usize) {
         let m = self.media(media);
-        if m.candidate != Some(child) && m.pointer != Some(child) {
+        let among = |node: Option<NodeId>| node.is_some_and(|n| run.contains(&n));
+        let (candidate, pointer) = (among(m.candidate), among(m.pointer));
+        if !candidate && !pointer {
             return;
         }
-        let before = n.children.iter().position(|&c| c == child).and_then(|at| at.checked_sub(1)).map(|at| n.children[at]);
+        let before = at.checked_sub(1).and_then(|at| self.get(media)?.children.get(at).copied());
         let m = self.media_mut(media);
-        if m.candidate == Some(child) {
+        if candidate {
             m.candidate = None;
         }
-        if m.pointer == Some(child) {
+        if pointer {
             m.pointer = before;
         }
     }
