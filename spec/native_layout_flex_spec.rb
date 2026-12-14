@@ -1728,4 +1728,17 @@ RSpec.describe 'native layout flex' do
         [[0, 0, 50, 22], [10, 0, 44, 22]]
     )
   end
+
+  # A stretched item of a column is as wide as it (CSS Flexbox §9.4), whatever its ratio makes of a height it declares.
+  # Chrome's and Firefox's figures.
+  it 'stretches an item of an aspect ratio and a height to its column' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column"><div class="m" style="aspect-ratio:4;height:120px"></div><div class="m" style="aspect-ratio:4;height:40px"></div></div>' =>
+        [[0, 0, 300, 120], [0, 120, 300, 40]],
+      '<div style="display:flex;flex-direction:column"><div class="m" style="aspect-ratio:4;height:40px;flex-basis:content">a</div><div class="m" style="aspect-ratio:4;height:40px;align-self:start">a</div></div>' =>
+        [[0, 0, 300, 75], [0, 75, 160, 40]],
+      '<div style="display:flex;flex-direction:column;height:200px"><div class="m" style="aspect-ratio:4;height:120px;flex:1"></div></div>' =>
+        [[0, 0, 300, 200]]
+    )
+  end
 end

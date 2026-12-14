@@ -5845,23 +5845,24 @@ fn flex_column_sizes(
         let c = kids[p];
         let k = inputs[c].get();
         let avail_w = (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
-        // A stretched item fills its line — the container, single-line; a multi-line column's line is only as wide
-        // as its widest item, so the item starts at its shrink-to-fit width and is re-stretched once the line has
-        // a size — except a RATIO box, whose two axes are derived from each other: it takes the container's width
-        // either way, and one of a ratio alone, with no size to shrink to, whatever its alignment.
-        let auto_w = if (k.flex_stretch && (!multiline || (k.replaced && k.ratio))) || (k.replaced && k.ratio_only) {
-            avail_w
-        } else {
-            shrink_to_fit_width(c, avail_w, inputs, runs, run_texts, grids, children)?
-        };
-        width[p] = used_width(&k, auto_w);
-        // (STRETCH beats an intrinsic size: a replaced item is the line's cross size, its height through its ratio from
-        // that)
-        if k.replaced && k.flex_stretch && !multiline {
+        width[p] = if k.flex_stretch && !multiline {
+            // A stretched item fills its line, the container, whatever size it has of its own or its ratio makes of a
+            // height it declares.
             let extra = if k.border_box { 0.0 } else { k.edges_x() };
             let to_border = |v: f64| if is_auto(v) { v } else { v + extra };
-            width[p] = clamp_min_max(avail_w, to_border(k.min_w), to_border(k.max_w));
-        }
+            clamp_min_max(avail_w, to_border(k.min_w), to_border(k.max_w)).max(k.edges_x())
+        } else {
+            // …where a multi-line column's line is only as wide as its widest item, so the item starts at its
+            // shrink-to-fit width and is re-stretched once the line has a size — except a replaced box of a ratio, whose two
+            // axes are derived from each other: it takes the container's width either way, and one of a ratio alone, with no
+            // size to shrink to, whatever its alignment.
+            let auto_w = if k.replaced && (k.ratio_only || (k.flex_stretch && k.ratio)) {
+                avail_w
+            } else {
+                shrink_to_fit_width(c, avail_w, inputs, runs, run_texts, grids, children)?
+            };
+            used_width(&k, auto_w)
+        };
         if k.replaced {
             decl_h[p] = replaced_height(&k, width[p]); // a replaced item's height is definite (its size, at that width)
         } else if !is_auto(k.height) {
