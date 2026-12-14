@@ -1768,6 +1768,7 @@ pub(crate) fn point_at_length(arena: &RealmArena, id: NodeId, distance: f64) -> 
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+    crate::dom::register(scope, ns, "svgIsOutermost", is_outermost_op, context_id);
     crate::dom::register(scope, ns, "svgBBox", bbox_op, context_id);
     crate::dom::register(scope, ns, "svgCTM", ctm_op, context_id);
     crate::dom::register(scope, ns, "svgTextLength", text_length_op, context_id);
@@ -1779,6 +1780,15 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 fn numbers_value<'s>(scope: &mut v8::PinScope<'s, '_>, values: &[f64]) -> v8::Local<'s, v8::Value> {
     let elements: Vec<v8::Local<v8::Value>> = values.iter().map(|&v| v8::Number::new(scope, v).into()).collect();
     v8::Array::new_with_elements(scope, &elements).into()
+}
+
+// __dom.svgIsOutermost(svgNid) -> whether the `<svg>` is an outermost one, whose zoom and pan are the page's: its
+// parent no SVG element, or a `<foreignObject>` (Chrome).
+fn is_outermost_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(svg) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let arena = &crate::dom::dom(scope).arena;
+    let parent = arena.parent_of(svg).and_then(|p| arena.get(p));
+    rv.set_bool(parent.is_none_or(|p| p.ns != web_atoms::ns!(svg) || &*p.local_name == "foreignObject"));
 }
 
 // __dom.svgBBox(element, fill, stroke) -> `bbox`'s [x, y, w, h], or null for an empty box.

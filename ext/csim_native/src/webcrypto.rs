@@ -2201,9 +2201,19 @@ fn unwrap_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let outcome = params_of(scope, args.get(0)).and_then(|p| key_of(scope, args.get(1)).and_then(|k| unwrap_bytes(&p, k, &wrapped)));
     answer(scope, &mut rv, outcome, crate::dom::u8_array);
 }
-// __dom.cryptoRandomFill(view): `view`'s bytes random (getRandomValues, its checks the bindings').
-fn random_fill_op(_scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(args.get(0)) else { return };
+// __dom.cryptoRandomFill(view): Crypto `getRandomValues(view)` (§10.1.1) — the bytes of an integer-typed array random,
+// a BigInt one's too: a TypeMismatchError for any other view, a QuotaExceededError for one of more than 65536 bytes.
+const MAX_RANDOM_BYTES: usize = 65536;
+fn random_fill_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let value = args.get(0);
+    let integers = value.is_typed_array() && !(value.is_float16_array() || value.is_float32_array() || value.is_float64_array());
+    let Some(view) = v8::Local::<v8::ArrayBufferView>::try_from(value).ok().filter(|_| integers) else {
+        return crate::clone::throw_named(scope, "TypeMismatchError", "getRandomValues takes an integer array type");
+    };
+    if view.byte_length() > MAX_RANDOM_BYTES {
+        let words = format!("The ArrayBufferView's byte length ({}) exceeds the number of bytes of entropy available via getRandomValues ({MAX_RANDOM_BYTES})", view.byte_length());
+        return crate::clone::throw_named(scope, "QuotaExceededError", &words);
+    }
     let (ptr, n) = (view.data() as *mut u8, view.byte_length());
     if n != 0 && !ptr.is_null() {
         // SAFETY: the view's own bytes, written while the op runs.
