@@ -4443,32 +4443,27 @@ fn texts_of(i: usize) -> Vec<TextRow> {
 // boxes in it — says so (`contents_moved`, `measure_chunk`). What its parent writes in the box's OWN row (its place, its
 // margins, a height it is stretched to) is none of them: an answer gives the box's figures anew.
 //
-// The conditions are all that a layout reads from outside the box: the record its parent resolved for it, its width, the
-// height imposed on it and its place in its formatting context's frame — with no float of that context around it, which
-// are too many to key on — every record inside it being written by the layout itself, on the way down.
+// The conditions are all that a layout reads from outside the box: its width, the height imposed on it and the record its
+// parent resolved for it, every record inside it being written by the layout itself, on the way down. A box asked with
+// floats around it, which are too many to key on, is laid out each time; any other is asked in a formatting context of
+// its own, whose frame starts at it and whose floats nobody reads after.
+#[derive(Clone, Copy, PartialEq)]
 struct Asked {
-    record: Input,
     w: u64,
     imposed_h: u64,
-    bfc: [u64; 2],
-}
-impl Asked {
-    fn same(&self, o: &Asked) -> bool {
-        self.w == o.w && self.imposed_h == o.imposed_h && self.bfc == o.bfc && self.record.same(&o.record)
-    }
 }
 struct Answer {
-    asked: Asked,
+    record: Input,
     laid: Box,
     info: MInfo,
-    // …the floats that left it for the context around it, and how many indefinite percentage heights were read in it.
-    floats: Vec<FloatItem>,
+    // …how many indefinite percentage heights were read in it.
     indef: u64,
-    // …and the answer given for the same box before this one, as in `Answers::last`.
-    before: u32,
 }
 struct Answers {
     given: Vec<Answer>,
+    // …what each was asked under, beside its record, and the answer given for the same box before it, as in `last` — apart
+    // from the answers, as a box asked at many widths is looked for among all of its own.
+    asked: Vec<(Asked, u32)>,
     // By record, in `given`, counted from 1: the last answer given for it, and the one its contents stand as — 0 for none.
     last: Vec<u32>,
     stands: Vec<u32>,
@@ -4478,28 +4473,31 @@ struct Answers {
 const ANSWERS_KEPT: usize = 1 << 15;
 impl Answers {
     fn of(records: usize) -> Answers {
-        Answers { given: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0 }
+        Answers { given: Vec::new(), asked: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0 }
     }
     // What box `i` came to where it was asked the same: its answer, and whether its contents stand as that one left them.
-    fn find(&self, i: usize, asked: &Asked) -> Option<(&Answer, bool)> {
+    fn find(&self, i: usize, asked: Asked, record: &Input) -> Option<(&Answer, bool)> {
         let mut at = self.last[i];
         while at != 0 {
+            let (under, before) = self.asked[at as usize - 1];
             let answer = &self.given[at as usize - 1];
-            if answer.asked.same(asked) {
+            if under == asked && answer.record.same(record) {
                 return Some((answer, self.stands[i] == at));
             }
-            at = answer.before;
+            at = before;
         }
         None
     }
     // …and the answer a layout of it has just given, which its contents stand as.
-    fn give(&mut self, i: usize, answer: Answer) {
+    fn give(&mut self, i: usize, asked: Asked, answer: Answer) {
         if self.given.len() >= ANSWERS_KEPT {
             self.given.clear();
+            self.asked.clear();
             self.last.fill(0);
             self.stands.fill(0);
         }
-        self.given.push(Answer { before: self.last[i], ..answer });
+        self.given.push(answer);
+        self.asked.push((asked, self.last[i]));
         self.last[i] = self.given.len() as u32;
         self.stands[i] = self.last[i];
     }
@@ -4520,12 +4518,11 @@ fn contents_moved(i: usize) {
 }
 // Box `i`'s answer to what it is asked, where the pass has one, written in its row: its margins, and whether its contents
 // stand as that layout left them — which `contents` requires.
-fn answered(i: usize, asked: &Asked, contents: bool, boxes: &mut [Box], fc: &mut FloatCtx) -> Option<(MInfo, bool)> {
+fn answered(i: usize, asked: Asked, record: &Input, contents: bool, boxes: &mut [Box]) -> Option<(MInfo, bool)> {
     with_answers(|a| {
-        let (answer, stands) = a.find(i, asked).filter(|&(_, stands)| stands || !contents)?;
+        let (answer, stands) = a.find(i, asked, record).filter(|&(_, stands)| stands || !contents)?;
         let Box { x, y, used_margins, .. } = boxes[i];
         boxes[i] = Box { x, y, used_margins, ..answer.laid };
-        fc.items.extend_from_slice(&answer.floats);
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + answer.indef));
         Some((answer.info, stands))
     })
@@ -4591,8 +4588,9 @@ fn measure_as(
         laying_out(i);
         return (measure_chunk(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y), true);
     }
-    let asked = Asked { record: inputs[i].get(), w: w.to_bits(), imposed_h: imposed_h.to_bits(), bfc: [bfc_x.to_bits(), bfc_y.to_bits()] };
-    if let Some(answer) = answered(i, &asked, contents, boxes, fc) {
+    let (asked, record) = (Asked { w: w.to_bits(), imposed_h: imposed_h.to_bits() }, inputs[i].get());
+    debug_assert!(bfc_x == 0.0 && bfc_y == 0.0);
+    if let Some(answer) = answered(i, asked, &record, contents, boxes) {
         return answer;
     }
     laying_out(i);
@@ -4600,7 +4598,7 @@ fn measure_as(
     let info = measure_chunk(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
     with_answers(|a| {
         let indef = INDEF_PCT_H_READS.with(|n| n.get()) - indef;
-        a.give(i, Answer { asked, laid: boxes[i], info, floats: fc.items.clone(), indef, before: 0 });
+        a.give(i, asked, Answer { record, laid: boxes[i], info, indef });
     });
     (info, true)
 }
