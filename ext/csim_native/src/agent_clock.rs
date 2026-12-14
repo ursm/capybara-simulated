@@ -46,6 +46,14 @@ impl AgentTime {
     fn now(&self, at: Instant) -> f64 {
         self.closed + self.open.map_or(0.0, |o| at.saturating_duration_since(o).as_secs_f64() * 1000.0)
     }
+    // …now: a script's read, which opens the agent's turn (`open`), or the host's.
+    pub(crate) fn script_time(&mut self, open: bool) -> f64 {
+        let at = Instant::now();
+        if open {
+            self.open.get_or_insert(at);
+        }
+        self.now(at)
+    }
     fn close(&mut self, at: Instant) {
         self.closed = self.now(at);
         self.open = None;

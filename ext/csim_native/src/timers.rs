@@ -74,11 +74,12 @@ pub(crate) struct Timers {
     repeating: Option<(i64, f64)>,
     // Its idle request callbacks (requestIdleCallback §5.2), by the handle each was given: those requested since the last
     // idle period began (its "list of idle request callbacks"), those an idle period made runnable and has yet to run
-    // ("list of runnable idle callbacks"), each in order — and when the idle period running began.
+    // ("list of runnable idle callbacks"), each in order — and when the idle period running began, on the
+    // clock and in the agent's script time.
     idle: std::collections::VecDeque<IdleRequest>,
     runnable: std::collections::VecDeque<IdleRequest>,
     last_idle: u32,
-    idle_began: f64,
+    idle_began: (f64, f64),
     // Whether a task of the realm's is running (`timerNext` to `timerTaskEnd`): one that disposes the realm's own context
     // — a frame's script removing its own iframe — leaves its networking tasks to run on to the end of the step it is
     // in, the request it sent failing as the step runs on (WPT xhr/open-url-multi-window-4), the list going as it ends
@@ -319,25 +320,26 @@ const IDLE_PERIOD_MAX_MS: f64 = 50.0;
 const FRAME_INTERVAL_MS: f64 = 1000.0 / 60.0;
 
 impl Timers {
-    // §5.3 "start an idle period", at `now`: every callback requested since the last one runnable after those still
+    // §5.3 "start an idle period", at `now` and the script time `ran`: every callback requested since the last one runnable after those still
     // waiting; whether there is one to run.
-    fn begin_idle(&mut self, now: f64) -> bool {
+    fn begin_idle(&mut self, now: f64, ran: f64) -> bool {
         self.runnable.extend(self.idle.drain(..));
-        self.idle_began = now;
+        self.idle_began = (now, ran);
         !self.runnable.is_empty()
     }
-    // §5.4 what is left at `now` of the idle period, as it stands — HTML's "computeDeadline", which reads the event
+    // §5.4 what is left at `now`, and the script time `ran`, of the idle period, as it stands — HTML's "computeDeadline", which reads the event
     // loop's LAST idle period start time each time it is called, so a deadline kept into a later period reads that one
     // (Chrome holds each to its own; spec over Blink): 50 ms from its start at the most, a frame's interval where an
     // animation frame callback waits for the rendering update (`renders`, any document's of the event loop: HTML "has
     // pending renders" asks each same-loop window) — one requested during it too — and never past the event
-    // loop's task due first, `next` (any realm's of the agent: "the event loop's next timer"). (Each a span less what has
-    // gone of it, so a period just begun has its cap exactly.)
-    fn idle_remaining(&self, now: f64, next: Option<f64>, renders: bool) -> f64 {
-        let gone = now - self.idle_began;
+    // loop's task due first, `next` (any realm's of the agent: "the event loop's next timer"). The scripts run since it
+    // began are gone of it, the callbacks' own: one that works `while (deadline.timeRemaining() > 0)` ends. (Each a span
+    // less what has gone of it, so a period just begun has its cap exactly.)
+    fn idle_remaining(&self, now: f64, ran: f64, next: Option<f64>, renders: bool) -> f64 {
+        let (began, ran_then) = self.idle_began;
         let cap = if renders { FRAME_INTERVAL_MS } else { IDLE_PERIOD_MAX_MS };
         let timer = next.map_or(f64::INFINITY, |due| due - now);
-        (cap - gone).min(timer).max(0.0)
+        ((cap - (now - began)).min(timer) - (ran - ran_then)).max(0.0)
     }
     // An idle request callback out of both lists: cancelled, or timed out.
     fn take_idle(&mut self, handle: u32) -> Option<IdleRequest> {
@@ -416,13 +418,14 @@ impl RealmArena {
         let mark = self.task_mark();
         self.next_queued_by(mark, true).then_some(mark.0)
     }
-    // What is left now of realm `cid`'s idle period (`Timers::idle_remaining`), against the event loop's next task.
+    // What is left now, at the agent's script time `ran`, of realm `cid`'s idle period (`Timers::idle_remaining`), against
+    // the event loop's next task.
     // (…"has pending renders": a rendering update any document of the event loop's is owed, `renders_owed`)
-    fn idle_remaining(&mut self, cid: i32) -> f64 {
+    fn idle_remaining(&mut self, cid: i32, ran: f64) -> f64 {
         let next = self.agent_first().map(|((Due(due), ..), _)| due);
         let now = self.event_loop.clock;
         let renders = self.renders_owed();
-        self.timers_of(cid).map_or(0.0, |t| t.idle_remaining(now, next, renders))
+        self.timers_of(cid).map_or(0.0, |t| t.idle_remaining(now, ran, next, renders))
     }
     fn next_queued_by(&mut self, (mark, clock): (u64, f64), in_turn: bool) -> bool {
         self.agent_first().is_some_and(|((Due(due), turn, seq, _), _)| due <= clock && seq <= mark && !(in_turn && turn == BEHIND))
@@ -828,16 +831,18 @@ fn idle_take(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // (`Timers::begin_idle`).
 fn idle_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let arena = &mut dom(scope).arena;
-    let now = arena.event_loop.clock;
-    rv.set_bool(arena.enter(cid).timers.begin_idle(now));
+    let d = dom(scope);
+    let (now, ran) = (d.arena.event_loop.clock, d.agent_time.script_time(false));
+    rv.set_bool(d.arena.enter(cid).timers.begin_idle(now, ran));
 }
 // __dom.idleNext() -> [handle, callback]: the idle period's next runnable callback, taken — undefined once there is none,
 // or its deadline has passed (§5.5 "invoke idle callbacks": the rest wait for the next).
 fn idle_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let arena = &mut dom(scope).arena;
-    if arena.idle_remaining(cid) <= 0.0 {
+    let d = dom(scope);
+    let ran = d.agent_time.script_time(false);
+    let arena = &mut d.arena;
+    if arena.idle_remaining(cid, ran) <= 0.0 {
         return;
     }
     let Some(request) = arena.enter(cid).timers.runnable.pop_front() else { return };
@@ -850,7 +855,9 @@ fn idle_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // __dom.idleRemaining() -> what is left of the calling realm's idle period, as it stands (`Timers::idle_remaining`).
 fn idle_remaining(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    rv.set_double(dom(scope).arena.idle_remaining(cid));
+    let d = dom(scope);
+    let ran = d.agent_time.script_time(true);
+    rv.set_double(d.arena.idle_remaining(cid, ran));
 }
 
 // __dom.agentStep(begins) — a step of the event loop begins, or ends: a realm whose context a task of its own disposed
