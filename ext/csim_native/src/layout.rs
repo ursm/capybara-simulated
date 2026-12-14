@@ -7974,6 +7974,9 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         n.group_pct_h
     } else if n.cell_pct_h_child || n.display == DISPLAY_GRID {
         f64::NAN
+    } else if n.block_axis_is_x {
+        // (…its inline size, which is definite by its least too in a flex container)
+        n.percentage_h()
     } else {
         n.definite_content_h().unwrap_or(f64::NAN)
     };
