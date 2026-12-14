@@ -1609,4 +1609,17 @@ x</div>))
         [[0, 0, 70, 140]]
     )
   end
+
+  # An `auto` margin between two insets takes the room the box leaves, less than none too (CSS 2.1 §10.3.7, §10.6.4): the one
+  # all of it, both down the block axis half each; across, the end one.
+  it 'takes what a box runs past its insets by off its `auto` margins' do
+    expect_boxes(
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;margin-top:auto;height:137px"></div></div>' =>
+        [[0, -37, 300, 137]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;margin:auto 0;height:137px"></div></div>' =>
+        [[0, -18, 300, 137]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;margin-left:auto;width:350px"></div></div>' =>
+        [[-50, 0, 350, 100]]
+    )
+  end
 end

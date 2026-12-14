@@ -8769,9 +8769,21 @@ fn static_justify_lead(code: u8, free: f64) -> f64 {
 // `room` from it, and its used margins: an `auto` one takes the room it leaves, else its alignment places it — one too
 // long for the room moved to stay inside the containing block too, as far as it fits (CSS Box Alignment 3 §4.4, the default
 // overflow alignment of an absolutely positioned box), but not where that is `normal`, the start.
-fn between_insets(size: f64, [start, room, cb]: [f64; 3], margins: [f64; 2], autos: [bool; 2], align: u8) -> (f64, [f64; 2]) {
+fn between_insets(size: f64, [start, room, cb]: [f64; 3], margins: [f64; 2], autos: [bool; 2], align: u8, inline: bool) -> (f64, [f64; 2]) {
     let side = align & !(GRID_REVERSED | GRID_OWN_SIZE);
-    if side == GRID_STRETCH || autos != [false; 2] {
+    if autos != [false; 2] {
+        // (…less than none as well, where one takes it, or both do down the block axis: CSS 2.1 §10.3.7, §10.6.4)
+        let free = room - size - margins.iter().zip(autos).map(|(m, auto)| if auto { 0.0 } else { *m }).sum::<f64>();
+        let margins = match autos {
+            [true, true] if free >= 0.0 || !inline => [free / 2.0; 2],
+            [true, true] if align & GRID_REVERSED != 0 => [free, 0.0],
+            [true, true] => [0.0, free],
+            [true, false] => [free, margins[1]],
+            _ => [margins[0], free],
+        };
+        return (start + margins[0], margins);
+    }
+    if side == GRID_STRETCH {
         let (at, margins) = item_place(size, room, margins, autos, GRID_STRETCH, align & GRID_REVERSED != 0);
         return (start + at, margins);
     }
@@ -8904,8 +8916,8 @@ fn place_out_of_flow(
     let imposed = if is_auto(n.height) && auto_h > 0.0 && !n.replaced && !ratio_sets_height { auto_h } else { f64::NAN };
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     let h = boxes[c].h;
-    let across = between.then(|| between_insets(w, [left, avail_w, cb_w], [ml, mr], [am & 1 != 0, am & 2 != 0], n.inset_self[0]));
-    let down = between_v.then(|| between_insets(h, [top, avail_h, cb_h], [mt, mb], [am & 4 != 0, am & 8 != 0], n.inset_self[1]));
+    let across = between.then(|| between_insets(w, [left, avail_w, cb_w], [ml, mr], [am & 1 != 0, am & 2 != 0], n.inset_self[0], true));
+    let down = between_v.then(|| between_insets(h, [top, avail_h, cb_h], [mt, mb], [am & 4 != 0, am & 8 != 0], n.inset_self[1], false));
     let [mx_lead, mx_trail] = across.map_or([ml, mr], |(_, margins)| margins);
     let [my_lead, my_trail] = down.map_or([mt, mb], |(_, margins)| margins);
     // The static position, in absolute coordinates: the parent's origin plus what it recorded, where the box's MARGIN
