@@ -39,19 +39,25 @@ RSpec.describe 'focus' do
     expect(got).to eq([false, true, false, false, true, false, false, false, false, false, false, false, -1])
   end
 
-  # The fallback content of a canvas being rendered takes focus, but for what is `display: none` there (Chrome and Firefox).
-  it 'takes focus to the fallback content of a canvas, where it is not `display: none`' do
+  # The fallback content of a canvas being rendered takes focus, but for what would have no box there, or one that can't
+  # (Chrome and Firefox).
+  it 'takes focus to the fallback content of a canvas, where its style lets it' do
     s = session_with(<<~HTML)
       <canvas>
         <div id=a tabindex=1>a</div>
         <div id=b tabindex=1 style="display:none">b</div>
         <div style="display:none"><div id=c tabindex=1>c</div></div>
+        <div id=d tabindex=1 style="visibility:hidden">d</div>
+        <div id=e tabindex=1 style="display:contents">e</div>
+        <details><summary id=f>f</summary><div id=g tabindex=1>g</div></details>
+        <div style="content-visibility:hidden"><div id=h tabindex=1>h</div></div>
+        <div style="visibility:hidden"><div id=i tabindex=1 style="visibility:visible">i</div></div>
       </canvas>
     HTML
     focused = s.evaluate_script(<<~JS)
-      ['a', 'b', 'c'].filter((id) => { const el = document.getElementById(id); el.focus(); return document.activeElement === el; })
+      [...'abcdefghi'].filter((id) => { const el = document.getElementById(id); el.focus(); return document.activeElement === el; })
     JS
-    expect(focused).to eq(%w[a])
+    expect(focused).to eq(%w[a f i])
   end
 
   # An element made in a frame's document and adopted into this one is focused in this one, and a host adopted so keeps
