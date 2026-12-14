@@ -616,10 +616,10 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
     it 'measures a keyword-width box with its text indent' do
       expect_layout('<div style="width:400px"><div style="width:max-content;text-indent:30px">aa bb</div></div>')
     end
-    # A keyword on any of the OTHER five size properties is not a width native has to find: a keyword `height`
-    # resolves to `auto` and a keyword min/max to no clamp at all, which the record already says. (That this differs from Chrome — which clamps `max-width: min-content` to 16 where this
-    # leaves 400 — is a conformance gap of its own.)
-    it 'lays out a keyword height, min-width and max-width as auto and no clamp' do
+    # …and a keyword `min-width` or `max-width` bounds a width by the content. A keyword `height` resolves to `auto`, and a
+    # keyword `min-height` or `max-height` to no clamp at all, as in Firefox. (That Chrome makes the last of these 18 tall
+    # where this leaves 50 is a conformance gap: the keywords are the content height in the block axis, CSS Sizing 3 §3.1.)
+    it 'lays out a keyword bound across, and one down as no clamp' do
       expect_layout('<div style="width:400px"><div style="height:max-content">aa bb</div></div>')
       expect_layout('<div style="width:400px"><div style="min-width:max-content">aa bb</div></div>')
       expect_layout('<div style="width:400px"><div style="max-width:min-content">aa bb</div></div>')

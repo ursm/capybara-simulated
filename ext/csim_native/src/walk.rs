@@ -2085,12 +2085,24 @@ impl<'a> Walk<'a> {
         };
         rec.height_kw = matches!(pos.height, Size::MinContent | Size::MaxContent | Size::FitContent);
         rec.min_h_kw = matches!(pos.min_height, Size::MinContent | Size::MaxContent | Size::FitContent);
-        rec.bound_kw = {
-            use style::values::generics::length::GenericMaxSize as MaxSize;
-            let least = matches!(pos.min_width, Size::MinContent | Size::MaxContent | Size::FitContent);
-            let most = matches!(pos.max_width, MaxSize::MinContent | MaxSize::MaxContent | MaxSize::FitContent);
-            least as u8 | (most as u8) << 1
-        };
+        use style::values::generics::length::GenericMaxSize as MaxSize;
+        let bound_kw = [
+            match pos.min_width {
+                Size::MinContent => 1,
+                Size::MaxContent => 2,
+                Size::FitContent => 3,
+                _ => 0,
+            },
+            match pos.max_width {
+                MaxSize::MinContent => 1,
+                MaxSize::MaxContent => 2,
+                MaxSize::FitContent => 3,
+                _ => 0,
+            }
+        ];
+        // (…bounds by the content's INLINE size, which a box of a vertical writing mode has down: its width is its content's
+        // block size, a bound of a keyword there one this layout does not give — a gap, the keywords taken for `none`)
+        rec.bound_kw = if style.writing_mode.is_horizontal() { bound_kw } else { [0; 2] };
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
             (size_lp(&pos.width), self.basis.w),
@@ -5125,7 +5137,7 @@ pub(crate) fn fresh_record() -> Input {
         width_kw: 0,
         height_kw: false,
         min_h_kw: false,
-        bound_kw: 0,
+        bound_kw: [0; 2],
         cb_rect: [0.0; 4],
     }
 }

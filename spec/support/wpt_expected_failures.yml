@@ -214,8 +214,6 @@ css/css-conditional/container-queries/container-units-gradient-invalidation.html
 css/css-conditional/container-queries/container-units-gradient.html:
 - "== css/css-conditional/container-queries/container-units-gradient-ref.html (both
   renderings blank)"
-css/css-conditional/container-queries/container-units-sharing-via-rule-node.html:
-- "== css/css-conditional/container-queries/container-units-sharing-via-rule-node-ref.html"
 css/css-conditional/container-queries/container-units-svglength.html:
 - Can modify value with container-relative units
 - "[harness] ERROR"
@@ -846,12 +844,6 @@ css/css-flexbox/flex-minimum-size-001.html:
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
-css/css-flexbox/flex-minimum-width-flex-items-014.html:
-- body > div 2
-- body > div 3
-- body > div 4
-- body > div 5
-- body > div 6
 css/css-flexbox/flex-one-sets-flex-basis-to-zero-px.html:
 - ".flexbox 10"
 - ".flexbox 11"
@@ -55508,8 +55500,6 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-b
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-gap-position-relative-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-radius-with-alpha.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-radius-with-alpha-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-calculating-min-max-content.html:
-- min-content
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-containing-block.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-containing-block-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-content-before-legend.html:
@@ -55566,7 +55556,6 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-pos
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/min-inline-size.html:
-- 'horizontal-tb '
 - 'vertical-lr '
 - 'vertical-rl '
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/different-writing-modes.html:

@@ -553,9 +553,9 @@ pub(crate) struct Input {
     // …and whether its `min-height` is one, which no length stands for: as tall as its content at least, which only a layout
     // of it tells (CSS Sizing 3 §3.2).
     pub(crate) min_h_kw: bool,
-    // …and which of `min-width` (1) and `max-width` (2) is one. The figure it is, is known where a ratio makes the box's
-    // width of a definite height — every intrinsic size is that width; elsewhere it bounds nothing (a gap).
-    pub(crate) bound_kw: u8,
+    // …and the ones on `min-width` and `max-width`, coded as `width_kw`, which `min_w` and `max_w` hold the figures of once the
+    // box has a containing block to be sized in (`with_keyword_bounds`).
+    pub(crate) bound_kw: [u8; 2],
     // …and where that containing block is NOT a record of this pass — the viewport for a `fixed` box, an
     // ancestor above the pass root — its PADDING BOX arrives instead, in the pass's own (document) coordinates:
     // `cb_index` is CB_RECT and these four are x / y / width / height. `place_out_of_flow` reads one or the other
@@ -1148,12 +1148,12 @@ impl Input {
         }
     }
     // The least and the most its border box may be across (NaN = no bound), a keyword's being what its ratio makes of its
-    // height (`bound_kw`) — none yet on a replaced box, whose ratio may be its natural one.
+    // height (`bound_kw`) — but on a replaced box, whose ratio may be its natural one.
     fn width_bounds(&self) -> (f64, f64) {
         let to_border = |v: f64| if is_auto(v) || self.border_box { v } else { v + self.edges_x() };
-        let transferred = if self.bound_kw != 0 && !self.replaced { ratio_width(self) } else { None };
-        let bound = |kw: u8, v: f64| transferred.filter(|_| self.bound_kw & kw != 0).unwrap_or(to_border(v));
-        (bound(1, self.min_w), bound(2, self.max_w))
+        let transferred = if self.bound_kw != [0; 2] && !self.replaced { ratio_width(self) } else { None };
+        let bound = |k: usize, v: f64| transferred.filter(|_| self.bound_kw[k] != 0).unwrap_or(to_border(v));
+        (bound(0, self.min_w), bound(1, self.max_w))
     }
     fn edges_y(&self) -> f64 {
         self.pt + self.pb + self.bt + self.bb
@@ -1669,6 +1669,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // …except where a child of it is ORTHOGONAL to it: a horizontal box in a vertical root, whose inline size its
     // indefinite block size cannot give, takes the initial containing block's (CSS Writing Modes 3 §7.3) — and the
     // root, its column, is as wide (Chrome: a horizontal body in a vertical html is 1008, the html 1024).
+    resolve_keyword_bounds(0, root_cb_w, inputs, runs, run_texts, grids, &children, &failed);
     let root = inputs[0].get();
     let orthogonal = root.block_axis_is_x && children[0].iter().any(|&c| !inputs[c].get().block_axis_is_x);
     let root_w = if orthogonal {
@@ -4848,6 +4849,7 @@ fn measure_uncached(
         } else if k.out_of_flow == 0 {
             // (…a GRID's item's is its area's height, which `grid.rs` hands it)
             inputs[c].set(k.on_basis(content_w, if n.display == DISPLAY_GRID { f64::NAN } else { pct_h_basis }));
+            resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
         }
     }
 
@@ -6150,6 +6152,8 @@ fn flex_column_sizes(
             } else if reshaped {
                 let mut held = Held::new(inputs);
                 held.hold(c, k.with_imposed_height(h));
+                // (…a keyword bound being of the widths that height gives it)
+                resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
                 width[p] = ratio_floor(c, used_width(&inputs[c].get(), width[p]), inputs, runs, run_texts, grids, children);
             }
             // An item that ended up at EXACTLY the height its own measure produced keeps that auto-height layout,
@@ -7285,7 +7289,7 @@ fn measure_table(
     let table_w = if c_count == 0 { border_w.max(cap_floor) } else { (grid_w + n.edges_x()).max(cap_floor) };
     // (…and its ratio makes its height of that one, its content past its `max-width` aside unless that is its `min-width`)
     let (least, most) = n.width_bounds();
-    let n = declared.with_ratio_height(if n.bound_kw & 1 != 0 { table_w } else { clamp_min_max(table_w, least, most) });
+    let n = declared.with_ratio_height(if n.bound_kw[0] != 0 { table_w } else { clamp_min_max(table_w, least, most) });
     // A CELL's percentage edges resolve against THAT box's content — the cell's containing block, after the columns
     // have grown the table past a declared width they overflow — so they are resolved here, before any cell is laid
     // out. (Its column contribution is read off the
@@ -7315,8 +7319,9 @@ fn measure_table(
         if h > 0.0 { h } else { f64::NAN }
     };
     for &cap in captions {
-        let k = inputs[cap].get().with_percent_sizes(table_w, f64::NAN).with_relative_insets(table_w, offset_h);
-        inputs[cap].set(k);
+        inputs[cap].set(inputs[cap].get().with_percent_sizes(table_w, f64::NAN).with_relative_insets(table_w, offset_h));
+        resolve_keyword_bounds(cap, table_w, inputs, runs, run_texts, grids, children, failed);
+        let k = inputs[cap].get();
         // Its used width fills the wrapper, and is sized from its own content for ONE reason: an intrinsic-size
         // KEYWORD. Not for a vertical writing mode's auto width, and not for a `<button>` — both fill the
         // wrapper here, where `block_child_width` (every other block-level child's route) would shrink them, so
@@ -7843,14 +7848,15 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         // its `max-width` holds that one.
         let (min, max) = table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?;
         let widest = if is_auto(n.decl_max_w) { f64::INFINITY } else { n.decl_max_w + if n.decl_border_box { 0.0 } else { extra } };
-        return Some(match ratio_width(&n) {
+        let (min, max) = match ratio_width(&n) {
             Some(w) => (min.max(w.min(widest)), min.max(w.min(widest))),
             None => {
                 let least = height_bound_width(&n, n.min_h).map_or(0.0, |w| w.min(widest));
                 let most = height_bound_width(&n, n.max_h).unwrap_or(f64::INFINITY).max(min);
                 (min.max(least), max.min(most).max(least))
             }
-        });
+        };
+        return if n.bound_kw == [0; 2] { Some((min, max)) } else { within_bounds(i, (min, max), inputs, runs, run_texts, grids, children) };
     } else {
         content_intrinsic(i, inputs, runs, run_texts, grids, children)?
     };
@@ -7859,7 +7865,7 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     // minimum (CSS Sizing 4 §4.3): Chrome's `height: 100px; aspect-ratio: 1/2; min-width: 0` flex item is 50 wide.
     let (inner_min, inner_max) = match ratio_width(&n).filter(|_| !n.replaced && is_auto(n.decl_w)) {
         Some(border_w) => {
-            let floor = if is_auto(n.min_w) && n.clip == 0 && n.bound_kw == 0 { inner_min } else { 0.0 };
+            let floor = if is_auto(n.min_w) && n.clip == 0 && n.bound_kw == [0; 2] { inner_min } else { 0.0 };
             let transferred = (border_w - n.edges_x()).max(floor);
             (transferred, transferred)
         }
@@ -7881,11 +7887,56 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         2 => (inner_max, inner_max),
         _ => (inner_min, inner_max),
     };
-    // The box's own min/max-width clamp its OUTER contribution (CSS Sizing 3 §5.1), in its box-sizing model.
-    let to_border = |v: f64| if is_auto(v) || n.decl_border_box { v } else { v + extra };
-    let min = clamp_min_max(inner_min + extra, to_border(n.decl_min_w), to_border(n.decl_max_w));
-    let max = clamp_min_max(inner_max + extra, to_border(n.decl_min_w), to_border(n.decl_max_w));
-    Some((min, max))
+    within_bounds(i, (inner_min + extra, inner_max + extra), inputs, runs, run_texts, grids, children)
+}
+// The OUTER contributions `(min, max)` of box `i`, clamped by its own min/max-width (CSS Sizing 3 §5.1) in its box-sizing
+// model — a keyword's being the box's own two figures, `fit-content` the one that is asked.
+fn within_bounds(i: usize, (min, max): (f64, f64), inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    let n = inputs[i].get();
+    let to_border = |v: f64| if is_auto(v) || n.decl_border_box { v } else { v + n.decl_edges_x };
+    let declared = [n.decl_min_w, n.decl_max_w].map(|v| [to_border(v); 2]);
+    // (…no bound where a ratio makes its width of a height: every intrinsic size of it is that one)
+    let [least, most] = if n.bound_kw == [0; 2] || (!n.replaced && ratio_width(&n).is_some()) {
+        declared
+    } else {
+        let (min, max) = own_widths(i, inputs, runs, run_texts, grids, children)?;
+        [0, 1].map(|k| match n.bound_kw[k] {
+            0 => declared[k],
+            1 => [min; 2],
+            2 => [max; 2],
+            _ => [min, max],
+        })
+    };
+    Some((clamp_min_max(min, least[0], most[0]), clamp_min_max(max, least[1], most[1])))
+}
+// What a keyword `min-width` or `max-width` of box `i` is of: the widths it would have were it to declare none.
+fn own_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    let mut n = Input { width: f64::NAN, min_w: f64::NAN, max_w: f64::NAN, decl_w: f64::NAN, decl_min_w: f64::NAN, decl_max_w: f64::NAN, width_kw: 0, bound_kw: [0; 2], compressible: false, ..inputs[i].get() };
+    for k in [0, 2, 3] {
+        (n.pct_sizes[k], n.pct_math[k]) = (f64::NAN, NO_MATH);
+    }
+    let mut held = Held::new(inputs);
+    held.hold(i, n);
+    // (…past the memo, which holds the answers of the records as they are)
+    intrinsic_widths_of(i, inputs, runs, run_texts, grids, children)
+}
+// A box's keyword `min-width` and `max-width` in a containing block that leaves it `room`, written into its record as a
+// length's are.
+fn resolve_keyword_bounds(c: usize, room: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>], failed: &Cell<bool>) {
+    let n = inputs[c].get();
+    if n.bound_kw == [0; 2] {
+        return;
+    }
+    let Some((min, max)) = own_widths(c, inputs, runs, run_texts, grids, children) else { return failed.set(true) };
+    let room = (room - Input::m(n.ml) - Input::m(n.mr)).max(0.0);
+    let bound = |kw: u8, declared: f64| {
+        if kw == 0 {
+            return declared;
+        }
+        let w = keyword_width(kw, min, max, room, n.pct_edges_x());
+        if n.border_box { w } else { (w - n.edges_x()).max(0.0) }
+    };
+    inputs[c].set(Input { min_w: bound(n.bound_kw[0], n.min_w), max_w: bound(n.bound_kw[1], n.max_w), ..n });
 }
 
 // The min-content width of a COMPRESSIBLE replaced box (`Input::compressible`), in content: its percentage size against zero,
@@ -8068,14 +8119,7 @@ fn flex_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_tex
                     imax = fixed;
                 }
             }
-            if !is_auto(k.decl_max_w) && k.decl_max_w >= 0.0 {
-                imin = imin.min(k.decl_max_w + extra);
-                imax = imax.min(k.decl_max_w + extra);
-            }
-            if !is_auto(k.decl_min_w) && k.decl_min_w >= 0.0 {
-                imin = imin.max(k.decl_min_w + extra);
-                imax = imax.max(k.decl_min_w + extra);
-            }
+            (imin, imax) = within_bounds(c, (imin, imax), inputs, runs, run_texts, grids, children)?;
         }
         let m = k.decl_margin_x;
         count += 1;
@@ -9002,6 +9046,8 @@ fn place_out_of_flow(
     let or0 = |v: f64| if is_auto(v) { 0.0 } else { v };
     let avail_w = (cb_w - or0(left) - or0(right)).max(0.0);
     let avail_h = if between_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
+    resolve_keyword_bounds(c, avail_w, inputs, runs, run_texts, grids, children, failed);
+    let n = inputs[c].get();
     // The static position its parent recorded (relative to the parent's border box), read before the box is sized.
     let (static_rx, static_ry) = (boxes[c].x, boxes[c].y);
     // Between BOTH insets the room is what they leave less the box's own margins — what an auto width fills and what an
@@ -9243,7 +9289,7 @@ fn block_child_width(
 // width as it is.
 fn ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> f64 {
     let n = inputs[c].get();
-    if !is_auto(n.width) || n.replaced || ratio_width(&n).is_none() || !is_auto(n.min_w) || n.bound_kw & 1 != 0 || n.clip != 0 {
+    if !is_auto(n.width) || n.replaced || ratio_width(&n).is_none() || !is_auto(n.min_w) || n.bound_kw[0] != 0 || n.clip != 0 {
         return w;
     }
     let content = content_min_width(c, &n, inputs, runs, run_texts, grids, children);
@@ -9528,7 +9574,7 @@ mod tests {
             width_kw: 0,
             height_kw: false,
             min_h_kw: false,
-            bound_kw: 0,
+            bound_kw: [0; 2],
         }
     }
 

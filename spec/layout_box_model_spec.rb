@@ -446,4 +446,128 @@ RSpec.describe 'layout box model' do
         [[0, 0, 82, 41]]
     )
   end
+
+  # (CSS Sizing 3 §3.1, §5.1: `min-content`, `max-content` and `fit-content`, in every place a box is sized. Chrome and Firefox.)
+  it 'bounds a width by the content, where a `min-width` or a `max-width` says so' do
+    expect_boxes(
+      '<div class="m" style="max-width:max-content">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:min-content">abc de</div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="max-width:fit-content">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="min-width:max-content;width:10px">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="min-width:min-content;width:10px">abc de</div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="min-width:fit-content;width:10px">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:max-content;padding:0 5px;box-sizing:border-box">abc de</div>' =>
+        [[0, 0, 68, 22]],
+      '<div class="m" style="max-width:max-content;padding:0 5px;margin:auto">abc de</div>' =>
+        [[116, 0, 68, 22]],
+      '<div class="m" style="max-width:max-content;float:left">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:min-content;float:left;clear:both">abc de</div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="max-width:min-content;display:inline-block">abc de</div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="max-width:max-content;display:flex"><div class="m">abc</div><div class="m">de</div></div>' =>
+        [[0, 0, 48, 22], [0, 0, 29, 22], [29, 0, 19, 22]],
+      '<div class="m" style="max-width:min-content;display:flex"><div class="m">abc de</div><div class="m">de</div></div>' =>
+        [[0, 0, 48, 44], [0, 0, 29, 44], [29, 0, 19, 44]],
+      '<div class="m" style="max-width:max-content;display:grid"><div class="m">abc</div><div class="m">de</div></div>' =>
+        [[0, 0, 29, 44], [0, 0, 29, 22], [0, 22, 29, 22]],
+      '<div style="display:flex"><div class="m" style="max-width:min-content">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex"><div class="m" style="max-width:max-content;flex:1">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="display:flex"><div class="m" style="min-width:max-content;flex:0 1 5px">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="display:flex;width:30px"><div class="m" style="min-width:min-content">abc de</div><div class="m" style="min-width:max-content">abc de</div></div>' =>
+        [[0, 0, 29, 44], [29, 0, 58, 44]],
+      '<div style="display:flex;flex-direction:column"><div class="m" style="max-width:min-content">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column"><div class="m" style="max-width:max-content">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="display:grid"><div class="m" style="max-width:max-content">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="display:grid;grid-template-columns:auto 1fr"><div class="m" style="max-width:min-content">abc de</div><div class="m">x</div></div>' =>
+        [[0, 0, 29, 44], [29, 0, 271, 44]],
+      '<div style="position:relative;height:30px"><div class="m" style="max-width:max-content;position:absolute;left:0;right:0">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="position:relative;height:30px"><div class="m" style="max-width:min-content;position:absolute">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="width:40px"><div class="m" style="max-width:fit-content">abc de</div></div>' =>
+        [[0, 0, 40, 44]],
+      '<div style="width:40px"><div class="m" style="min-width:fit-content;width:5px">abc de</div></div>' =>
+        [[0, 0, 40, 44]],
+      '<div style="width:40px"><div class="m" style="min-width:max-content">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="float:left"><div class="m" style="max-width:min-content">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="float:left"><div class="m" style="min-width:max-content;width:10px">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:max-content;width:100%">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:max-content;width:200px">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<table class="m" style="max-width:min-content;border-spacing:0"><td style="padding:0">abc de</table>' =>
+        [[0, 0, 29, 44]],
+      '<table class="m" style="width:100%;max-width:max-content;border-spacing:0"><td style="padding:0">abc de</table>' =>
+        [[0, 0, 58, 22]],
+      '<img class="m" style="max-width:max-content;width:400px;height:5px">' =>
+        [[0, 12, 0, 5]],
+      '<canvas class="m" width=20 height=20 style="max-width:max-content;width:100%"></canvas>' =>
+        [[0, 0, 20, 20]],
+      '<canvas class="m" width=20 height=20 style="min-width:max-content;width:5px"></canvas>' =>
+        [[0, 0, 20, 20]],
+      '<button class="m" style="max-width:min-content;padding:0;border:0;font:inherit">abc de</button>' =>
+        [[0, 0, 29, 44]]
+    )
+  end
+
+  # (Chrome and Firefox.)
+  it 'bounds it so in the boxes that size their content themselves, and where a ratio makes the height' do
+    expect_boxes(
+      '<div class="m" style="display:flex;height:100px;max-height:min-content"><div class="m">abc</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 29, 100]],
+      '<div style="display:flex;flex-direction:column;height:10px"><div class="m" style="min-height:min-content">abc</div><div class="m" style="min-height:0">abc</div></div>' =>
+        [[0, 0, 300, 22], [0, 22, 300, 0]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="max-width:max-content"><div class="m" style="width:50%">abc de</div></div></div>' =>
+        [[0, 0, 58, 44], [0, 0, 29, 44]],
+      '<div style="display:flex;max-width:max-content" class="m"><div class="m" style="flex:1">abc de</div><div class="m" style="flex:1">a</div></div>' =>
+        [[0, 0, 67, 44], [0, 0, 34, 44], [34, 0, 34, 44]],
+      '<div style="display:inline-flex" class="m"><div class="m" style="flex:0 1 50px;max-width:min-content">abc de</div></div>' =>
+        [[0, 0, 29, 44], [0, 0, 29, 44]],
+      '<div style="display:grid;grid-template-columns:auto auto;width:100px" class="m"><div class="m" style="min-width:max-content">abc de</div><div class="m">abc de</div></div>' =>
+        [[0, 0, 100, 44], [0, 0, 58, 44], [58, 0, 42, 44]],
+      '<div style="width:100px"><div class="m" style="max-width:max-content;width:100%;padding:10%">abc de</div></div>' =>
+        [[0, 0, 78, 42]],
+      '<div style="width:100px"><div class="m" style="max-width:fit-content;padding:10%">abc de fgh ij</div></div>' =>
+        [[0, 0, 100, 64]],
+      '<div style="width:100px"><div class="m" style="display:inline-block;max-width:max-content;width:500px">abc de fgh ij</div></div>' =>
+        [[0, 0, 125, 22]],
+      '<div style="width:100px"><div class="m" style="max-width:max-content"><div class="m" style="max-width:min-content">abc de fgh ij</div></div></div>' =>
+        [[0, 0, 29, 88], [0, 0, 29, 88]],
+      '<div style="width:100px;position:relative"><div class="m" style="max-width:fit-content;width:400px;position:absolute;left:20px">abc de fgh ij</div></div>' =>
+        [[20, 0, 80, 44]],
+      '<div style="width:100px;position:relative"><div class="m" style="max-width:fit-content;width:400px;position:absolute;left:20px;right:30px">abc de fgh ij</div></div>' =>
+        [[20, 0, 50, 88]],
+      '<table class="m" style="border-spacing:0"><caption class="m" style="max-width:min-content">ab cd</caption><td class="m" style="padding:0">abc de</table>' =>
+        [[0, 0, 58, 66], [0, 0, 19, 44], [0, 44, 58, 22]],
+      '<fieldset class="m" style="width:10px;margin:0;border:0;padding:0">abcd ef</fieldset>' =>
+        [[0, 0, 38, 44]],
+      '<div style="float:left;max-width:60px" class="m"><div class="m" style="min-width:max-content">abc de fgh</div></div>' =>
+        [[0, 0, 60, 22], [0, 0, 96, 22]],
+      '<div class="m" style="max-width:max-content;aspect-ratio:2;height:50px">a</div>' =>
+        [[0, 0, 100, 50]],
+      '<div class="m" style="max-width:max-content;aspect-ratio:2">abc de</div>' =>
+        [[0, 0, 58, 29]],
+      '<div class="m" style="max-width:max-content;contain:size;width:100px">abc de</div>' =>
+        [[0, 0, 0, 0]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:min-content;align-self:start">abc de</div></div>' =>
+        [[0, 0, 29, 14]]
+    )
+  end
 end

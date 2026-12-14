@@ -945,6 +945,14 @@ struct Pass<'a> {
     children: &'a [Vec<usize>],
 }
 impl Pass<'_> {
+    // Item `c` with its percentages and its keyword bounds against its area (a NaN height: not known), as it is written
+    // back.
+    fn on_area(&self, c: usize, [area_w, area_h]: [f64; 2], failed: &Cell<bool>) -> Input {
+        let Pass { inputs, runs, run_texts, grids, children } = *self;
+        inputs[c].set(inputs[c].get().on_basis(area_w, area_h));
+        resolve_keyword_bounds(c, area_w, inputs, runs, run_texts, grids, children, failed);
+        inputs[c].get()
+    }
     // What `ask` says of item `c`'s width in an area `area_h` tall (NaN: not known): its percentage heights resolved
     // against that, and an automatic height stretched to it — or taken for it, that of a box its ratio makes tall, which is
     // the automatic minimum of its width: none where it clips its overflow, as a table alone has one all the same, its rows'.
@@ -972,7 +980,7 @@ impl Pass<'_> {
             let n = self.inputs[c].get();
             let (min, max) = (min + n.decl_margin_x, max + n.decl_margin_x);
             let to_border = |v: f64| if n.decl_border_box { v.max(n.decl_edges_x) } else { v + n.decl_edges_x };
-            let declared = !is_auto(n.decl_w) || n.width_kw != 0;
+            let declared = !is_auto(n.decl_w) || n.width_kw != 0 || n.bound_kw[0] != 0;
             let floor = if n.pct_size(2) { 0.0 } else { n.decl_min_w };
             let minimum = minimum_contribution(min, declared, (!is_auto(floor)).then(|| to_border(floor) + n.decl_margin_x), n.scrolls_x, n.decl_edges_x + n.decl_margin_x, tracks, columns, gap);
             out.push(Contribution { tracks, minimum, min_content: min, max_content: max });
@@ -1152,8 +1160,7 @@ impl<'a> Laid<'a> {
             }
             let area_w = columns.area(across);
             // (…its area's height is what is asked, so a percentage of it is `auto` here)
-            let item = inputs[c].get().on_basis(area_w, f64::NAN);
-            inputs[c].set(item);
+            let item = pass.on_area(c, [area_w, f64::NAN], failed);
             let w = item_width(c, &item, [area_w, f64::NAN], pass, failed);
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
@@ -1277,8 +1284,7 @@ pub(super) fn measure_grid(
     for (k, &c) in laid.kids.iter().enumerate() {
         let [across, down] = laid.cells[k];
         let [area_w, area_h] = [columns.area(across), rows.area(down)];
-        let item = inputs[c].get().on_basis(area_w, area_h);
-        inputs[c].set(item);
+        let item = pass.on_area(c, [area_w, area_h], failed);
         let item_w = item_width(c, &item, [area_w, area_h], pass, failed);
         let stretched = item.grid_self[1] == GRID_STRETCH && is_auto(item.height) && !item.height_kw;
         let room = stretched_height(&item, area_h);
