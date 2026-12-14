@@ -5159,11 +5159,16 @@ module Capybara
           @worker_host.owe(WorkerHost::POSTED, 1)
           @worker_host.worker_posted(handle.to_i)
         end
-        w[:inbox] << data.to_s
-        # (…taken at the time it was posted at, the window's next step waiting on it: worker_records.rs `asked` — what its
-        # handler sets going, a request of a service worker's, a timer, starts from then, not from wherever the window had
-        # got to by the time the worker's thread got to it)
-        @worker_host.worker_asked(handle.to_i)
+        ask_worker(handle.to_i, data.to_s)
+      end
+      # `message` on the inbox of worker `handle`, due now: taken at the time the window's clock reads, its next step waiting
+      # on it (worker_records.rs `asked`), so what its handler sets going — a timer, a request of a service worker's —
+      # starts from there, not from wherever the window has got to as the worker's thread comes to it.
+      private def ask_worker(handle, message)
+        w = @workers[handle] or return
+
+        w[:inbox] << message
+        @worker_host.worker_asked(handle)
       end
 
       # `ServiceWorker.postMessage` from a client window → deliver to the SW's `message` event with
@@ -5185,9 +5190,7 @@ module Capybara
         # gate can run before the worker even popped it — counted by the registry, under
         # its lock against the worker thread's release (sw_registry.rs `hold`).
         Native.sw_hold(@sw_partition, handle.to_i, 'message', true)
-        w[:inbox] << {kind: 'sw_message', data: data.to_s, client: client_id, url: client_url, sender: sender.to_i}
-        # (…taken at the time it was posted at, as a worker's message is: `worker_post_to_worker`)
-        @worker_host.worker_asked(handle.to_i)
+        ask_worker(handle.to_i, {kind: 'sw_message', data: data.to_s, client: client_id, url: client_url, sender: sender.to_i})
       end
 
       # One main-script fetch event of a controlled worker dispatched to `sw_handle` — called on the SPAWNING worker's
@@ -5593,12 +5596,9 @@ module Capybara
         @worker_host.owe(WorkerHost::FETCH, 1)
         # fetch ids are per-realm (so they collide across realms) — carry the ORIGINATING realm so
         # the response is delivered back to it, not the main realm (realm 0 = main/top window).
-        w[:inbox] << {kind: 'fetch', req:, fetch_id: fetch_id.to_i, realm_id: realm_id.to_i}
-        # (…and the worker due now, for the window's next step to wait on before it goes on — worker_records.rs `asked` —
-        # so the event is dispatched at the time it was fetched at, and a timer its answer waits on falls due on the
-        # window's clock from then, before the request's own timeout: not as late as the window's clock had run on, a
-        # fast-forward to that timeout among it, by the time the worker's thread got to it)
-        @worker_host.worker_asked(handle.to_i)
+        # (…the event dispatched at the time it was fetched at, a timer its answer waits on due before the request's own
+        # timeout: not as late as the window's clock had run on, a fast-forward to that timeout among it)
+        ask_worker(handle.to_i, {kind: 'fetch', req:, fetch_id: fetch_id.to_i, realm_id: realm_id.to_i})
         true
       end
 
@@ -5669,8 +5669,7 @@ module Capybara
         return Native.structured_drop(@session_partition, reason.to_s) unless w
         return if @worker_host.parked_fetch_aborted(handle.to_i, fetch_id.to_i, realm_id.to_i, reason.to_s)
 
-        w[:inbox] << {kind: 'fetch_abort', fetch_id: fetch_id.to_i, realm_id: realm_id.to_i, data: reason.to_s}
-        @worker_host.worker_asked(handle.to_i)
+        ask_worker(handle.to_i, {kind: 'fetch_abort', fetch_id: fetch_id.to_i, realm_id: realm_id.to_i, data: reason.to_s})
       end
 
       # Run the NETWORK LEG of a race-network-and-fetch-handler route — called by the worker (its own thread) just before
@@ -6066,7 +6065,7 @@ module Capybara
       def sw_controller_changed(realm)
         return realm_told(realm, 'swControllerChanged') unless realm.negative?
 
-        @workers[-realm]&.dig(:inbox)&.push({kind: 'sw_told', fn: 'swControllerChanged', args: []})
+        ask_worker(-realm, {kind: 'sw_told', fn: 'swControllerChanged', args: []})
       end
 
       # The job's worker `handle` evaluated its script, `ok` or not (`message`).
@@ -6098,9 +6097,9 @@ module Capybara
           when 'terminate'     then worker_terminate(n)
           when 'update_found'
             sw_tell_workers('swRegistrationUpdateFound', n)
-            @workers[args[0]]&.dig(:inbox)&.push({kind: 'sw_install'})
+            ask_worker(args[0], {kind: 'sw_install'})
             sw_tell_realms('swRegistrationUpdateFound', n)
-          when 'activate'      then sw_update_worker_state(n, 'activating') { @workers[n]&.dig(:inbox)&.push({kind: 'sw_activate'}) }
+          when 'activate'      then sw_update_worker_state(n, 'activating') { ask_worker(n, {kind: 'sw_activate'}) }
           when 'soft_update'   then sw_soft_update_later(n)
           when 'controller'    then sw_controller_told(n, *args)
           when 'queue_step'    then @runtime.call('swQueueStep', n)
@@ -6361,15 +6360,9 @@ module Capybara
       end
       # …a realm's pending fetch answered (`fn` its response's or a stream frame's) — a worker client's (a negative
       # realm: the worker's handle) by its inbox, as `to_worker`, where it is one a worker client takes.
-      # (…a worker's on its inbox, the worker due now — worker_records.rs `asked` — so it takes the answer at the time it
-      # came, before a timer of its own the window's next step reaches: its request's timeout)
+      # (…taken at the time it came, before a timer of its own the window's next step reaches: its request's timeout)
       def sw_fetch_answered(realm, fn, fetch_id, payload, to_worker)
-        if realm.negative? && to_worker
-          w = @workers[-realm] or return
-          w[:inbox] << to_worker.merge(fetch_id: fetch_id)
-          @worker_host.worker_asked(-realm)
-          return
-        end
+        return ask_worker(-realm, to_worker.merge(fetch_id: fetch_id)) if realm.negative? && to_worker
 
         realm_told(realm, fn, fetch_id, *payload)
       end
@@ -6784,7 +6777,7 @@ module Capybara
       # (…`realm` the client's, a worker client's the negative of its handle)
       def sw_client_message_told(realm, data, handle)
         if realm.negative?
-          (w = @workers[-realm]) && w[:inbox] << {kind: 'sw_client_message', data: data, handle: handle}
+          ask_worker(-realm, {kind: 'sw_client_message', data: data, handle: handle})
         else
           realm_told(realm, 'swDeliverClientMessage', data, handle)
         end
@@ -6842,9 +6835,7 @@ module Capybara
           return Native.structured_drop(@session_partition, data.to_s) if !w || !w[:thread]&.alive? || sw_redundant?(id)
 
           @worker_host.owe(WorkerHost::MESSAGE, 1)
-          w[:inbox] << {kind: 'port_msg', end: end_id, data: data}
-          # (…taken at the time it was posted at, as a message to the worker itself is: `worker_post_to_worker`)
-          @worker_host.worker_asked(id)
+          ask_worker(id, {kind: 'port_msg', end: end_id, data: data})
         elsif id.zero?
           @runtime.call('portEndDeliver', end_id, data)
         elsif @runtime.frame_realm_alive?(id)
@@ -7691,13 +7682,8 @@ module Capybara
           Native.sw_claim(@sw_partition, handle, scope).each {|key| sw_controller_told(key) }
         end
         # (…and each claim's promise resolved in its worker — every client's active worker set first, as §4.3.4 has it — one
-        # that claimed nothing as well — due now, at the time its clients changed hands: a timer it sets then counts from
-        # there, not from wherever the window's clock has got to as its thread takes it)
-        claims.each do |handle|
-          w = @workers[handle.to_i] or next
-          w[:inbox] << {kind: 'sw_told', fn: 'swClaimed', args: []}
-          @worker_host.worker_asked(handle.to_i)
-        end
+        # that claimed nothing as well — at the time its clients changed hands)
+        claims.each {|handle| ask_worker(handle.to_i, {kind: 'sw_told', fn: 'swClaimed', args: []}) }
       end
 
       # Workers finished a lifecycle phase (`phases` each `[worker, phase, ok]`), which their lifecycles wait for: 'install'

@@ -364,6 +364,77 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
     end
   end
 
+  # …and each step of a worker's lifecycle reaches it as it is taken: its `install` and `activate` events fire then, what
+  # they wait for falling due among the page's timers. Each came at the next step of the window's, up to 100 ms on, by the
+  # race of the worker's thread. Chrome 159 and Firefox 162: the same, `activated` at 101 and 120.
+  it 'fires a worker its install and activate events at the time of its lifecycle' do
+    sw = <<~JS
+      const seen = [], wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      oninstall = (e) => { seen.push(['install', Date.now()]); skipWaiting(); e.waitUntil(wait(50)); };
+      onactivate = (e) => { seen.push(['activate', Date.now()]); e.waitUntil(wait(50)); };
+      onmessage = (e) => e.source.postMessage(seen);
+    JS
+    s = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/javascript'}, [sw]] if env['PATH_INFO'] == '/sw.js'
+
+      [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
+    })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.log = null;
+      (async () => {
+        const seen = [], at = (what) => seen.push([what, Date.now()]);
+        const worker = (await navigator.serviceWorker.register('/sw.js')).installing;
+        for (const t of [30, 80, 150]) setTimeout(() => at('T' + t), t);
+        worker.onstatechange = () => {
+          if (worker.state !== 'activated') return;
+          at('activated');
+          setTimeout(() => worker.postMessage(0), 100);
+        };
+        navigator.serviceWorker.onmessage = (e) => { log = [...seen, ...e.data].sort((a, b) => a[1] - b[1]).map(([what]) => what); };
+      })();
+    JS
+    log = poll_until(timeout: 20) { s.evaluate_script('log') }
+    expect(log).to eq(%w[install T30 activate T80 activated T150])
+  end
+
+  # …and a worker client its controller's change and the messages of its service worker: a 50 ms timer either handler sets
+  # falls due between the page's of 30 and 80. (Neither Chrome nor Firefox has a `navigator.serviceWorker` in a worker.)
+  it 'tells a worker client of its controller and its messages at the time they come' do
+    sw = <<~JS
+      oninstall = () => skipWaiting();
+      onactivate = (e) => e.waitUntil(clients.claim());
+      onmessage = (e) => e.waitUntil(clients.matchAll({type: 'worker'}).then((all) => all.forEach((c) => c.postMessage(0))));
+    JS
+    client = <<~JS
+      const after = (what) => () => setTimeout(() => postMessage(what), 50);
+      navigator.serviceWorker.oncontrollerchange = after('controller');
+      navigator.serviceWorker.onmessage = after('message');
+      postMessage('up');
+    JS
+    s = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [sw]]
+      when '/w.js'  then [200, {'content-type' => 'text/javascript'}, [client]]
+      else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
+      end
+    })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.log = [];
+      const container = navigator.serviceWorker, client = new Worker('/w.js');
+      const timers = () => { for (const t of [30, 80]) setTimeout(() => log.push('T' + t), t); };
+      container.oncontrollerchange = timers;
+      client.onmessage = (e) => {
+        if (e.data === 'up') return container.register('/sw.js');
+        log.push(e.data);
+        if (e.data === 'controller') setTimeout(() => { timers(); container.controller.postMessage(0); }, 100);
+      };
+    JS
+    log = poll_until(timeout: 20) { l = s.evaluate_script('log'); l.size == 6 && l }
+    expect(log).to eq(%w[T30 controller T80 T30 message T80])
+  end
+
   # A stream's chunks are of no time of their own, each in its turn after the head: one that waits behind a later message
   # of its frame's holds up none of the page's own worker's, which come at their times among the page's timers. Chrome 159
   # and Firefox 162: `m20 m60 m120 T200`, the chunks between them.

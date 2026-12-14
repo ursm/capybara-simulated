@@ -774,6 +774,7 @@ RSpec.describe 'resource timing', :app_answers_every_host do
       <!DOCTYPE html><html><head><meta charset="utf-8"></head><body>
       <script>
         navigator.serviceWorker.addEventListener('message', (e) => { window.seen = e.data; });
+        document.body.append(Object.assign(document.createElement('video'), { src: '/m.webm?before' }));
         navigator.serviceWorker.register('/sw.js');
         setInterval(() => {}, 50);
       </script></body></html>
@@ -788,9 +789,6 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     }
     s = simulated_session(a)
     s.visit '/'
-    s.execute_script(<<~JS)
-      document.body.append(Object.assign(document.createElement('video'), { src: '/m.webm?before' }));
-    JS
     expect(poll_until { s.evaluate_script("navigator.serviceWorker.controller?.state === 'activated'") }).to be true
     s.execute_script(<<~JS)
       document.body.append(Object.assign(document.createElement('video'), { src: '/m.webm?through' }));

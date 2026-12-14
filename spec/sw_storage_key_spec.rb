@@ -36,7 +36,12 @@ RSpec.describe 'the storage key of a service worker registration', :every_host_l
       html = ->(body) { [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8>#{body}"]] }
       case env['PATH_INFO']
       when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [worker]]
-      when '/top' then html.('<title>top</title><iframe src="https://other.test/reg"></iframe>')
+      when '/top'
+        html.(<<~HTML)
+          <title>top</title>
+          <script>window.msgs = []; addEventListener('message', (e) => msgs.push(e.data));</script>
+          <iframe src="https://other.test/reg"></iframe>
+        HTML
       when '/reg'
         html.(<<~HTML)
           <script>
@@ -60,7 +65,6 @@ RSpec.describe 'the storage key of a service worker registration', :every_host_l
 
   before do
     session.visit 'https://a.test/top'
-    session.execute_script("window.msgs = []; addEventListener('message', (e) => msgs.push(e.data))")
     expect(poll_until { read('msgs').include?('ready') }).to be(true)
   end
 
