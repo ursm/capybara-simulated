@@ -1712,4 +1712,20 @@ RSpec.describe 'native layout flex' do
         [[0, 0, 0, 22], [0, 0, 44, 22], [0, 0, 48, 22]]
     )
   end
+
+  # What finds no height while a box is measured has one once the box is stretched to its line or its area, though that be
+  # the height it came to without (CSS Flexbox §9.8): a gap's percentage, and the width a ratio makes of an item. Chrome's
+  # and Firefox's figures.
+  it 'lays a stretched box out again where a gap or a ratio in it had no height to be of' do
+    expect_boxes(
+      '<div style="display:grid"><div class="m" style="display:flex;flex-direction:column;gap:50%">a<div class="m"></div></div></div>' =>
+        [[0, 0, 300, 22], [0, 33, 300, 0]],
+      '<div style="display:grid"><div class="m" style="display:flex;flex-wrap:wrap;row-gap:50%"><div class="m" style="width:60%"></div><div class="m" style="width:60%">a</div></div></div>' =>
+        [[0, 0, 300, 22], [0, 0, 180, 0], [0, 11, 180, 22]],
+      '<div style="display:flex"><div class="m" style="display:flex"><div class="m" style="aspect-ratio:2"></div>a</div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 44, 22]],
+      '<div style="display:flex"><div class="m" style="display:flex">a<canvas class="m" width="40" height="20"></canvas></div></div>' =>
+        [[0, 0, 50, 22], [10, 0, 44, 22]]
+    )
+  end
 end

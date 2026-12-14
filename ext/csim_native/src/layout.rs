@@ -892,6 +892,10 @@ impl Input {
         n.item_auto_height = false;
         n
     }
+    // Whether a flex ROW's item is as wide as its ratio makes of the line it is stretched to.
+    fn takes_width_of_cross(&self) -> bool {
+        self.out_of_flow == 0 && self.flex_stretch && (self.aspect > 0.0 || (self.replaced && self.ratio))
+    }
     // Whether a size it declares — by its place in `pct_sizes` — is a percentage.
     fn pct_size(&self, k: usize) -> bool {
         !self.pct_sizes[k].is_nan() || self.pct_math[k] != NO_MATH
@@ -1405,8 +1409,8 @@ impl Drop for MathStore {
 thread_local! {
     static MATH: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
     static FRAG_PASS: std::cell::RefCell<Option<FragPass>> = const { std::cell::RefCell::new(None) };
-    // How many percentage heights (and vertical relative offsets) have met an INDEFINITE basis so far: a running
-    // count, so a measure can tell whether its own subtree read one.
+    // How many percentage heights (and vertical relative offsets and gaps, and widths a ratio makes of a height) have met an
+    // INDEFINITE basis so far: a running count, so a measure can tell whether its own subtree read one.
     static INDEF_PCT_H_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 struct FragStore(Option<FragPass>);
@@ -5852,7 +5856,7 @@ impl<'a> HeldCross<'a> {
         if let Some(cross) = n.definite_content_h().filter(|_| n.flex_main_is_x && !n.flex_wrap) {
             for &c in items {
                 let k = inputs[c].get();
-                if k.out_of_flow == 0 && k.flex_stretch && (k.aspect > 0.0 || (k.replaced && k.ratio)) {
+                if k.takes_width_of_cross() {
                     inputs[c].set(k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
                     held.push((c, k));
                 }
@@ -5898,6 +5902,17 @@ fn measure_flex(
         if is_auto(main_basis) { 0.0 } else { main_basis },
     )
     .max(0.0);
+    // (…a percentage of its height that finds none is one read, as a child's is, and so is the width a ratio makes of an
+    // item stretched to its one line: the box is laid out again where it is given the height it came to)
+    let finds_none = if main_is_x {
+        n.definite_content_h().is_none()
+            && if n.flex_wrap { n.flex_cross_gap_frac != 0.0 || n.flex_cross_gap_math != NO_MATH } else { children[i].iter().any(|&c| inputs[c].get().takes_width_of_cross()) }
+    } else {
+        is_auto(main_basis) && (n.flex_main_gap_frac != 0.0 || n.flex_main_gap_math != NO_MATH)
+    };
+    if finds_none {
+        INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
+    }
     let cross_basis = if main_is_x { n.definite_content_h().unwrap_or(0.0) } else { content_w };
     let cross_gap = bounded(n.flex_cross_gap + n.flex_cross_gap_frac * cross_basis, n.flex_cross_gap_math, cross_basis).max(0.0);
     let cnt = children[i].len();
