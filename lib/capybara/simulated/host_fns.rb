@@ -119,12 +119,8 @@ module Capybara
           )
         },
         # A register(), update() or unregister(), scheduled as a job at its scope (see sw_schedule_job), and the job run, the
-        # task queued for it — and the registration's updateViaCache mode, REGISTRATION-wide state (a frame's registration
-        # object must see the mode the top window set). (…each of the storage key whose top-level site `site` is, the
-        # caller's: sw_registry.rs)
-        'swScheduleJob'                => lambda {|b, r|
-          b.sw_schedule_job(r['kind'], r['scriptURL'], r['scope'], r['updateViaCache'], r['type'], r['registration'], r['base'], r['origin'], r['realm'], r['creatorKey'], r['site'])
-        },
+        # task queued for it.
+        'swScheduleJob'                => ->(b, job) { b.sw_schedule_job(job) },
         'swRunJob'                     => ->(b, job) { b.sw_run_job(job); nil },
         'workerPostToWorker'           => ->(b, handle, data) { b.worker_post_to_worker(handle, data); nil },
         # ServiceWorker.postMessage from a client, or a service worker → the SW's `message` event (source = the sender).

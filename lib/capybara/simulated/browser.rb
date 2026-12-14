@@ -5871,44 +5871,20 @@ module Capybara
       # A client's register() and a registration's update() or unregister() schedule a job at its scope, which the
       # registry runs (sw_registry.rs `run_job`); the host fetches its script and spawns its worker.
 
-      # A client's register() (`kind` 'register': its script URL and scope — nil: the script's directory — against the
-      # client's `base` and `origin`, Start Register's checks first), a registration's update() or unregister() ('update' /
-      # 'unregister': its number and scope), scheduled: `['job', its number]` — an equivalent job joins the one before it
-      # — or `[error name, message]`: update() of a registration with no worker an InvalidStateError. Asked on the thread of
-      # the global that asks — a worker's own, the registry behind its lock — what it makes the host do on the main thread's
-      # (`sw_run_here`).
-      # (…`site` the top-level site of the caller's storage key, its registration's: sw_registry.rs)
-      # (…the host's to run, the realm by the session's number for it: `sw_realm_key`)
-      # (…`client` the URL the caller, its job's client, refers by and the referrer policy of its policy container: asked of
-      # the window or worker that asks, before the host is)
-      def sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm_id, creator_key, site, client = client_for(realm_id).values_at(:referrer, :policy))
-        unless sw_host?
-          realm = sw_realm_key(realm_id)
-          return sw_host.sw_schedule_job(kind, script_url, scope, update_via_cache, script_type, registration_id, base, origin, realm, creator_key, site, client)
-        end
+      # The job of a client (`job`, sw_objects.rs `swJob`: a register()'s, Start Register's checks passed, or a registration's
+      # update() or unregister()), scheduled — by the Browser that hosts the session's service workers, its client the
+      # session's number for it (`sw_realm_key`): its number, an equivalent job's the one before it, or nil for an update() of
+      # a registration with no worker. Asked on the thread of the global that asks — a worker's own, the registry behind its
+      # lock — what it makes the host do on the main thread's (`sw_run_here`).
+      def sw_schedule_job(job)
+        return sw_host.sw_schedule_job(job.merge('realm' => sw_realm_key(job['realm']))) unless sw_host?
 
-        if kind == 'register'
-          ok, script_url, scope = Native.service_worker_start_register(script_url.to_s, scope&.to_s, base.to_s, origin.to_s)
-          return [ok, script_url] unless ok == 'ok'
-        end
-        scheduled = Native.sw_schedule_job(
+        id, cmds = Native.sw_schedule_job(
           @sw_partition,
-          kind.to_s,
-          site.to_s,
-          scope.to_s,
-          script_url.to_s,
-          update_via_cache&.to_s,
-          script_type.to_s,
-          registration_id.to_i,
-          realm_id.to_i,
-          creator_key.to_s,
-          *client.map(&:to_s)
+          *job.values_at('kind', 'site', 'scope', 'scriptURL', 'updateViaCache', 'type', 'registration', 'realm', 'creatorKey', 'referrer', 'policy')
         )
-        return ['InvalidStateError', 'Failed to update a ServiceWorker: the registration has no worker, or the worker asking is installing.'] unless scheduled
-
-        id, cmds = scheduled
-        sw_run_here(cmds)
-        ['job', id]
+        sw_run_here(cmds) if id
+        id
       end
       # What the registry makes the host do, on the main thread: at once there, from a worker's thread as a job event.
       private def sw_run_here(cmds)

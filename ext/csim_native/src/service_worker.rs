@@ -34,13 +34,6 @@ pub(crate) fn start_register(script: &str, scope: Option<&str>, base: &str, orig
     }
     Ok((script_url.href().to_owned(), scope_url.href().to_owned()))
 }
-// …for the host: `["ok", script URL, scope]`, or `[error name, message]`.
-pub(crate) fn start_register_for_ruby(script: String, scope: Option<String>, base: String, origin: String) -> Vec<String> {
-    match start_register(&script, scope.as_deref(), &base, &origin) {
-        Ok((script, scope)) => vec!["ok".to_owned(), script, scope],
-        Err((name, message)) => vec![name.to_owned(), message.to_owned()],
-    }
-}
 
 // The Update algorithm's max scope: the script's directory, or — given a `Service-Worker-Allowed` header — the path the
 // header names against the script's URL, where that is of the script's origin (one of another none at all); the scope

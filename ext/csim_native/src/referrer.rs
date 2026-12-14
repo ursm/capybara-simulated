@@ -356,6 +356,15 @@ pub(crate) fn client_referrer_source(arena: &mut RealmArena, r: i32) -> Option<S
     let doc = document(arena, r);
     Some(if doc.opaque { String::new() } else { referrer_source(arena, doc.realm).0 })
 }
+// What a request with realm `r` its client refers by: its URL — a worker's its script's, whatever its scheme — and its
+// policy container's referrer policy ('' for none).
+pub(crate) fn client_referrer(arena: &mut RealmArena, r: i32) -> (String, &'static str) {
+    if worker_realm(arena, r) {
+        let arena = arena.enter(r);
+        return (arena.location.href().to_owned(), arena.identity.referrer_policy());
+    }
+    referrer_source(arena, r)
+}
 // …and the origins of its document's ancestors' documents (`document_chain`, none of a worker's or the page's), which its
 // cookies are judged by.
 pub(crate) fn request_ancestors(arena: &mut RealmArena, r: i32) -> Vec<Option<String>> {

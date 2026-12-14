@@ -423,7 +423,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("content_decoded", magnus::function!(content_coding::decoded_for_ruby, 2))?;
     native.define_module_function("sw_request", magnus::function!(sw_request::sw_request_for_ruby, 1))?;
     native.define_module_function("subresource_plan_fields", magnus::function!(subresource_plan::fields_for_ruby, 1))?;
-    native.define_module_function("service_worker_start_register", magnus::function!(service_worker::start_register_for_ruby, 4))?;
     service_worker::define(native, ruby)?;
     // A session's service worker registrations (sw_registry.rs).
     native.define_module_function("sw_partition_new", magnus::function!(sw_registry::partition_new_for_ruby, 0))?;

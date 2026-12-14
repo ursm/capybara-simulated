@@ -9,6 +9,8 @@ use crate::sw_registry as registry;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "setServiceWorkerRegistry", set_registry_op, context_id);
+    register(scope, ns, "swJob", job_op, context_id);
+    register(scope, ns, "swClientURL", client_url_op, context_id);
     register(scope, ns, "swRegistrations", registrations_op, context_id);
     register(scope, ns, "swMatchRegistration", match_registration_op, context_id);
     register(scope, ns, "swVersions", versions_op, context_id);
@@ -41,6 +43,70 @@ fn array<'s>(scope: &mut v8::PinScope<'s, '_>, items: &[v8::Local<'s, v8::Value>
 fn registration_value<'s>(scope: &mut v8::PinScope<'s, '_>, (id, at): (u32, String)) -> v8::Local<'s, v8::Value> {
     let items = [v8::Integer::new_from_unsigned(scope, id).into(), text(scope, &at)];
     array(scope, &items)
+}
+
+// __dom.swJob(kind, scriptURL, scope, updateViaCache, type, registration) -> the job a register() ("register", `scope` null
+// for none given), or a registration's update() or unregister() ("update", "unregister", its `scope`), asks the host to
+// schedule (Browser#sw_schedule_job, Service Workers "Schedule Job"): `{kind, scriptURL, scope, updateViaCache, type,
+// registration, realm, creatorKey, site, referrer, policy}` — a register()'s URLs as Start Register has them, its error
+// thrown (service_worker.rs `start_register`), and its client the calling realm (a worker the negative of its handle), by
+// its origin key, its storage key's top-level site and what its requests refer by.
+fn job_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let kind = args.get(0).to_rust_string_lossy(scope);
+    let mut script_url = crate::url_ops::usv(scope, args.get(1));
+    let mut at = (!args.get(2).is_null()).then(|| crate::url_ops::usv(scope, args.get(2)));
+    let cid = realm_id(scope, &args);
+    if kind == "register" {
+        let base = crate::document_init::api_base_url(scope, cid);
+        let origin = realm(scope, cid).location.origin().to_owned();
+        match crate::service_worker::start_register(&script_url, at.as_deref(), &base, &origin) {
+            Ok((url, registered_at)) => (script_url, at) = (url, Some(registered_at)),
+            Err(("TypeError", message)) => return crate::clone::throw_type_error(scope, message),
+            Err((name, message)) => return crate::clone::throw_named(scope, name, message),
+        }
+    }
+    let arena = realm(scope, cid);
+    let creator_key = arena.location.origin_key(cid);
+    let site = crate::blob_rules::partition_site(arena, cid);
+    let (referrer, policy) = crate::referrer::client_referrer(arena, cid);
+    let client = client_tag(arena, cid);
+    let fields = [
+        ("kind", text(scope, &kind)),
+        ("scriptURL", text(scope, &script_url)),
+        ("scope", text(scope, &at.unwrap_or_default())),
+        ("updateViaCache", v8::Local::new(scope, args.get(3))),
+        ("type", v8::Local::new(scope, args.get(4))),
+        ("registration", v8::Local::new(scope, args.get(5))),
+        ("realm", v8::Integer::new(scope, client).into()),
+        ("creatorKey", text(scope, &creator_key)),
+        ("site", text(scope, &site)),
+        ("referrer", text(scope, &referrer)),
+        ("policy", text(scope, policy)),
+    ];
+    rv.set(crate::dom::record(scope, &fields).into());
+}
+// The calling realm as the host knows a client by: its realm's number, or the negative of a worker's handle.
+pub(crate) fn client_tag(arena: &crate::dom::RealmArena, cid: i32) -> i32 {
+    match arena.realm_state(cid).map_or(0, |s| s.identity.worker_handle()) {
+        0 => cid,
+        handle => -(handle as i32),
+    }
+}
+// __dom.swClientURL(clientURL) -> the URL a getRegistration() matches a registration by, parsed against the calling
+// realm's base URL: a TypeError where it is none, a SecurityError for one of another origin than its document's — an opaque
+// one, which a sandboxed frame's is, no URL's (§3.4.3).
+fn client_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let input = crate::url_ops::usv(scope, args.get(0));
+    let cid = realm_id(scope, &args);
+    let base = crate::document_init::api_base_url(scope, cid);
+    let Ok(url) = ada_url::Url::parse(input.as_str(), Some(base.as_str())) else {
+        return crate::clone::throw_type_error(scope, &format!("getRegistration: '{input}' is no URL"));
+    };
+    let origin = realm(scope, cid).location.origin();
+    if origin == "null" || url.origin() != origin {
+        return crate::clone::throw_named(scope, "SecurityError", "The origin of the provided clientURL does not match the current origin");
+    }
+    rv.set(text(scope, url.href()));
 }
 
 // __dom.swRegistrations() -> the registration map as the calling realm's storage key has it, `[id, scope]` of each, in the
