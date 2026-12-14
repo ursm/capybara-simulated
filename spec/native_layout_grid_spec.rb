@@ -1066,7 +1066,7 @@ RSpec.describe 'native layout grid' do
   end
 
   # An item of a preferred aspect ratio whose height is an intrinsic keyword is not stretched, and its ratio makes its width of no
-  # area's height; one whose ratio does make its width is as wide as its content at least (CSS Sizing 4 §5.3).
+  # area's height; one whose ratio does make its width is as wide as its content at least (CSS Sizing 4 §4.3).
   it 'makes no width of a height an item is not stretched to' do
     expect_boxes(
       '<div style="display:grid;width:100px;height:100px"><div class="m" style="height:min-content;aspect-ratio:2;overflow:clip"><div>x</div></div></div>' =>

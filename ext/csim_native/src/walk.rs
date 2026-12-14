@@ -2145,7 +2145,7 @@ impl<'a> Walk<'a> {
         // (…a grid item's self-alignment in its area)
         rec.grid_self = self.grid_self(id, &style);
         // (…none for a box it does not apply to: a non-replaced inline box, an internal table or ruby box — CSS Sizing 4
-        // §5.1; Chrome's `aspect-ratio: 2` table cell is as tall as its line)
+        // §4.1; Chrome's `aspect-ratio: 2` table cell is as tall as its line)
         let applies = {
             let d = self.laid_display(id, style.get_box());
             !matches!(d.outside(), DisplayOutside::InternalTable | DisplayOutside::InternalRuby)
@@ -5276,7 +5276,7 @@ pub(crate) fn contained_size(style: &ComputedValues, empty: [f64; 2]) -> [f64; 2
     ]
 }
 
-// The PREFERRED ASPECT RATIO a box's `aspect-ratio` gives it (CSS Sizing 4 §5.1), width over height, and whether it is
+// The PREFERRED ASPECT RATIO a box's `aspect-ratio` gives it (CSS Sizing 4 §4.1), width over height, and whether it is
 // `auto && <ratio>` (a replaced element's natural ratio wins over it) — None for `auto`, and for a degenerate ratio, a
 // 0 or an infinite term, which behaves as `auto`.
 pub(crate) fn preferred_ratio(style: &ComputedValues) -> Option<(f64, bool)> {

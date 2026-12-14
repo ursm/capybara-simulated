@@ -412,7 +412,7 @@ pub(crate) struct Input {
     // box, and min/max-height clamp the result. Its natural flow height is kept in
     // `Box::natural_h`, which is the slack `vertical-align` distributes against.
     pub(crate) height_is_floor: bool,
-    // A PREFERRED ASPECT RATIO (`aspect-ratio`, CSS Sizing 4 §5), width over height — 0 for none — and whether it is the
+    // A PREFERRED ASPECT RATIO (`aspect-ratio`, CSS Sizing 4 §4), width over height — 0 for none — and whether it is the
     // CONTENT box's (`auto && <ratio>`), where it is otherwise the box-sizing box's. A non-replaced box's automatic
     // height goes through it from its width (`with_ratio_height`); a replaced box's is in its intrinsic size.
     pub(crate) aspect: f64,
@@ -925,9 +925,9 @@ impl Input {
         Some(if content { self.content_w(w) / self.aspect + self.edges_y() } else { w / self.aspect })
     }
     // This record with its automatic height through its preferred aspect ratio from the border-box width `w` it is laid
-    // out at (CSS Sizing 4 §5.2) — a non-replaced box's: a replaced one's is its intrinsic size's — the box-sizing box's
+    // out at (CSS Sizing 4 §4.2) — a non-replaced box's: a replaced one's is its intrinsic size's — the box-sizing box's
     // ratio or the content box's, and a FLOOR its content grows past where it shows its overflow (the automatic minimum
-    // size, §5.3): Chrome's `aspect-ratio: 2` block 300 wide is 150 tall, and taller with more content in it.
+    // size, §4.3): Chrome's `aspect-ratio: 2` block 300 wide is 150 tall, and taller with more content in it.
     fn with_ratio_height(self, w: f64) -> Input {
         // (…a flex item's CONTENT height asked for — its flex base size in a column — is that one too: the transferred size)
         let Some(border_h) = self.ratio_height(w) else { return self };
@@ -7822,14 +7822,14 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     };
     // …and a box whose preferred aspect ratio transfers a definite height across (`ratio_width`) contributes that width
     // — floored at its content's min-content where its `min-width` is `auto` and it shows its overflow, the automatic
-    // minimum (CSS Sizing 4 §5.3): Chrome's `height: 100px; aspect-ratio: 1/2; min-width: 0` flex item is 50 wide.
+    // minimum (CSS Sizing 4 §4.3): Chrome's `height: 100px; aspect-ratio: 1/2; min-width: 0` flex item is 50 wide.
     let (inner_min, inner_max) = match ratio_width(&n).filter(|_| !n.replaced && is_auto(n.decl_w)) {
         Some(border_w) => {
             let floor = if is_auto(n.min_w) && n.clip == 0 && n.bound_kw == 0 { inner_min } else { 0.0 };
             let transferred = (border_w - n.edges_x()).max(floor);
             (transferred, transferred)
         }
-        // (…and the `min-height` and `max-height` of one whose height is its own are bounds across too, CSS Sizing 4 §5.2: an
+        // (…and the `min-height` and `max-height` of one whose height is its own are bounds across too, CSS Sizing 4 §4.4: an
         // empty `min-height: 20px; aspect-ratio: 1` float is 20 x 20, one of a `max-height: 50px` no wider than 50 whatever
         // is in it)
         None => {
@@ -8655,7 +8655,7 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
     let mut width = if w_decl { n.width + if grow { extra_w } else { 0.0 } } else if sized { n.intrinsic_w + extra_w } else { auto_w };
     let mut height = if h_decl { n.height + if grow { extra_h } else { 0.0 } } else if sized { n.intrinsic_h + extra_h } else { 0.0 };
     // (…a preferred aspect ratio of the BORDER box — `aspect-ratio: <ratio>` under `box-sizing: border-box` — ties the
-    // border box's axes, not the content box's: CSS Sizing 4 §5.1, a 20x50 image with 80px and 50px of padding 100 by
+    // border box's axes, not the content box's: CSS Sizing 4 §4.1, a 20x50 image with 80px and 50px of padding 100 by
     // 100 at `aspect-ratio: 1`)
     let border_ratio = n.aspect > 0.0 && !n.aspect_content && n.border_box;
     let (rx, ry) = if border_ratio { (0.0, 0.0) } else { (extra_w, extra_h) };
@@ -9201,7 +9201,7 @@ fn block_child_width(
     }
 }
 // A width a box's preferred aspect ratio gave it (`ratio_width`) floored at its content's min-content where its
-// `min-width` is `auto` and it shows its overflow — the automatic minimum size (CSS Sizing 4 §5.3), no more than its
+// `min-width` is `auto` and it shows its overflow — the automatic minimum size (CSS Sizing 4 §4.3), no more than its
 // `max-width`: Chrome's `height: 100px; aspect-ratio: 1/2` box around a 100px-wide child is 100 wide, not 50. Any other
 // width as it is.
 fn ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> f64 {
@@ -9251,7 +9251,7 @@ fn keyword_width(kw: u8, imin: f64, imax: f64, room: f64, pct: f64) -> f64 {
 // content there — a vertical writing mode, a flex column item, an out-of-flow or atomic box —
 // `shrink_to_fit_width`): a declared width converted to border-box, else `auto_w`, clamped by min/max-width
 // (same box model).
-// An automatic WIDTH through a preferred aspect ratio from a definite height (CSS Sizing 4 §5.2), as a border-box
+// An automatic WIDTH through a preferred aspect ratio from a definite height (CSS Sizing 4 §4.2), as a border-box
 // width — the ratio's box the box-sizing one, or the content box for `auto && <ratio>` — the height clamped by its
 // min/max first: Chrome's `height: 100px; aspect-ratio: 1/1` block is 100 wide, not its container's width.
 fn ratio_width(n: &Input) -> Option<f64> {

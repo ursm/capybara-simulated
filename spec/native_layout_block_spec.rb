@@ -1566,7 +1566,7 @@ x</div>))
   end
 
   # What a box gives its container to fit its content is the width its ratio makes of the height it declares, be it a scroll
-  # container or a table (CSS Sizing 4 §5.2) — a table no narrower than its columns. Chrome's and Firefox's figures.
+  # container or a table (CSS Sizing 4 §4.2) — a table no narrower than its columns. Chrome's and Firefox's figures.
   it 'gives a container the width a ratio makes of a declared height' do
     expect_boxes(
       '<div class="m" style="width:min-content"><div class="m" style="height:100px;aspect-ratio:2;overflow:auto"></div></div>' =>
@@ -1585,7 +1585,7 @@ x</div>))
   end
 
   # The width a preferred aspect ratio makes of a height, the `min-height` too, is no more than the `max-width` — a percentage
-  # one included — which holds the automatic minimum too (CSS Sizing 4 §5.3), a table's as another box's; and a table its
+  # one included — which holds the automatic minimum too (CSS Sizing 4 §4.3), a table's as another box's; and a table its
   # content makes wider is as tall as its ratio makes of that.
   it 'bounds the width a ratio makes of a height' do
     expect_boxes(
@@ -1657,7 +1657,7 @@ x</div>))
   end
 
   # The `max-height` of a box of a preferred aspect ratio bounds its intrinsic widths, as its `min-height` does (CSS Sizing 4
-  # §5.2), whatever is in it.
+  # §4.4), whatever is in it.
   it 'bounds a width its content makes by the `max-height`, through the ratio' do
     expect_boxes(
       '<div class="m" style="display:grid"><div class="m" style="aspect-ratio:2;max-height:50px;width:max-content">aaaa bbbb cccc</div></div>' =>
@@ -1698,7 +1698,7 @@ x</div>))
   end
 
   # The min- and max-content widths of a box of a preferred aspect ratio and a definite height are the one its ratio makes (CSS
-  # Sizing 4 §5.2), and that is what a `min-width` or `max-width` of such a keyword bounds it by.
+  # Sizing 4 §4.2), and that is what a `min-width` or `max-width` of such a keyword bounds it by.
   it 'holds a width its ratio makes against an intrinsic `min-width` or `max-width`' do
     expect_boxes(
       '<div class="m" style="display:flex;flex-direction:column;align-items:start"><div class="m" style="aspect-ratio:1/2;max-width:min-content;height:80px"><div style="width:90px;height:3px"></div></div></div>' =>
