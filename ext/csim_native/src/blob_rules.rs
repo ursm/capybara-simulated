@@ -64,7 +64,6 @@ pub(crate) fn blob_text(units: &[u16], native: bool) -> Vec<u8> {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "blobText", blob_text_op, context_id);
     crate::dom::register(scope, ns, "blobType", blob_type_op, context_id);
     crate::dom::register(scope, ns, "blobSliceRange", slice_range_op, context_id);
     crate::dom::register(scope, ns, "blobUrlUsable", usable_op, context_id);
@@ -101,21 +100,6 @@ fn partition_site_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     }
 }
 
-// __dom.blobText(text, native) -> `blob_text`, as a byte string (each byte a code unit).
-fn blob_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let units = crate::dom::utf16_arg(scope, args.get(0));
-    let bytes = blob_text(&units, args.get(1).is_true());
-    match v8::String::new_from_one_byte(scope, &bytes, v8::NewStringType::Normal) {
-        Some(s) => rv.set(s.into()),
-        // (…its bytes past the longest string V8 makes, as the encoder the bindings used refused them)
-        None => {
-            if let Some(message) = v8::String::new(scope, "Invalid string length") {
-                let error = v8::Exception::range_error(scope, message);
-                scope.throw_exception(error);
-            }
-        }
-    }
-}
 // __dom.blobType(type) -> `blob_type` ('' for undefined).
 fn blob_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let t = if args.get(0).is_undefined() { Vec::new() } else { crate::dom::utf16_arg(scope, args.get(0)) };

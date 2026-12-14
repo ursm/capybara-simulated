@@ -3461,9 +3461,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "setData", set_data, context_id);
     register(scope, ns, "appendData", append_data, context_id);
     register(scope, ns, "insertChild", insert_child, context_id);
-    register(scope, ns, "removeChild", remove_child, context_id);
     register(scope, ns, "removeChildren", remove_children, context_id);
-    register(scope, ns, "insertChildren", insert_children, context_id);
     register(scope, ns, "inspectNode", inspect_node, context_id);
     // Element state no attribute carries, for the state pseudo-classes (`:checked`, `:focus`, `:hover`, …).
     register(scope, ns, "setState", set_state, context_id);
@@ -3485,7 +3483,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "setTemplateContent", set_template_content, context_id);
     register(scope, ns, "doctypeField", doctype_field, context_id);
     register(scope, ns, "setIsValue", set_is_value, context_id);
-    register(scope, ns, "isValue", is_value, context_id);
     register(scope, ns, "setContainerMargins", set_container_margins, context_id);
     register(scope, ns, "setShadowHost", set_shadow_host, context_id);
     register(scope, ns, "shadowInit", shadow_init, context_id);
@@ -3691,7 +3688,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::close_watchers::install(scope, ns, context_id);
     crate::activation::install(scope, ns, context_id);
     crate::input_value::install(scope, ns, context_id);
-    crate::image_decode::install(scope, ns, context_id);
     crate::image_encode::install(scope, ns, context_id);
     crate::serialize::install(scope, ns, context_id);
     crate::html_parse::install(scope, ns, context_id);
@@ -4188,16 +4184,6 @@ fn insert_child(
     insert_nodes(scope, cid, parent, &[child], before);
 }
 
-// __dom.insertChildren(parentNid, [nid, …], beforeNid): the nodes, in order, the parent's children before `beforeNid`
-// (-1: last) — at once.
-fn insert_children(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(parent) = nid_arg(scope, &args, 0) else { return };
-    let nodes = nids_arg(scope, args.get(1));
-    let before = nid_arg(scope, &args, 2);
-    let cid = realm_id(scope, &args);
-    insert_nodes(scope, cid, parent, &nodes, before);
-}
-
 // DOM "insert"'s edges: `nodes` the children of `parent` before `before` (last where it is none) — taken from where they
 // are first — and the live ranges' insert steps for them, the style engine told of each list that changed, and the slot
 // steps of each parent they left and of `parent` (`slot_steps`).
@@ -4344,13 +4330,6 @@ fn set_template_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     realm(scope, cid).set_template_content(id, content);
 }
 
-// __dom.isValue(nid) -> the `is` value the element was created with, or undefined for none.
-fn is_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
-    let Some(units) = realm(scope, cid).get(id).and_then(|n| n.is_value.clone()) else { return };
-    rv.set(utf16_value(scope, &units));
-}
 // __dom.setIsValue(nid, value): the `is` value an element was made with (null for none).
 fn set_is_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
@@ -4802,23 +4781,11 @@ impl Text {
     }
 }
 
-// __dom.removeChild(childNid): the child leaves its parent (and keeps its own subtree).
-fn remove_child(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
-    _rv: v8::ReturnValue<'_, v8::Value>,
-) {
-    let Some(child) = nid_arg(scope, &args, 0) else {
-        return;
-    };
-    let cid = realm_id(scope, &args);
-    take_out(scope, cid, child);
-}
-// …its steps, and DOM "remove"'s edge (mutation.rs `change_children`): the NodeIterators' pre-removing steps and the live
-// ranges' removing steps, with the node still where it was; the node unlinked, which its style engine hears of; the
-// sheets it and the parent it left obtain (sheet_owners.rs) and that parent's text entry cursor (a textarea's); the
-// mutation observers' transient registrations it takes, which make them pending; and the slot steps of the parent it
-// left (`slot_steps`).
+// DOM "remove"'s steps and edge (mutation.rs `change_children`), `child` leaving its parent and keeping its own
+// subtree: the NodeIterators' pre-removing steps and the live ranges' removing steps, with the node still where it was;
+// the node unlinked, which its style engine hears of; the sheets it and the parent it left obtain (sheet_owners.rs) and
+// that parent's text entry cursor (a textarea's); the mutation observers' transient registrations it takes, which make
+// them pending; and the slot steps of the parent it left (`slot_steps`).
 pub(crate) fn take_out(scope: &mut v8::PinScope<'_, '_>, cid: i32, child: NodeId) {
     crate::node_iterators::removing(scope, cid, child);
     let at = {
@@ -5553,12 +5520,12 @@ fn xpath_prefixes(
 }
 
 // __dom.xpathEvaluate(expression, contextNid, attrKey, namespaces, resultType) -> [type, value, keys]: the value as
-// `resultType` asks for it and the type of XPathResult it makes — a number, a string, a boolean, or a node-set, its nodes in
-// document order (as `nodes_value` answers them) and beside each the store key of an attribute of it, null for the node
-// itself. The context is the node `contextNid` (none, for an attribute of no element or a node whose realm is gone), or its attribute stored under
-// `attrKey` (a string); `namespaces` a flat [prefix, uri, …] array. Throws a NotSupportedError for a context node DOM XPath
-// doesn't take — a DocumentType, a DocumentFragment (a shadow root too), an attribute of no element — and a TypeError for
-// a type it can't make.
+// `resultType` asks for it and the type of XPathResult it makes — a number, a string, a boolean, or a node-set, its
+// nodes in document order (as `nodes_value` answers them) and beside each the store key of an attribute of it, null for
+// the node itself. The context is the node `contextNid` (none, for an attribute of no element or a node whose realm is
+// gone), or its attribute stored under `attrKey` (a string); `namespaces` a flat [prefix, uri, …] array. Throws a
+// NotSupportedError for a context node DOM XPath doesn't take — a DocumentType, a DocumentFragment (a shadow root too),
+// an attribute of no element — and a TypeError for a type it can't make.
 fn xpath_evaluate(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments<'_>,

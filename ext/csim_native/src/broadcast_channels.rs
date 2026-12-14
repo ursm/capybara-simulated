@@ -1,5 +1,5 @@
 // BroadcastChannels (HTML §9.5): every channel of the isolate, every realm's — its realm, its name, the storage key it
-// is scoped to (realm_location.rs `bcKey`: its realm's top-level site and its origin's KEY, a tuple origin's
+// is scoped to (realm_location.rs `storage_key_text`: its realm's top-level site and its origin's KEY, a tuple origin's
 // serialization, an opaque one's token), whether it is closed — in the order the
 // channels were made, which is the order a post reaches them in ("sorted by creation"). The isolate's (its `Dom`): a
 // post in a frame reaches the page's channels as its own, and an inbound one, another window's or a worker's, reaches
@@ -225,11 +225,12 @@ fn channel_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
 }
 
-// Whether a post scoped to storage key `key` (realm_location.rs `bcKey`) reaches the channels of the session's other
-// windows: none where its origin or its top-level site is opaque — an opaque origin is its own agent cluster's, which no
-// other window's isolate holds, and its key a token minted per realm, unique only within its isolate: two unrelated
-// opaque origins of two windows may mint the same one, and a BroadcastChannel never bridges distinct opaque origins.
-// (A same-isolate opaque peer is reached in the isolate's own queue; a blob worker of an inherited one by its inbox.)
+// Whether a post scoped to storage key `key` (realm_location.rs `storage_key_text`) reaches the channels of the
+// session's other windows: none where its origin or its top-level site is opaque — an opaque origin is its own agent
+// cluster's, which no other window's isolate holds, and its key a token minted per realm, unique only within its
+// isolate: two unrelated opaque origins of two windows may mint the same one, and a BroadcastChannel never bridges
+// distinct opaque origins. (A same-isolate opaque peer is reached in the isolate's own queue; a blob worker of an
+// inherited one by its inbox.)
 pub(crate) fn reaches_other_windows(key: &str) -> bool {
     !key.split(' ').any(crate::realm_location::is_opaque_origin_key)
 }

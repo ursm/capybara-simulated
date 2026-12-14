@@ -439,7 +439,7 @@ fn text_of(scope: &mut v8::PinScope<'_, '_>, m: &M, is_2d: bool) -> Option<Strin
     if !m.iter().all(|n| n.is_finite()) {
         return None;
     }
-    let mut written = |numbers: &[f64]| numbers.iter().map(|&n| v8::Number::new(scope, n).to_rust_string_lossy(scope)).collect::<Vec<_>>().join(", ");
+    let written = |numbers: &[f64]| numbers.iter().map(|&n| v8::Number::new(scope, n).to_rust_string_lossy(scope)).collect::<Vec<_>>().join(", ");
     Some(if is_2d { format!("matrix({})", written(&[m[0], m[1], m[4], m[5], m[12], m[13]])) } else { format!("matrix3d({})", written(m)) })
 }
 // __dom.matrixText(m, is2D) -> `text_of`; an InvalidStateError where a number of it is not finite.

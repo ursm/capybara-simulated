@@ -17,7 +17,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "consumeActivation", consume_activation, context_id);
     crate::dom::register(scope, ns, "sourceActivation", source_activation, context_id);
     crate::dom::register(scope, ns, "showPickerRefusal", show_picker_refusal, context_id);
-    crate::dom::register(scope, ns, "isReadOnly", is_read_only, context_id);
 }
 
 impl RealmArena {
@@ -198,13 +197,6 @@ fn show_picker_refusal(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         return rv.set_uint32(PICKER_CROSS_ORIGIN);
     }
     rv.set_uint32(if realm(scope, cid).consume_activation(cid) { 0 } else { PICKER_NO_ACTIVATION });
-}
-
-// __dom.isReadOnly(nid) -> whether the element is read-only (element_state.rs `is_read_only`).
-fn is_read_only(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    rv.set_bool(realm(scope, cid).get(id).is_some_and(|n| n.is_read_only()));
 }
 
 #[cfg(test)]

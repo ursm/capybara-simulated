@@ -216,7 +216,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "sandboxed", sandboxed_op, context_id);
     register(scope, ns, "originKey", origin_key, context_id);
     register(scope, ns, "originStorageKey", origin_storage_key, context_id);
-    register(scope, ns, "bcKey", bc_key, context_id);
     register(scope, ns, "realmOrigin", realm_origin, context_id);
     register(scope, ns, "realmOriginKey", realm_origin_key, context_id);
     register(scope, ns, "sameOriginRealm", same_origin_realm, context_id);
@@ -501,15 +500,9 @@ fn origin_storage_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         None => rv.set_null(),
     }
 }
-// __dom.bcKey() -> …and as a BroadcastChannel is scoped to it, an opaque origin's too.
-fn bc_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let key = storage_key_text(&mut crate::dom::dom(scope).arena, cid);
-    rv.set(v8::String::new(scope, &key).unwrap().into());
-}
 
 // The origin a key serializes (what MessageEvent.origin exposes) — an origin key's, or a storage key's origin key
-// (`bcKey`): "null" for an opaque one's, a tuple origin's itself, '' for none.
+// (`storage_key_text`): "null" for an opaque one's, a tuple origin's itself, '' for none.
 pub(crate) fn key_origin(key: &str) -> &str {
     let key = key.rsplit(' ').next().unwrap_or_default();
     if is_opaque_origin_key(key) { "null" } else { key }

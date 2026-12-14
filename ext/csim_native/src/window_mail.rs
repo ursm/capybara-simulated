@@ -16,11 +16,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
 // A BroadcastChannel post from beyond the isolate: its channel's name, the message as it was serialized (workers.js
-// `encodeMessage`), the poster's storage key (realm_location.rs `bcKey`), and what the poster's `Date` read as it was
-// posted, on its agent's scale — 0 for a post of this window's own worker, whose clock is the window's — and the number
-// of the last channel made by then (broadcast_channels.rs `made_so_far`): a channel made since is none it reaches. And whether
-// this window's workers are still to be told of it (`relay`): another window's post, which the host of that window
-// relayed to its own workers alone.
+// `encodeMessage`), the poster's storage key (realm_location.rs `storage_key_text`), and what the poster's `Date` read
+// as it was posted, on its agent's scale — 0 for a post of this window's own worker, whose clock is the window's — and
+// the number of the last channel made by then (broadcast_channels.rs `made_so_far`): a channel made since is none it
+// reaches. And whether this window's workers are still to be told of it (`relay`): another window's post, which the
+// host of that window relayed to its own workers alone.
 pub(crate) struct Post {
     pub(crate) name: String,
     pub(crate) data: String,

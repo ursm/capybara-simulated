@@ -32,15 +32,6 @@ RSpec.describe 'native arena upkeep', engine_global: true do
     expect(chars).to eq(10_000)
   end
 
-  it 'applies a single append without relisting the parent' do
-    listed = crossed(%w[insertChildren insertChild], <<~JS, units: 'a => Array.isArray(a[1]) ? a[1].length : 1')
-      const ul = document.createElement('ul');
-      for (let i = 0; i < 2000; i++) { ul.appendChild(document.createElement('li')); ul.appendChild(document.createTextNode(' ')); }
-      document.getElementById('h').appendChild(ul);
-    JS
-    expect(listed).to be <= 4001
-  end
-
   it 'holds character data exactly, a lone surrogate included' do
     got = session.evaluate_script(<<~JS)
       (() => {

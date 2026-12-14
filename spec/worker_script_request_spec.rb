@@ -98,7 +98,7 @@ RSpec.describe "a worker's script request", :https do
   end
 
   # (…a module of it whose URL redirects is the module of the URL it led to — its base URL, what it imports resolved
-  # against and referred by it: HTML "fetch a single module script". Chrome 157 starts no service worker of such a graph.)
+  # against and referred by it: HTML "fetch a single module script". Chrome 159 starts no service worker of such a graph.)
   it "resolves what a service worker's redirected module imports against where it came from" do
     expect(register('/sw2.js', 'module')).to be(true)
     expect(seen.map {|path, referrer, _| [path, referrer] }).to include(%w[/other/m2.js /sw2.js], %w[/other/beside.js /other/m2.js])

@@ -377,10 +377,6 @@ impl Bitmap {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "decodeImage", decode_image, context_id);
-}
-
 // A decoded image (RGBA) as it was before the EXIF `orientation` turned it (createImageBitmap's `imageOrientation:
 // "flipY"`, which disregards it): its pixels and size — the inverse turn, which is the same one but for the two quarter
 // turns (6 and 8, each the other's).
@@ -399,51 +395,11 @@ pub(crate) fn unoriented(pixels: &[u8], [w, h]: [u32; 2], exif: u8) -> Option<(V
     Some((img.into_rgba8().into_raw(), size))
 }
 
-// __dom.decodeImage(bytes, maxW, maxH) -> an encoded image (a Uint8Array) decoded on the page's own thread (`decode`;
-// createImageBitmap's Blob, a service worker's image response): `{width, height, natural, colorSpace, pixels
-// [, pixelsP3]}` — `natural` its natural size as `[width, height, viewBoxWidth, viewBoxHeight]` (NaN for one it has
-// not), `pixels` a Uint8ClampedArray, RGBA — or for one with no pixels (`Bitmap`) `{width, height, natural, noPixels:
-// true}`; null for no image. `maxW` / `maxH` 0 for no limit.
-fn decode_image(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let [max_w, max_h] = [1, 2].map(|k| args.get(k).uint32_value(scope).unwrap_or(0));
-    let fit = (max_w > 0 && max_h > 0).then_some((max_w, max_h));
-    let decoded = crate::canvas::bytes_read(args.get(0), None).map_or(Decoded::Broken, |bytes| {
-        std::panic::catch_unwind(|| decode(&bytes, fit)).unwrap_or(Decoded::Broken)
-    });
-    let Decoded::Bitmap(b) = decoded else { return rv.set_null() };
-    let obj = v8::Object::new(scope);
-    let set = |scope: &mut v8::PinScope<'_, '_>, key: &str, value: v8::Local<'_, v8::Value>| {
-        let key = v8::String::new(scope, key).expect("a short string");
-        obj.set(scope, key.into(), value);
-    };
-    let (w, h) = (v8::Integer::new_from_unsigned(scope, b.width).into(), v8::Integer::new_from_unsigned(scope, b.height).into());
-    set(scope, "width", w);
-    set(scope, "height", h);
-    let natural = crate::dom::f64_array(scope, &b.natural_numbers()).into();
-    set(scope, "natural", natural);
-    let orientation = v8::Integer::new(scope, i32::from(b.orientation)).into();
-    set(scope, "orientation", orientation);
-    if b.rgba.is_empty() {
-        let yes = v8::Boolean::new(scope, true).into();
-        set(scope, "noPixels", yes);
-    } else {
-        let space = v8::String::new(scope, if b.display_p3 { "display-p3" } else { "srgb" }).expect("a short string").into();
-        set(scope, "colorSpace", space);
-        let pixels = crate::dom::u8_clamped_array(scope, b.rgba);
-        set(scope, "pixels", pixels);
-        if let Some(p3) = b.rgba_p3 {
-            let p3 = crate::dom::u8_clamped_array(scope, p3);
-            set(scope, "pixelsP3", p3);
-        }
-    }
-    rv.set(obj.into());
-}
-
 // Capybara::Simulated::Native.decode_image(bytes, max_w, max_h) -> `{'width', 'height', 'natural', 'colorSpace',
-// 'bytes'[, 'bytesP3']}` (as `__dom.decodeImage`'s, `bytes` packed RGBA as a String), `{'width', 'height', 'natural',
-// 'noPixels' => true}` for one with no pixels, or nil for no image. `max_w` / `max_h` 0 for no limit. The decode runs
-// without the GVL — an image is decoded on the thread that fetched it, beside the others in flight — and a decoder
-// that panics on a corrupt file has decoded no image.
+// 'orientation', 'bytes'[, 'bytesP3']}` (`bytes` packed RGBA as a String), `{'width', 'height', 'natural',
+// 'orientation', 'noPixels' => true}` for one with no pixels, or nil for no image. `max_w` / `max_h` 0 for no limit.
+// The decode runs without the GVL — an image is decoded on the thread that fetched it, beside the others in flight —
+// and a decoder that panics on a corrupt file has decoded no image.
 pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString, max_w: u32, max_h: u32) -> Result<magnus::Value, magnus::Error> {
     use magnus::IntoValue;
     // SAFETY: the bytes are copied out before the GVL is released, and nothing else reads the string meanwhile.

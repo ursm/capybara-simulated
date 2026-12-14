@@ -466,9 +466,9 @@ module Capybara
         # - each version's lifecycle: whose next step is queued, what a step it took waits for (`step`);
         # - the registrations unregistered whose Clear Registration waits (`unregister`);
         # - whether a frame navigation waits on an activating registration (`retry_navs`).)
-        # keepalive_start machinery: this window's session of the requests under way (keepalive.rs), and the answers come
-        # for a realm's, `[id, realm, answer]`, until the window delivers them (`deliver_keepalives`). Survives per-visit
-        # rebuilds by design.
+        # keepalive_start machinery: this window's session of the requests under way (keepalive.rs), and the answers
+        # come for a realm's, `[id, realm, answer]`, until the window delivers them (`deliver_keepalives`). Survives
+        # per-visit rebuilds by design.
         @keepalive_done    = []
         @keepalive_lock    = Mutex.new
         @keepalive_session = Native.keepalive_session_new
@@ -8080,13 +8080,12 @@ module Capybara
         n + taken.to_i
       end
 
-      # A BroadcastChannel post relayed to this window's workers — each an isolate on a thread of its own, reached by its
-      # thread-safe inbox — of the storage key `key` (realm_location.rs `bcKey`: top-level site and origin key, an opaque
-      # one's a token), which each matches on. Which workers take it is the engine's (worker_records.rs
-      # `broadcast_receivers`: all whose threads run, but `except`, the one that posted it): whether one listening on
-      # its name was asked.
-      # (…its other destinations, this isolate's channels and the other windows', are the engine's too:
-      # broadcast_channels.rs `bcPost`)
+      # A BroadcastChannel post relayed to this window's workers — each an isolate on a thread of its own, reached by
+      # its thread-safe inbox — of the storage key `key` (realm_location.rs `storage_key_text`: top-level site and
+      # origin key, an opaque one's a token), which each matches on. Which workers take it is the engine's
+      # (worker_records.rs `broadcast_receivers`: all whose threads run, but `except`, the one that posted it): whether
+      # one listening on its name was asked. (…its other destinations, this isolate's channels and the other windows',
+      # are the engine's too: broadcast_channels.rs `bcPost`)
       def broadcast_to_workers(name, data, key, except: nil)
         handles, asked = @worker_host.broadcast_receivers(name.to_s, except)
         workers = @workers
@@ -11945,11 +11944,11 @@ module Capybara
         # point — `flush_outgoing_page_init`, called before anything commits.)
         # This IS the commit, so whatever that page stashed dies with it.
         # …and the document it replaces gone, in the order every commit takes (`commit_steps`, document_init.rs
-        # `COMMIT_ORDER`): unloaded first (HTML "unload a document and its descendants"): its pagehide and unload, and its
-        # frames', while its realms still live — what their handlers send (a beacon, a keepalive fetch) is the old
-        # document's, its fetch group's quota with it (`keepalive_document_gone` below). (…what they do to the session history
-        # taken by none: navigables.rs `session_history_takes`, HTML's explicit step over Chrome, which keeps a pagehide's
-        # pushState)
+        # `COMMIT_ORDER`): unloaded first (HTML "unload a document and its descendants"): its pagehide and unload, and
+        # its frames', while its realms still live — what their handlers send (a beacon, a keepalive fetch) is the old
+        # document's, its fetch group's quota with it (`keepalive_document_gone` below). (…what they do to the session
+        # history taken by none: navigables.rs `session_history_takes`, HTML's explicit step over Chrome, which keeps a
+        # pagehide's pushState)
         commit_steps(
           unload:           -> { fire_document_teardown },
           # (…its controls' state, as its handlers left it, kept by the entry it leaves)

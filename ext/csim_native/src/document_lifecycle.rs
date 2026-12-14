@@ -46,7 +46,7 @@ pub(crate) struct Lifecycle {
     written_hold: bool,
     // Its DOMContentLoaded's task over: "the end" has only its load left to do.
     content_loaded_over: bool,
-    // How many aborts have come to it: what a fetch of its begun before the last of them finds cancelled (`docAborts`).
+    // How many aborts have come to it: what a fetch of its begun before the last of them finds cancelled.
     aborts: u32,
     // Aborted while its parser was active (HTML "navigate" → "abort a document and its descendants" → "abort a parser"):
     // "the end" runs for it no more — no DOMContentLoaded, no load of its own, none at its container.
@@ -84,7 +84,7 @@ impl Lifecycle {
     pub(crate) fn began(self) -> u32 {
         self.began
     }
-    // How many aborts have come to it (`docAborts`).
+    // How many aborts have come to it.
     pub(crate) fn aborts(self) -> u32 {
         self.aborts
     }
@@ -171,7 +171,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "docLoadFired", load_fired, context_id);
     crate::dom::register(scope, ns, "docAbortParser", abort_parser_op, context_id);
     crate::dom::register(scope, ns, "docLoadAborted", load_aborted, context_id);
-    crate::dom::register(scope, ns, "docAborts", aborts, context_id);
     crate::dom::register(scope, ns, "docParserAborted", parser_aborted, context_id);
     crate::dom::register(scope, ns, "docAbortStep", abort_step, context_id);
     crate::dom::register(scope, ns, "docCompleteInitial", complete_initial, context_id);
@@ -227,13 +226,14 @@ fn renew_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // __dom.docLoadBegin(docNid, subresources) -> the number of the document the calling realm's Document object begins to
 // load (its `Lifecycle::begin`): what the last document loaded into it had let go of — the realm's load delay, its load
 // gates (their elements belong to a document being replaced: left in, they would pile up one dead gate per navigation),
-// its preloads, its declarative refresh (it refreshes no more as its last did, and may again), its throw-on-dynamic-markup-
-// insertion counter (a write() that V8 termination aborted skips the finally that brings it down, and every later write()
-// of a reused document would throw), the scroll offset its root kept (a full document load resets it, as a new tab is),
-// its hovered element (a stale one would keep matching `:hover` against detached nodes), what its style engine was handed
-// (sheet_owners.rs `forget_cascade_key`), the sheets it fetched and their loads (sheet_fetch.rs `forget`) — its rule set's
-// generation moved past theirs — its inert template document, and its font downloads under way (font_files.rs `drop_flights`) — and what it begins
-// with taken (`pend_document`), none where none was told: no part of it a previous document's.
+// its preloads, its declarative refresh (it refreshes no more as its last did, and may again), its
+// throw-on-dynamic-markup- insertion counter (a write() that V8 termination aborted skips the finally that brings it
+// down, and every later write() of a reused document would throw), the scroll offset its root kept (a full document
+// load resets it, as a new tab is), its hovered element (a stale one would keep matching `:hover` against detached
+// nodes), what its style engine was handed (sheet_owners.rs `forget_cascade_key`), the sheets it fetched and their
+// loads (sheet_fetch.rs `forget`) — its rule set's generation moved past theirs — its inert template document, and its
+// font downloads under way (font_files.rs `drop_flights`) — and what it begins with taken (`pend_document`), none where
+// none was told: no part of it a previous document's.
 fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let cid = realm_id(scope, &args);
@@ -713,11 +713,6 @@ fn abort_parser_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let lc = lifecycle_of(scope, doc);
     lc.aborts = lc.aborts.wrapping_add(1);
     rv.set_bool(!frames_only && lc.abort_parser(true));
-}
-// __dom.docAborts(docNid) -> how many aborts have come to the document.
-fn aborts(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
-    rv.set_uint32(lifecycle_of(scope, doc).aborts);
 }
 // __dom.docLoadAborted() — the calling realm's document aborted: nothing of it delays its parent's load any more.
 fn load_aborted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {

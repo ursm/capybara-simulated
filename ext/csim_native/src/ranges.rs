@@ -802,7 +802,7 @@ fn follow(scope: &mut v8::PinScope<'_, '_>, moved: Vec<(*const RangeHandle, usiz
 }
 
 // The live ranges' insert steps (DOM §4.2.3 "insert"): `count` nodes were inserted into `parent` at `index` — a boundary
-// in it past that point shifts by them. Run by the engine's insertion (dom.rs `insertChild` / `insertChildren`).
+// in it past that point shifts by them. Run by the engine's insertion (dom.rs `insert_nodes`).
 pub(crate) fn inserted(scope: &mut v8::PinScope<'_, '_>, parent: NodeId, index: u32, count: u32) {
     let r = ranges(scope);
     r.sweep();
@@ -831,7 +831,7 @@ fn parent_object<'s>(scope: &mut v8::PinScope<'s, '_>, parent: NodeId) -> Option
 }
 
 // …and their removing steps: `node`, at `index` in `parent`, is about to be removed — a boundary inside it collapses to
-// (parent, index), and one in the parent past it shifts left. Run by the engine's removal (dom.rs `removeChild`).
+// (parent, index), and one in the parent past it shifts left. Run by the engine's removal (dom.rs `take_out`).
 pub(crate) fn removing(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeId, node: NodeId, index: u32) {
     if ranges(scope).by_node.is_empty() {
         return;

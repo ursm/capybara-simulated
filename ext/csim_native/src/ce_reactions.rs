@@ -521,7 +521,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "ceUpgrade", ce_upgrade, context_id);
     register(scope, ns, "ceUpgradeEnd", ce_upgrade_end, context_id);
     register(scope, ns, "ceConstructionTop", ce_construction_top, context_id);
-    register(scope, ns, "ceConstructingDefinition", ce_constructing_definition, context_id);
     register(scope, ns, "ceCreating", ce_creating, context_id);
     register(scope, ns, "ceCreated", ce_created, context_id);
     register(scope, ns, "ceMarkConstructed", ce_mark_constructed, context_id);
@@ -1195,8 +1194,8 @@ pub(crate) fn registry_for(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8
     dom(scope).arena.ce_reactions.window_registries.get(&cid).copied()
 }
 
-// __dom.ceRegistryForeign(document, code) -> whether `code`, a registry a page asks a node of `document` to have, is one DOM
-// refuses it: a global custom element registry that is not the document's.
+// __dom.ceRegistryForeign(document, code) -> whether `code`, a registry a page asks a node of `document` to have, is
+// one DOM refuses it: a global custom element registry that is not the document's.
 fn ce_registry_foreign(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let code = args.get(1).uint32_value(scope).unwrap_or(UNSET);
     // SAFETY: the handle lives while its object, an argument, does.
@@ -1450,17 +1449,6 @@ fn ce_make_custom(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     reactions.custom.insert(id, def);
     let associated = reactions.definitions.get(def as usize).and_then(Option::as_ref).is_some_and(|d| d.flags & DEFINE_FORM_ASSOCIATED != 0);
     set_custom_state(scope, id, home, STATE_UPGRADED | STATE_CUSTOM | if associated { STATE_FORM_ASSOCIATED } else { 0 });
-}
-
-// __dom.ceConstructingDefinition(newTarget) -> the bindings' object for the definition an upgrade constructs by
-// `newTarget`, or undefined: HTML's "active custom element constructor map"[NewTarget], as "upgrade an element" sets it —
-// the definition of the element's registry, whatever realm's HTML element constructor its `super()` reaches.
-fn ce_constructing_definition(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let reactions = &dom(scope).arena.ce_reactions;
-    let weak = reactions.constructing_by(args.get(0)).and_then(|a| reactions.definition_object(a.def));
-    if let Some(object) = weak_local(scope, weak) {
-        rv.set(object);
-    }
 }
 
 // __dom.ceConstructionTop(newTarget) -> the last entry of the construction stack of the definition an upgrade constructs
