@@ -265,6 +265,10 @@ fn realm_policy_container(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<
     let arena = realm(scope, cid);
     Some(PolicyContainer { csp: arena.location.csp.clone(), referrer_policy: arena.document_referrer_policy(doc).to_owned() })
 }
+// The API base URL of realm `cid`'s settings object: its document's base URL — a worker's, of no document, its own URL.
+pub(crate) fn api_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> String {
+    realm_base_url(scope, cid).unwrap_or_else(|| realm(scope, cid).location.href().to_owned())
+}
 // …its base URL ("document base URL").
 fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> {
     let doc = realm_doc(scope, cid)?;

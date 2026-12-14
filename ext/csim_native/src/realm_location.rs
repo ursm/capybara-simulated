@@ -35,6 +35,9 @@ pub(crate) struct RealmLocation {
     // a worker's agent cluster key, the one the host gives it (`setAgentClusterKey`): a dedicated one's its owner's, a
     // shared or service one's its own.
     cross_origin_isolated: bool,
+    // …and, a worker's, whether it is a secure context, as its owner's is (HTML "is a secure context"; `setWorkerSecure`),
+    // a service worker's always — a window's its top-level document's to say (navigables.rs `secure_context`).
+    pub(crate) worker_secure: Option<bool>,
     origin_keyed: Option<bool>,
     cluster_key: Option<String>,
     // The browsing context group its window is of, and its window's own name (`setBrowsingContextGroup`): the page's, or
@@ -67,6 +70,7 @@ impl Default for RealmLocation {
             origin_record: new_origin_record(),
             sandbox: 0,
             cross_origin_isolated: false,
+            worker_secure: None,
             origin_keyed: None,
             cluster_key: None,
             group: Default::default(),
@@ -222,7 +226,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "sameOriginDomainRealm", same_origin_domain_realm, context_id);
     register(scope, ns, "forgetOrigins", forget_origins, context_id);
     register(scope, ns, "setOriginKey", set_origin_key, context_id);
+    register(scope, ns, "crossOriginIsolated", cross_origin_isolated_op, context_id);
     register(scope, ns, "setCrossOriginIsolation", set_cross_origin_isolation, context_id);
+    register(scope, ns, "setWorkerSecure", set_worker_secure, context_id);
     register(scope, ns, "originAgentCluster", origin_agent_cluster, context_id);
     register(scope, ns, "setAgentClusterKey", set_agent_cluster_key, context_id);
     register(scope, ns, "agentClusterKey", agent_cluster_key_op, context_id);
@@ -641,6 +647,17 @@ fn set_cross_origin_isolation(scope: &mut v8::PinScope<'_, '_>, args: v8::Functi
     let isolated = args.get(0).boolean_value(scope);
     let cid = realm_id(scope, &args);
     realm(scope, cid).location.cross_origin_isolated = isolated;
+}
+// __dom.crossOriginIsolated() -> whether it is.
+fn cross_origin_isolated_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    rv.set_bool(realm(scope, cid).location.cross_origin_isolated);
+}
+// __dom.setWorkerSecure(secure) — whether the calling realm, a worker's, is a secure context (`worker_secure`).
+fn set_worker_secure(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let secure = args.get(0).is_true();
+    let cid = realm_id(scope, &args);
+    realm(scope, cid).location.worker_secure = Some(secure);
 }
 impl RealmArena {
     // Whether realm `cid`'s agent cluster is origin-keyed (HTML "obtain a similar-origin window agent"), its document's

@@ -1498,8 +1498,11 @@ impl RealmArena {
         None
     }
     // Whether realm `realm`'s environment is a secure context (HTML "is a secure context"), by its top-level creation URL
-    // (`url_ops::secure_top_level`).
+    // (`url_ops::secure_top_level`) — a worker's as it was made.
     pub(crate) fn secure_context(&self, realm: i32) -> bool {
+        if let Some(secure) = self.realm_state(realm).and_then(|s| s.location.worker_secure) {
+            return secure;
+        }
         let id = crate::session_history::traversable_id_of(self, self.top_level_realm(realm));
         self.top_level_creation_url(realm).is_some_and(|url| crate::url_ops::secure_top_level(&url, crate::session_history::loopback_stand_in_of(id)))
     }

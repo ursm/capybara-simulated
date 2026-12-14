@@ -37,6 +37,24 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "setUserAgent", set_user_agent_op, context_id);
     register(scope, ns, "onLine", on_line_op, context_id);
     register(scope, ns, "setOnLine", set_on_line_op, context_id);
+    register(scope, ns, "beaconURL", beacon_url_op, context_id);
+}
+
+// __dom.beaconURL(url) -> the URL `sendBeacon` posts to (Beacon step 3): `url` parsed by the URL parser — UTF-8, whatever
+// the document's encoding — against the relevant settings object's API base URL, its document's base URL; a TypeError for
+// one that does not parse, or whose scheme is not "http" or "https". (Chrome and Firefox encode its query in the
+// document's encoding: `%E9` for `é` on a windows-1252 page, where the spec's parser makes `%C3%A9`.)
+fn beacon_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let url = args.get(0).to_rust_string_lossy(scope);
+    let cid = realm_id(scope, &args);
+    let base = crate::document_init::api_base_url(scope, cid);
+    let parsed = ada_url::Url::parse(&url, Some(&base)).ok();
+    let words = match &parsed {
+        Some(parsed) if matches!(parsed.protocol(), "http:" | "https:") => return rv.set(crate::subresource_obtain::text(scope, parsed.href())),
+        Some(_) => "Beacons are only supported over HTTP(S).",
+        None => "Invalid URL",
+    };
+    crate::clone::throw_type_error(scope, &format!("Failed to execute 'sendBeacon' on 'Navigator': {words}"));
 }
 
 // The two strings NavigatorID takes from the user agent: the string itself, and `appVersion`'s — what follows its

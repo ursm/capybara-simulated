@@ -188,14 +188,20 @@ fn text_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
 
 // __dom.geolocationRequest(partition, watchId, timeout, now) -> [accuracy, latitude, longitude, altitude,
 // altitudeAccuracy, heading, speed, timestamp] of the position a request acquires (`Geolocation::request`) — null for
-// each of the nullable coordinates it has none of — or the code of the error it meets.
+// each of the nullable coordinates it has none of — or the code of the error it meets: for a document that is not fully
+// active, POSITION_UNAVAILABLE; for a context that is no secure one, Geolocation's permission denied (Chrome and Firefox on
+// a LAN IP alike).
 fn request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let partition = partition_arg(scope, &args, 0);
     let watch = args.get(1).int32_value(scope).unwrap_or(0);
     let timeout = args.get(2).uint32_value(scope).unwrap_or(0);
     let now = args.get(3).number_value(scope).unwrap_or(0.0);
-    let Some(geolocation) = state(scope, &args) else { return rv.set_uint32(POSITION_UNAVAILABLE) };
-    let p = match geolocation.request(session_source(partition), watch, timeout, now) {
+    let cid = realm_id(scope, &args);
+    let active = realm(scope, cid).navigables.fully_active(cid);
+    let secure = realm(scope, cid).secure_context(cid);
+    let Some(geolocation) = state(scope, &args).filter(|_| active) else { return rv.set_uint32(POSITION_UNAVAILABLE) };
+    let source = if secure { session_source(partition) } else { Source::Denied };
+    let p = match geolocation.request(source, watch, timeout, now) {
         Ok(p) => p,
         Err(code) => return rv.set_uint32(code),
     };
@@ -210,8 +216,14 @@ fn request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.geolocationWatch() -> a new watch id, among the realm's watch ids.
+// __dom.geolocationWatch() -> a new watch id, among the realm's watch ids: 0 for a document that is not fully active, whose
+// request is no watch's.
 fn watch_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_int32(0);
+    let cid = realm_id(scope, &args);
+    if !realm(scope, cid).navigables.fully_active(cid) {
+        return;
+    }
     let Some(geolocation) = state(scope, &args) else { return };
     geolocation.last_watch = geolocation.last_watch.wrapping_add(1).max(1);
     geolocation.watches.insert(geolocation.last_watch);
