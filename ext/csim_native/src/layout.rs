@@ -1008,9 +1008,12 @@ impl Input {
     }
     // The content height percentages of this box's are of: its definite one, or the one its aspect ratio gives a single-line
     // flex column, a floor to its content (`with_ratio_height`, which leaves no other's height automatic) — NaN where it has
-    // neither: a `min-height` makes no height definite.
+    // neither: a `min-height` makes no height definite, but where the height is the INLINE size of a vertical flex container.
+    // (A gap: it is the size the container comes to that they are of, which is more where its content is longer.)
     fn percentage_h(&self) -> f64 {
-        self.definite_content_h().unwrap_or(if self.aspect > 0.0 && is_auto(self.height) { self.content_h_or_floor() } else { f64::NAN })
+        let inline = self.display == DISPLAY_FLEX && self.block_axis_is_x && !self.flex_main_is_x;
+        let floored = inline || (self.aspect > 0.0 && is_auto(self.height));
+        self.definite_content_h().unwrap_or(if floored { self.content_h_or_floor() } else { f64::NAN })
     }
     // The content height a flex COLUMN's free space is measured in: the definite content height, else a positive min-height
     // FLOOR, else NaN (nothing to measure against).
@@ -5969,10 +5972,11 @@ fn flex_column_sizes(
         let k = inputs[kids[p]].get();
         let extra = if k.border_box { 0.0 } else { k.edges_y() };
         let basis = k.flex_basis_at(percentage_h);
-        // (…a percentage of an indefinite size is `content`, not `auto`, whatever height the item declares, §7.2.3)
+        // (…a percentage of an indefinite size is `content`, not `auto`, whatever height the item declares, §7.2.3 — and
+        // `auto` in an inline size, which is of its content only to become definite)
         base[p] = if k.flex_basis_kw == 0 && !is_auto(basis) {
             basis + extra
-        } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && k.flex_basis_frac.is_nan() {
+        } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && (k.flex_basis_frac.is_nan() || inline_is_y) {
             decl_h[p]
         } else if k.replaced || k.aspect > 0.0 {
             own_height(p, &width)?

@@ -1954,4 +1954,17 @@ RSpec.describe 'native layout flex' do
         [[0, 0, 300, 60], [0, 0, 120, 60]]
     )
   end
+
+  # The height of a vertical row is its inline size, which is never indefinite once its content has sized it: a percentage is
+  # of that, and an item's own contribution to it what its percentage as `auto` is.
+  it 'measures a percentage against the inline size of a vertical flex container' do
+    expect_boxes(
+      '<div class="m" style="display:flex;writing-mode:vertical-lr;min-height:60px"><div class="m" style="height:100%"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 90, 60], [0, 0, 90, 60]],
+      '<div class="m" style="display:flex;writing-mode:vertical-lr;min-height:60px"><div class="m" style="flex:none;height:50%"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 90, 60], [0, 0, 90, 30]],
+      '<div class="m" style="display:flex;writing-mode:vertical-rl"><div class="m" style="flex:1 1 50%;height:40px"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 90, 40], [0, 0, 90, 40]]
+    )
+  end
 end
