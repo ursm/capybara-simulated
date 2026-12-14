@@ -346,8 +346,8 @@ pub(crate) struct Extent {
 // from the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side
 // when it began (whether its `clear` separates it), the parent's `align` / `<center>` (`legacy_align`) and direction
 // (an inline-start float's side), whether it makes its children items, each of a context of its own, though it skips them
-// and lays them out as blocks (`establishes_bfc`), the viewport (a fixed box's containing block), whether its writing
-// mode, the principal one, is vertical, and the root font size (an `<svg>`'s em attributes).
+// and lays them out as blocks (`establishes_bfc`), the viewport (a fixed box's containing block) and the flow it has, the
+// principal one, and the root font size (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
@@ -355,7 +355,7 @@ pub(crate) struct Ctx {
     parent_rtl: bool,
     items: bool,
     basis: [u64; 2],
-    vertical: bool,
+    principal: Flow,
     root_font_size: u64,
 }
 
@@ -467,7 +467,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         generated: &generated,
         faces,
         basis,
-        vertical: principal_style(arena, root).is_some_and(|s| !s.writing_mode.is_horizontal()),
+        principal: principal_style(arena, root).map_or(Flow::HORIZONTAL, |s| Flow::of(&s)),
         inputs: Vec::new(),
         runs: Vec::new(),
         run_texts: Vec::new(),
@@ -681,8 +681,8 @@ struct Walk<'a> {
     generated: &'a Generated<'a>,
     faces: &'a SharedFaces,
     basis: Basis,
-    // …and whether the principal writing mode, which is that block's, is vertical.
-    vertical: bool,
+    // …and the principal writing mode's flow, which is that block's.
+    principal: Flow,
     inputs: Vec<Input>,
     runs: Vec<Run>,
     run_texts: Vec<RunText>,
@@ -842,6 +842,31 @@ pub(crate) fn flow_sides(style: &ComputedValues) -> [Side; 4] {
     };
     if style.get_inherited_box().direction == Direction::Rtl { [bs, be, ie, is] } else { [bs, be, is, ie] }
 }
+// …and a containing block's, as the alignment of a box between its insets asks of it: the side each PHYSICAL axis starts
+// from, across and down, whether its block axis is the horizontal one, and where a line's left is (`line_left`).
+#[derive(Clone, Copy, PartialEq)]
+struct Flow {
+    starts: [Side; 2],
+    vertical: bool,
+    line_left: Side,
+}
+impl Flow {
+    const HORIZONTAL: Flow = Flow { starts: [Side::Left, Side::Top], vertical: false, line_left: Side::Left };
+    fn of(style: &ComputedValues) -> Flow {
+        let vertical = !style.writing_mode.is_horizontal();
+        Flow { starts: axis_starts(style), vertical, line_left: if vertical { line_left(style) } else { Side::Left } }
+    }
+}
+// The sides an element's flow starts from across and down, whichever of its axes runs either way.
+fn axis_starts(style: &ComputedValues) -> [Side; 2] {
+    let [block, _, inline, _] = flow_sides(style);
+    if matches!(inline, Side::Left | Side::Right) { [inline, block] } else { [block, inline] }
+}
+// The side a line's LEFT is on in a vertical writing mode: the top, but `sideways-lr`'s bottom.
+fn line_left(style: &ComputedValues) -> Side {
+    use style::computed_values::writing_mode::T as WritingMode;
+    if style.get_inherited_box().writing_mode == WritingMode::SidewaysLr { Side::Bottom } else { Side::Top }
+}
 // Does the element's inline axis start at the RIGHT — what moves a line's alignment: `rtl` in a
 // horizontal writing mode, never in a vertical one, whose lines run down.
 fn starts_at_right(style: &ComputedValues) -> bool {
@@ -874,8 +899,7 @@ pub(crate) struct FlexPlan {
     pub(crate) cross_far: bool,
     cross_flip: bool,
     wrap: u8,
-    // …and the side a line's LEFT is on in a vertical writing mode — the top, but `sideways-lr`'s bottom — which a
-    // vertical row's `justify-content: left` / `right` name)
+    // …and the side a line's left is on (`line_left`), which a vertical row's `justify-content: left` / `right` name)
     line_left: Side,
 }
 impl FlexPlan {
@@ -915,11 +939,7 @@ impl FlexPlan {
             cross_far: matches!(cross_start, Side::Right | Side::Bottom),
             cross_flip,
             wrap,
-            line_left: if matches!(style.get_inherited_box().writing_mode, style::computed_values::writing_mode::T::SidewaysLr) {
-                Side::Bottom
-            } else {
-                Side::Top
-            },
+            line_left: line_left(style),
         }
     }
     // `justify-content` as the code the layout reads: physical `left` / `right` resolved against the
@@ -2371,7 +2391,7 @@ impl<'a> Walk<'a> {
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
             items: parent_style.get_box().clone_display().is_item_container(),
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
-            vertical: self.vertical,
+            principal: self.principal,
             root_font_size: root_font_size.to_bits(),
         })
     }
@@ -4014,20 +4034,26 @@ impl<'a> Walk<'a> {
         r.rel_x = 0.0;
         r.rel_y = 0.0;
         // (…in the containing block's axes, where its own alignment is not `auto`, which is `normal` there: CSS Box Alignment 3
-        // §6.1.1, §6.2.1)
+        // §6.1.1, §6.2.1 — `justify-self` along its lines, `align-self` across them, whichever way those run)
         // (…and `normal` fits a table to its content, §6.1.2 there)
-        let cb_style = cb.and_then(|cb| self.style(cb).ok());
-        let reversed = cb_style.as_ref().is_some_and(|cb| starts_at_right(cb));
-        let vertical = cb_style.map_or(self.vertical, |cb| !cb.writing_mode.is_horizontal());
+        let flow = cb.and_then(|cb| self.style(cb).ok()).map_or(self.principal, |cb| Flow::of(&cb));
+        let own_starts = axis_starts(&style);
         let table = self.inputs[at as usize].display == crate::layout::DISPLAY_TABLE;
-        let code = |flags, reversed, own_reversed| {
-            let kw = align_kw(flags);
+        let code = |axis: usize| {
+            let flags = if (axis == 0) == flow.vertical { pos.align_self.0 } else { pos.justify_self.0 };
+            let kw = match align_kw(flags) {
+                Kw::Left if flow.line_left == Side::Bottom => Kw::Right,
+                Kw::Right if flow.line_left == Side::Bottom => Kw::Left,
+                kw => kw,
+            };
+            let far = |side| matches!(side, Side::Right | Side::Bottom);
+            let reversed = far(flow.starts[axis]);
             let own_size = if table && matches!(kw, Kw::Normal | Kw::Auto) { crate::layout::GRID_OWN_SIZE } else { 0 };
             let run_back = if reversed { crate::layout::GRID_REVERSED } else { 0 };
-            safe_code(flags, self_code(kw, false, reversed, own_reversed)) | own_size | run_back
+            safe_code(flags, self_code(kw, false, reversed, far(own_starts[axis]))) | own_size | run_back
         };
-        self.inputs[at as usize].cb_block_axis_is_x = vertical;
-        self.inputs[at as usize].inset_self = [code(pos.justify_self.0, reversed, starts_at_right(&style)), code(pos.align_self.0, false, false)];
+        self.inputs[at as usize].cb_block_axis_is_x = flow.vertical;
+        self.inputs[at as usize].inset_self = [code(0), code(1)];
         Ok(at)
     }
 

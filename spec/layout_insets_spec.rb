@@ -189,4 +189,57 @@ RSpec.describe 'layout insets' do
         [[0, 0, 16, 28], [2, 2, 12, 24]]
     )
   end
+
+  # (CSS Box Alignment 3 §6.1.1, §6.2.1: `justify-self` along the containing block's inline axis, `align-self` along its block
+  # axis, whichever way those run. Chrome and Firefox.)
+  it 'aligns a box between its insets along the lines of its containing block and across them' do
+    expect_boxes(
+      '<div style="position:relative;writing-mode:vertical-lr;height:40px;width:50px"><hr class="m" style="margin:0;position:absolute;top:0;bottom:0;left:0;align-self:center"></div>' =>
+        [[0, 0, 2, 40]],
+      '<div style="position:relative;writing-mode:vertical-lr;height:40px;width:50px"><hr class="m" style="margin:0;position:absolute;top:0;bottom:0;left:0;justify-self:center"></div>' =>
+        [[0, 19, 2, 2]],
+      '<div style="position:relative;writing-mode:vertical-rl;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:20px;height:10px"></div></div>' =>
+        [[30, 0, 20, 10]],
+      '<div style="position:relative;writing-mode:vertical-rl;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:20px;height:10px;align-self:end;justify-self:end"></div></div>' =>
+        [[0, 30, 20, 10]],
+      '<div style="position:relative;writing-mode:vertical-rl;direction:rtl;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:20px;height:10px"></div></div>' =>
+        [[30, 30, 20, 10]],
+      '<div style="position:relative;writing-mode:vertical-lr;height:40px;width:50px"><div class="m" style="writing-mode:vertical-rl;direction:rtl;position:absolute;inset:0;width:20px;height:10px;align-self:self-start;justify-self:self-start"></div></div>' =>
+        [[30, 30, 20, 10]],
+      '<div style="position:relative;writing-mode:vertical-lr;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:20px;height:10px;justify-self:right"></div></div>' =>
+        [[0, 30, 20, 10]],
+      '<div style="position:relative;writing-mode:sideways-lr;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:20px;height:10px;justify-self:right"></div></div>' =>
+        [[0, 0, 20, 10]],
+      '<div style="position:relative;writing-mode:sideways-lr;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:20px;height:10px;justify-self:left"></div></div>' =>
+        [[0, 30, 20, 10]],
+      '<div style="position:relative;height:40px;width:50px"><div class="m" style="writing-mode:vertical-rl;position:absolute;inset:0;width:20px;height:10px;align-self:self-end;justify-self:self-start"></div></div>' =>
+        [[30, 30, 20, 10]],
+      '<div style="position:relative;writing-mode:vertical-lr;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:70px;height:50px;align-self:center;justify-self:center"></div></div>' =>
+        [[0, 0, 70, 50]],
+      '<div style="position:relative;writing-mode:vertical-rl;direction:rtl;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:70px;height:50px;margin:auto"></div></div>' =>
+        [[-10, -10, 70, 50]],
+      '<div style="position:relative;writing-mode:vertical-rl;height:40px;width:50px"><div class="m" style="position:absolute;inset:0;width:20px;height:10px;align-self:safe end"></div></div>' =>
+        [[0, 0, 20, 10]]
+    )
+  end
+
+  # (…and the viewport is the containing block of the principal writing mode. Chrome and Firefox, whose viewports are less tall.)
+  {
+    'direction: rtl'                            => [964, 10],
+    'writing-mode: vertical-rl'                 => [964, 10],
+    'writing-mode: vertical-rl; direction: rtl' => [964, 748],
+    'writing-mode: vertical-lr; direction: rtl' => [10, 748],
+    'writing-mode: sideways-lr'                 => [10, 748]
+  }.each do |css, corner|
+    it "starts a fixed box between its insets where a page of `#{css}` does" do
+      page = "<!doctype html><meta charset=utf-8><style>body { margin: 0 }</style><body><div id=x style='position:fixed;inset:10px;width:50px;height:10px'></div>"
+      s    = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] })
+      s.visit '/'
+
+      # (…as it does once the page is turned by a script)
+      expect(rect_of(s, 'x')).to eq([10, 10, 50, 10])
+      s.execute_script("document.documentElement.style.cssText = '#{css}'")
+      expect(rect_of(s, 'x')).to eq([*corner, 50, 10])
+    end
+  end
 end

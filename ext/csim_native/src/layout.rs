@@ -85,7 +85,7 @@ pub(crate) const GRID_BY_RATIO: u8 = 7;
 pub(crate) const GRID_BASELINE: u8 = 8;
 // …and one on any of them: `safe`, the start where there is no room for it.
 pub(crate) const GRID_SAFE: u8 = 16;
-// …and two on an out-of-flow box's (`Input::inset_self`): its containing block's axis runs back from the right, and it keeps
+// …and two on an out-of-flow box's (`Input::inset_self`): its containing block's axis runs back from the far side, and it keeps
 // its own size in the room where `normal` fills that (a table).
 pub(crate) const GRID_REVERSED: u8 = 32;
 pub(crate) const GRID_OWN_SIZE: u8 = 64;
