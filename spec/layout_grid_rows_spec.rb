@@ -83,6 +83,17 @@ RSpec.describe 'grid rows' do
     )
   end
 
+  it 'is as wide as an item of a percentage height is in the row a definite height gives it' do
+    expect_boxes(
+      '<div class="m" style="float:left;display:grid;height:60px"><canvas class="m" width="20" height="10" style="height:100%"></canvas></div>' =>
+        [[0, 0, 120, 60], [0, 0, 120, 60]],
+      '<div style="display:flex;justify-content:space-between"><a class="m" style="display:grid;height:40px;grid-template-columns:auto auto"><canvas class="m" width="20" height="10" style="height:100%"></canvas><b class="m">Brand</b></a><div>menu</div></div>' =>
+        [[0, 0, 128, 40], [0, 0, 80, 40], [80, 0, 48, 40]],
+      '<div class="m" style="float:left;display:grid;height:60px;grid-template-rows:20px 1fr"><canvas class="m" width="20" height="10" style="height:100%"></canvas><canvas class="m" width="20" height="10" style="height:100%"></canvas></div>' =>
+        [[0, 0, 80, 60], [0, 0, 40, 20], [0, 20, 80, 40]]
+    )
+  end
+
   it 'sizes the rows of a template and the implicit ones' do
     expect_boxes(
       '<div style="display:grid;grid-template-rows:30px 50px"><div class="m">a</div><div class="m">b</div><div class="m">c</div></div>' =>

@@ -1026,7 +1026,7 @@ fn area_height_ahead(tracks: Tracks, rows: &[Track], open: Option<usize>, gap: f
         return sum + gaps;
     }
     match open {
-        Some(at) if tracks.range().contains(&at) && (rows[at].flex().is_some() || (stretch && rows[at].max == Max::Auto)) => {
+        Some(at) if !is_auto(size) && tracks.range().contains(&at) && (rows[at].flex().is_some() || (stretch && rows[at].max == Max::Auto)) => {
             let others = (0..rows.len()).filter(|k| !tracks.range().contains(k)).filter_map(|k| rows[k].definite_max()).sum::<f64>();
             (size - others - gap * (rows.len() - tracks.len) as f64).max(0.0)
         }
@@ -1097,8 +1097,9 @@ impl<'a> Laid<'a> {
         let open = open.next().filter(|_| open.next().is_none());
         self.pass.column_contributions(&self.kids, &self.cells, columns, self.gaps[0], definite, &|k| {
             let tracks = self.cells[k][1];
-            // (…not a replaced item's, whose own height may be what its row is sized by)
-            if self.pass.inputs[self.kids[k]].get().replaced && rows[tracks.range()].iter().any(|t| t.definite_max().is_none()) {
+            // (…not a replaced item's, whose own height may be what its row is sized by — where the rows are sized after,
+            // and the columns again: an intrinsic width has no second look)
+            if definite && self.pass.inputs[self.kids[k]].get().replaced && rows[tracks.range()].iter().any(|t| t.definite_max().is_none()) {
                 return f64::NAN;
             }
             area_height_ahead(tracks, rows, open, self.gaps[1], self.rows_room.size, n.grid_align == GRID_STRETCH)

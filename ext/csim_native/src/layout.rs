@@ -7349,10 +7349,10 @@ fn measure_table(
 // nothing in an intrinsic measure (CSS Sizing 3), never the used box a parent may have written nor the cbW-resolved
 // edges a laid-out box uses. Floats pack on a line inside a block container as inline boxes would. `None` for what
 // isn't measured: an unmodelled run. `intrinsic_widths` is a pure function of the RECORD TREE's DECLARED sizing, which
-// no pass ever changes (a parent does write its children's USED sizes — their percentages resolved,
-// `with_percent_sizes` — but no intrinsic measure reads those; and nothing under it touches `boxes` or `failed`), and of
-// the one size a parent may adjust for the question: the box's own HEIGHT, which a ratio takes a width from
-// (`HeldCross`, `grid.rs` `in_area`) — so within one pass each node's answer is asked once a height and kept.
+// no pass ever changes, and of the one size a parent resolves for the question: the box's own HEIGHT, which a ratio takes a
+// width from (`content_intrinsic` the percentage ones, `HeldCross` and `grid.rs` `in_area` a stretch or an area; nothing
+// under it touches `boxes` or `failed`) — so within one pass each node's answer is asked once a height and kept. The USED
+// heights a layout before the question left in the records are none of it: each measure writes its children's anew.
 // Without the memo every shrink-to-fit route re-walks the whole subtree under it, and since `writing-mode` INHERITS, a
 // vertical page asks for EVERY nested block: the walk goes O(nodes × depth) (measured: 80 records nested 48 deep took
 // 80 ms, against 17 ms for the same tree with declared widths, and it scaled with DEPTH — 20 / 35 / 79 ms at depth 12 /
@@ -7380,10 +7380,10 @@ impl IwMemo {
     fn install(len: usize) -> Self {
         IwMemo(IW_MEMO.with(|m| m.borrow_mut().replace(IwAnswers { first: vec![None; len], others: Default::default() })))
     }
-    // The height a record is asked at, its bounds with it, in one figure.
+    // The height a record is asked at, its bounds with it — a group's the one it hands its items — in one figure.
     fn key(n: &Input) -> u64 {
         let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(31);
-        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64].into_iter().fold(0, mix)
+        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits()].into_iter().fold(0, mix)
     }
 }
 impl Drop for IwMemo {
@@ -7509,13 +7509,20 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     }
     // (…a percentage height in it of a definite one resolved, as its layout will resolve it — the one percentage an
     // intrinsic width reads, through a ratio: Chrome's `height: 100%` logo of 100x50 is 80 wide in a 40px-tall float, and so
-    // is the float)
-    if let Some(h) = n.definite_content_h().filter(|_| !n.cell_pct_h_child) {
-        for &c in &children[i] {
-            let k = inputs[c].get();
-            if k.pct_h_decl && k.out_of_flow == 0 {
-                inputs[c].set(k.with_percent_heights(h));
-            }
+    // is the float — and one of none `auto` again, whatever a layout before this question resolved it to)
+    let pct_h_basis = if n.anon_group {
+        n.group_pct_h
+    } else if n.cell_pct_h_child || n.display == DISPLAY_GRID {
+        f64::NAN
+    } else {
+        n.definite_content_h().unwrap_or(f64::NAN)
+    };
+    for &c in &children[i] {
+        let k = inputs[c].get();
+        if k.anon_group {
+            inputs[c].set(Input { group_pct_h: pct_h_basis, ..k });
+        } else if k.pct_h_decl && k.out_of_flow == 0 {
+            inputs[c].set(k.with_percent_heights(pct_h_basis));
         }
     }
     match n.display {

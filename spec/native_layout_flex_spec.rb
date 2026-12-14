@@ -1700,4 +1700,17 @@ RSpec.describe 'native layout flex' do
       '<span style="display:inline-block"><div style="display:table-row">aa bb</div></span></td></tr></table>'
     )
   end
+
+  # A line's items are as wide as they ask to be with no height of their own: the one a stretch gives them, and a
+  # percentage of it through a ratio, comes after.
+  it 'asks an item for its width before its line has a height' do
+    expect_boxes(
+      '<div style="display:flex;justify-content:space-between"><div><a style="display:flex"><span class="m" style="flex:1"><canvas class="m" width="20" height="10" style="height:100%;vertical-align:top"></canvas></span><b class="m">Brand</b></a></div><div>menu</div></div>' =>
+        [[0, 0, 20, 22], [0, 0, 44, 22], [20, 0, 48, 22]],
+      '<div style="display:flex;justify-content:space-between"><div><a style="display:flex"><span class="m" style="flex:1"><canvas class="m" width="20" height="10" style="min-height:100%;vertical-align:top"></canvas></span><b class="m">Brand</b></a></div><div>menu</div></div>' =>
+        [[0, 0, 20, 22], [0, 0, 44, 22], [20, 0, 48, 22]],
+      '<div style="display:inline-flex"><div><div style="display:flex"><div class="m" style="flex:1"><div class="m" style="height:100%;aspect-ratio:2"></div></div><b class="m">Brand</b></div></div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 44, 22], [0, 0, 48, 22]]
+    )
+  end
 end
