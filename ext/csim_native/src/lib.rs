@@ -141,6 +141,7 @@ mod worker_delivery;
 mod clock_holds;
 mod fetch_hop;
 mod fetch_plan;
+mod sw_objects;
 mod sw_router;
 mod system_clipboard;
 mod text_setters;
@@ -429,7 +430,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_clear", magnus::function!(sw_registry::clear_for_ruby, 1))?;
     native.define_module_function("sw_any", magnus::function!(sw_registry::any_for_ruby, 1))?;
     native.define_module_function("sw_registrations", magnus::function!(sw_registry::registrations_for_ruby, 1))?;
-    native.define_module_function("sw_versions", magnus::function!(sw_registry::versions_for_ruby, 2))?;
+    native.define_module_function("sw_versions", magnus::function!(sw_registry::versions, 2))?;
     native.define_module_function("sw_claim", magnus::function!(sw_registry::claim_for_ruby, 3))?;
     native.define_module_function("sw_soft_update_later", magnus::function!(sw_registry::soft_update_later_for_ruby, 2))?;
     native.define_module_function("sw_soft_update", magnus::function!(sw_registry::soft_update_for_ruby, 2))?;
@@ -441,9 +442,9 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_job_under_way", magnus::function!(sw_registry::job_under_way_for_ruby, 1))?;
     native.define_module_function("sw_worker_new", magnus::function!(sw_registry::worker_new_for_ruby, 8))?;
     native.define_module_function("sw_note_import", magnus::function!(sw_registry::note_import_for_ruby, 4))?;
-    native.define_module_function("sw_worker", magnus::function!(sw_registry::worker_for_ruby, 2))?;
+    native.define_module_function("sw_worker", magnus::function!(sw_registry::worker, 2))?;
     native.define_module_function("sw_set_worker_state", magnus::function!(sw_registry::set_worker_state_for_ruby, 3))?;
-    native.define_module_function("sw_set_worker_flag", magnus::function!(sw_registry::set_worker_flag_for_ruby, 4))?;
+    native.define_module_function("sw_set_worker_fetch", magnus::function!(sw_registry::set_worker_fetch_for_ruby, 3))?;
     native.define_module_function("sw_worker_live", magnus::function!(sw_registry::worker_live_for_ruby, 2))?;
     native.define_module_function("sw_worker_activated", magnus::function!(sw_registry::worker_activated_for_ruby, 2))?;
     native.define_module_function("sw_match_worker", magnus::function!(sw_registry::match_worker_for_ruby, 4))?;
@@ -462,8 +463,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_forget_client", magnus::function!(sw_registry::forget_client_for_ruby, 2))?;
     native.define_module_function("sw_clients", magnus::function!(sw_registry::clients_for_ruby, 1))?;
     native.define_module_function("sw_set_focus", magnus::function!(sw_registry::set_focus_for_ruby, 3))?;
-    native.define_module_function("sw_client", magnus::function!(sw_registry::client_for_ruby, 4))?;
-    native.define_module_function("sw_match_clients", magnus::function!(sw_registry::match_clients_for_ruby, 5))?;
     native.define_module_function("sw_schedule_job", magnus::function!(sw_registry::schedule_job_for_ruby, 12))?;
     native.define_module_function("sw_run_job", magnus::function!(sw_registry::run_job_for_ruby, 2))?;
     native.define_module_function("sw_job", magnus::function!(sw_registry::job_for_ruby, 2))?;
@@ -472,8 +471,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_job_evaluated", magnus::function!(sw_registry::job_evaluated_for_ruby, 4))?;
     native.define_module_function("sw_job_worker_gone", magnus::function!(sw_registry::job_worker_gone_for_ruby, 2))?;
     native.define_module_function("sw_queued_jobs", magnus::function!(sw_registry::queued_jobs_for_ruby, 1))?;
-    native.define_module_function("sw_registrations_of_origin", magnus::function!(sw_registry::registrations_of_origin_for_ruby, 3))?;
-    native.define_module_function("sw_match_registration", magnus::function!(sw_registry::match_registration_for_ruby, 4))?;
     native.define_module_function("sw_phase_ended", magnus::function!(sw_registry::phase_ended_for_ruby, 4))?;
     native.define_module_function("sw_hold", magnus::function!(sw_registry::hold_for_ruby, 4))?;
     native.define_module_function("sw_worker_unmade", magnus::function!(sw_registry::worker_unmade_for_ruby, 3))?;
@@ -494,8 +491,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_forget_activating", magnus::function!(sw_registry::forget_activating_for_ruby, 2))?;
     native.define_module_function("sw_update_via_cache", magnus::function!(sw_registry::update_via_cache_for_ruby, 3))?;
     native.define_module_function("sw_navigation_preload", magnus::function!(sw_registry::navigation_preload_for_ruby, 3))?;
-    native.define_module_function("sw_set_navigation_preload", magnus::function!(sw_registry::set_navigation_preload_for_ruby, 4))?;
-    native.define_module_function("sw_registration_settings", magnus::function!(sw_registry::registration_settings_for_ruby, 2))?;
     native.define_module_function("cors_safelisted_request_header", magnus::function!(fetch_rules::cors_safelisted_request_header_for_ruby, 2))?;
     native.define_module_function("cors_safelisted_response_header", magnus::function!(fetch_rules::cors_safelisted_response_header_for_ruby, 1))?;
     native.define_module_function("http_token", magnus::function!(fetch_rules::http_token_for_ruby, 1))?;

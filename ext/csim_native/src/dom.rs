@@ -1032,6 +1032,8 @@ pub(crate) struct RealmArena {
     // its window is same origin-domain keys on — none, the common page's, keeps it a load of a word (realm_location.rs
     // `set_origin_domain`, `give_origin_record`).
     pub(crate) domain_writes: SharedWord,
+    // The service worker registry of its session (sw_registry.rs: its partition, the host's to say, 0 none).
+    pub(crate) sw_registry: u64,
     // Each browsing context group's historical agent cluster key map (HTML): by group and origin, whether the agent
     // cluster of the documents of that origin in it is origin-keyed — the first one's to decide (realm_location.rs
     // `origin_keyed_cluster`).
@@ -3653,6 +3655,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::fetch_request::install(scope, ns, context_id);
     crate::sw_request::install(scope, ns, context_id);
     crate::sw_registry::install(scope, ns, context_id);
+    crate::sw_objects::install(scope, ns, context_id);
     crate::fetch_rules::install(scope, ns, context_id);
     crate::subresource_plan::install(scope, ns, context_id);
     crate::headers::install(scope, ns, context_id);

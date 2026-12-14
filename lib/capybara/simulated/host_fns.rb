@@ -126,7 +126,6 @@ module Capybara
           b.sw_schedule_job(r['kind'], r['scriptURL'], r['scope'], r['updateViaCache'], r['type'], r['registration'], r['base'], r['origin'], r['realm'], r['creatorKey'], r['site'])
         },
         'swRunJob'                     => ->(b, job) { b.sw_run_job(job); nil },
-        'swNoteImport'                 => ->(b, handle, url, body) { b.sw_note_import(handle.to_i, url, body) },
         'workerPostToWorker'           => ->(b, handle, data) { b.worker_post_to_worker(handle, data); nil },
         # ServiceWorker.postMessage from a client, or a service worker → the SW's `message` event (source = the sender).
         'serviceWorkerPostMessage'     => ->(b, handle, data, client, url, sender) { b.service_worker_post_message(handle, data, client, url, sender.to_i); nil },
@@ -141,8 +140,7 @@ module Capybara
         # container, which hands focus to the nested context).
         'focusChanged'                 => ->(b) { b.focus_changed; nil },
         # This realm is a service-worker client: reported by the realm as its document is created (`controller` the worker
-        # that controls it, 0 none) and again as it loads (nil: kept), as only it knows its own URL and frame type. The
-        # registry's partition, which it reads its controller in (sw_registry.rs `swController`).
+        # that controls it, 0 none) and again as it loads (nil: kept), as only it knows its own URL and frame type.
         'noteClient'                   => lambda {|b, r|
           b.sw_note_client(r['realm'], r['url'], r['frameType'], r['controller'], r['origin'], site: r['site'].to_s)
         },
@@ -158,21 +156,9 @@ module Capybara
         # A controlled client aborted a fetch the worker `handle` was asked, or cancelled the stream it answers with, for
         # `reason` (a message's wire). See sw_fetch_abort.
         'swFetchAbort'                 => ->(b, handle, fetch_id, realm, reason) { b.sw_fetch_abort(handle, fetch_id, realm, reason); nil },
-        # A registration's versions `[installing, waiting, active]` (each a worker's handle or null) — what every realm's
-        # registration objects read — and a worker's `[script URL, type, state, registration]`.
-        'swVersions'                   => ->(b, registration) { b.sw_versions(registration) },
-        'swWorker'                     => ->(b, handle) { b.sw_worker(handle) },
         # A version's next lifecycle step, the task the host queued for it (see sw_step).
         'swStep'                       => ->(b, step) { b.sw_step(step); nil },
         'swJobEvaluated'               => ->(b, handle, ok, message) { b.sw_job_evaluated(handle, ok, message); nil },
-        # The registration map as a client of an origin reads it — `[id, scope]` each, in registration order — and the
-        # registration a URL matches (see sw_registrations_of).
-        'swRegistrations'              => ->(b, origin, site) { b.sw_registrations_of(origin, site.to_s) },
-        'swMatchRegistration'          => ->(b, origin, url, site) { b.sw_match_registration(origin, url, site.to_s) },
-        # What a registration's objects read of it, by its number, in a client's realm and the worker's own alike
-        # (Browser#sw_registration_settings) — and its navigation preload state set, a nil field left as it is.
-        'swRegistrationSettings'       => ->(b, id) { b.sw_registration_settings(id) },
-        'swNavPreloadSet'              => ->(b, id, enabled, header) { b.nav_preload_set(id, enabled, header); nil },
         # A frame's navigation (iframe/document load) → its controlling SW's `fetch` event, awaited synchronously — the
         # engine's request of it (frame_response.rs `navigate`), made inside the frame's build, which can't block for a
         # worker still activating (`defer_ok`). Returns the response wire hash, or nil to load from the network. (…its

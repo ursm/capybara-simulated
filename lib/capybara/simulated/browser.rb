@@ -2307,7 +2307,7 @@ module Capybara
       # default. The user-agent also flows into `navigator.userAgent`
       # on every VM rebuild so JS-side UA branches (Discourse's
       # `viewport_based_mobile_mode = false` path) resolve correctly.
-      attr_reader :default_viewport, :default_user_agent, :session_partition, :window_number
+      attr_reader :default_viewport, :default_user_agent, :session_partition, :sw_partition, :window_number
       # Whether the session's pointer is a touchscreen (the driver's `touch:`), whether its media elements play with no
       # user activation (the driver's `autoplay:`), and whether a script opens no window without one (the driver's
       # `popup_blocking:`, off unless it says so), told every document as it boots.
@@ -5828,24 +5828,10 @@ module Capybara
       # out the storage key it would match by, rule 3)
       private def sw_registered? = Native.sw_any(@sw_partition)
 
-
-      # The registration map as a client of `origin` reads it — `[id, scope]` of each registration, in the order made —
-      # the registration `url` matches there (its longest scope covering it), `[id, scope]` or nil.
-      # (…each of the storage key of `origin` and top-level site `site`, the client's: sw_registry.rs)
-      def sw_registrations_of(origin, site) = Native.sw_registrations_of_origin(@sw_partition, site.to_s, origin.to_s)
-      def sw_match_registration(origin, url, site) = Native.sw_match_registration(@sw_partition, site.to_s, origin.to_s, url.to_s)
-
-      # The registration `id`'s versions, `[installing, waiting, active]` (each a worker's handle, nil for none).
-      def sw_versions(id) = Native.sw_versions(@sw_partition, id.to_i).to_a
-
-      # The service worker `handle`, `[script URL, type, state, registration]` (the registration's number, 0 before one
-      # holds it), nil for none.
-      def sw_worker(handle) = Native.sw_worker(@sw_partition, handle.to_i)&.to_a
-
       # Whether the service worker `handle` is redundant, which Run Service Worker fails for: no message, port message or
       # fetch reaches it — a fetch goes to the network. Its isolate is ended only after the realms are told (sw_run,
       # try_clear_uninstalls), and a `statechange` listener of theirs can reach it in between.
-      private def sw_redundant?(handle) = sw_worker(handle)&.dig(2) == 'redundant'
+      private def sw_redundant?(handle) = Native.sw_worker(@sw_partition, handle.to_i)&.[](2) == 'redundant'
 
       # Update Worker State: the worker `handle` in `state`, which every global's ServiceWorker of it takes, its
       # `statechange` fired (and, activated, a client it now controls has its `ready`) — where that is a change. Each a task of
@@ -6401,19 +6387,8 @@ module Capybara
         nil
       end
 
-      # What an object of the registration `id` reads of it: `[updateViaCache mode, preload enabled, preload header
-      # value]` (sw_registry.rs `Settings`) — and its navigation preload state set, a nil one left as it is.
-      def sw_registration_settings(id) = Native.sw_registration_settings(@sw_partition, id.to_i)
-
-      def nav_preload_set(id, enabled, header) = Native.sw_set_navigation_preload(@sw_partition, id.to_i, enabled, header)
-
       # Try Clear Registration for each registration unregistered (sw_registry.rs `try_clear`).
       private def try_clear_uninstalls = sw_run(Native.sw_try_clear(@sw_partition))
-
-      # A SERVICE worker's importScripts and module graph, noted as it evaluates in its script resource map (sw_registry.rs
-      # `ScriptResources`), which an update is byte-checked against. Called from the WORKER's thread: host fns run on their
-      # caller, and the registry is behind its lock.
-      def sw_note_import(handle, url, body) = Native.sw_note_import(@sw_partition, handle.to_i, url.to_s, body.to_s)
 
       # The requests of SW "Update", which `fetch` decides (service_worker.rs `ServiceWorkerUpdate`): the MAIN script, carrying
       # `Service-Worker: script` — servers gate SW scripts on it; imported scripts must NOT (service-worker-header) — of
@@ -6501,11 +6476,9 @@ module Capybara
       # so `matchAll({includeUncontrolled: true})` sees it either way. Reported by the realm itself (js/src/sw-client.js) as
       # its document is created — `controller_handle` the worker HTML "create and initialize a Document object" gave it (0
       # none) — and again once it has loaded (nil: its controller kept), as only the realm knows its URL and frame type.
-      # The registry's partition, which the realm then asks its controller in.
       # (…`site` the top-level site of its storage key: its top-level traversable's)
       def sw_note_client(realm_id, url, frame_type, controller_handle = nil, origin = nil, site: '')
         note_client(@worker_host.client_id(realm_id.to_i), realm_id.to_i, url, 'window', frame_type, controller_handle, origin, site)
-        @sw_partition
       end
 
       # A dedicated / shared WORKER that a service worker controls is a client too — with no
@@ -9056,8 +9029,6 @@ module Capybara
         # Streams a race-network leg already beat — their remaining frames are
         # swallowed by `swFetchStream` (this worker's thread only).
         sw_race_dropped_streams = {}
-        # (…and its origin, whose clients it sees)
-        sw_origin = url_origin(url).to_s
         # The worker's own host functions (HostFns' table is the window's), by the name its bindings call each by: what
         # rides the thread-safe outbox to the window's thread (deliver_worker_messages), and what it asks the registry of
         # from its own thread. Each answers what the bindings read, or nil.
@@ -9097,10 +9068,6 @@ module Capybara
             outbox << {handle: handle, kind: 'sw_claim'}
             true
           },
-          # Its Clients: the registry's clients of its origin as it sees them (sw_registry.rs — behind its lock, so read
-          # from this worker's own thread), `[id, url, type, frame type, controlled by it, focused]` each.
-          'swClientRecord'       => ->(client_id) { Native.sw_client(@sw_partition, handle, sw_origin, client_id.to_s)&.to_a },
-          'swMatchClients'       => ->(include_uncontrolled, type) { Native.sw_match_clients(@sw_partition, handle, sw_origin, !!include_uncontrolled, type.to_s).map(&:to_a) },
           # skipWaiting() — record the flag HERE, on the worker's own thread, before the
           # broadcast is even queued: the activation gate (sw_registry.rs `may_activate`) reads it
           # from the registry's worker, so a broadcast consumed before the registering realm built its
@@ -9115,12 +9082,6 @@ module Capybara
           # host thread concurrently with the fetch-event dispatch the worker is
           # about to (possibly synchronously-blocking) run. See sw_race_network.
           'swRaceNetwork'        => ->(fetch_id, realm_id, request, client) { sw_race_network(fetch_id, realm_id, request, client); nil },
-          # The install handler registered Static Routing API rules (addRoutes) — the
-          # rules themselves live in the worker isolate (evaluated at its dispatch
-          # point); the host records only their EXISTENCE, which keeps a router SW
-          # with no fetch handler dispatchable (sw_registry.rs `Worker::intercepts` consults it).
-          # Recorded on the worker's own thread at post time, like skip_waiting.
-          'swNoteRouterRules'    => -> { Native.sw_set_worker_flag(@sw_partition, handle, 'router', true); nil },
           # …a Soft Update of its registration, come due (`sw_soft_update_later`).
           'swSoftUpdate'         => -> { sw_run_here(Native.sw_soft_update(@sw_partition, handle)); nil },
           # An unsettled ExtendableMessageEvent.waitUntil EXTENDS this worker's lifetime:
@@ -9239,7 +9200,8 @@ module Capybara
         # …the registry's client it is, its controller the one it was made with (`sw_note_worker_client`) — what its
         # `navigator.serviceWorker.controller` reads and its fetch()/XHR route by (sw_registry.rs `swController`) — a
         # service worker none.
-        rt.call('realmIdentify', 'swPartition', @sw_partition) unless service
+        rt.call('setServiceWorkerRegistry', @sw_partition)
+        rt.call('realmIdentify', 'swClient', true) unless service
         # A MODULE worker ({type: 'module'}): the flag drives the classic-only surface
         # (importScripts throws a TypeError); its script evaluates as a real module graph
         # below (eval_module_graph).
@@ -9350,7 +9312,8 @@ module Capybara
               # static imports are fetched here, on this worker's own thread, and each
               # failure (404, non-JS MIME, unresolvable bare specifier) fails the whole
               # evaluation — exactly the classic importScripts contract, spec'd for
-              # modules at fetch time. Each import is recorded (sw_note_import) so the
+              # modules at fetch time. Each import is recorded in its worker's script
+              # resource map (sw_registry.rs `ScriptResources`, behind its lock) so the
               # Update byte-check probes the graph, and the Update PROBE's own recorded
               # responses are consumed first (the fetch-once script resource map — a
               # changed import the probe saw must be the bytes this version runs,
@@ -9371,7 +9334,7 @@ module Capybara
 
                 # (…its MIME type its module type's, held to it as the graph takes it: WorkerRuntime — strict, unlike classic
                 # importScripts' `reaches_app?`-gated check, the Mastodon-Tesseract concession)
-                sw_note_import(handle, abs, source)
+                Native.sw_note_import(@sw_partition, handle.to_i, abs, source)
                 [source, from, type, slept.to_f]
               end
               # (…the time its graph's servers took, its clock moved on by as each module came in: how much later on the
@@ -9421,7 +9384,7 @@ module Capybara
         if service
           # Publish the fetch-handler snapshot (the spec records fetch-handler presence after the script's initial run) on
           # the registry's worker, so a request of a client it controls routes to it only where it intercepts.
-          Native.sw_set_worker_flag(@sw_partition, handle, 'fetch', !!rt.call('swHasFetchListener'))
+          Native.sw_set_worker_fetch(@sw_partition, handle, !!rt.call('swHasFetchListener'))
           sw_fire_event = lambda do |event|
             next unless Native.sw_own_fire(@sw_partition, handle, event)
 

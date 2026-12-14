@@ -208,6 +208,12 @@ fn add_routes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
         return throw_type_error(scope, "the number of router rules exceeds the limit");
     }
     kept.extend(rules);
+    // (…the registry told there are rules, which keeps a worker of no `fetch` listener one a request goes to: sw_registry.rs
+    // `Worker::intercepts`)
+    let arena = crate::dom::realm(scope, cid);
+    if let Some(handle) = arena.realm_state(cid).map(|s| s.identity.worker_handle()) {
+        crate::sw_registry::note_router_rules(arena.sw_registry, handle);
+    }
 }
 
 impl Source {

@@ -33,7 +33,6 @@ pub(crate) const H_FRAME_NAVIGATION: u32 = 20;
 pub(crate) const H_LOAD_BLOCKER_SETTLED: u32 = 21;
 pub(crate) const H_SW_IMPORT: u32 = 22;
 pub(crate) const H_IMPORT_NETWORK: u32 = 23;
-pub(crate) const H_SW_NOTE_IMPORT: u32 = 24;
 const H_LOAD_IMAGE: u32 = 25;
 pub(crate) const H_SCRIPT_START: u32 = 27;
 pub(crate) const H_SCRIPT_TAKE: u32 = 29;

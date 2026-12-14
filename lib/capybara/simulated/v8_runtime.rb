@@ -1104,7 +1104,8 @@ module Capybara
       # …and whether it is cross-origin isolated: its top-level document's, which a frame's shares (its browsing context
       # group's, the browser's to leave for another as a document commits: Browser#leave_browsing_context_group).
       # (…and in its window's browsing context group — realm_location.rs `agent_cluster_key` — and of its session history,
-      # which `history.length` reads: session_history.rs `HISTORIES`)
+      # which `history.length` reads: session_history.rs `HISTORIES` — and its session's service worker registry, which its
+      # Service Worker objects read: sw_objects.rs)
       # (…`group` the browsing context group and its cross-origin isolation of a window `window.open` made in this isolate
       # and of its frames — the one it was opened in, which its host's page may have left since: `window_group` — else
       # the page's)
@@ -1112,6 +1113,7 @@ module Capybara
         name, isolated = group || page_group
         V8Runtime.engine_call(c, 'setBrowsingContextGroup', name, "w#{@browser.object_id}")
         V8Runtime.engine_call(c, 'setSessionHistory', @browser.session_history_id)
+        V8Runtime.engine_call(c, 'setServiceWorkerRegistry', @browser.sw_partition)
         V8Runtime.engine_call(c, 'initRealm', isolated == true)
         V8Runtime.engine_call(c, 'setUserAgent', @browser.default_user_agent) if @browser.default_user_agent
         V8Runtime.network_conditions(c, @browser)

@@ -23,6 +23,8 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use magnus::{IntoValue, IntoValueFromNative, Ruby, Value};
 
+use crate::dom::RealmArena;
+
 // The `realm` of a job no client asked for (Soft Update's: its job's client null).
 const NO_CLIENT: i64 = i64::MIN;
 // SW "stale": a registration a day past its last update check.
@@ -418,7 +420,7 @@ pub(crate) fn registrations_for_ruby(partition: u64) -> Vec<(String, bool, Optio
     p.registrations.iter().filter(|r| r.mapped).map(|r| (r.scope.clone(), r.registered, r.activating, r.serving, r.id, r.site.clone())).collect()
 }
 // The registration `id`'s versions, `[installing, waiting, active]` — none for a registration gone.
-pub(crate) fn versions_for_ruby(partition: u64, id: u32) -> (Option<u32>, Option<u32>, Option<u32>) {
+pub(crate) fn versions(partition: u64, id: u32) -> (Option<u32>, Option<u32>, Option<u32>) {
     let [installing, waiting, active] = lock().existing(partition).and_then(|p| p.by_id(id)).map_or([None; 3], |r| r.versions());
     (installing, waiting, active)
 }
@@ -458,29 +460,34 @@ fn worker_new_living(partition: u64, handle: u32, site: String, script_url: Stri
     lock().partition(partition).workers.insert(handle, worker);
 }
 // …a script it imported as it evaluated, its bytes (`ScriptResources`): the worker's own thread's to say, any time.
-pub(crate) fn note_import_for_ruby(partition: u64, handle: u32, url: String, body: magnus::RString) {
-    let body = crate::fetch_rules::ruby_bytes(body);
+pub(crate) fn note_import(partition: u64, handle: u32, url: String, body: Vec<u8>) {
     if let Some(w) = lock().existing(partition).and_then(|p| p.workers.get_mut(&handle)) {
         if w.state != "redundant" {
             w.resources.note_import(url, body);
         }
     }
 }
-// The worker `handle`: `[script URL, type, state, registration]`, nil for none.
-pub(crate) fn worker_for_ruby(partition: u64, handle: u32) -> Option<(String, String, String, u32)> {
+// …a module's, for the host, which fetches a module worker's graph.
+pub(crate) fn note_import_for_ruby(partition: u64, handle: u32, url: String, body: magnus::RString) {
+    note_import(partition, handle, url, crate::fetch_rules::ruby_bytes(body));
+}
+// The worker `handle`: `[script URL, type, state, registration]`, none for one it has let go.
+pub(crate) fn worker(partition: u64, handle: u32) -> Option<(String, String, String, u32)> {
     let mut reg = lock();
     let w = reg.existing(partition)?.workers.get(&handle)?;
     Some((w.script_url.clone(), w.script_type.clone(), w.state.clone(), w.registration))
 }
-// …what its isolate made known (`flag` "fetch": it has a `fetch` listener, `on` or not; "router": it added rules), from
-// whichever thread. (Whether its thread is gone is its liveness cell's: worker_records.rs `Liveness`.)
-pub(crate) fn set_worker_flag_for_ruby(partition: u64, handle: u32, flag: String, on: bool) {
-    let mut reg = lock();
-    let Some(w) = reg.existing(partition).and_then(|p| p.workers.get_mut(&handle)) else { return };
-    match flag.as_str() {
-        "fetch" => w.fetch = Some(on),
-        "router" => w.router = on,
-        _ => {}
+// …whether it has a `fetch` listener, as its script's evaluation left it — and that it added router rules, from its own
+// thread as it does: what `Worker::intercepts` reads. (Whether its thread is gone is its liveness cell's: worker_records.rs
+// `Liveness`.)
+pub(crate) fn set_worker_fetch_for_ruby(partition: u64, handle: u32, on: bool) {
+    if let Some(w) = lock().existing(partition).and_then(|p| p.workers.get_mut(&handle)) {
+        w.fetch = Some(on);
+    }
+}
+pub(crate) fn note_router_rules(partition: u64, handle: u32) {
+    if let Some(w) = lock().existing(partition).and_then(|p| p.workers.get_mut(&handle)) {
+        w.router = true;
     }
 }
 // …whether its thread is there to answer: none reaped it, nor did it end on its own.
@@ -616,8 +623,9 @@ fn client_facts_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // it is no client.
 fn creation_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope, &args);
-    let Some((partition, id)) = crate::dom::realm(scope, cid).realm_state(cid).and_then(|s| s.identity.sw_client()) else { return };
-    let url = lock().existing(partition).and_then(|p| p.clients.iter().find(|c| c.id == id && c.ready).map(|c| c.url.clone()));
+    let arena = crate::dom::realm(scope, cid);
+    let Some(id) = arena.realm_state(cid).and_then(|s| s.identity.sw_client()) else { return };
+    let url = lock().existing(arena.sw_registry).and_then(|p| p.clients.iter().find(|c| c.id == id && c.ready).map(|c| c.url.clone()));
     if let Some(s) = url.and_then(|u| v8::String::new(scope, &u)) {
         rv.set(s.into());
     }
@@ -632,9 +640,12 @@ fn controller_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     }
     let routing = args.get(0).is_true();
     let cid = crate::dom::realm_id(scope, &args);
-    let state = crate::dom::realm(scope, cid).realm_state(cid);
-    let controller = state.and_then(|s| s.identity.sw_client()).and_then(|(partition, id)| client_controller_of(partition, id));
-    rv.set_uint32(controller.filter(|c| c.1 || !routing).map_or(0, |c| c.0));
+    rv.set_uint32(controller_of(crate::dom::realm(scope, cid), cid, routing));
+}
+// …realm `cid`'s.
+pub(crate) fn controller_of(arena: &RealmArena, cid: i32, routing: bool) -> u32 {
+    let controller = arena.realm_state(cid).and_then(|s| s.identity.sw_client()).and_then(|id| client_controller_of(arena.sw_registry, id));
+    controller.filter(|c| c.1 || !routing).map_or(0, |c| c.0)
 }
 // A navigation's reserved client (Service Workers "Handle Fetch": the request's reserved client, an environment whose
 // execution ready flag is unset) noted as its request reaches a service worker: a record of its id, its URL, its
@@ -748,44 +759,54 @@ pub(crate) fn set_focus_for_ruby(partition: u64, window: u32, chain: Vec<i64>) {
 pub(crate) fn set_active_window_for_ruby(partition: u64, window: u32) {
     lock().partition(partition).active_window = window;
 }
-// The client `id` as the service worker `handle` of `origin` sees it — `[id, url, type, frame type, controlled by it,
-// focused, execution ready]` — nil where it is none, or of another storage key: Clients are of the service worker's
-// (Query Service Worker Client Objects filters on its origin and its top-level site; one whose origin is unknown is none
-// of its). One not execution ready yet is what `Clients.get` waits on.
-#[allow(clippy::type_complexity)]
-pub(crate) fn client_for_ruby(partition: u64, handle: u32, origin: String, id: String) -> Option<(String, String, String, String, bool, bool, bool)> {
+// A client as a service worker sees it.
+pub(crate) struct ClientSeen {
+    pub(crate) id: String,
+    pub(crate) url: String,
+    pub(crate) kind: String,
+    pub(crate) frame_type: String,
+    pub(crate) controlled: bool,
+    pub(crate) focused: bool,
+    pub(crate) ready: bool,
+}
+impl ClientSeen {
+    fn of(p: &Partition, c: &Client, handle: u32) -> Self {
+        ClientSeen {
+            id: c.id.clone(),
+            url: c.url.clone(),
+            kind: c.kind.clone(),
+            frame_type: c.frame_type.clone(),
+            controlled: c.controller == Some(handle),
+            focused: p.focused(c),
+            ready: c.ready,
+        }
+    }
+}
+// The client `id` as the service worker `handle` of `origin` sees it — none where it is none, or of another storage key:
+// Clients are of the service worker's (Query Service Worker Client Objects filters on its origin and its top-level site;
+// one whose origin is unknown is none of its). One not execution ready yet is what `Clients.get` waits on.
+pub(crate) fn client(partition: u64, handle: u32, origin: &str, id: &str) -> Option<ClientSeen> {
     let mut reg = lock();
     let p = reg.existing(partition)?;
     let site = p.worker_site(handle)?;
-    let c = p.clients.iter().find(|c| c.id == id && c.site == site && c.origin.as_deref() == Some(origin.as_str()))?;
-    let (id, url, kind, frame_type, controlled, focused) = client_seen(p, c, handle);
-    Some((id, url, kind, frame_type, controlled, focused, c.ready))
+    let c = p.clients.iter().find(|c| c.id == id && c.site == site && c.origin.as_deref() == Some(origin))?;
+    Some(ClientSeen::of(p, c, handle))
 }
 // …and Clients.matchAll(): every such client of the worker's origin — of `kind` ("all" for every one), controlled by it
 // unless `include_uncontrolled` — the focused ones first, then the rest, each in creation order.
-#[allow(clippy::type_complexity)]
-pub(crate) fn match_clients_for_ruby(
-    partition: u64,
-    handle: u32,
-    origin: String,
-    include_uncontrolled: bool,
-    kind: String,
-) -> Vec<(String, String, String, String, bool, bool)> {
+pub(crate) fn match_clients(partition: u64, handle: u32, origin: &str, include_uncontrolled: bool, kind: &str) -> Vec<ClientSeen> {
     let mut reg = lock();
     let Some(p) = reg.existing(partition) else { return Vec::new() };
     let Some(site) = p.worker_site(handle) else { return Vec::new() };
     let matched = p.clients.iter().filter(|c| {
         c.ready
             && c.site == site
-            && c.origin.as_deref() == Some(origin.as_str())
+            && c.origin.as_deref() == Some(origin)
             && (include_uncontrolled || c.controller == Some(handle))
             && (kind == "all" || c.kind == kind)
     });
     let (focused, rest): (Vec<&Client>, Vec<&Client>) = matched.partition(|c| p.focused(c));
-    focused.into_iter().chain(rest).map(|c| client_seen(p, c, handle)).collect()
-}
-fn client_seen(p: &Partition, c: &Client, handle: u32) -> (String, String, String, String, bool, bool) {
-    (c.id.clone(), c.url.clone(), c.kind.clone(), c.frame_type.clone(), c.controller == Some(handle), p.focused(c))
+    focused.into_iter().chain(rest).map(|c| ClientSeen::of(p, c, handle)).collect()
 }
 impl Partition {
     // Whether client `c` counts as focused (`WindowClient.focused`, `document.hasFocus()`): a realm of the focus chain
@@ -1172,15 +1193,15 @@ pub(crate) fn queued_jobs_for_ruby(partition: u64) -> Vec<u32> {
 // The registrations a Register job made that the map holds for a client of `origin` (its storage key: an opaque one has
 // none) — `[id, scope]` each, in the order made — and Match Service Worker Registration: of those, the one whose scope is
 // the longest prefix of `url` (plain string starts-with on the serialized scope), nil for none.
-pub(crate) fn registrations_of_origin_for_ruby(partition: u64, site: String, origin: String) -> Vec<(u32, String)> {
+pub(crate) fn registrations_of(partition: u64, site: &str, origin: &str) -> Vec<(u32, String)> {
     let mut reg = lock();
     let Some(p) = reg.existing(partition) else { return Vec::new() };
-    of_key(p, &site, &origin).map(|r| (r.id, r.scope.clone())).collect()
+    of_key(p, site, origin).map(|r| (r.id, r.scope.clone())).collect()
 }
-pub(crate) fn match_registration_for_ruby(partition: u64, site: String, origin: String, url: String) -> Option<(u32, String)> {
+pub(crate) fn match_registration(partition: u64, site: &str, origin: &str, url: &str) -> Option<(u32, String)> {
     let mut reg = lock();
     let p = reg.existing(partition)?;
-    let matched = of_key(p, &site, &origin).filter(|r| url.starts_with(&r.scope));
+    let matched = of_key(p, site, origin).filter(|r| url.starts_with(&r.scope));
     matched.max_by_key(|r| r.scope.len()).map(|r| (r.id, r.scope.clone()))
 }
 // …of the storage key whose top-level site is `site` and whose origin is `origin`.
@@ -1812,13 +1833,13 @@ pub(crate) fn navigation_preload_for_ruby(partition: u64, site: String, scope: S
 }
 // What an object of the registration `id` reads of it: `[updateViaCache mode, preload enabled, preload header value]`,
 // none for no registration of the session's — and its navigation preload state set, a nil one left as it is.
-pub(crate) fn registration_settings_for_ruby(partition: u64, id: u32) -> Option<(Option<String>, bool, String)> {
+pub(crate) fn registration_settings(partition: u64, id: u32) -> Option<(Option<String>, bool, String)> {
     lock().existing(partition)?.settings(id).map(|s| {
         let (enabled, header) = s.preload();
         (s.update_via_cache.clone(), enabled, header)
     })
 }
-pub(crate) fn set_navigation_preload_for_ruby(partition: u64, id: u32, enabled: Option<bool>, header: Option<String>) {
+pub(crate) fn set_navigation_preload(partition: u64, id: u32, enabled: Option<bool>, header: Option<String>) {
     let mut reg = lock();
     let Some(s) = reg.existing(partition).and_then(|p| p.settings(id)) else { return };
     s.preload_enabled = enabled.unwrap_or(s.preload_enabled);
@@ -1928,17 +1949,17 @@ mod tests {
         };
         worker_new(p, 1, a.clone(), "https://other.test/sw.js".into(), "classic".into(), Vec::new(), 0);
         part(p, |q| q.workers.get_mut(&1).expect("a worker made").registration = id);
-        assert_eq!(registrations_of_origin_for_ruby(p, a.clone(), other.clone()), [(id, "https://other.test/".to_owned())]);
-        assert_eq!(registrations_of_origin_for_ruby(p, other.clone(), other.clone()), []);
-        assert_eq!(match_registration_for_ruby(p, other.clone(), other.clone(), "https://other.test/x".into()), None);
+        assert_eq!(registrations_of(p, &a, &other), [(id, "https://other.test/".to_owned())]);
+        assert_eq!(registrations_of(p, &other, &other), []);
+        assert_eq!(match_registration(p, &other, &other, "https://other.test/x"), None);
         assert_eq!(number_at(p, other.clone(), "https://other.test/".into()), 0);
         let navigation = |site: &str| match_worker_for_ruby(p, site.into(), "https://other.test/x".into(), "navigation".into()).map(|m| m.0);
         assert_eq!((navigation(&a), navigation(&other)), (Some(1), None));
         note_client_for_ruby(p, "third".into(), 0, a.clone(), "https://other.test/f".into(), "window".into(), "nested".into(), Some(other.clone()), None);
         note_client_for_ruby(p, "first".into(), 0, other.clone(), "https://other.test/".into(), "window".into(), "top-level".into(), Some(other.clone()), None);
-        let seen: Vec<String> = match_clients_for_ruby(p, 1, other.clone(), true, "all".into()).into_iter().map(|c| c.0).collect();
+        let seen: Vec<String> = match_clients(p, 1, &other, true, "all").into_iter().map(|c| c.id).collect();
         assert_eq!(seen, ["third"]);
-        assert!(client_for_ruby(p, 1, other.clone(), "first".into()).is_none());
+        assert!(client(p, 1, &other, "first").is_none());
     }
 
     #[test]
@@ -1975,12 +1996,12 @@ mod tests {
         hold_for_ruby(p, 2, "skip_waiting".into(), true);
         step_for_ruby(p, 2);
         assert_eq!(step_for_ruby(p, 2), [Cmd::State(1, "redundant"), Cmd::Terminate(1), Cmd::Continue(2)]);
-        assert_eq!(versions_for_ruby(p, id), (None, Some(2), Some(1)));
+        assert_eq!(versions(p, id), (None, Some(2), Some(1)));
         assert_eq!(
             continue_for_ruby(p, 2),
             [Cmd::Activate(2), Cmd::Controller(5)]
         );
-        assert_eq!(versions_for_ruby(p, id), (None, None, Some(2)));
+        assert_eq!(versions(p, id), (None, None, Some(2)));
         assert!(queued_steps_for_ruby(p).is_empty());
         assert_eq!(phase_ended_for_ruby(p, 2, "activate".into(), true), [Cmd::QueueStep(2)]);
         assert_eq!(queued_steps_for_ruby(p), [2]);
@@ -2116,12 +2137,12 @@ mod tests {
         assert!(had);
         assert_eq!(cmds, [Cmd::RetryNavs]);
         assert!(registrations_for_ruby(p).is_empty());
-        assert_eq!(versions_for_ruby(p, id), (None, None, Some(1)));
+        assert_eq!(versions(p, id), (None, None, Some(1)));
         assert!(try_clear_for_ruby(p).is_empty());
         // (…the client gone: the versions emptied, then the worker redundant, then ended)
         forget_client_for_ruby(p, "c".into());
         assert_eq!(try_clear_for_ruby(p), [Cmd::State(1, "redundant"), Cmd::Terminate(1)]);
-        assert_eq!(versions_for_ruby(p, id), (None, None, None));
+        assert_eq!(versions(p, id), (None, None, None));
         assert!(retry_navs_for_ruby(p).is_empty());
         assert_eq!(unregister(p, scope()), (false, Vec::new()));
         clear_for_ruby(p);
@@ -2229,9 +2250,9 @@ mod tests {
         part(p, |q| q.workers[&3].life.end());
         assert_eq!(m("https://a.test/y", "client"), Some((1, "https://a.test/".into())));
         // (…one known to have no fetch listener and no rules takes no navigation; rules make it one that does)
-        set_worker_flag_for_ruby(p, 1, "fetch".into(), false);
+        set_worker_fetch_for_ruby(p, 1, false);
         assert_eq!(m("https://a.test/y", "navigation"), None);
-        set_worker_flag_for_ruby(p, 1, "router".into(), true);
+        note_router_rules(p, 1);
         assert_eq!(m("https://a.test/y", "navigation"), Some((1, "https://a.test/".into())));
         assert_eq!(m("https://b.test/", "client"), None);
         clear_for_ruby(p);
@@ -2249,15 +2270,15 @@ mod tests {
         note_client_for_ruby(p, "f".into(), 0, String::new(), "https://a.test/f".into(), "window".into(), "nested".into(), a(), None);
         note_client_for_ruby(p, "x".into(), 0, String::new(), "https://b.test/".into(), "window".into(), "nested".into(), Some("https://b.test".into()), None);
         note_client_for_ruby(p, "k".into(), 0, String::new(), "https://a.test/k.js".into(), "worker".into(), "none".into(), a(), Some(5));
-        let ids = |v: Vec<(String, String, String, String, bool, bool)>| v.into_iter().map(|c| c.0).collect::<Vec<_>>();
-        assert_eq!(ids(match_clients_for_ruby(p, 5, "https://a.test".into(), false, "window".into())), ["w"]);
-        assert_eq!(ids(match_clients_for_ruby(p, 5, "https://a.test".into(), true, "all".into())), ["w", "f", "k"]);
+        let ids = |v: Vec<ClientSeen>| v.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(match_clients(p, 5, "https://a.test", false, "window")), ["w"]);
+        assert_eq!(ids(match_clients(p, 5, "https://a.test", true, "all")), ["w", "f", "k"]);
         note_client_for_ruby(p, "f".into(), 7, String::new(), "https://a.test/f".into(), "window".into(), "nested".into(), a(), None);
         set_focus_for_ruby(p, 0, vec![7]);
-        assert_eq!(ids(match_clients_for_ruby(p, 5, "https://a.test".into(), true, "window".into())), ["f", "w"]);
-        assert!(client_for_ruby(p, 5, "https://a.test".into(), "x".into()).is_none());
+        assert_eq!(ids(match_clients(p, 5, "https://a.test", true, "window")), ["f", "w"]);
+        assert!(client(p, 5, "https://a.test", "x").is_none());
         part(p, |q| q.clients.iter_mut().find(|c| c.id == "f").expect("a client").controller = Some(5));
-        assert_eq!(client_for_ruby(p, 5, "https://a.test".into(), "f".into()).map(|c| (c.4, c.5)), Some((true, true)));
+        assert_eq!(client(p, 5, "https://a.test", "f").map(|c| c.focused), Some(true));
         assert_eq!(client_controller_of(p, "f"), Some((5, true)));
         // Refreshed in place, its controller kept where the refresh carries none, its creation URL kept, gone when
         // forgotten.
@@ -2350,10 +2371,10 @@ mod tests {
         let long = note_registered(p, "https://a.test/x/".into());
         note_registered(p, "https://b.test/".into());
         let a = || "https://a.test".to_owned();
-        assert_eq!(match_registration_for_ruby(p, String::new(), a(), "https://a.test/x/y".into()), Some((long, "https://a.test/x/".into())));
-        assert_eq!(match_registration_for_ruby(p, String::new(), a(), "https://a.test/y".into()), Some((short, "https://a.test/".into())));
-        assert_eq!(match_registration_for_ruby(p, String::new(), "null".into(), "https://a.test/y".into()), None);
-        let of_a: Vec<u32> = registrations_of_origin_for_ruby(p, String::new(), "https://a.test".into()).into_iter().map(|r| r.0).collect();
+        assert_eq!(match_registration(p, "", &a(), "https://a.test/x/y"), Some((long, "https://a.test/x/".into())));
+        assert_eq!(match_registration(p, "", &a(), "https://a.test/y"), Some((short, "https://a.test/".into())));
+        assert_eq!(match_registration(p, "", "null", "https://a.test/y"), None);
+        let of_a: Vec<u32> = registrations_of(p, "", "https://a.test").into_iter().map(|r| r.0).collect();
         assert_eq!(of_a, [short, long]);
         clear_for_ruby(p);
     }
@@ -2406,7 +2427,7 @@ mod tests {
         assert_eq!(registrations_for_ruby(p), [("a/".into(), true, Some(7), None, id, String::new())]);
         activated(p, "a/".into(), 7);
         activated(p, "b/".into(), 7);
-        set_navigation_preload_for_ruby(p, id, Some(true), None);
+        set_navigation_preload(p, id, Some(true), None);
         assert_eq!(navigation_preload_for_ruby(p, String::new(), "a/".into()), Some((true, "true".into())));
         note_activating(p, "a/".into(), 8);
         forget_worker_for_ruby(p, 7);
@@ -2426,14 +2447,14 @@ mod tests {
         assert_eq!(cmds, [Cmd::State(7, "redundant"), Cmd::Terminate(7)]);
         assert_eq!(unregister(p, "a/".into()), (false, Vec::new()));
         assert_eq!(navigation_preload_for_ruby(p, String::new(), "a/".into()), None);
-        assert_eq!(versions_for_ruby(p, id), (None, None, None));
+        assert_eq!(versions(p, id), (None, None, None));
         let again = note_registered(p, "a/".into());
         assert_ne!(again, id);
         // …its settings its objects' still, the one's made at the scope since its own.
-        assert_eq!(registration_settings_for_ruby(p, id), Some((None, true, "true".into())));
-        assert_eq!(registration_settings_for_ruby(p, again), Some((None, false, "true".into())));
+        assert_eq!(registration_settings(p, id), Some((None, true, "true".into())));
+        assert_eq!(registration_settings(p, again), Some((None, false, "true".into())));
         assert!(set_worker_state_for_ruby(p, 7, "redundant".into()));
-        assert_eq!(worker_for_ruby(p, 7), Some(("a/sw.js".into(), "classic".into(), "redundant".into(), id)));
+        assert_eq!(worker(p, 7), Some(("a/sw.js".into(), "classic".into(), "redundant".into(), id)));
         clear_for_ruby(p);
         forget_worker_for_ruby(p, 7);
         assert!(lock().partitions.get(&p).is_none());

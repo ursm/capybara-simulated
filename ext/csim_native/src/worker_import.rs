@@ -11,7 +11,7 @@ use crate::dom::{realm, realm_id};
 use crate::font_files::Terminated;
 use crate::subresource_judge::{facts_of, judge, Consumer, J_WORKER_IMPORT, SRC_NETWORK, SRC_SCHEME, V_CROSS_ORIGIN, V_OK};
 use crate::dom::member;
-use crate::subresource_obtain::{call, text, H_IMPORT_NETWORK, H_SW_IMPORT, H_SW_NOTE_IMPORT};
+use crate::subresource_obtain::{call, text, H_IMPORT_NETWORK, H_SW_IMPORT};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "workerImport", worker_import_op, context_id);
@@ -124,11 +124,11 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
     if verdict & V_OK == 0 {
         return Ok(None);
     }
-    // A service worker's import, by URL, on its registration's record: the Update algorithm byte-checks imports where the
+    // A service worker's import, by URL, in its script resource map: the Update algorithm byte-checks imports where the
     // main script came back identical.
     if service {
-        let (u, h) = (text(scope, url), v8::Integer::new_from_unsigned(scope, handle).into());
-        call(scope, host, H_SW_NOTE_IMPORT, &[u, body, h])?;
+        let bytes = body.to_rust_string_lossy(scope).into_bytes();
+        crate::sw_registry::note_import(realm(scope, cid).sw_registry, handle, url.to_owned(), bytes);
     }
     let muted = verdict & V_CROSS_ORIGIN != 0;
     let base = if muted { "about:blank".to_owned() } else { base.unwrap_or_else(|| url.to_owned()) };
