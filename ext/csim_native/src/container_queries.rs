@@ -209,7 +209,12 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let asked = with_engine(scope, cid, |engine, _| engine.containers.answered.borrow().len()).unwrap_or(0);
     if asked > 0 {
         for _ in 0..asked + 2 {
-            if lay_out(scope).is_none() || !restyle_moved(scope, cid) {
+            if lay_out(scope).is_none() {
+                // (…what the layout threw is the reader's, and nothing else runs over it)
+                with_engine(scope, cid, |engine, _| engine.containers.settled());
+                return false;
+            }
+            if !restyle_moved(scope, cid) {
                 break;
             }
         }
