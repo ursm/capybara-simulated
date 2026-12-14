@@ -6,7 +6,7 @@
 // page's reactions.
 
 use crate::dom::{nid_arg, realm, realm_id, register};
-use crate::validity::{parse_html_integer, parse_non_negative};
+use crate::validity::{parse_html_integer, parse_non_negative, parse_positive};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "reflectNumber", reflect_number, context_id);
@@ -196,7 +196,7 @@ const MARQUEE_LOOP: u32 = 8; // a `<marquee>`'s `loop`: a `long` above zero, els
 const REFUSED_NEGATIVE: i32 = 1;
 const REFUSED_ZERO: i32 = 2;
 
-const MAX_LONG: i64 = 2_147_483_647;
+pub(crate) const MAX_LONG: i64 = 2_147_483_647;
 
 // The getter steps: the content attribute's value parsed, or `default` where it is missing or out of the kind's range.
 pub(crate) fn reflected(value: Option<&str>, kind: u32, default: f64, min: f64, max: f64) -> f64 {
@@ -204,7 +204,7 @@ pub(crate) fn reflected(value: Option<&str>, kind: u32, default: f64, min: f64, 
     match kind {
         LONG => parse_html_integer(value).filter(|v| (-MAX_LONG - 1..=MAX_LONG).contains(v)).map_or(default, |v| v as f64),
         LONG_NON_NEGATIVE | UNSIGNED => parse_non_negative(value).filter(|&v| v <= MAX_LONG as u64).map_or(default, |v| v as f64),
-        UNSIGNED_POSITIVE => parse_non_negative(value).filter(|&v| (1..=MAX_LONG as u64).contains(&v)).map_or(default, |v| v as f64),
+        UNSIGNED_POSITIVE => parse_positive(value).map_or(default, |v| v as f64),
         UNSIGNED_RANGE => parse_non_negative(value).map_or(default, |v| (v as f64).clamp(min, max)),
         DOUBLE => parse_float_value(value).unwrap_or(default),
         DOUBLE_POSITIVE => parse_float_value(value).filter(|&v| v > 0.0).unwrap_or(default),

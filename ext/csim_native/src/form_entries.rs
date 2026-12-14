@@ -71,7 +71,7 @@ impl RealmArena {
                 "textarea" => {
                     let value = self.raw_value_units(n);
                     let hard = n.plain_attr("wrap").is_some_and(|w| w.eq_ignore_ascii_case("hard"));
-                    let cols = n.plain_attr("cols").and_then(crate::validity::parse_non_negative).filter(|&c| c > 0).unwrap_or(20);
+                    let cols = n.plain_attr("cols").and_then(crate::validity::parse_positive).unwrap_or(20);
                     (if hard { hard_wrap(&value, cols as usize) } else { value }, true)
                 }
                 // (…each option selected and not disabled — the first only where it takes one)

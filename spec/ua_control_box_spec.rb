@@ -87,6 +87,73 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(size(s, 'col')).to eq([50, 27])
   end
 
+  # HTML §15.5.6: `(size - 1) * average + maximum` character width of the field's font, and a line tall, whatever it holds.
+  # Chrome's figures; Firefox's maximum is a few px narrower — 52 for the first — and its lines are its own.
+  it 'makes a text field as wide as its `size` in characters of its font' do
+    {
+      'size=4'                                        => [57, 21],
+      'size=1'                                        => [33, 21],
+      'size=10'                                       => [105, 21],
+      'size="4px"'                                    => [57, 21],
+      'size=0'                                        => [185, 21],
+      'size=abc'                                      => [185, 21],
+      'size=2147483648'                               => [185, 21],
+      'type=search size=4'                            => [57, 21],
+      'type=password size=4'                          => [57, 21],
+      'type=email size=4'                             => [57, 21],
+      'size=4 placeholder="a long placeholder"'       => [57, 21],
+      'size=4 style="letter-spacing:5px"'             => [57, 21],
+      'size=4 style="font:16px/22px monospace"'       => [78, 28],
+      'size=20 style="font:16px/22px monospace"'      => [243, 28],
+      'size=4 style="font:24px serif"'                => [92, 33],
+      'size=30 style="font:16px sans-serif"'          => [307, 24],
+      # (…the line no shorter than `normal`, which both engines floor it at)
+      'size=4 style="line-height:1px"'                => [57, 21],
+      'size=4 style="line-height:16px"'               => [57, 22],
+      'size=4 style="font:16px/4px monospace"'        => [78, 28]
+    }.each do |attributes, box|
+      expect([attributes, size(page_with("<input id=t #{attributes}>"), 't')]).to eq([attributes, box])
+    end
+  end
+
+  # A number field has no `size` (HTML §4.10.5): it is as wide as what its bounds and its step are written in, and its
+  # spinner, or as a text field without a `size` where one is missing. (Chrome; Firefox is 2px narrower, 5 without
+  # bounds, and takes the `size`: 70.)
+  it 'makes a number field as wide as its bounds' do
+    {
+      'min=0 max=10'                => 56,
+      'min=-5 max=5'                => 56,
+      'min=0 max=100 step=0.01'     => 88,
+      'min=-0 max=5'                => 48,
+      'min=0 max=1e21'              => 48,
+      'min=0 max=3.4028235e38'      => 104,
+      'min=0 max=10 style="zoom:2"' => 111,
+      'size=4'                      => 185,
+      'max=1000000'                 => 185,
+      'min=0 max=10 step=any'       => 185
+    }.each do |attributes, width|
+      expect([attributes, size(page_with("<input id=n type=number #{attributes}>"), 'n').first]).to eq([attributes, width])
+    end
+  end
+
+  # …and what holds one is as wide as it asks. (Chrome; Firefox's field is 52.)
+  it 'gives a container the width of its field' do
+    s = page_with('<div style="display:grid;grid-template-columns:auto 1fr;width:300px"><input id="g" size="4"><div>b</div></div>' \
+                  '<div style="display:flex;width:40px"><input id="x" size="4"></div>' \
+                  '<div id="m" style="width:min-content"><input size="4"></div>' \
+                  '<div id="f" style="float:left"><input size="4"></div>')
+    expect(%w[g x m f].map {|id| size(s, id)[0] }).to eq([57, 57, 57, 57])
+  end
+
+  it 'sizes a field again as its attributes change' do
+    s   = page_with('<input id="t">')
+    got = ['t.size = 4', 't.removeAttribute("size")', 't.type = "number"; t.min = 0; t.max = 10', 't.step = "any"'].map {|js|
+      s.execute_script("const t = document.getElementById('t'); #{js}")
+      size(s, 't')[0]
+    }
+    expect(got).to eq([57, 185, 56, 185])
+  end
+
   it 'takes an option\'s label the way HTML defines it' do
     s = page_with('<select id="e"><option label="">a wide option text here</option></select>' \
                   '<select id="g1"><optgroup label="a very long group label indeed"><option>x</option></optgroup></select>' \
@@ -272,9 +339,11 @@ RSpec.describe 'UA stylesheet: the form-control box' do
   it 'makes a listbox as tall as the rows it shows' do
     s = page_with('<select id="s4" size="4"><option>one</option></select>' \
                   '<select id="m" multiple><option>one</option></select>' \
-                  '<select id="one" multiple size="1"><option>one</option></select>')
+                  '<select id="one" multiple size="1"><option>one</option></select>' \
+                  '<select id="over" multiple size="2147483648"><option>one</option></select>')
     expect(size(s, 's4')[1]).to eq(70)   # Chrome: 70 (4 rows of 17, plus the 1px border)
     expect(size(s, 'm')[1]).to  eq(70)   # a bare `multiple` shows 4 rows
+    expect(size(s, 'over')[1]).to eq(70) # …as one whose `size` is past a `long`'s (Firefox)
     # An explicit `size="1"` is one row — but with `multiple` still a list box (HTML rendering §15.5.15: "multiple
     # attribute present, or … display size greater than 1"), white as Firefox draws it; Chrome draws a drop-down there.
     expect(size(s, 'one')[1]).to eq(19)

@@ -1570,6 +1570,25 @@ pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::
 }
 // The room a drop-down's arrow takes beside its widest option.
 const SELECT_ARROW: f64 = 20.0;
+// …and a number field's spinner beside its digits, where its bounds say how many (`number_columns`).
+const NUMBER_SPINNER: f64 = 15.0;
+// The characters the numbers a number field takes are written in: the longest integer part of its `min`, `max` and `step`
+// and the longest fraction, with the point before it — of a number JavaScript writes with a positive exponent, its
+// significant digits. None where one of the bounds is missing or its step is `any`: such a field is as wide as one without
+// bounds. (HTML leaves it to the engine; Chrome and Firefox alike.)
+fn number_columns(node: &crate::dom::NodeData) -> Option<f64> {
+    let number = |name: &str| node.get_attr(name).and_then(crate::input_value::parse_float);
+    if node.get_attr("step").is_some_and(|s| s.eq_ignore_ascii_case("any")) {
+        return None;
+    }
+    let written = [number("min")?, number("max")?, number("step").unwrap_or(1.0)].map(|n| {
+        // (…a −0 as the 0 it is)
+        if n.abs() < 1e21 { (n + 0.0).to_string() } else { format!("{n:e}").split('e').next().unwrap_or_default().replace('.', "") }
+    });
+    let parts = written.iter().map(|n| n.split_once('.').unwrap_or((n, "")));
+    let (whole, fraction) = parts.fold((0, 0), |(w, f), (whole, fraction)| (w.max(whole.len()), f.max(fraction.len())));
+    Some((whole + fraction + usize::from(fraction > 0)) as f64)
+}
 // …and whether that size is its content's, which size containment sets aside: a control's is its label's, its options' or
 // its image's, where it has any, and otherwise the UA's own (Chrome and Firefox: a contained text field or checkbox is as
 // large as any).
@@ -2643,7 +2662,16 @@ impl<'a> Walk<'a> {
                         let label: Vec<u16> = node.plain_attr_units("value").unwrap_or_else(|| default.encode_utf16().collect());
                         self.label_size(id, &label)?
                     }
-                    _ => sized(177.0, 15.0),
+                    // (…a text field its `size` in characters, a number field what its bounds take)
+                    _ => {
+                        let range = (ty == "number").then(|| number_columns(node)).flatten();
+                        let size = node.get_attr("size").filter(|_| ty != "number").and_then(crate::validity::parse_positive);
+                        let columns = range.unwrap_or(size.unwrap_or(20) as f64);
+                        let spinner = if range.is_some() { NUMBER_SPINNER * self.style(id)?.effective_zoom.value() as f64 } else { 0.0 };
+                        let ([avg, max], line) = self.char_widths(id)?;
+                        // (HTML §15.5.6, "converting a character width to pixels")
+                        sized(((columns - 1.0) * avg + max).ceil() + spinner, line)
+                    }
                 }
             }
             "svg" => {
@@ -2663,6 +2691,24 @@ impl<'a> Walk<'a> {
             "progress" => sized(160.0, 16.0),
             _ => return Ok(None),
         }))
+    }
+    // The font a control's text is in: its owner's, on a line no shorter than `normal` in a text field (HTML §15.5.6; Chrome
+    // and Firefox).
+    fn control_font(&mut self, id: NodeId, owner: &ComputedValues, block: &ComputedValues) -> Result<FontInfo, &'static str> {
+        let font = self.font_info(owner, block)?;
+        let node = self.node(id);
+        if node.rendering_tag() != "input" || sized_by_content(node) {
+            return Ok(font);
+        }
+        let face = self.face(owner)?;
+        let lh = font.lh.max(normal_line_height(font.size, face.asc, face.desc, face.gap));
+        Ok(FontInfo { lh, asc: ((lh - font.content_h) / 2.0).floor() + font.content_asc, ..font })
+    }
+    // The average and the maximum character width of a control's font (`FontMetrics::char_widths`), and its line's height.
+    fn char_widths(&mut self, id: NodeId) -> Result<([f64; 2], f64), &'static str> {
+        let style = self.style(id)?;
+        let font = self.control_font(id, &style, &style)?;
+        Ok((crate::font::with_font(font.face, |fm| fm.char_widths(font.size)).unwrap_or_default(), font.lh))
     }
     // A button `<input>`'s content box: its label, a line per line of it, measured in its font (`buttonInputSize`).
     fn label_size(&mut self, id: NodeId, label: &[u16]) -> Result<Intrinsic, &'static str> {
@@ -2847,7 +2893,7 @@ impl<'a> Walk<'a> {
         } else {
             style
         };
-        let font = self.font_info(owner, style)?;
+        let font = self.control_font(id, owner, style)?;
         // (…in the case its `text-transform` lays it out in)
         let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
         let textarea = self.node(id).rendering_tag() == "textarea";

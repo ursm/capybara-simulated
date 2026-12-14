@@ -42,6 +42,9 @@ pub(crate) struct FontMetrics {
     // (U+6C34, CSS Values' "ideographic advance measure"), None where it maps none: what a `cap` and an `ic` are.
     cap_height: f64,
     ideographic: Option<f64>,
+    // …and its average character width (OS/2's `xAvgCharWidth`) and maximum one (the width of `head`'s box around every
+    // glyph), in ems: what a text control is as wide as so many of.
+    char_widths: [f64; 2],
     // Whether it maps any ASCII letter: a face with none (a colour emoji font maps the digits, `#` and `*` for its
     // keycaps, and no letter) sets no text, which falls back to the next family.
     letters: bool,
@@ -194,6 +197,14 @@ impl FontMetrics {
     pub(crate) fn zero_advance(&self) -> f64 {
         self.ascii[b'0' as usize].filter(|&a| a > 0.0).unwrap_or(self.avg)
     }
+    // Its average character width at `size`, in px, no less than that rounded (Chrome's), and its maximum one, rounded and
+    // no less than the average.
+    pub(crate) fn char_widths(&self, size: f64) -> [f64; 2] {
+        let round = crate::walk::js_round;
+        let [avg, max] = self.char_widths.map(|w| f64::from((w * size) as f32));
+        let avg = avg.max(round(avg));
+        [avg, round(max).max(avg)]
+    }
     // …its cap height in ems, None where its file gives none (what a `cap` then takes the ascent for).
     pub(crate) fn cap_height(&self) -> Option<f64> {
         (self.cap_height > 0.0).then_some(self.cap_height)
@@ -307,9 +318,14 @@ impl FontMetrics {
         // bit 1)
         let weight = font.os2().ok().map_or(400.0, |os2| f64::from(os2.us_weight_class()));
         let slanted = font.os2().ok().is_some_and(|os2| os2.fs_selection().bits() & 0x201 != 0) || font.head().ok().is_some_and(|head| head.mac_style().bits() & 0x2 != 0);
+        let avg = total / count as f64;
+        let char_widths = [
+            font.os2().ok().map(|os2| f64::from(os2.x_avg_char_width()) / upem).filter(|&w| w > 0.0).unwrap_or(avg),
+            font.head().ok().map_or(0.0, |head| (f64::from(head.x_max()) - f64::from(head.x_min())) / upem)
+        ];
         Some(FontMetrics {
             ascii,
-            avg: total / count as f64,
+            avg,
             advances: Advances::default(),
             split: None,
             scale: 1.0,
@@ -317,6 +333,7 @@ impl FontMetrics {
             x_height,
             cap_height,
             ideographic,
+            char_widths,
             letters,
             path: "".into(),
             caps: Caps::Normal,
@@ -672,6 +689,7 @@ pub(crate) fn register_scaled(handle: i32, scale: f64) -> i32 {
             x_height: fm.x_height * scale,
             cap_height: fm.cap_height * scale,
             ideographic: fm.ideographic.map(|a| a * scale),
+            char_widths: fm.char_widths.map(|w| w * scale),
             ..fm.clone()
         })
     });

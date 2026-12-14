@@ -55891,8 +55891,6 @@ html/rendering/widgets/input-radio-disabled-checked.html:
 - "!= html/rendering/widgets/input-radio-disabled-checked-notref.html"
 html/rendering/widgets/input-radio-no-centering.html:
 - "== html/rendering/widgets/input-no-centering-ref.html"
-html/rendering/widgets/input-text-size.html:
-- The width depends on a size attribute
 html/rendering/widgets/placeholder-text-overflow-ellipsis.html:
 - "!= html/rendering/widgets/placeholder-text-overflow-ellipsis-notref.html"
 html/rendering/widgets/shadow-dom.html:

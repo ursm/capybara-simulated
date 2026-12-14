@@ -66,6 +66,11 @@ fn trim_ascii_ws(s: &str) -> &str {
 pub(crate) fn parse_non_negative(s: &str) -> Option<u64> {
     parse_html_integer(s).and_then(|v| u64::try_from(v).ok())
 }
+// …one above 0 that fits an IDL `unsigned long` attribute, which a field's `size` and a textarea's `cols` and `rows` are no
+// count without (HTML §2.6.1; Chrome and Firefox size their boxes so too).
+pub(crate) fn parse_positive(s: &str) -> Option<u64> {
+    parse_non_negative(s).filter(|v| (1..=crate::reflect::MAX_LONG as u64).contains(v))
+}
 
 // An exact decimal (coefficient, digits after the point), for a step check a double cannot resolve.
 fn exact_decimal(s: &str) -> Option<(i128, i32)> {

@@ -731,7 +731,7 @@ impl RealmArena {
     // one and 1 for a drop-down.
     pub(crate) fn select_display_size(&self, id: NodeId) -> u64 {
         let Some(n) = self.get(id) else { return 1 };
-        match n.get_attr("size").and_then(crate::validity::parse_non_negative).filter(|&s| s > 0) {
+        match n.get_attr("size").and_then(crate::validity::parse_positive) {
             Some(size) => size,
             None if n.get_attr("multiple").is_some() => 4,
             None => 1,
