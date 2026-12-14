@@ -54,4 +54,19 @@ RSpec.describe 'a custom element registry given to a node' do
       ];
     JS
   end
+
+  it "attaches a shadow root of the scoped registry its host's document has" do
+    expect(read(<<~JS)).to eq([true, true, true, true, true])
+      const doc = document.implementation.createHTMLDocument('');
+      scoped.initialize(doc);
+      doc.body.setHTMLUnsafe('<div><template shadowrootmode=open><b></b></template></div>');
+      const declared = doc.body.firstChild.shadowRoot;
+      return [
+        doc.createElement('div').attachShadow({mode: 'open'}).customElementRegistry === scoped,
+        doc.createElement('div').attachShadow({mode: 'open', customElementRegistry: null}).customElementRegistry === null,
+        document.createElement('div').attachShadow({mode: 'open'}).customElementRegistry === customElements,
+        declared.customElementRegistry === scoped, declared.firstChild.customElementRegistry === scoped
+      ];
+    JS
+  end
 end
