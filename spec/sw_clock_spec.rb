@@ -239,6 +239,107 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
     end
   end
 
+  # …and the page's clock on with its frame's as the frame takes the busy answer, one event loop's: the worker stands there
+  # for the page's requests too. The page stood 700 ms behind, where a request of its own timed out at 350 ms and one
+  # answered in 150 came after its 500 ms timer. Chrome 159 and Firefox 162: `sw`, then `f150 T500`.
+  it "lands an answer in the page at its time after one its frame's request kept the worker busy for" do
+    s = controlled_session
+    s.execute_script(<<~JS)
+      window.log = [];
+      const f = document.createElement('iframe');
+      f.src = '/f';
+      f.onload = async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        await wait(50);
+        await f.contentWindow.fetch('/d.txt?spin=700');
+        await wait(0);
+        log.push(await new Promise((r) => {
+          const x = new XMLHttpRequest();
+          x.open('GET', '/d.txt?ms=20');
+          x.timeout = 350;
+          x.onload = () => r(x.responseText);
+          x.ontimeout = () => r('timeout');
+          x.send();
+        }));
+        fetch('/d.txt?ms=150').then(() => log.push('f150'));
+        setTimeout(() => log.push('T500'), 500);
+      };
+      document.body.append(f);
+    JS
+    log = poll_until(timeout: 20) { l = s.evaluate_script('log'); l.size == 3 && l }
+    expect(log).to eq(%w[sw f150 T500])
+  end
+
+  # A stream's chunks are of no time of their own, each in its turn after the head: one that waits behind a later message
+  # of its frame's holds up none of the page's own worker's, which come at their times among the page's timers. Chrome 159
+  # and Firefox 162: `m20 m60 m120 T200`, the chunks between them.
+  it "holds no message of the page's up for a stream its frame reads" do
+    sw = <<~JS
+      oninstall = () => skipWaiting();
+      onactivate = (e) => e.waitUntil(clients.claim());
+      onfetch = (e) => {
+        if (new URL(e.request.url).pathname !== '/stream') return;
+        e.respondWith(new Response(new ReadableStream({
+          start(c) { for (const t of [0, 50, 110, 130]) setTimeout(() => c.enqueue(new Uint8Array([97])), t); }
+        })));
+      };
+    JS
+    posts = <<~JS
+      onmessage = (e) => {
+        const s = Date.now();
+        while (Date.now() - s < e.data.spin) {}
+        for (const t of e.data.at) setTimeout(() => postMessage('m' + t), t);
+      };
+    JS
+    s = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [sw]]
+      when '/w.js'  then [200, {'content-type' => 'text/javascript'}, [posts]]
+      else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
+      end
+    })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.log = [];
+      (async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const sw = navigator.serviceWorker, claimed = new Promise((r) => { sw.oncontrollerchange = r; });
+        await sw.register('/sw.js');
+        if (!sw.controller) await claimed;
+        const f = document.createElement('iframe');
+        f.src = '/f';
+        await new Promise((r) => { f.onload = r; document.body.append(f); });
+        const w = new Worker('/w.js'), wf = new f.contentWindow.Worker('/w.js');
+        await wait(100);
+        const reader = (await f.contentWindow.fetch('/stream')).body.getReader();
+        await reader.read();
+        (async () => { for (;;) await reader.read(); })();
+        wf.onmessage = () => {};
+        wf.postMessage({spin: 300, at: [0]});
+        w.onmessage = (e) => log.push(e.data);
+        w.postMessage({spin: 0, at: [20, 60, 120]});
+        setTimeout(() => log.push('T200'), 200);
+      })();
+    JS
+    log = poll_until(timeout: 20) { l = s.evaluate_script('log'); l.size == 4 && l }
+    expect(log).to eq(%w[m20 m60 m120 T200])
+  end
+
+  # …and a next page's begins held nowhere: its 100 ms timer is due 100 ms of the virtual clock on, not behind what the
+  # last page's worker had held that one's clock ahead by.
+  it "leaves the next page's timers where they fall due after a busy answer" do
+    s = controlled_session
+    s.execute_script("window.got = false; fetch('/d.txt?spin=700').then(() => { got = true; });")
+    poll_until(timeout: 20) { s.evaluate_script('got') }
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.got = null;
+      const v = RustyRacer.steps.virtualNow();
+      setTimeout(() => { got = RustyRacer.steps.virtualNow() - v; }, 100);
+    JS
+    expect(poll_until(timeout: 20) { s.evaluate_script('got') }).to eq(100)
+  end
+
   # …and on the asking window's clock, whichever window's clock the worker runs on: each window's `Date` is its own
   # virtual clock's, one that ran a 10 s timer chain 10 s from another's, and an answer carries the time it took, from
   # the asking window's own ask (timers.rs `swAnswered`). The time it was given at, carried as it was, read 9.1 s for

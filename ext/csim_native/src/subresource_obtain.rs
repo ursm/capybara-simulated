@@ -1047,7 +1047,7 @@ pub(crate) fn classic_script_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, h
         return Ok(ClassicFetch { request: r, parser, leg });
     }
     // (…its Resource Timing entry begun as it began — a scanned one's as its parse did — on the page's clock)
-    let clock = realm(scope, cid).event_loop.clock;
+    let clock = realm(scope, cid).event_loop.now();
     let since = began.map(|began| (clock - began).max(0.0));
     r.started = now(scope, host)? - since.unwrap_or(0.0);
     if let Some(preloaded) = crate::preload_map::consume(scope, cid, (doc, &r.url, "script", plan), &r.integrity, host)? {
@@ -1146,7 +1146,7 @@ pub(crate) fn classic_script_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, ho
             // parser waiting at nesting level zero, as the worker was asked: Browser#planned_external_asset)
             let mut args = request_args(scope, &r).to_vec();
             if let (true, Some(began)) = (parser, dated) {
-                let since = (realm(scope, cid).event_loop.clock - began).max(0.0);
+                let since = (realm(scope, cid).event_loop.now() - began).max(0.0);
                 args.push(v8::Number::new(scope, since).into());
             }
             call(scope, host, if parser { H_ASSET } else { H_FETCH }, &args)?
@@ -1305,7 +1305,7 @@ fn image_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::
         [text(scope, url), v8::Integer::new_from_unsigned(scope, plan).into(), v8::Integer::new(scope, cid).into()]
     }
     if crate::fetch_rules::fetch_route(url, 0, "") == crate::fetch_rules::ROUTE_NETWORK {
-        let began = realm(scope, cid).event_loop.clock;
+        let began = realm(scope, cid).event_loop.now();
         let mut args = request(scope, url, plan, cid).to_vec();
         args.push(v8::Number::new(scope, began).into());
         let id = call(scope, host, H_IMAGE_START, &args)?.and_then(|id| v8::Local::new(scope, id).uint32_value(scope)).unwrap_or(0);

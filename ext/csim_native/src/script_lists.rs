@@ -188,7 +188,7 @@ fn sheets_blocking(arena: &RealmArena, cid: i32) -> Vec<(bool, f64)> {
 }
 // …how many ms after `clock` the last of those whose load task is queued lands — none for none.
 fn sheets_late(arena: &RealmArena, cid: i32) -> Option<f64> {
-    let clock = arena.event_loop.clock;
+    let clock = arena.event_loop.now();
     sheets_blocking(arena, cid).into_iter().filter(|s| s.0).map(|s| (s.1 - clock).max(0.0)).reduce(f64::max)
 }
 fn lists_of(arena: &mut RealmArena, cid: i32) -> Option<&mut ScriptLists> {
@@ -544,7 +544,7 @@ pub(crate) fn sheet_begins(arena: &mut RealmArena, cid: i32, el: NodeId) {
 // The number of the style sheet `el` blocks scripts with, 0 for none — its load task queued (`queued`) `delay` ms on, which
 // ends it (link_loads.rs).
 pub(crate) fn sheet_queued(arena: &mut RealmArena, cid: i32, el: NodeId, queued: bool, delay: f64) -> u32 {
-    let clock = arena.event_loop.clock;
+    let clock = arena.event_loop.now();
     let Some(sheet) = lists_of(arena, cid).and_then(|lists| lists.sheets.iter_mut().find(|s| s.el == el)) else { return 0 };
     if queued {
         sheet.queued = true;

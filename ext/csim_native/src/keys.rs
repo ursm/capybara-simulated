@@ -1279,7 +1279,7 @@ impl KeyGesture {
                 // A character typed at a select: the option its typeahead search finds picked, its `input` and `change`
                 // fired (Chrome and Firefox: "c" picks "cherry") — the search the run of characters typed at it.
                 if p.plan & TYPEAHEAD != 0 {
-                    let now = arena.event_loop.clock;
+                    let now = arena.event_loop.now();
                     let mut t = self.typeahead.take().filter(|t| t.select == self.to && now - t.at < TYPEAHEAD_TIMEOUT_MS).unwrap_or(Typeahead {
                         select: self.to,
                         search: Vec::new(),

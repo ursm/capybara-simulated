@@ -107,7 +107,7 @@ fn load_gate_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let due = args.get(5).number_value(scope).unwrap_or(0.0);
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
-    let due_at = arena.event_loop.clock + due.max(0.0);
+    let due_at = arena.event_loop.now() + due.max(0.0);
     let frame = el.and_then(|el| arena.get(el)).is_some_and(|n| n.is_html_named("iframe") || n.is_html_named("frame"));
     let order = arena.task_place(cid, speculative);
     let Some(gates) = gates_of(scope, cid) else { return rv.set_uint32(0) };

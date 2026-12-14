@@ -56,8 +56,8 @@ fn at_clock(engine: &mut StyleEngine, now: f64) {
 }
 
 // The time to the next frame an animation the style engine of realm `realm` runs is due one at — waiting on a frame (0),
-// or running to an end its events and its finished state fall at — on its document timeline; none for none, and for a realm
-// the engine styles nothing of.
+// or running to an end its events and its finished state fall at, on its document timeline — on the event loop's clock,
+// which its timeline may be led ahead of (`EventLoop::now`); none for none, and for a realm the engine styles nothing of.
 pub(crate) fn next_frame_delay_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<f64> {
     let mut delay = None;
     style_op(scope, realm, |scope| {
@@ -70,7 +70,8 @@ pub(crate) fn next_frame_delay_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) 
         at_clock(engine, now);
         delay = engine.web_animations.next_frame_delay();
     });
-    delay
+    let event_loop = &dom(scope).arena.event_loop;
+    delay.map(|delay| if delay > 0.0 { delay + event_loop.now() - event_loop.clock } else { delay })
 }
 // …whether it needs frames at all: what keeps the driver stepping the page.
 pub(crate) fn frames_due(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {

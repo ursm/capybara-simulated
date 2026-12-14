@@ -882,7 +882,7 @@ fn url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>
 // the event loop's clock from `began` (its flight's, for one that joined another's: none of it before now) — a load gate
 // whose due a visit steps to, its entry filed as it lands (`file_image`; at once for one due now).
 pub(crate) fn land_fetched(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, el: NodeId, load: u32, src: &str, start: f64, r: Option<v8::Local<'_, v8::Object>>) -> Result<(), crate::font_files::Terminated> {
-    let clock = crate::dom::dom(scope).arena.event_loop.clock;
+    let clock = crate::dom::dom(scope).arena.event_loop.now();
     let began = r.and_then(|o| crate::dom::member(scope, o, "began")).and_then(|v| v.number_value(scope)).unwrap_or(clock);
     let slept = r.and_then(|o| crate::dom::member(scope, o, "slept")).and_then(|v| v.number_value(scope)).filter(|v| v.is_finite()).unwrap_or(0.0);
     let due = (began + slept - clock).max(0.0);

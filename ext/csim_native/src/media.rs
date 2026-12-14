@@ -642,7 +642,7 @@ pub(crate) fn fetched(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, lo
         MediaFetched::Arrived(resource) => {
             let arena = &mut crate::dom::dom(scope).arena;
             arena.media_arrived.insert(id, resource);
-            let clock = arena.event_loop.clock;
+            let clock = arena.event_loop.now();
             arena.media_mut(id).due = clock + took;
             queue_landing(scope, id, Task::Fetched, took);
         }
@@ -805,9 +805,9 @@ impl RealmArena {
     }
     // …and when, on the clock, the earliest of those has work due: its fetch's landing, else now (its tasks queued now).
     pub(crate) fn media_load_due(&self, cid: i32) -> Option<f64> {
-        let clock = self.event_loop.clock;
+        let (clock, now) = (self.event_loop.clock, self.event_loop.now());
         let delaying = self.media.iter().filter(|&(&id, m)| m.delaying && self.get(id).is_some_and(|n| n.realm == cid));
-        delaying.map(|(_, m)| m.due.max(clock)).reduce(f64::min)
+        delaying.map(|(_, m)| if m.due > clock { m.due } else { now }).reduce(f64::min)
     }
 }
 fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {

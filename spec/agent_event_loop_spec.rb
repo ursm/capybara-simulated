@@ -180,6 +180,264 @@ RSpec.describe 'the event loop of a page and its frames' do
     end
   end
 
+  # …and behind the other realm's of an earlier time: the frame's worker's message, sent at 50, before the page's own
+  # worker's of 100, both waiting for the page's 20 ms timer. Each realm's queue went by itself, the page's first. Chrome
+  # 159 and Firefox 162: `P20 WF50 W100`.
+  it "runs two realms' waiting worker messages in the order they were sent" do
+    log = run(<<~HTML)
+      <!DOCTYPE html><meta charset="utf-8"><title>xsent</title>#{frames}<pre id="out"></pre>
+      <script>
+        const log = [];
+        const src = URL.createObjectURL(new Blob(["onmessage = (e) => { const s = Date.now(); while (Date.now() - s < e.data[1]) {} postMessage(e.data); };"], {type: 'text/javascript'}));
+        onload = () => {
+          const w = new Worker(src), wf = new (document.getElementById('f').contentWindow.Worker)(src);
+          w.onmessage = wf.onmessage = (e) => { if (e.data[1]) log.push(e.data[0]); };
+          w.postMessage(['warm', 0]); wf.postMessage(['warm', 0]);
+          setTimeout(() => {
+            w.postMessage(['W100', 100]);
+            wf.postMessage(['WF50', 50]);
+            setTimeout(() => log.push('P20'), 20);
+            setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 400);
+          }, 300);
+        };
+      </script>
+    HTML
+    expect(log).to eq(%w[P20 WF50 W100])
+  end
+
+  # The time a busy worker's message brought a frame on to is the event loop's, the page's as the frame's: the two read
+  # one `Date`, and a timer of the page's set then falls due its timeout from there, behind a message the same worker then
+  # sends sooner. The frame alone was brought on, and the page's 300 ms timer ran 400 ms ahead of it. Chrome 159 and
+  # Firefox 162: `0 W100 P300`.
+  it "brings the page's clock on with its frame's as a busy worker's message arrives in the frame" do
+    log = run(<<~HTML)
+      <!DOCTYPE html><meta charset="utf-8"><title>xlead</title>#{frames}<pre id="out"></pre>
+      <script>
+        const log = [];
+        const src = URL.createObjectURL(new Blob([`onmessage = (e) => {
+          const s = Date.now();
+          while (Date.now() - s < e.data[1]) {}
+          setTimeout(() => postMessage(e.data[0]), e.data[2]);
+        };`], {type: 'text/javascript'}));
+        onload = () => {
+          const fw = document.getElementById('f').contentWindow, w = new fw.Worker(src);
+          w.onmessage = () => setTimeout(() => {
+            log.push(Math.abs(fw.Date.now() - Date.now()) < 50 ? 0 : fw.Date.now() - Date.now());
+            w.onmessage = (e) => log.push(e.data);
+            w.postMessage(['W100', 0, 100]);
+            setTimeout(() => log.push('P300'), 300);
+            setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 900);
+          }, 0);
+          w.postMessage(['busy', 700, 0]);
+        };
+      </script>
+    HTML
+    expect(log).to eq(%w[0 W100 P300])
+  end
+
+  # …and what the rendering update runs goes on with its timers from there: a transition and the animation frames, of the
+  # page whose own worker was busy as of one whose frame's was. They ran on the virtual clock alone, the 200 ms
+  # transition over before a 50 ms timer, after 40 animation frames. Chrome 159 and Firefox 162: `T50 T100 transitionend
+  # T300`, some 3 frames by T50.
+  {'own' => 'window', "frame's" => "document.getElementById('f').contentWindow"}.each do |whose, window|
+    it "runs the page's transitions and animation frames with its timers after a busy message of its #{whose} worker" do
+      log = run(<<~HTML)
+        <!DOCTYPE html><meta charset="utf-8"><title>xframes</title>#{frames}
+        <style>#box { transition: opacity 200ms } #box.faded { opacity: 0 }</style><div id="box"></div><pre id="out"></pre>
+        <script>
+          const log = [];
+          const src = URL.createObjectURL(new Blob(['onmessage = () => { const s = Date.now(); while (Date.now() - s < 700) {} postMessage(0); };'], {type: 'text/javascript'}));
+          onload = () => {
+            const box = document.getElementById('box'), w = new (#{window}.Worker)(src);
+            w.onmessage = () => {
+              let frames = 0;
+              getComputedStyle(box).opacity;
+              box.ontransitionend = () => log.push('transitionend');
+              box.className = 'faded';
+              const frame = () => { frames++; requestAnimationFrame(frame); };
+              requestAnimationFrame(frame);
+              setTimeout(() => log.push('T50', frames), 50);
+              for (const t of [100, 300]) setTimeout(() => log.push('T' + t), t);
+              setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 400);
+            };
+            w.postMessage(0);
+          };
+        </script>
+      HTML
+      expect(log.values_at(0, 2, 3, 4)).to eq(%w[T50 T100 transitionend T300])
+      expect(log[1].to_i).to be_between(1, 6)
+    end
+
+    # …and one whose end passed as the worker was busy is over as the message comes, its `transitionend` still sent where the
+    # message's handler reverses it, or removes its element: it was let go of as if it had been. Chrome 159 and Firefox
+    # 162 send it as it ends, and so before the message, and none a `transitioncancel`.
+    {'reverses it'         => "box.className = ''; getComputedStyle(box).opacity;",
+     'removes its element' => 'box.remove();'}.each do |what, change|
+      it "sends the end of a transition that passed before a busy message of its #{whose} worker #{what}" do
+        log = run(<<~HTML)
+          <!DOCTYPE html><meta charset="utf-8"><title>xended</title>#{frames}
+          <style>#box { transition: opacity 400ms } #box.faded { opacity: 0 }</style><div id="box"></div><pre id="out"></pre>
+          <script>
+            const log = [];
+            const src = URL.createObjectURL(new Blob(['onmessage = (e) => { const s = Date.now(); while (Date.now() - s < e.data) {} postMessage(e.data); };'], {type: 'text/javascript'}));
+            onload = () => {
+              const box = document.getElementById('box'), w = new (#{window}.Worker)(src);
+              w.onmessage = (e) => {
+                if (e.data === 0) return setTimeout(begin, 100);
+                #{change}
+                setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 200);
+              };
+              const begin = () => {
+                box.ontransitionend = box.ontransitioncancel = (e) => log.push(e.type);
+                box.className = 'faded';
+                setTimeout(() => w.postMessage(700), 50);
+              };
+              w.postMessage(0);
+            };
+          </script>
+        HTML
+        expect(log).to eq(%w[transitionend])
+      end
+    end
+
+    # …but one begun before the message runs from where it began, as the frames a browser renders while the worker is busy
+    # start it: an animation and a transition of the task that posts to the worker, still waiting on their first frame as
+    # its message comes, are over 1000 and 800 ms after that task, not after the message's 700. Chrome 159 and Firefox
+    # 162: `B T50 transitionend T200 finish T400`.
+    it "runs an animation begun before a busy message of its #{whose} worker from where it began" do
+      log = run(<<~HTML)
+        <!DOCTYPE html><meta charset="utf-8"><title>xpending</title>#{frames}
+        <style>#box { transition: opacity 800ms } #box.faded { opacity: 0 }</style><div id="box"></div><pre id="out"></pre>
+        <script>
+          const log = [];
+          const src = URL.createObjectURL(new Blob(['onmessage = (e) => { const s = Date.now(); while (Date.now() - s < e.data) {} postMessage(e.data); };'], {type: 'text/javascript'}));
+          onload = () => {
+            const box = document.getElementById('box'), w = new (#{window}.Worker)(src);
+            w.onmessage = (e) => {
+              if (e.data === 0) return setTimeout(begin, 100);
+              log.push('B');
+              for (const t of [50, 200, 400]) setTimeout(() => log.push('T' + t), t);
+              setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 500);
+            };
+            const begin = () => {
+              box.ontransitionend = () => log.push('transitionend');
+              box.className = 'faded';
+              box.animate([{left: 0}, {left: '9px'}], 1000).onfinish = () => log.push('finish');
+              w.postMessage(700);
+            };
+            w.postMessage(0);
+          };
+        </script>
+      HTML
+      expect(log).to eq(%w[B T50 transitionend T200 finish T400])
+    end
+  end
+
+  # …and what the document loads meanwhile delays its load event, which a visit returns after: the style sheet the
+  # message's handler adds lands its server's time after the message, where the visit's wait for it went by the virtual
+  # clock alone, found it due and not run, and gave up. Chrome 159 and Firefox 162: `B css load`.
+  {'own' => '/', "frame's" => '/framed'}.each do |whose, path|
+    it "returns from a visit once what a busy message of the page's #{whose} worker added has loaded" do
+      worker = <<~HTML
+        <script>
+          const src = URL.createObjectURL(new Blob(['onmessage = () => { const s = Date.now(); while (Date.now() - s < 300) {} postMessage(0); };'], {type: 'text/javascript'}));
+          const w = new Worker(src);
+          w.onmessage = () => top.arrived();
+          w.postMessage(0);
+        </script>
+      HTML
+      session = simulated_session(lambda {|env|
+        case env['PATH_INFO']
+        when '/slow.css' then sleep 0.5; [200, {'content-type' => 'text/css'}, ['']]
+        when '/slow.js'  then sleep 0.4; [200, {'content-type' => 'text/javascript'}, ['']]
+        when '/frame'    then [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{worker}"]]
+        else
+          [200, {'content-type' => 'text/html'}, [<<~HTML]]
+            <!DOCTYPE html><meta charset="utf-8"><title>xload</title>
+            <script>
+              const log = [];
+              onload = () => log.push('load');
+              window.arrived = () => {
+                log.push('B');
+                const link = document.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = '/slow.css';
+                link.onload = () => log.push('css');
+                document.head.append(link);
+              };
+            </script>
+            #{env['PATH_INFO'] == '/framed' ? '<iframe src="/frame"></iframe>' : worker}
+            <script src="/slow.js"></script>
+          HTML
+        end
+      })
+      session.visit path
+      expect(session.evaluate_script('[document.readyState, ...log]')).to eq(%w[complete B css load])
+    end
+  end
+
+  # An image the message's handler asks for lands as far after it as its server took, among the timers set with it: it
+  # landed 100 ms early, its request counted from the virtual clock. Chrome 159 and Firefox 162: `T50 T150 img T300`.
+  it "lands an image its server's time after a busy worker's message asked for it" do
+    session = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'image/png'}, ['']].tap { sleep 0.2 } if env['PATH_INFO'] == '/slow.png'
+
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><meta charset="utf-8"><title>ximage</title><pre id="out"></pre>
+        <script>
+          const log = [];
+          const src = URL.createObjectURL(new Blob(['onmessage = () => { const s = Date.now(); while (Date.now() - s < 700) {} postMessage(0); };'], {type: 'text/javascript'}));
+          onload = () => {
+            const w = new Worker(src);
+            w.onmessage = () => {
+              const image = new Image();
+              image.onerror = () => log.push('img');
+              image.src = '/slow.png';
+              for (const t of [50, 150, 300]) setTimeout(() => log.push('T' + t), t);
+              setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 400);
+            };
+            w.postMessage(0);
+          };
+        </script>
+      HTML
+    })
+    session.visit '/'
+    expect(session).to have_title('done', wait: 10)
+    expect(session.find('#out', visible: :all).text(:all)).to eq('T50 T150 img T300')
+  end
+
+  # …and a request's timeout set after its `send()` counts from that send, at the time the message brought the event loop on
+  # to: counted from the virtual clock, what was left of its 200 ms was as much too little as that had moved since. Chrome
+  # 159 and Firefox 162: `T50 T150 timeout T300`.
+  it "times a request out as long after its send as a timeout set later says, after a busy worker's message" do
+    session = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/plain'}, ['late']].tap { sleep 0.5 } if env['PATH_INFO'] == '/slow.txt'
+
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><meta charset="utf-8"><title>xtimeout</title><pre id="out"></pre>
+        <script>
+          const log = [];
+          const src = URL.createObjectURL(new Blob(['onmessage = () => { const s = Date.now(); while (Date.now() - s < 700) {} postMessage(0); };'], {type: 'text/javascript'}));
+          onload = () => {
+            const w = new Worker(src);
+            w.onmessage = () => {
+              const x = new XMLHttpRequest();
+              x.open('GET', '/slow.txt');
+              x.ontimeout = () => log.push('timeout');
+              x.send();
+              for (const t of [50, 150, 300]) setTimeout(() => { log.push('T' + t); if (t === 50) x.timeout = 200; }, t);
+              setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 400);
+            };
+            w.postMessage(0);
+          };
+        </script>
+      HTML
+    })
+    session.visit '/'
+    expect(session).to have_title('done', wait: 10)
+    expect(session.find('#out', visible: :all).text(:all)).to eq('T50 T150 timeout T300')
+  end
+
   # A frame's document timeline and its animation frame callbacks' time count from ITS time origin, as its
   # `performance.now()` does, whatever the event loop's clock read as it was made. Chrome 156 (two runs): `102 90 90`;
   # Firefox 159 `101 101 101`.

@@ -119,8 +119,10 @@ impl Animations {
     }
 
     // …or let go without canceling (a completed transition, which is over anyway): what a script holding it makes of
-    // it from now on, and gone if nothing does.
+    // it from now on, and gone if nothing does. (…the events it owes its owner queued first: its end may have passed with no
+    // rendering update since, a busy worker's message having led the timeline past it — timers.rs `EventLoop::led`)
     pub(crate) fn let_go(&mut self, id: AnimationId) {
+        self.queue_css_events(id, false);
         let a = self.animations.get_mut(&id).unwrap();
         if let Some(owner) = a.css.as_mut().and_then(|css| css.owner.take()) {
             if let Some(list) = self.css_by_owner.get_mut(&owner.node) {

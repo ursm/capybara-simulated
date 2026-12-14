@@ -1246,14 +1246,14 @@ fn load_due_at(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<f64> {
     if arena.document_states.lifecycle(doc).is_load_fired() {
         return None;
     }
-    let (clock, owed) = (arena.event_loop.clock, frame_loads_owed(arena, cid));
+    let (now, owed) = (arena.event_loop.now(), frame_loads_owed(arena, cid));
     let mut due = arena.realm_state(cid).and_then(|s| s.load_gates.earliest_due());
     let mut earliest = |at: f64| due = Some(due.map_or(at, |d: f64| d.min(at)));
     let fetches = arena.realm_state(cid).map(|s| s.script_lists.landing_fetches()).unwrap_or_default();
     let kids = arena.child_realms(cid);
     for fetch in fetches {
         if let Some(d) = crate::script_fetch::due_in(scope, cid, fetch) {
-            earliest(clock + d);
+            earliest(now + d);
         }
     }
     for kid in kids {
@@ -1266,7 +1266,7 @@ fn load_due_at(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<f64> {
     if let Some(at) = crate::dom::realm(scope, cid).media_load_due(cid) {
         earliest(at);
     }
-    due.or(owed.then_some(clock))
+    due.or(owed.then_some(now))
 }
 impl RealmArena {
     // Whether something delays realm `cid`'s document's load event now: an image's or an audio's request a service worker
@@ -1314,7 +1314,7 @@ impl RealmArena {
                 nav.deferred_at = at;
                 nav.flags &= !DEFERRED_LISTED;
             }
-            let now = self.event_loop.clock;
+            let now = self.event_loop.now();
             let nav = self.frame_navigation(container);
             if flags & CONTEXT_READY != 0 && nav.flags & CONTEXT_READY == 0 {
                 nav.created = Some(now);

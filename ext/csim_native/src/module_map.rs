@@ -348,7 +348,7 @@ fn module_graph_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     keep_host(scope, cid, host);
     let arena = realm(scope, cid);
     let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, None, None, None);
-    let began = arena.event_loop.clock;
+    let began = arena.event_loop.now();
     if let Ok(Some(gid)) = begin_external(scope, cid, url, plan, None, began) {
         rv.set_uint32(gid);
     }
@@ -512,7 +512,7 @@ fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32
     let Some(host) = host_of(scope, cid) else { return Ok(()) };
     let id = next_slot();
     // (…when it began on the page's clock: as long before now as the event loop's clock is past `began`)
-    let started = crate::subresource_obtain::now(scope, host)? - (realm(scope, cid).event_loop.clock - began);
+    let started = crate::subresource_obtain::now(scope, host)? - (realm(scope, cid).event_loop.now() - began);
     let args = [
         text(scope, &key.0),
         v8::Integer::new_from_unsigned(scope, plan).into(),
@@ -587,7 +587,7 @@ fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Glob
 // told it at its next step, a message a client is posted delivered then), and the compile, which evaluates nothing.
 // spec/module_map_spec.rb "runs none of the page's script inside a module's landing")
 fn advance(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, sync: bool) -> Result<Option<f64>, Terminated> {
-    let now = realm(scope, cid).event_loop.clock;
+    let now = realm(scope, cid).event_loop.now();
     let Some(map) = map_of(scope, cid) else { return Ok(None) };
     let Some(graph) = map.graphs.iter_mut().find(|g| g.id == gid) else { return Ok(None) };
     if graph.failed.is_some() {
@@ -793,7 +793,7 @@ pub(crate) fn advance_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32) 
 // next due asks (frame_navigation.rs `load_due_at`, a spin's wait) — the earliest landing it waits on, 0 where one is due
 // or in already (its going on its landing task's: script_lists.rs).
 pub(crate) fn due_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32) -> Option<f64> {
-    let now = realm(scope, cid).event_loop.clock;
+    let now = realm(scope, cid).event_loop.now();
     let map = map_of(scope, cid)?;
     let graph = map.graphs.iter().find(|g| g.id == gid)?;
     if graph.failed.is_some() {
@@ -856,7 +856,7 @@ pub(crate) fn preload_begin(
 ) -> Result<Option<u32>, Terminated> {
     keep_host(scope, cid, host);
     let key = (url, ModuleType::of_destination(destination));
-    let began = realm(scope, cid).event_loop.clock;
+    let began = realm(scope, cid).event_loop.now();
     ensure_fetch(scope, cid, &key, plan, None, integrity, began, kind)?;
     let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]) else { return Ok(None) };
     if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
@@ -1043,7 +1043,7 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     };
     let key = (url, ty);
     let had = map.entries.get(&key).is_some_and(|e| matches!(e, Entry::Ready(..)));
-    let now = realm(scope, cid).event_loop.clock;
+    let now = realm(scope, cid).event_loop.now();
     if ensure_fetch(scope, cid, &key, plan, referrer.as_deref(), None, now, 0).is_err() {
         return;
     }

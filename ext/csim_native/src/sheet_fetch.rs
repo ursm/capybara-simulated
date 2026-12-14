@@ -113,7 +113,7 @@ pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     // (…the one under way, where its link asks again for the request it made: what is left of it)
     let key = format!("{} {url}", plan & PLAN_REQUEST);
     let arena = realm(scope, cid);
-    let clock = arena.event_loop.clock;
+    let clock = arena.event_loop.now();
     if let Some((_, k, due_at)) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.flights.get(&el)) {
         if *k == key {
             return Ok((due_at - clock).max(0.0));
@@ -179,7 +179,7 @@ enum Flight {
 fn begin_flight(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: Option<NodeId>, url: &str, plan: u32, referrer: Option<&str>, began: f64) -> Result<Flight, Terminated> {
     use crate::subresource_obtain::{next_slot, slept_ms, H_SCRIPT_START};
     let arena = realm(scope, cid);
-    let clock = arena.event_loop.clock;
+    let clock = arena.event_loop.now();
     let client = match el.and_then(|el| arena.get(el)).map(|n| n.realm) {
         Some(c) => v8::Integer::new(scope, c).into(),
         None => v8::undefined(scope).into(),
@@ -234,7 +234,7 @@ pub(crate) fn imports_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8:
     if tree.under_way.is_empty() {
         return Ok(TreeLanded::Done(!tree.failed));
     }
-    let next = (tree.due_at - arena.event_loop.clock).max(0.0);
+    let next = (tree.due_at - arena.event_loop.now()).max(0.0);
     if let Some(s) = arena.realm_state_mut(cid) {
         s.sheet_fetches.trees.insert(el, tree);
     }
@@ -251,7 +251,7 @@ pub(crate) fn imports_forget(arena: &mut crate::dom::RealmArena, cid: i32, el: N
 // …how many ms after now the owner's load task is to run for its `@import` tree — the sheet `made` — -1 where it has none
 // (sheet_feed.rs `imports_due`).
 pub(crate) fn imports_due(arena: &mut crate::dom::RealmArena, cid: i32, el: NodeId, made: (u32, u32)) -> f64 {
-    let clock = arena.event_loop.clock;
+    let clock = arena.event_loop.now();
     let Some(tree) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.trees.get(&el)).filter(|t| t.made == Some(made)) else { return -1.0 };
     (tree.due_at - clock).max(0.0)
 }
@@ -862,7 +862,7 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
 // importing it came in — or joined: when its response comes in on the clock. One whose response is in is taken as it is
 // (its slot's answer the document's asset memo's, which its fetch then reads), nothing left of it to wait for.
 fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, import: &mut Import) -> Result<f64, Terminated> {
-    let clock = realm(scope, cid).event_loop.clock;
+    let clock = realm(scope, cid).event_loop.now();
     if crate::fetch_rules::fetch_route(&import.url, 0, "") != crate::fetch_rules::ROUTE_NETWORK {
         return Ok(clock);
     }

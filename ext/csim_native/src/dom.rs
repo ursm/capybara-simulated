@@ -2431,13 +2431,14 @@ impl RealmArena {
         }
         false
     }
-    // Realm `cid`'s document timeline's time: the event loop's clock since the realm's time origin (Web Animations §4.4.2:
-    // a document timeline's current time is zero at its document's time origin, as `performance.now()` is) — a frame's
-    // made 2 s into the page's read 2,000 ms ahead of its `performance.now()` once the clock was the agent's. (Without the
-    // script time `performance.now()` adds: the timeline moves with the rendering updates alone.)
+    // Realm `cid`'s document timeline's time: the event loop's (`EventLoop::now`) since the realm's time origin (Web
+    // Animations §4.4.2: a document timeline's current time is zero at its document's time origin, as
+    // `performance.now()` is) — a frame's made 2 s into the page's read 2,000 ms ahead of its `performance.now()` once
+    // the clock was the agent's. (Without the script time `performance.now()` adds: the timeline moves with the
+    // rendering updates alone.)
     pub(crate) fn timeline_time(&self, cid: i32) -> f64 {
         let origin = self.realm_state(cid).and_then(|s| s.time_origin).map_or(0.0, |o| o.clock());
-        self.event_loop.clock - origin
+        self.event_loop.now() - origin
     }
     // Realm `cid`'s state, whichever realm the arena is in.
     pub(crate) fn realm_state(&self, cid: i32) -> Option<&RealmState> {

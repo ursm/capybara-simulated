@@ -93,7 +93,7 @@ fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, 
                     FontFetch::Done(path) => path,
                     FontFetch::Flight(fetch) => {
                         let arena = realm(scope, cid);
-                        let (id, due, began) = (fetch.id, fetch.due, arena.event_loop.clock);
+                        let (id, due, began) = (fetch.id, fetch.due, arena.event_loop.now());
                         arena.font_files.flights.insert(url.clone(), Flight { fetch, began, waiters: Vec::new() });
                         let args = [v8::Integer::new_from_unsigned(scope, id).into(), v8::Number::new(scope, due).into()];
                         crate::subresource_obtain::call(scope, host, crate::subresource_obtain::H_FONT_LAND, &args)?;
@@ -217,7 +217,7 @@ pub(crate) fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8
     let cancelled = flight.fetch.cancelled();
     let path = crate::subresource_obtain::font_fetch_land(scope, host, flight.fetch)?;
     let arena = realm(scope, cid);
-    let took = arena.event_loop.clock - flight.began;
+    let took = arena.event_loop.now() - flight.began;
     let files = &mut arena.font_files;
     if cancelled {
         files.cancelled = Some(url.clone());

@@ -51,7 +51,7 @@ fn parser_begins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
     let places = arena.event_loop.reserve_speculative();
-    let clock = arena.event_loop.clock;
+    let clock = arena.event_loop.now();
     if let Some(state) = arena.realm_state_mut(cid) {
         state.speculative = Some(places);
         state.parse_began_at = clock;
@@ -60,7 +60,7 @@ fn parser_begins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // When a fetch the realm `cid` begins now began: one the parser's preload scanner saw (`scanned`: markup the parse took
 // from the network, none a `document.write` wrote) as its parse did (`parserBegins`), any other now.
 pub(crate) fn began_at(arena: &mut crate::dom::RealmArena, cid: i32, scanned: bool) -> f64 {
-    let now = arena.event_loop.clock;
+    let now = arena.event_loop.now();
     match arena.realm_state(cid) {
         Some(state) if scanned && state.speculative.is_some() => state.parse_began_at.min(now),
         _ => now,
@@ -139,7 +139,7 @@ pub(crate) fn fetch_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId) -
 // How long after now the fetch `id` of realm `cid` lands — its network leg's time, past the clock as it began; a module
 // graph's as far as can be told without its going on (module_map.rs `due_in`) — none for a fetch it has no more.
 pub(crate) fn due_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> Option<f64> {
-    let clock = realm(scope, cid).event_loop.clock;
+    let clock = realm(scope, cid).event_loop.now();
     let f = fetches_of(scope, cid).and_then(|f| find(f, id))?;
     if let Fetch::Module(gid) = f.fetch {
         return crate::module_map::due_in(scope, cid, gid);

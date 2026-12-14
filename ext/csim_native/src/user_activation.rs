@@ -36,7 +36,7 @@ impl RealmArena {
             descendants.into_iter().filter(|&d| self.origin_key_of(d) == origin).collect()
         };
         let parents: Vec<i32> = std::iter::once(realm).chain(same.iter().copied()).collect();
-        let now = self.event_loop.clock;
+        let now = self.event_loop.now();
         for container in self.unbuilt_frames(&parents) {
             if !self.sandboxes_origin(container) {
                 self.note_unbuilt_activation(container, now);
@@ -81,7 +81,7 @@ impl RealmArena {
     // Whether realm `realm`'s window has transient activation: its last activation timestamp at or before now, less
     // than the transient activation duration ago.
     pub(crate) fn transiently_activated(&self, realm: i32) -> bool {
-        let now = self.event_loop.clock;
+        let now = self.event_loop.now();
         self.realm_state(realm).is_some_and(|s| matches!(s.last_activation, Some(t) if now >= t && now < t + TRANSIENT_DURATION))
     }
     // Whether realm `realm`'s window has sticky activation: it was ever activated (a consumed activation sticks).

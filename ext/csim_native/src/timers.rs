@@ -37,7 +37,7 @@ struct Timer {
     // whose scripts ran longer than its window's step, a page a busy worker's answer brought on — a `setTimeout(…, 50)` set
     // then fell due as the virtual clock reached it, 50 ms behind: it runs with its realm's clock held on to that time,
     // its virtual clock and its due times as they stand (HTML timer initialization). Where another agent's time held the
-    // clock, it falls due that much later on the virtual clock instead (agent_clock.rs `Read::lead`); where a worker's own
+    // clock, it falls due that much later on the virtual clock instead (agent_clock.rs `timer_times`); where a worker's own
     // scripts did, not: a service worker's `setTimeout(…, 2000)` set as its 1 s computation ended falls due 2 s later on
     // the virtual clock and runs with its `Date` 3 s on — its answer, which carries that time, landing on the page 3 s on
     // all the same (sw-client.js). None for no timeout, nor a crossing queue's turn: due with a timer, not on to its delay
@@ -144,6 +144,13 @@ impl Source {
 #[derive(Default)]
 pub(crate) struct EventLoop {
     pub(crate) clock: f64,
+    // Where another agent's message holds its agent ahead of it, on it — its time as that message's came, that much on: what
+    // is scheduled meanwhile is scheduled from there (`now`), a timer, an animation frame and an animation alike, in the
+    // order a browser's fall due, whose clocks all went on while the sender was busy.
+    pub(crate) led: f64,
+    // …and the time from which no frame has passed under it: where the animations waiting on one were last started as it
+    // was led past one (`passes_frame`).
+    framed: f64,
     // The agent's `Date` scale — what its first document's `Date` read at clock 0 and no script time, which runs on with
     // the clock and the script time whatever document comes after (agent_clock.rs `agent_shift_of`): the time every message
     // that leaves the agent carries.
@@ -191,6 +198,10 @@ pub(crate) struct EventLoop {
 }
 
 impl EventLoop {
+    // The time what it schedules now counts from: its clock's, or where it is led to (`led`).
+    pub(crate) fn now(&self) -> f64 {
+        self.clock.max(self.led)
+    }
     // The places in its sequence a parse that begins now keeps for the responses its preload scanner's fetches will
     // bring (`SPECULATIVE`), each after the tasks queued by now and before any queued from now on — as many as
     // `SPECULATIVE_PLACES`, past which they are queued as any task is (script_fetch.rs `parserBegins`).
@@ -320,21 +331,22 @@ const IDLE_PERIOD_MAX_MS: f64 = 50.0;
 const FRAME_INTERVAL_MS: f64 = 1000.0 / 60.0;
 
 impl Timers {
-    // §5.3 "start an idle period", at `now` and the script time `ran`: every callback requested since the last one runnable after those still
-    // waiting; whether there is one to run.
+    // §5.3 "start an idle period", at `now` and the script time `ran`: every callback requested since the last one
+    // runnable after those still waiting; whether there is one to run.
     fn begin_idle(&mut self, now: f64, ran: f64) -> bool {
         self.runnable.extend(self.idle.drain(..));
         self.idle_began = (now, ran);
         !self.runnable.is_empty()
     }
-    // §5.4 what is left at `now`, and the script time `ran`, of the idle period, as it stands — HTML's "computeDeadline", which reads the event
-    // loop's LAST idle period start time each time it is called, so a deadline kept into a later period reads that one
-    // (Chrome holds each to its own; spec over Blink): 50 ms from its start at the most, a frame's interval where an
-    // animation frame callback waits for the rendering update (`renders`, any document's of the event loop: HTML "has
-    // pending renders" asks each same-loop window) — one requested during it too — and never past the event
-    // loop's task due first, `next` (any realm's of the agent: "the event loop's next timer"). The scripts run since it
-    // began are gone of it, the callbacks' own: one that works `while (deadline.timeRemaining() > 0)` ends. (Each a span
-    // less what has gone of it, so a period just begun has its cap exactly.)
+    // §5.4 what is left at `now`, and the script time `ran`, of the idle period, as it stands — HTML's
+    // "computeDeadline", which reads the event loop's LAST idle period start time each time it is called, so a
+    // deadline kept into a later period reads that one (Chrome holds each to its own; spec over Blink): 50 ms from its
+    // start at the most, a frame's interval where an animation frame callback waits for the rendering update
+    // (`renders`, any document's of the event loop: HTML "has pending renders" asks each same-loop window) — one
+    // requested during it too — and never past the event loop's task due first, `next` (any realm's of the agent: "the
+    // event loop's next timer"). The scripts run since it began are gone of it, the callbacks' own: one that works
+    // `while (deadline.timeRemaining() > 0)` ends. (Each a span less what has gone of it, so a period just begun has
+    // its cap exactly.)
     fn idle_remaining(&self, now: f64, ran: f64, next: Option<f64>, renders: bool) -> f64 {
         let (began, ran_then) = self.idle_began;
         let cap = if renders { FRAME_INTERVAL_MS } else { IDLE_PERIOD_MAX_MS };
@@ -491,6 +503,25 @@ impl RealmArena {
         });
         owed
     }
+    // When the crossing queue of another realm than `cid` whose head's time is the earliest before `when` has its turn:
+    // none where none waits with an earlier one. (…a queue whose turn went with its realm's tasks waits for nothing.)
+    fn earlier_elsewhere(&self, cid: i32, when: f64) -> Option<f64> {
+        if self.page_alone() {
+            return None;
+        }
+        let mut first: Option<(f64, f64)> = None;
+        self.each_event_loop_realm(|realm| {
+            let Some(state) = self.realm_state(realm).filter(|_| realm != cid) else { return };
+            let Some(&(head, ..)) = state.crossings.queue.front() else { return };
+            // (…one sent at no time — a stream's chunk, in its turn after its head — earlier than nothing)
+            if head > 0.0 && head < first.map_or(when, |(earliest, _)| earliest) {
+                let timers = &state.timers;
+                let turn = timers.order.iter().find(|(.., key)| timers.sources.get(key) == Some(&Source::Turn));
+                first = turn.map(|&(Due(due), ..)| (head, due)).or(first);
+            }
+        });
+        first.map(|(_, turn)| turn)
+    }
     // …none of a crossing queue's turns (`Source::Turn`).
     fn agent_first_task(&self) -> Option<((Due, u8, u64, i64), i32)> {
         self.agent_first_by(|t| t.order.iter().find(|&&(.., key)| t.sources.get(&key) != Some(&Source::Turn)).copied())
@@ -643,6 +674,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
         event_loop.asked = false;
     }
     register(scope, ns, "clockNow", clock_now, context_id);
+    register(scope, ns, "eventLoopNow", event_loop_now, context_id);
     register(scope, ns, "clockTo", clock_to, context_id);
     register(scope, ns, "clockBy", clock_by, context_id);
     register(scope, ns, "clockFollow", clock_follow, context_id);
@@ -790,7 +822,7 @@ fn idle_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             arena.task_keys.last -= 1;
             let key = arena.task_keys.last;
             arena.task_keys.realms.insert(key, cid);
-            let due = arena.event_loop.clock + timeout;
+            let due = arena.event_loop.now() + timeout;
             let seq = arena.event_loop.next_seq();
             arena.event_loop.changed();
             let timer = Timer { due, turn: IN_TURN, seq, handler: timed_out, args: Some(list), period: None, nesting: 0, not_early: None };
@@ -877,9 +909,13 @@ fn agent_step(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
 }
 
-// __dom.clockNow() -> the time the event loop's clock reads.
+// __dom.clockNow() -> the time the event loop's clock reads. __dom.eventLoopNow() -> the time what it schedules now counts
+// from (`EventLoop::now`).
 fn clock_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_double(dom(scope).arena.event_loop.clock);
+}
+fn event_loop_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_double(dom(scope).arena.event_loop.now());
 }
 
 // The event loop's clock on to `to`, where it stands before it — whether it moved — and the host's window clock told
@@ -1037,7 +1073,7 @@ pub(crate) fn cancel_task(scope: &mut v8::PinScope<'_, '_>, key: i64) -> Option<
 // by its nesting level, or one the platform queues (`task` true: a negative key), which neither nests nor is clamped —
 // and, `ahead`, runs ahead of those due with it (`AHEAD`; a page's timer never). A page's, or a platform task of a
 // timeout — an XHR's `timeout`, an AbortSignal's — falls due later the first time by what the realm's `Date` stands ahead
-// of this clock by (agent_clock.rs `Read::lead`), which its timeout is counted from, and runs no earlier on its realm's
+// of this clock by (agent_clock.rs `timer_times`), which its timeout is counted from, and runs no earlier on its realm's
 // clock than its timeout after it was set (`Timer::not_early`). A platform task of a source the event loop treats apart
 // is kept as one (`source`: 1 a crossing queue's turn, which neither, 2 a request's, 3 a response's, `BEHIND` those due
 // with it — `Source` — 4 a response to a fetch the parser began as it scanned ahead, behind them alike but in turn as of
@@ -1283,8 +1319,10 @@ fn agent_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 
 // What another agent sent a realm — a message on any channel, a service worker's answer — run at the time it was sent at
-// (its sender's clock as it sent it, before any offset), among the realm's own work, in ONE queue of the realm's, by that
-// time: each runs once no task of its event loop falls due on its virtual clock before it — any realm's of the agent: the
+// (its sender's clock as it sent it, before any offset), among the event loop's own work, by that time — in ONE queue of the
+// realm's, which waits for what another realm of the agent's has waiting of an earlier time (`earlier_elsewhere`: a message
+// a frame's worker sent at 50 ran after the page's own worker's of 100, both having waited for the page's 20 ms timer):
+// each runs once no task of its event loop falls due on its virtual clock before it — any realm's of the agent: the
 // message's task is queued on the receiver's event loop (HTML "queue a global task" on the posted message task source of
 // the target's global), which runs the tasks of the page and its frames in the order they fall due, a frame's 40 ms timer
 // before the page's message from a worker sent at 45 — judged against the realm's own time (agent_clock.rs `own_now`), no
@@ -1324,13 +1362,10 @@ struct CrossingKey {
 // `at` (on the agent's `Date` scale, as a message's wire carries it — agent_clock.rs `agent_shift_of` — 0 for no time), put
 // in the calling realm's crossing queue — nothing while a turn of it is queued, which runs it in its order.
 fn crossing_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let mut at = args.get(1).number_value(scope).unwrap_or(0.0);
+    let at = args.get(1).number_value(scope).unwrap_or(0.0);
     let id = args.get(2).number_value(scope).unwrap_or(0.0);
     let cid = realm_id(scope, &args);
     let d = dom(scope);
-    if at > 0.0 {
-        at -= crate::agent_clock::agent_shift_of(d, cid);
-    }
     // (…one that comes to a queue with nothing waiting nor a turn queued, its key's none — the common case — run now or
     // queued alone, its turn queued with it, the queue's head as `next_crossing` would take it)
     let crossings = &mut d.arena.enter(cid).crossings;
@@ -1339,9 +1374,7 @@ fn crossing_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         let when = if at > 0.0 { at } else { 0.0 };
         match turn_due(d, cid, when) {
             None => {
-                if when > 0.0 {
-                    crate::agent_clock::hold(d, cid, when);
-                }
+                crossing_arrives(scope, cid, when);
                 return rv.set_double(id);
             }
             Some(delay) => {
@@ -1380,23 +1413,28 @@ fn crossing_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 }
 
 // Where a crossing at `when` is to wait for a task of the event loop's that falls due before its time on realm `cid`'s
-// own clock: the time to that task, at which a turn of the queue's is to be queued — none where it runs now.
+// own clock, or for another realm's crossing of an earlier time: the time to that task, or to the turn of that realm's
+// queue, at which a turn of the queue's is to be queued — none where it runs now.
 fn turn_due(d: &mut crate::dom::Dom, cid: i32, when: f64) -> Option<f64> {
-    let ahead = if when > 0.0 { when - crate::agent_clock::own_now(d, cid) } else { 0.0 };
+    let now = d.arena.event_loop.clock;
+    if let Some(turn) = d.arena.earlier_elsewhere(cid, when) {
+        return Some(if turn > now { turn - now } else { 0.0 });
+    }
+    let own = crate::agent_clock::own_now(d, cid) + crate::agent_clock::agent_shift_of(d, cid);
+    let ahead = if when > 0.0 { when - own } else { 0.0 };
     if ahead <= 0.0 {
         return None;
     }
-    let now = d.arena.event_loop.clock;
     d.arena.agent_first_task().map(|((Due(next), ..), _)| next).filter(|&next| next <= now + ahead).map(|next| next - now)
 }
 
 // __dom.crossingNext(turnEnds) -> the calling realm's crossing queue's next to run, now: its head's number, taken, the
 // realm's clock held at its time (agent_clock.rs `clockAtLeast`) — or 0 where a task of the event loop's falls due before
-// its time on the realm's own clock, a turn of the queue's to be queued (timers.js `runCrossings`) at the time to that
-// task (`crossingTurnDelay`): due with the event loop's next task, after those due with it — the agent's own tasks the
-// only ones it waits for, none of the queues' turns: another realm's queue's, itself waiting, is none of them
-// (`agent_first_task`) — two realms' queues, each seeing the other's turn due now, queued theirs again at one instant ever
-// after. Undefined for an empty queue. `turnEnds`: called by a turn of it, which is over.
+// its time on the realm's own clock, or another realm's queue holds an earlier one, a turn of the queue's to be queued
+// (timers.js `runCrossings`) at the time to that task, or that queue's turn (`crossingTurnDelay`): due with it, after
+// those due with it — no other turn of a queue's one it waits for (`agent_first_task`): two realms' queues, each seeing
+// the other's turn due now, queued theirs again at one instant ever after. Undefined for an empty queue. `turnEnds`:
+// called by a turn of it, which is over.
 fn crossing_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let turn_ends = args.get(0).is_true();
     let cid = realm_id(scope, &args);
@@ -1421,10 +1459,23 @@ fn next_crossing(scope: &mut v8::PinScope<'_, '_>, cid: i32, rv: &mut v8::Return
     if key.waiting.get() == 0 {
         crossings.keys.remove(&key.name);
     }
-    if when > 0.0 {
-        crate::agent_clock::hold(d, cid, when);
-    }
+    crossing_arrives(scope, cid, when);
     rv.set_double(id);
+}
+
+// A crossing at `when` runs in realm `cid`: the agent's clock held at its time (agent_clock.rs `clockAtLeast`) — the
+// animations and transitions that waited on a frame started first, where one falls before it (timers.js
+// `startAnimations`): they run from the time they were made at, not from the message's.
+fn crossing_arrives(scope: &mut v8::PinScope<'_, '_>, cid: i32, when: f64) {
+    if when <= 0.0 {
+        return;
+    }
+    let d = dom(scope);
+    let when = when - crate::agent_clock::agent_shift_of(d, cid);
+    if crate::agent_clock::leads_to(d, cid, when).is_some_and(|to| d.arena.event_loop.passes_frame(to)) {
+        crate::dom::call_host_step(scope, "startAnimations", &[]);
+    }
+    crate::agent_clock::hold(dom(scope), cid, when);
 }
 
 // __dom.crossingTurnDelay() -> the time to the turn of the calling realm's crossing queue that `crossingNext` last asked
@@ -1469,6 +1520,20 @@ fn frames_owed(scope: &mut v8::PinScope<'_, '_>, animations: bool) -> bool {
 impl EventLoop {
     fn next_frame(&self) -> f64 {
         self.rendered.map_or(f64::NEG_INFINITY, |at| at + FRAME_INTERVAL_MS)
+    }
+    // Whether a rendering opportunity falls on the way to `to`, where a message is about to lead it: the frame a browser
+    // renders as its sender is busy — counted from now where one does.
+    fn passes_frame(&mut self, to: f64) -> bool {
+        let now = self.now();
+        let passes = to > now && to >= self.next_frame().max(self.framed + FRAME_INTERVAL_MS);
+        if passes {
+            self.framed = now;
+        }
+        passes
+    }
+    // A new page's, led nowhere.
+    pub(crate) fn lead_ends(&mut self) {
+        (self.led, self.framed) = (0.0, 0.0);
     }
 }
 
@@ -1580,7 +1645,7 @@ fn set_in_update(scope: &mut v8::PinScope<'_, '_>, realms: &[i32], in_update: bo
 // __dom.renderBegins() — a rendering update of the event loop's runs now.
 fn render_begins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let event_loop = &mut dom(scope).arena.event_loop;
-    event_loop.rendered = Some(event_loop.clock);
+    event_loop.rendered = Some(event_loop.now());
     event_loop.renders.push(RenderUpdate { realms: Vec::new(), step: 0, realm: 0, stepping: false });
 }
 
@@ -1660,7 +1725,7 @@ fn step_render_at(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // first, where none did.
 fn step_rendered(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let event_loop = &dom(scope).arena.event_loop;
-    rv.set_bool(event_loop.rendered == Some(event_loop.clock));
+    rv.set_bool(event_loop.rendered == Some(event_loop.now()));
 }
 
 // __dom.stepAnimFrameAt(limit) -> whether an animation the style engine runs in any of the event loop's realms needs a

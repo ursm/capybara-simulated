@@ -4030,7 +4030,7 @@ module Capybara
         # server's time, past the clock now, the joiner's wait's, on the clock as a server's sleep in its own fetch would
         # be; none of it where it has passed)
         if joins && document && (slot = @asset_memos.flight(document, memo_key)&.then {|id| @script_fetches[id] })
-          left = slot[:began] + slot[:slept] - @runtime.realm_direct_call(0, 'virtualNow').to_f
+          left = slot[:began] + slot[:slept] - @runtime.realm_direct_call(0, 'eventLoopNow').to_f
           server_slept_ms(left) if waits && left.positive?
           return asset_answer(slot[:request], slot[:result]) if slot[:result]
         end
