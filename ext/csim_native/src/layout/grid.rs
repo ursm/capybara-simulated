@@ -1305,14 +1305,17 @@ pub(super) fn measure_grid(
     }
 
     // …its baselines its first and its last row's, by the items aligned by theirs in it, else by the first and the last
-    // item, row by row (§10.6).
-    let in_order = |k: &usize| (laid.cells[*k][1].start, laid.cells[*k][0].start);
+    // item, row by row (§10.6). One across more rows than one is aligned in its first by its first baseline and in its
+    // last by its last (CSS Box Alignment 3 §9.2).
     let aligned = |c: usize, last: bool| inputs[c].get().grid_self[1] == GRID_BASELINE | if last { GRID_END } else { GRID_START };
     let baseline = |last: bool| {
         let items = 0..laid.kids.len();
-        let end = if last { items.clone().max_by_key(in_order)? } else { items.clone().min_by_key(in_order)? };
+        let rows = |k: usize| laid.cells[k][1].range();
+        let column = |k: usize| laid.cells[k][0].start;
+        let end = if last { items.clone().max_by_key(|&k| (rows(k).end, column(k)))? } else { items.clone().min_by_key(|&k| (rows(k).start, column(k)))? };
         let row = if last { laid.tracks[1].len() - 1 } else { 0 };
-        let in_row = items.filter(|&k| laid.cells[k][1].range().contains(&row)).map(|k| laid.kids[k]);
+        let shared = |k: usize| if aligned(laid.kids[k], true) { rows(k).end - 1 } else { rows(k).start };
+        let in_row = items.filter(|&k| shared(k) == row).map(|k| laid.kids[k]);
         items_baseline(in_row, laid.kids[end], last, aligned, inputs, boxes)
     };
     let (first, last) = (baseline(false), baseline(true));

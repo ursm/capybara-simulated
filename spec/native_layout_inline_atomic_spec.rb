@@ -971,6 +971,16 @@ RSpec.describe 'native layout inline-atomic' do
     )
   end
 
+  # …one across several rows in its first row by its first baseline, and in its last by its last.
+  it 'gives a grid container the last baseline of its last row' do
+    expect_boxes(
+      '<div style="display:flex;align-items:last baseline"><i class="m">k</i><div class="m" style="display:grid;grid-template:30px 30px / 30px 30px"><div>b</div><div style="grid-row:1/3;align-self:baseline">a</div><div>c</div></div></div>' =>
+        [[0, 30, 10, 22], [10, 0, 60, 60]],
+      '<div style="display:flex;align-items:last baseline"><i class="m">k</i><div class="m" style="display:grid;grid-template-columns:auto auto"><div style="grid-row:1/3;width:20px;height:35px"></div><div>a</div></div></div>' =>
+        [[0, 18, 10, 22], [10, 0, 30, 35]]
+    )
+  end
+
   # A scroll container's baseline is never past its edges (CSS Align 3 §9.1) — and none a block's, where a flex or a grid
   # container still has its items'. A textarea's is its first line's.
   it 'keeps the baseline of what scrolls within its border box' do
