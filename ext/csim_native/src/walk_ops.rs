@@ -24,8 +24,8 @@ fn layout_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     arena.laid_out_at = Some(layout_state(arena));
     rv.set_bool(due);
 }
-fn layout_state(arena: &RealmArena) -> [u32; 3] {
-    [GEN_SETTLE, GEN_CASCADE, GEN_DIRTY].map(|w| arena.generations.get(w))
+pub(crate) fn layout_state(realm: &crate::dom::RealmState) -> [u32; 3] {
+    [GEN_SETTLE, GEN_CASCADE, GEN_DIRTY].map(|w| realm.generations.get(w))
 }
 // Whether the last layout is of the realm's document as it is.
 pub(crate) fn laid_out(arena: &RealmArena) -> bool {

@@ -681,7 +681,7 @@ module Capybara
       # the right model — it drops the prior frame document's timers / listeners
       # / module state, exactly like the main page's per-visit rebuild. `load` the document's record (`create_frame_realm`):
       # its 'parent' keeps the new realm's `parent`/`top` wired to the owning realm, and what the container gives the
-      # document is seeded as on the first build (`frameSeed`: its viewport and margins, its origins and sandboxing, and
+      # document is seeded as on the first build (`frameSeed`: its margins, its origins and sandboxing, and
       # the container itself, whose navigable the new realm is linked to as it is made). The Browser then re-points the
       # iframe element at the new id (`rebindFrameRealm`).
       def reload_frame_realm(old_id, load)
@@ -1284,7 +1284,7 @@ module Capybara
       # `realmHooks.frameWindow`: the engine's `frameResponse`, with what the container gives it) or the host's, for a
       # document it made of its own fetch (`reload_frame_realm`) — its id returned, nil where it failed to load. The
       # record's members: 'url', 'body', 'contentType'; 'parent' the realm of its container's document, 'container' that
-      # container (its nid: a new realm's, linked to its navigable), 'viewport' and 'margins' what it measures; 'docOrigin',
+      # container (its nid: a new realm's, linked to its navigable), 'margins' what it gives its body; 'docOrigin',
       # 'locationOrigin', 'aboutBase', 'sandbox' what its origins, its base URL and its sandboxing are made of; 'clientId'
       # the client its navigation reserved, 'referrer', 'response' (its status and headers, for its document's
       # timing and policies), 'headers' (a host fetch's), 'source' (its initiator's policy container), 'inline' (a PDF's
@@ -1392,11 +1392,9 @@ module Capybara
         )
         init['historyState'] = load['historyState'][0] if load['historyState']
         load_document(realm, load['body'], init) do
-          # The frame's viewport is its container's content box, measured by the parent realm. Seed it
-          # BEFORE the document loads so load-time `innerWidth` reads and `@media` evaluation see the
-          # frame's own size rather than the top window's. `nil` = an unrendered container, which is a
-          # 0x0 window — pass it through rather than skipping, or the frame keeps the top-level size.
-          V8Runtime.engine_call(realm, 'frameViewportChanged', load['viewport'])
+          # The frame's viewport is its container's content box, which it takes itself (layout.js
+          # `takeFrameViewport`) — here first, BEFORE the document loads, at the size that is no resize.
+          V8Runtime.engine_call(realm, 'takeFrameViewport')
           # …and the container's `marginwidth` / `marginheight`, which the framed body's first style already reads.
           V8Runtime.engine_call(realm, 'frameMarginsChanged', *load['margins']) if load['margins']
           # The navigable's WindowProxy, held in any realm, its new document's window's from its first script on — as a

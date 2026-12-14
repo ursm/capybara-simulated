@@ -522,6 +522,12 @@ pub(crate) struct ParsedMarks {
     layout_ran: bool,
     parents: std::collections::HashSet<NodeId>,
 }
+impl ParsedMarks {
+    // Whether the next pass owes any.
+    pub(crate) fn owed(&self) -> bool {
+        !self.parents.is_empty()
+    }
+}
 
 // __dom.noteParsed(nid): the live document's parse changed what is under `nid` — kept where a layout pass ran already
 // (`ParsedMarks`).

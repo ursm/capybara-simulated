@@ -126,6 +126,126 @@ RSpec.describe 'frame viewport', engine_global: true do
     end
   end
 
+  # …and a container resized and resized back in one task, the frame read in between, has had its size changed all the
+  # same: one `resize` at the update (HTML: "has had its width or height changed … since the last time these steps were
+  # run"; Chrome and Firefox).
+  it 'fires a resize for a container resized and back, read in between' do
+    s = framed('width:200px;height:80px;border:0')
+    s.within_frame(0) do
+      s.execute_script("window.__resized = []; addEventListener('resize', () => window.__resized.push(innerWidth))")
+    end
+    widths = s.evaluate_script(<<~JS)
+      (() => {
+        const f = document.querySelector('iframe'), read = [];
+        f.style.width = '300px';
+        read.push(f.contentWindow.innerWidth);
+        f.style.width = '200px';
+        read.push(f.contentWindow.innerWidth);
+        return read;
+      })()
+    JS
+    expect(widths).to eq([300, 200])
+    s.evaluate_script('RustyRacer.steps.runLoopStep(50, 50, false)')   # (…the rendering update)
+    s.within_frame(0) do
+      expect(s.evaluate_script('window.__resized')).to eq([200])
+    end
+  end
+
+  # …and at once to whoever reads the frame in the same task, its `resize` and its lists' `change` waiting for the update:
+  # `innerWidth`, `visualViewport`, `matchMedia`, `@media`, the viewport's and a container's units, and a box's place are
+  # of the container's size now — each read first after a resize of its own, through one frame and through two. Chrome's
+  # and Firefox's figures.
+  it 'is the size its container has now to a read in the same task' do
+    child = <<~HTML
+      <!DOCTYPE html><style>
+        body { margin: 0 }
+        #v { width: 50vw; height: 1px }
+        #m { width: 5px }
+        @media (min-width: 250px) { #m { width: 9px } }
+        #c { container-type: inline-size }
+        #q { width: 10cqw; height: 1px }
+        #p { position: fixed; right: 0; bottom: 0; width: 10px; height: 10px }
+      </style><div id="v"></div><div id="m"></div><div id="c"><div id="q"></div></div><div id="p"></div>
+      <script>
+        window.seen = [];
+        window.list = matchMedia('(min-width: 250px)');
+        addEventListener('resize', () => seen.push('resize ' + innerWidth));
+        list.onchange = e => seen.push('change ' + e.matches);
+      </script>
+    HTML
+    pages = {
+      '/child' => child,
+      '/mid'   => '<!DOCTYPE html><body style="margin:0"><iframe src="/child" style="border:0;width:100vw;height:100vh"></iframe>'
+    }
+    page = '<!DOCTYPE html><iframe src="/child" style="border:0;width:200px"></iframe><iframe src="/mid" style="border:0;width:200px"></iframe>'
+    s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [pages.fetch(env['PATH_INFO'], page)]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const [near, outer] = document.querySelectorAll('iframe'), far = outer.contentDocument.querySelector('iframe');
+        const style = (w, id) => w.getComputedStyle(w.document.getElementById(id)).width;
+        const reads = [
+          w => w.innerWidth,
+          w => w.visualViewport.width,
+          w => w.document.documentElement.clientWidth,
+          w => w.list.matches,
+          w => w.matchMedia('(min-width: 250px)').matches,
+          w => style(w, 'm'),
+          w => style(w, 'v'),
+          w => style(w, 'q'),
+          w => w.document.getElementById('v').offsetWidth,
+          w => w.document.getElementById('p').getBoundingClientRect().x,
+          w => (w.document.elementFromPoint(295, 145) || {}).id
+        ];
+        return [[near, near], [outer, far]].map(([resized, read]) => reads.map(f => {
+          const w = read.contentWindow;
+          resized.style.width = '200px';
+          f(w);
+          resized.style.width = '300px';
+          return f(w);
+        }).concat(read.contentWindow.seen.length));
+      })()
+    JS
+    expect(got).to eq([[300, 300, 300, true, true, '9px', '150px', '30px', 150, 290, 'p', 0]] * 2)
+    s.evaluate_script('RustyRacer.steps.runLoopStep(50, 50, false)')   # (…the rendering update)
+    seen = "[document.querySelector('iframe').contentWindow.seen, document.querySelectorAll('iframe')[1].contentDocument.querySelector('iframe').contentWindow.seen]"
+    expect(s.evaluate_script(seen)).to eq([['resize 300', 'change true']] * 2)
+  end
+
+  # …so a frame a script shows is one the next command finds its way in: what a `height: 100%` scroller under
+  # `position: fixed` held was clipped to the 0x0 window the frame had hidden, and no element in it was visible.
+  {
+    'one shown'                     => ['display:none', "display = 'block'"],
+    'one given a height'            => ['height:0', "height = '200px'"],
+    'one in a container then shown' => ['', "parentNode.style.display = 'block'", 'display:none']
+  }.each do |shape, (style, change, around)|
+    it "lets a command into a frame a script has just resized: #{shape}" do
+      child = '<!DOCTYPE html><body style="margin:0"><div style="position:fixed;inset:0;overflow:auto">' \
+              '<button onclick="this.textContent = \'done\'">go</button></div>'
+      page  = %(<!DOCTYPE html><div style="#{around}"><iframe src="/child" style="#{style}"></iframe></div>)
+      s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [env['PATH_INFO'] == '/child' ? child : page]] })
+      s.visit '/'
+      s.execute_script("const f = document.querySelector('iframe'); f.#{change.start_with?('parent') ? '' : 'style.'}#{change}")
+      s.within_frame(0) do
+        s.find('button', wait: 0).click
+        expect(s.find('button', wait: 0).text).to eq('done')
+      end
+    end
+  end
+
+  # A frame hidden has no viewport to be resized: no `resize` at it, and one as it is shown again only where it is
+  # another size than it was (Chrome and Firefox).
+  it 'fires no resize at a frame its container hides' do
+    s = framed('width:200px;height:80px;border:0')
+    s.execute_script("const w = document.querySelector('iframe').contentWindow; window.seen = []; w.addEventListener('resize', () => seen.push(w.innerWidth))")
+    seen = ["display = 'none'", "display = ''", "display = 'none'", "width = '300px'", "display = ''"].map {|change|
+      s.execute_script("document.querySelector('iframe').style.#{change}")
+      s.evaluate_script('RustyRacer.steps.runLoopStep(50, 50, false)')
+      s.evaluate_script('seen.slice()')
+    }
+    expect(seen).to eq([[], [], [], [], [300]])
+  end
+
   # A window resize fires `resize` at the top window first, then — at its next rendering update — at a frame whose
   # container it moved (Chrome: top 800, then the frame 400), and none for a resize to the size it already has.
   it 'fires resize at the top window before its frames, and not for the same size' do

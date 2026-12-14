@@ -1,8 +1,9 @@
 // A realm's window viewport (CSSOM View §2: what `innerWidth` / `innerHeight` answer, what its `@media` and its
 // `matchMedia` lists evaluate against, and what its document lays out against): the driver's for a top-level window —
-// the display it starts filling, `resize_to` moving it — and a frame's its container's content box, which the parent
-// realm measured and handed it (none for an unrendered container: an empty window). And HTML's "run the resize steps":
-// whether the window is not the size it was at the last ones, a resize before any of them included.
+// the display it starts filling, `resize_to` moving it — and a frame's its container's content box, which it takes of the
+// parent realm's layout before anything asks (layout.js `takeFrameViewport`; none for an unrendered container: an empty
+// window). And HTML's "run the resize steps": whether the window is not the size it was at the last ones, a resize
+// before any of them included.
 
 use crate::dom::{realm_id, register};
 
@@ -20,12 +21,17 @@ pub(crate) fn screen_size_for_ruby() -> Vec<i64> {
 }
 
 // A realm's: its window viewport (None: the display's), the content box its container last handed it — None where
-// none has (a top-level window), Some(None) for an unrendered container — and the size its last resize steps saw.
+// none has (a top-level window), Some(None) for an unrendered container — the size its last resize steps saw, and whether
+// it has moved since, rendered, if only to come back to that size.
 #[derive(Default)]
 pub(crate) struct Viewport {
     window: Option<[f64; 2]>,
     given: Option<Option<[f64; 2]>>,
+    // …the parent realm's layout state the content box was handed in (walk_ops.rs `layout_state`), which holds it as long
+    // as that does
+    given_in: Option<[u32; 3]>,
     resized_at: Option<[f64; 2]>,
+    moved: bool,
 }
 
 impl Viewport {
@@ -44,26 +50,37 @@ impl Viewport {
     fn set(&mut self, size: [f64; 2], loading: bool) {
         if !loading {
             self.hold_baseline();
+            self.moved |= size != self.size();
         }
         self.window = Some(size);
     }
     // A frame's container handed it a content box, or none — the first the size its document loads at, a change of
-    // nothing.
-    fn give(&mut self, size: Option<[f64; 2]>) {
-        if self.given.is_some() {
+    // nothing: whether that is not what it last handed it.
+    fn give(&mut self, size: Option<[f64; 2]>) -> bool {
+        if self.given == Some(size) {
+            return false;
+        }
+        if let Some(was) = self.given {
             self.hold_baseline();
+            // (…a frame shown or hidden is no move of a rendered one: its steps compare its size with the last they saw)
+            self.moved |= was.is_some() && size.is_some();
         }
         self.given = Some(size);
         self.window = Some(size.unwrap_or([0.0, 0.0]));
+        true
     }
-    // Whether the container's content box `size` is not what it last handed the frame.
-    fn moved(&self, size: Option<[f64; 2]>) -> bool {
-        self.given != Some(size)
-    }
-    // The resize steps: whether the window is not the size it was at the last ones — taking its size as theirs.
+    // The resize steps: whether the window's size has changed since the last ones — taking its size as theirs. It has where
+    // it moved and came back (HTML: "has had its width or height changed … since the last time these steps were run";
+    // Chrome and Firefox fire one for a frame resized and resized back, read in between). A frame whose container is not
+    // rendered has no viewport to have been resized (Chrome and Firefox: no `resize` as one is hidden, one as it is shown
+    // again at another size).
     fn resize_steps(&mut self) -> bool {
+        if self.given == Some(None) {
+            return false;
+        }
         let size = self.size();
-        self.resized_at.replace(size).is_some_and(|was| was != size)
+        let changed = self.resized_at.replace(size).is_some_and(|was| was != size);
+        std::mem::take(&mut self.moved) || changed
     }
 }
 
@@ -72,8 +89,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "screen", screen_op, context_id);
     register(scope, ns, "devicePixelRatio", device_pixel_ratio_op, context_id);
     register(scope, ns, "viewportSet", set_op, context_id);
+    register(scope, ns, "frameViewportStands", stands_op, context_id);
     register(scope, ns, "frameViewportGive", give_op, context_id);
-    register(scope, ns, "frameViewportMoved", moved_op, context_id);
     register(scope, ns, "resizeSteps", resize_steps_op, context_id);
 }
 
@@ -91,6 +108,28 @@ pub(crate) fn of(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> [f64; 2] {
 pub(crate) fn here(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> [f64; 2] {
     let cid = realm_id(scope, args);
     of(scope, cid)
+}
+
+// Whether frame realm `cid`'s viewport is known to be its container's content box as things stand, with nothing laid out
+// to know it — what every style and layout read in a frame asks: each document up the frame tree laid out as it is (its
+// own generations, which a write in the frame moves none of), its animations at this clock, and laid out as it was when it
+// handed its frame the box. Read off the realms' states, entering none: a read in a frame is a hot path.
+fn stands(scope: &mut v8::PinScope<'_, '_>, mut cid: i32) -> bool {
+    use crate::walk_ops::layout_state;
+    let d = crate::dom::dom(scope);
+    while d.arena.live_container(cid).is_some() {
+        let Some(given_in) = d.arena.realm_state(cid).and_then(|s| s.window_viewport.given_in) else { return false };
+        let Some(parent) = d.arena.parent_realm(cid).filter(|&p| !d.arena.is_dropped(p)) else { return false };
+        let now = d.arena.timeline_time(parent);
+        let (Some(engine), Some(state)) = (d.styles.get(&parent), d.arena.realm_state(parent)) else { return false };
+        let laid = layout_state(state);
+        let fed = state.generations.get(crate::dom::GEN_STYLE_STALE) == 0;
+        if !(fed && engine.animated_to(now) && state.laid_out_at == Some(laid) && !state.parsed.owed() && given_in == laid) {
+            return false;
+        }
+        cid = parent;
+    }
+    true
 }
 
 fn size_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> Option<[f64; 2]> {
@@ -142,23 +181,25 @@ fn media_moved(realm: &mut crate::dom::RealmArena, was: [f64; 2]) {
     }
 }
 
-// __dom.frameViewportGive(width, height) / (null): the realm's (a frame's) container handed it its content box, or
-// none.
-fn give_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.frameViewportStands() -> `stands`, of the realm.
+fn stands_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let size = size_arg(scope, &args, 0);
-    let realm = crate::dom::realm(scope, cid);
-    let was = realm.window_viewport.size();
-    realm.window_viewport.give(size);
-    media_moved(realm, was);
+    let stands = stands(scope, cid);
+    rv.set_bool(stands);
 }
 
-// __dom.frameViewportMoved(frameRealm, width, height) / (frameRealm, null) -> whether the frame realm's container's
-// content box (or none) is not what it last handed it.
-fn moved_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(frame) = args.get(0).int32_value(scope) else { return rv.set_bool(false) };
-    let size = size_arg(scope, &args, 1);
-    let moved = crate::dom::dom(scope).arena.realm_state(frame).is_some_and(|s| s.window_viewport.moved(size));
+// __dom.frameViewportGive(width, height) / (null) -> whether the content box (or none) the realm's (a frame's) container
+// hands it is not what it last handed it.
+fn give_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let size = size_arg(scope, &args, 0);
+    let arena = &crate::dom::dom(scope).arena;
+    let given_in = arena.parent_realm(cid).and_then(|p| arena.realm_state(p)).map(crate::walk_ops::layout_state);
+    let realm = crate::dom::realm(scope, cid);
+    realm.window_viewport.given_in = given_in;
+    let was = realm.window_viewport.size();
+    let moved = realm.window_viewport.give(size);
+    media_moved(realm, was);
     rv.set_bool(moved);
 }
 
@@ -193,12 +234,21 @@ mod tests {
     #[test]
     fn frames() {
         let mut v = Viewport::default();
-        v.give(None);
+        assert!(v.give(None));
         assert_eq!(v.size(), [0.0, 0.0]);
         assert!(!v.resize_steps());
-        assert!(v.moved(Some([300.0, 150.0])));
-        v.give(Some([300.0, 150.0]));
-        assert!(!v.moved(Some([300.0, 150.0])));
+        assert!(v.give(Some([300.0, 150.0])));
+        assert!(!v.give(Some([300.0, 150.0])));
         assert!(v.resize_steps());
+        // (…hidden and shown again at the size it had, no resize)
+        assert!(v.give(None));
+        assert!(!v.resize_steps());
+        v.give(Some([300.0, 150.0]));
+        assert!(!v.resize_steps());
+        // (…and resized and resized back between two, one)
+        v.give(Some([200.0, 150.0]));
+        v.give(Some([300.0, 150.0]));
+        assert!(v.resize_steps());
+        assert!(!v.resize_steps());
     }
 }

@@ -1556,12 +1556,22 @@ impl StyleEngine {
         self.verify
     }
 
+    // Whether a style flush at `now_ms` has nothing to do: the document styled as it stands, its animations at that time.
+    pub(crate) fn flushed(&self, arena: &RealmArena, now_ms: f64) -> bool {
+        self.styled == Some(arena.mutations) && self.animated_to(now_ms)
+    }
+    // …the second half: its animations at `now_ms`, whatever was written since — in any realm of the arena, whose writes
+    // `mutations` counts all together.
+    pub(crate) fn animated_to(&self, now_ms: f64) -> bool {
+        now_ms == self.clock && (self.containers.settling || !self.containers.owes_animations.get())
+    }
+
     // A style flush at `now_ms` on the page's clock: the animations move to it and the document is styled as it
     // stands, which starts, updates and cancels them as their styles say. The events every state change owes wait,
     // in the order they happened, for the rendering update to take them.
     pub(crate) fn flush(&mut self, arena: &RealmArena, now_ms: f64) {
         // (Nothing moved — neither the clock nor the document — nothing to do: the read that asks is a hot path.)
-        if now_ms == self.clock && self.styled == Some(arena.mutations) && (self.containers.settling || !self.containers.owes_animations.get()) {
+        if self.flushed(arena, now_ms) {
             return;
         }
         self.advance_to(arena, now_ms);

@@ -214,12 +214,8 @@ css/css-conditional/container-queries/container-units-gradient-invalidation.html
 css/css-conditional/container-queries/container-units-gradient.html:
 - "== css/css-conditional/container-queries/container-units-gradient-ref.html (both
   renderings blank)"
-css/css-conditional/container-queries/container-units-in-at-container-fallback.html:
-- Use small viewport size as fallback
 css/css-conditional/container-queries/container-units-sharing-via-rule-node.html:
 - "== css/css-conditional/container-queries/container-units-sharing-via-rule-node-ref.html"
-css/css-conditional/container-queries/container-units-small-viewport-fallback.html:
-- Use small viewport size as fallback
 css/css-conditional/container-queries/container-units-svglength.html:
 - Can modify value with container-relative units
 - "[harness] ERROR"
@@ -288,11 +284,6 @@ css/css-conditional/container-queries/idlharness.html:
   object''s "constructor" property'
 - 'CSSSupportsConditionRule interface: existence and properties of interface prototype
   object''s @@unscopables property'
-css/css-conditional/container-queries/iframe-in-container-invalidation.html:
-- "@container-dependent elements respond to size changes of an @container-dependent
-  iframe"
-css/css-conditional/container-queries/iframe-invalidation.html:
-- "@container-dependent elements respond to iframe size changes"
 css/css-conditional/container-queries/inline-size-bfc-floats.html:
 - "== css/css-conditional/container-queries/inline-size-bfc-floats-ref.html"
 css/css-conditional/container-queries/inline-size-containment-vertical-rl.html:
@@ -586,9 +577,6 @@ css/css-conditional/container-queries/style-container-for-shadow-dom.html:
 - Match ::slotted as a container for its ::before
 css/css-conditional/container-queries/svg-foreignobject-child-container.html:
 - "#inner querying #container inside foreignObject"
-css/css-conditional/container-queries/viewport-units-dynamic.html:
-- 'CSS Container Queries Test: @container-dependent elements respond to viewport unit
-  changes'
 css/css-flexbox/align-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/align-items-baseline-column-horz.html:
@@ -1898,12 +1886,6 @@ css/cssom/CSSStyleSheet-constructable-insertRule-base-uri.html:
 - "== css/cssom/CSSStyleSheet-constructable-insertRule-base-uri-ref.html"
 css/cssom/CSSStyleSheet-template-adoption.html:
 - adoptedStyleSheets won't be cleared when adopting into/from <template>s
-css/cssom/computed-style-003.html:
-- Check that a percent width in an iframe is the resolved width when the iframe is
-  displayed.
-css/cssom/computed-style-004.html:
-- Check that the resolved width of the inner div is affected by changing the width
-  of outer iframe.
 css/cssom/css-style-attr-decl-block.html:
 - Changes to CSS declaration block after a base URL change
 css/cssom/cssom-getPropertyValue-common-checks.html:
@@ -1931,8 +1913,6 @@ css/cssom/getComputedStyle-detached-subtree.html:
 - 'getComputedStyle returns no style for element in non-rendered iframe (display:
   none) from iframe''s window'
 - getComputedStyle returns no style for element outside the flat tree
-css/cssom/getComputedStyle-dynamic-subdoc.html:
-- getComputedStyle cross-doc properly reflects media query changes
 css/cssom/getComputedStyle-insets-absolute.html:
 - horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve
   to used value
@@ -57499,9 +57479,6 @@ web-animations/interfaces/Animatable/animate.html:
   element
 - Element.animate() creates an Animation object with a KeyframeEffect that is created
   in the relevant realm of the target element
-web-animations/interfaces/Animatable/getAnimations-iframe.html:
-- Calling Document.getAnimations updates layout of parent frame if needed
-- Calling Element.getAnimations updates layout of parent frame if needed
 web-animations/interfaces/Animatable/getAnimations-pseudoElement-option-on-view-transition.html:
 - Returns view transition animations with pseudoElement option
 web-animations/interfaces/Animatable/getAnimations.html:
