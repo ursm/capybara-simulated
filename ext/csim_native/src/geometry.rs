@@ -336,6 +336,7 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
         node.layout_box = None;
         node.layout_frags = Some(frags.into_boxed_slice());
         node.laid_at = pass;
+        node.anon_boxes = None;
     }
     for b in &laid.boxes {
         let cb = match b.cb {

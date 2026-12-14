@@ -1259,6 +1259,14 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
     expect(s.find('#vh', visible: :all).text).to eq('b')
   end
 
+  # The text of a grid is in a box of no element's, which a layout that makes it none leaves nothing of — Chrome: 62, then 45.
+  it 'scrolls an inline box no further than the lines it has, whatever it was before' do
+    s = session_for('body { margin: 0 } #c { width: 300px; font: 16px/22px monospace }', '<div id="c"><div id="e" style="display:grid"><canvas width="20" height="40"></canvas>zz</div></div>')
+    expect(s.evaluate_script('c.scrollHeight')).to eq(62)
+    s.execute_script("e.style.display = 'inline'")
+    expect(s.evaluate_script('c.scrollHeight')).to eq(s.evaluate_script('c.offsetHeight'))
+  end
+
   # …and `visibility` comes through the FLAT tree (a slotted span inherits its slot's, not its host's); a hidden cell
   # or row adds no separator of its own (§2 comes before the tab and the row break); and `revert` lands on
   # inheritance, the UA origin declaring nothing for `visibility`. Chrome: `["", "S2", "b\ne\tf", "v"]`.
