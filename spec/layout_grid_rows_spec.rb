@@ -66,6 +66,14 @@ RSpec.describe 'grid rows' do
     )
   end
 
+  # …its percentage height no one's before that, the grid's neither.
+  it 'asks a column for no more than the row of an item of a percentage height and an aspect ratio' do
+    expect_boxes(
+      '<div class="m" style="display:grid;height:150px;grid-template:1fr auto / max-content"><div class="m" style="height:100%;aspect-ratio:1">a</div><div class="m">b b cccc</div></div>' =>
+        [[0, 0, 300, 150], [0, 0, 128, 128], [0, 128, 128, 22]]
+    )
+  end
+
   it 'sizes the rows of a template and the implicit ones' do
     expect_boxes(
       '<div style="display:grid;grid-template-rows:30px 50px"><div class="m">a</div><div class="m">b</div><div class="m">c</div></div>' =>

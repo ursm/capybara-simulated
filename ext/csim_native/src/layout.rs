@@ -4572,9 +4572,10 @@ fn measure_uncached(
     // become one here. `measure_table` marks the second pass by IMPOSING that row height: nothing else ever
     // imposes one on a cell, so the argument is the whole test and no field is needed for it.
     let cell_first_pass = n.cell_pct_h_child && is_auto(imposed_h);
+    // (…and none to a GRID's items, whose containing block is their area: `grid.rs` hands them its)
     let pct_h_basis = if n.anon_group {
         n.group_pct_h
-    } else if cell_first_pass {
+    } else if cell_first_pass || n.display == DISPLAY_GRID {
         f64::NAN
     } else if n.display == DISPLAY_FLEX && !n.flex_main_is_x {
         n.content_h_or_floor()
@@ -4583,7 +4584,7 @@ fn measure_uncached(
     };
     for &c in &children[i] {
         let k = inputs[c].get();
-        if k.pct_h_decl && pct_h_basis.is_nan() && k.out_of_flow == 0 {
+        if k.pct_h_decl && pct_h_basis.is_nan() && k.out_of_flow == 0 && n.display != DISPLAY_GRID {
             INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
         }
         if k.anon_group {
