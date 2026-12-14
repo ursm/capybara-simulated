@@ -303,7 +303,6 @@ const INVALID_NAME: i32 = 7;
 const STEP_IMAGE: u32 = 1; // an image's source changed: "update the image data"
 const STEP_SCRIPT: u32 = 1 << 1; // a script's `src` added: prepare it
 const STEP_SHEET: u32 = 1 << 2; // a `<link>`'s or `<style>`'s that selects or obtains its sheet: it follows
-const STEP_FOCUS_FIXUP: u32 = 1 << 3; // the focused element's or an ancestor's: the focus fixup owed a frame
 const STEP_NAMED: u32 = 1 << 4; // an `id` or a `name` set: a named property
 const STEP_CANVAS: u32 = 1 << 5; // a canvas's `width` / `height`: its bitmap reset
 const STEP_POSTER: u32 = 1 << 6; // a video's `poster` set, changed or removed: its poster frame obtained anew
@@ -505,6 +504,10 @@ fn change(
     let steps = steps_of(arena, id, tag.to_owned().as_str(), &ns, &local, key, old.as_deref(), value);
     crate::dom::store_attribute(scope, cid, id, key, value, if old.is_none() { record.as_ref().map(|(u, l)| (&u[..], &l[..])) } else { None });
     let mut steps = steps | if value.is_none() { STEP_REMOVED } else { 0 };
+    // (…any of the focused element's or an ancestor's — a `disabled`, a `hidden`, an `inert`, a style — may leave it no
+    // focusable area. HTML: "It might also happen to an input element when the element gets disabled" — at the rendering
+    // update, as Chrome's `disabled` does, the element `document.activeElement` until then)
+    crate::focus_update::changed_around(scope, id);
     // (…the record of it, for each observer that hears of it)
     if realm(scope, caller).observers.observing() {
         let local_value = v8::String::new(scope, &local).map_or_else(|| v8::undefined(scope).into(), Into::into);
@@ -603,12 +606,6 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     };
     if image {
         steps |= STEP_IMAGE;
-    }
-    // (…any of the focused element's or an ancestor's — a `disabled`, a `hidden`, an `inert`, a style — may leave it no
-    // focusable area: the rendering update's focus fixup owed a frame)
-    let focus = arena.realm_state(n.realm).and_then(|st| st.focus);
-    if focus.is_some_and(|f| f == id || arena.shadow_including_ancestor(id, f)) {
-        steps |= STEP_FOCUS_FIXUP;
     }
     // (…a script's source given it where it had none: HTML "prepare the script element", SVG 2 §15.9)
     if old.is_none() && is_script(n) && crate::script::is_source_attribute(n, ns, local) {

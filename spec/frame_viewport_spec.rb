@@ -234,16 +234,17 @@ RSpec.describe 'frame viewport', engine_global: true do
   end
 
   # A frame hidden has no viewport to be resized: no `resize` at it, and one as it is shown again only where it is
-  # another size than it was (Chrome and Firefox).
+  # another size than it was (Chrome and Firefox). Its window keeps the size it had meanwhile, whatever its container is
+  # given (Chrome: hidden at 200 it reads 200; Firefox's reads 0).
   it 'fires no resize at a frame its container hides' do
     s = framed('width:200px;height:80px;border:0')
     s.execute_script("const w = document.querySelector('iframe').contentWindow; window.seen = []; w.addEventListener('resize', () => seen.push(w.innerWidth))")
     seen = ["display = 'none'", "display = ''", "display = 'none'", "width = '300px'", "display = ''"].map {|change|
       s.execute_script("document.querySelector('iframe').style.#{change}")
       s.evaluate_script('RustyRacer.steps.runLoopStep(50, 50, false)')
-      s.evaluate_script('seen.slice()')
+      [s.evaluate_script('seen.slice()'), s.evaluate_script("document.querySelector('iframe').contentWindow.innerWidth")]
     }
-    expect(seen).to eq([[], [], [], [], [300]])
+    expect(seen).to eq([[[], 200], [[], 200], [[], 200], [[], 200], [[300], 300]])
   end
 
   # A window resize fires `resize` at the top window first, then — at its next rendering update — at a frame whose

@@ -541,8 +541,8 @@ fn note_parsed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // A layout pass of realm `cid` begins — the nodes the parse changed under since the last one marked, in the
 // realm whose tree each is in, each with its subtree where it is an element (`GEN_DIRTY`, `GEN_SUBTREE_MARKS`), as the
-// childList records would have marked them, and kept from now on; the calling realm's change noted
-// (`note_state_changed`), as the records' would have been: the cascade's structural memos move with it.
+// childList records would have marked them, and kept from now on; the realm's change noted, as the
+// records' would have been — the cascade's structural memos move with it — and its observations asked for.
 pub(crate) fn mark_parsed(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = crate::dom::realm(scope, cid);
     arena.parsed.layout_ran = true;
@@ -557,7 +557,11 @@ pub(crate) fn mark_parsed(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
         state.generations.bump(crate::dom::GEN_DIRTY);
     }
     if !parents.is_empty() {
-        crate::dom::realm(scope, cid).note_state_changed();
+        let generations = &crate::dom::realm(scope, cid).generations;
+        for which in [crate::dom::GEN_SETTLE, crate::dom::GEN_TREE, crate::dom::GEN_NODES] {
+            generations.bump(which);
+        }
+        crate::observations::changed(scope, cid);
     }
 }
 

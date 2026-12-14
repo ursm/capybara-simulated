@@ -590,6 +590,8 @@ fn move_child_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let caller = args.get(3).int32_value(scope).unwrap_or(cid);
     // (…nothing past a node factory that threw making its records: its exception is what the op ends with)
     let Some(old) = move_child(scope, cid, caller, parent, node, child) else { return };
+    // (…into an inert or a hidden subtree: a focused descendant loses the focus)
+    crate::focus_update::changed_around(scope, node);
     rv.set(node_value(scope, old));
 }
 

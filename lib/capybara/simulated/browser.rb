@@ -1303,7 +1303,7 @@ module Capybara
         tag(handle) == 'input' && attr(handle, 'type').to_s.downcase == 'file'
       end
       def visible?(handle)    = dom_call('visible', handle) ? true : false
-      # `obscured?` — the click-point occlusion test (layout.js `isObscured`). Non-visible / out-of-viewport /
+      # `obscured?` — the click-point occlusion test (hit_test.rs `obscured`). Non-visible / out-of-viewport /
       # click-point-lands-on-another-element → obscured.
       def obscured?(handle)   = dom_call('obscured', handle) ? true : false
       # `rect` — the element's border box from the box layout (layout.js `rectOf`), as the full 8-field box.
@@ -1320,7 +1320,7 @@ module Capybara
           'x' => x, 'y' => y, 'width' => w, 'height' => h, 'top' => y, 'left' => x, 'bottom' => y + h, 'right' => x + w
         }
       end
-      # `scroll_to` — drive a real scroll offset in the layout engine (layout.applyScrollTo). `target`
+      # `scroll_to` — drive a real scroll offset in the layout engine. `target`
       # is a target element's handle (or nil); `pos` a keyword (`:top`/`:bottom`/`:center`); `x`/`y`
       # an explicit coordinate. Symbols are stringified for the JS side.
       def scroll_to(handle, target = nil, pos = nil, x = nil, y = nil)

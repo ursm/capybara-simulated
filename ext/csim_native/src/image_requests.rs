@@ -580,14 +580,18 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
 // agent's to choose): Chrome's on a fast connection.
 const LAZY_ROOT_MARGIN: f64 = 1250.0;
 
-// __dom.imageLazyPending([anyRealm]) -> whether an image of the calling realm's document — or, `anyRealm`, of any
-// document's, a frame's among them, which a scroll of its parent may bring near — has a fetch its lazy loading put off:
-// what the rendering update asks before it lays out to resume one (dom-nodes.js), and a scroll before it wakes the loop.
+impl RealmArena {
+    // Whether an image of realm `of`'s document — or, None, of any document's, a frame's among them — has a fetch its lazy
+    // loading put off.
+    pub(crate) fn lazy_pending(&self, of: Option<i32>) -> bool {
+        self.lazy_images.iter().any(|&(el, _)| self.get(el).is_some_and(|n| of.is_none_or(|cid| n.realm == cid)))
+    }
+}
+// __dom.imageLazyPending() -> whether one of the calling realm's document has (`lazy_pending`): what the rendering update
+// asks before it lays out to resume one (dom-nodes.js `resumeLazyImages`).
 fn lazy_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope, &args);
-    let any = args.get(0).is_true();
-    let arena = crate::dom::realm(scope, cid);
-    rv.set_bool(arena.lazy_images.iter().any(|&(el, _)| arena.get(el).is_some_and(|n| any || n.realm == cid)));
+    rv.set_bool(crate::dom::realm(scope, cid).lazy_pending(Some(cid)));
 }
 // __dom.imageLazyResume(host) — at the rendering update, its layout current: the lazy load intersection observer's steps
 // for the calling realm's lazy images — each that intersects the viewport, grown by `LAZY_ROOT_MARGIN`, its fetch made

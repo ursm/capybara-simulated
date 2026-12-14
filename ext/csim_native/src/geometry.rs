@@ -1478,8 +1478,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clientRects", client_rects_op, context_id);
     register(scope, ns, "pointerRect", pointer_rect_op, context_id);
     register(scope, ns, "offsets", offsets_op, context_id);
-    register(scope, ns, "firstBoxOrigin", first_box_origin_op, context_id);
-    register(scope, ns, "scrollOffset", scroll_offset, context_id);
+    register(scope, ns, "pageOrigin", page_origin, context_id);
 }
 
 // __dom.renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box as the page measures it
@@ -1567,10 +1566,17 @@ fn frame_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 fn offsets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, offsets);
 }
-// __dom.firstBoxOrigin(nid, out) -> whether `nid` has a box, its first one's origin written to `out`, `[x, y]`
-// (`first_box_origin`).
-fn first_box_origin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    answer_into(scope, &args, rv, first_box_origin);
+// __dom.pageOrigin(nid, axis) -> where `nid`'s first box's border edge is on the page in `axis` (0 x, 1 y), its realm laid
+// out: an `<img>`'s `x` / `y` (CSSOM View: "the border edge of the first CSS layout box … relative to the initial
+// containing block's origin, ignoring any transforms") — the viewport's own scroll added back to where the engine finds
+// the box in it (`first_box_origin`), where Chrome and Firefox give the viewport's position — or 0 for one not rendered.
+fn page_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope, &args);
+    let axis = (args.get(1).int32_value(scope).unwrap_or(0) as usize).min(1);
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0).filter(|_| crate::walk_ops::lay_out_realm(scope, cid).is_ok()) else { return };
+    let arena = crate::dom::realm(scope, cid);
+    let origin = first_box_origin(arena, id).map_or(0.0, |at| at[axis] + arena.layout_root.and_then(|r| arena.get(r)).map_or(0.0, |r| r.scroll[axis]));
+    rv.set_double(origin.trunc());
 }
 // __dom.clientRects(nid) -> Float64Array: `nid`'s client rects, `[x, y, w, h]` each (`client_rects`), none for no box.
 fn client_rects_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1589,23 +1595,6 @@ fn pointer_rect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let viewport = crate::viewport::here(scope, &args);
     let rect = crate::rendered::with_engine(scope, &args, |engine, arena, now| pointer_rect(engine, arena, id, viewport, now));
     crate::dom::write_f64s(args.get(1), &rect.unwrap_or([0.0; 5]));
-}
-
-// __dom.scrollOffset(nid, axis, shown) -> the scroll offset `nid` keeps in `axis` (0 x, 1 y) — or, with `shown`, the
-// one it shows: 0 while the last layout gave it no box (CSSOM View: `scrollTop` of an element with no associated box
-// is zero — Chrome reads 0 under `display: none` and the kept offset again once it is shown).
-fn scroll_offset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let axis = (args.get(1).int32_value(scope).unwrap_or(0) as usize).min(1);
-    let shown = args.get(2).is_true();
-    let offset = crate::dom::nid_arg(scope, &args, 0)
-        .and_then(|id| {
-            let arena = crate::dom::realm(scope, cid);
-            let node = arena.get(id)?;
-            (!shown || Some(id) == arena.layout_root || laid(arena, node).is_some()).then_some(node.scroll[axis])
-        })
-        .unwrap_or(0.0);
-    rv.set(v8::Number::new(scope, offset).into());
 }
 
 // The scroll offset `id` keeps back at the origin — quietly: a scroll offset is no input to the layout, only to the
@@ -1641,16 +1630,15 @@ pub(crate) fn lay_out_root_alone(scope: &mut v8::PinScope<'_, '_>, cid: i32, roo
     }
 }
 
-// Realm `cid` — the asking realm, by the bindings' `ensureLayout` (layout.js) — and the realms whose arenas hold `nodes`
-// laid out, each by its own, which lays its document out (native-query-shadow.js `laidOutArenaOf`): what an observation
+// Realm `cid` — the asking realm — and the realms whose arenas hold `nodes` laid out (`lay_out_realm`): what an observation
 // of a frame's element reads, as a geometry read of one does. A parent before its frames, whose viewports its pass
 // sizes: in tree order from the top-level realm down (`child_realms_in_tree_order`), any not under it last.
 pub(crate) fn lay_out_realms_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, nodes: &[NodeId]) {
-    let mut wanted: Vec<(i32, Option<NodeId>)> = vec![(cid, None)];
+    let mut wanted = vec![cid];
     for &n in nodes {
         let Some(r) = crate::dom::dom(scope).arena.get(n).map(|d| d.realm) else { continue };
-        if !wanted.iter().any(|&(w, _)| w == r) {
-            wanted.push((r, Some(n)));
+        if !wanted.contains(&r) {
+            wanted.push(r);
         }
     }
     // (…the common observer's, its targets all its own: no tree to order)
@@ -1662,13 +1650,9 @@ pub(crate) fn lay_out_realms_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, node
             order.push(r);
             queue.extend(arena.child_realms_in_tree_order(r));
         }
-        wanted.sort_by_key(|&(r, _)| order.iter().position(|&o| o == r).unwrap_or(usize::MAX));
+        wanted.sort_by_key(|&r| order.iter().position(|&o| o == r).unwrap_or(usize::MAX));
     }
-    for (_, n) in wanted {
-        let target = match n {
-            Some(n) => crate::dom::node_value(scope, Some(n)),
-            None => v8::undefined(scope).into(),
-        };
-        crate::dom::call_host_step(scope, "ensureLayoutOf", &[target]);
+    for r in wanted {
+        let _ = crate::walk_ops::lay_out_realm(scope, r);
     }
 }

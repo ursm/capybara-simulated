@@ -628,7 +628,7 @@ fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
     }
 }
 // Is `id`'s rendered box CLIPPED AWAY whole — outside the padding box of a box that clips it (in its containing-block
-// chain, as `clipped_at` reads it), in an axis that box clips? What `isObscured` asks before it asks of a point.
+// chain, as `clipped_at` reads it), in an axis that box clips? What `click_point` asks before it asks of a point.
 pub(crate) fn clipped_away(arena: &RealmArena, id: NodeId) -> bool {
     use crate::layout::{CLIP_X, CLIP_Y};
     let Some([ex, ey, ew, eh]) = crate::geometry::rendered_box(arena, id) else { return false };
@@ -713,7 +713,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "pointerTarget", pointer_target_op, context_id);
     crate::dom::register(scope, ns, "clickRefusal", click_refusal_op, context_id);
     crate::dom::register(scope, ns, "clickObstructor", click_obstructor_op, context_id);
-    crate::dom::register(scope, ns, "clickPoint", click_point_op, context_id);
+    crate::dom::register(scope, ns, "obscured", obscured_op, context_id);
 }
 
 // __dom.isInert(nid) -> whether the node is inert (`RealmArena::is_inert`): the driver refuses to click it.
@@ -860,40 +860,50 @@ fn click_obstructor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     rv.set(crate::dom::node_value(scope, other));
 }
 
-// __dom.clickPoint(nid, dx, dy) -> `[x, y]`, where in this document's viewport a click aimed at the element lands ON it
-// — on it or a flat-tree descendant of it: the centre of its rendered box, or (`dx`, `dy`) from its content box's corner
-// (a frame's, at the point in its document's viewport a click there landed) — or null where it is OBSCURED there (CSSOM / Selenium's
-// click-point occlusion): it is not rendered (`visibility` included), has no box, a box that clips it clips it away
-// whole, the point is outside the viewport (no element is there at all: a half-scrolled-off element's centre), or what
-// the point hits is another's. A frame's document asks its container's the same at the point it answers.
-fn click_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_null();
-    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let [dx, dy] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
-    let rendered = crate::rendered::with_engine(scope, &args, |engine, arena, now| crate::rendered::rendered(engine, arena, id, false, true, None, now));
-    if rendered != Some(true) {
-        return;
-    }
-    let cid = crate::dom::realm_id(scope, &args);
+// Where in realm `cid`'s viewport a click aimed at element `id` lands ON it — on it or a flat-tree descendant of it: the
+// centre of its rendered box, or (`from`) that far from its content box's corner (a frame's, at the point in its document's
+// viewport a click there landed) — or None where it is OBSCURED there (CSSOM / Selenium's click-point occlusion): it is
+// not rendered (`visibility` included), has no box, a box that clips it clips it away whole, the point is outside the
+// viewport (no element is there at all: a half-scrolled-off element's centre), or what the point hits is another's.
+fn click_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, from: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    crate::walk_ops::lay_out_realm(scope, cid).ok()?;
+    crate::rendered::with_engine_in(scope, cid, |engine, arena, now| crate::rendered::rendered(engine, arena, id, false, true, None, now)).filter(|&r| r)?;
     let arena = crate::dom::realm(scope, cid);
-    let Some(laid) = crate::geometry::laid_out_box(arena, id) else { return };
+    let laid = crate::geometry::laid_out_box(arena, id)?;
     if clipped_away(arena, id) {
-        return;
+        return None;
     }
-    let Some([bx, by, bw, bh]) = crate::geometry::rendered_box(arena, id) else { return };
-    let [x, y] = if dx.is_nan() || dy.is_nan() {
-        [bx + bw / 2.0, by + bh / 2.0]
-    } else {
+    let [bx, by, bw, bh] = crate::geometry::rendered_box(arena, id)?;
+    let [x, y] = match from {
+        None => [bx + bw / 2.0, by + bh / 2.0],
         // (…a frame's document's viewport is its content box: the point past its border and padding)
-        let [vx, vy, ..] = crate::geometry::frame_viewport(arena, id).unwrap_or(laid);
-        [bx + (vx - laid[0]) + dx, by + (vy - laid[1]) + dy]
+        Some([dx, dy]) => {
+            let [vx, vy, ..] = crate::geometry::frame_viewport(arena, id).unwrap_or(laid);
+            [bx + (vx - laid[0]) + dx, by + (vy - laid[1]) + dy]
+        }
     };
-    let [vw, vh] = crate::viewport::here(scope, &args);
+    let [vw, vh] = crate::viewport::of(scope, cid);
     if x < 0.0 || y < 0.0 || x > vw || y > vh {
-        return;
+        return None;
     }
-    let Some(hit) = painting(scope, &args, |p| p.hit(x, y, false).first().copied()).flatten() else { return };
-    if crate::geometry::flat_inclusive_ancestor(crate::dom::realm(scope, cid), id, hit) {
-        rv.set(crate::dom::f64_array(scope, &[x, y]).into());
+    let hit = painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten()?;
+    crate::geometry::flat_inclusive_ancestor(crate::dom::realm(scope, cid), id, hit).then_some([x, y])
+}
+// __dom.obscured(nid) -> whether a click at the element's centre would NOT land on it or a descendant (`click_point`) —
+// nor, in a frame's document, on the frame where it lands in the document that holds it, and so on out through every one
+// (Selenium's `frame_obscured_at?`): a frame document lays itself out in its OWN realm, its own sheets and its own
+// generations, so the geometry across its boundary is composed document by document, whatever their origins — a
+// cross-origin frame is sized, clipped and occluded by its container though script can't reach across.
+fn obscured_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let mut cid = crate::dom::realm_id(scope, &args);
+    let mut aimed = crate::dom::nid_arg(scope, &args, 0);
+    let mut from = None;
+    while let Some(id) = aimed {
+        let Some(at) = click_point(scope, cid, id, from) else { return rv.set_bool(true) };
+        from = Some(at);
+        let arena = &crate::dom::dom(scope).arena;
+        aimed = arena.live_container(cid);
+        cid = aimed.and_then(|c| arena.get(c)).map_or(cid, |n| n.realm);
     }
+    rv.set_bool(from.is_none());
 }

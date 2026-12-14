@@ -1,8 +1,8 @@
 // A realm's window viewport (CSSOM View §2: what `innerWidth` / `innerHeight` answer, what its `@media` and its
 // `matchMedia` lists evaluate against, and what its document lays out against): the driver's for a top-level window —
 // the display it starts filling, `resize_to` moving it — and a frame's its container's content box, which it takes of the
-// parent realm's layout before anything asks (layout.js `takeFrameViewport`; none for an unrendered container: an empty
-// window). And HTML's "run the resize steps": whether the window is not the size it was at the last ones, a resize
+// parent realm's layout before anything asks (layout.js `takeFrameViewport`; none for an unrendered container, whose
+// window keeps the size it had). And HTML's "run the resize steps": whether the window is not the size it was at the last ones, a resize
 // before any of them included.
 
 use crate::dom::{realm_id, register};
@@ -55,7 +55,9 @@ impl Viewport {
         self.window = Some(size);
     }
     // A frame's container handed it a content box, or none — the first the size its document loads at, a change of
-    // nothing: whether that is not what it last handed it.
+    // nothing: whether that is not what it last handed it. None, its container not rendered, leaves the window at the
+    // size it had — 0x0 for one never rendered (Chrome: a frame hidden after it was shown reads its last size, one made
+    // hidden 0; Firefox 0 for both).
     fn give(&mut self, size: Option<[f64; 2]>) -> bool {
         if self.given == Some(size) {
             return false;
@@ -66,7 +68,7 @@ impl Viewport {
             self.moved |= was.is_some() && size.is_some();
         }
         self.given = Some(size);
-        self.window = Some(size.unwrap_or([0.0, 0.0]));
+        self.window = Some(size.or(self.window).unwrap_or([0.0, 0.0]));
         true
     }
     // The resize steps: whether the window's size has changed since the last ones — taking its size as theirs. It has where
@@ -257,8 +259,9 @@ mod tests {
         assert!(v.give(Some([300.0, 150.0])));
         assert!(!v.give(Some([300.0, 150.0])));
         assert!(v.resize_steps());
-        // (…hidden and shown again at the size it had, no resize)
+        // (…hidden, its size kept, and shown again at it, no resize)
         assert!(v.give(None));
+        assert_eq!(v.size(), [300.0, 150.0]);
         assert!(!v.resize_steps());
         v.give(Some([300.0, 150.0]));
         assert!(!v.resize_steps());

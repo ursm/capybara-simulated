@@ -12,7 +12,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "layoutStats", layout_stats, context_id);
     register(scope, ns, "verifyLayoutReuse", verify_layout_reuse, context_id);
     register(scope, ns, "forgetLayout", forget_layout, context_id);
-    register(scope, ns, "noteScrolled", note_scrolled, context_id);
+    register(scope, ns, "noteScrolled", note_scrolled_op, context_id);
 }
 
 // What a pass reads: the settle generation (a mutation), the rule set's, and the layout dirty sequence — the marks a
@@ -40,10 +40,22 @@ pub(crate) fn geometry_generation(scope: &mut v8::PinScope<'_, '_>, cid: i32) ->
     let g = &realm(scope, cid).generations;
     Ok([GEN_SETTLE, GEN_CASCADE, GEN_SCROLL, GEN_DIRTY].iter().fold(0, |sum, &w| u32::wrapping_add(sum, g.get(w))))
 }
-// __dom.noteScrolled(): a scroll offset moved, or a scroll into view was asked for — the scroll generation moved.
-fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.noteScrolled(): a scroll into view was asked for (`note_scrolled`), whether or not it moved anything: a pagination
+// sentinel in view already gates on the intersection recheck it asks for.
+fn note_scrolled_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    realm(scope, cid).generations.bump(GEN_SCROLL);
+    note_scrolled(scope, cid);
+}
+// Realm `cid`'s scroll generation moved, and the rendering update asked for that answers it, as in a browser: the
+// intersection observations it owes — and the loop woken for one that resumes a lazy image the scroll brought near, a
+// frame's among them.
+pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let arena = realm(scope, cid);
+    arena.generations.bump(GEN_SCROLL);
+    if arena.lazy_pending(None) {
+        crate::timers::wake(scope);
+    }
+    crate::observations::owe(scope, cid, crate::observations::INTERSECTION);
 }
 
 // __dom.ensureLayout(records): the realm's document styled and laid out as it stands — what a read of its geometry is in
@@ -51,21 +63,40 @@ fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // (text_geometry.rs), which is this layout's then, `RECORD_PAINT` the painter's, the document laid out again for them.
 fn ensure_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let records = args.get(0).integer_value(scope).unwrap_or(0);
-    if records == RECORD_PAINT {
-        realm(scope, cid).laid_out_at = None;
+    let _ = match args.get(0).integer_value(scope).unwrap_or(0) {
+        RECORD_PAINT => pass(scope, cid, RECORD_PAINT, true),
+        RECORD_GEOMETRY => lay_out_text(scope, cid),
+        _ => lay_out(scope, cid, 0),
+    };
+}
+// …the text geometry this layout's: one made before without recording followed by one that does.
+pub(crate) fn lay_out_text(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    lay_out(scope, cid, RECORD_GEOMETRY)?;
+    if crate::text_geometry::current(scope, cid) {
+        return Ok(());
     }
-    if lay_out(scope, cid, records).is_ok() && records == RECORD_GEOMETRY && !crate::text_geometry::current(scope, cid) {
-        // (…a layout made before without recording followed by one that does)
-        realm(scope, cid).laid_out_at = None;
-        let _ = lay_out(scope, cid, records);
+    pass(scope, cid, RECORD_GEOMETRY, true)
+}
+// …realm `cid`'s, whichever realm's code reads it: the current one's here, another's by its own bindings, whose steps
+// fetch its sheets and settle its faces.
+pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    if crate::dom::current_realm(scope) == Some(cid) {
+        return lay_out(scope, cid, 0);
     }
+    let Some(doc) = realm(scope, cid).realm_document(cid) else { return Ok(()) };
+    let doc = crate::dom::node_value(scope, Some(doc));
+    crate::dom::call_host_step(scope, "ensureLayoutOf", &[doc]).map(|_| ()).ok_or(Terminated)
 }
 // Realm `cid`'s document — where it has a document element — styled as it stands (`styled`) and laid out where what a pass
 // reads moved since the last (`laid_out`): by the Rust walk from its root element, its boxes kept in the arena for the
 // geometry (geometry.rs `store_layout`). What the walk lays nothing out for — an SVG or other XML document's root, which
 // is no box it lays out, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box alone.
 pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64) -> Result<(), Terminated> {
+    pass(scope, cid, records, false)
+}
+// …or, `again`, laid out whether anything moved or not, for what the last pass did not record. (Styled first all the same:
+// its container queries' settling lays it out too, recording nothing.)
+fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64, again: bool) -> Result<(), Terminated> {
     let root = |scope: &mut v8::PinScope<'_, '_>| {
         let arena = realm(scope, cid);
         arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc))
@@ -79,7 +110,7 @@ pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64) 
     crate::mutation_observers::mark_parsed(scope, cid);
     let Some(root) = root(scope) else { return Ok(()) };
     let arena = realm(scope, cid);
-    if laid_out(arena) {
+    if !again && laid_out(arena) {
         return Ok(());
     }
     arena.laid_out_at = Some(layout_state(arena));

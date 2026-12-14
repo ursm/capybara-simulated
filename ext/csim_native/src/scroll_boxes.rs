@@ -8,7 +8,7 @@ use style::properties::ComputedValues;
 use style::values::computed::Display;
 
 use crate::dom::{nid_arg, NodeId, NodeKind, RealmArena};
-use crate::rendered::{rendered, with_engine};
+use crate::rendered::{rendered, with_engine, with_engine_in};
 use crate::style::{primary_style, StyleEngine};
 use crate::walk::{replaced_or_control, scrolls, used_overflow, WalkDisplay};
 
@@ -126,20 +126,23 @@ pub(crate) fn padding_edge_box(engine: &mut StyleEngine, arena: &RealmArena, id:
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "scrollingElement", scrolling_element_op, context_id);
-    crate::dom::register(scope, ns, "scrollMove", scroll_move_op, context_id);
-    crate::dom::register(scope, ns, "holdsScrollOffset", holds_scroll_offset_op, context_id);
-    crate::dom::register(scope, ns, "scrollHolder", scroll_holder_op, context_id);
+    crate::dom::register(scope, ns, "scrollElement", scroll_element_op, context_id);
+    crate::dom::register(scope, ns, "scrollViewport", scroll_viewport_op, context_id);
+    crate::dom::register(scope, ns, "scrollOffset", scroll_offset_op, context_id);
+    crate::dom::register(scope, ns, "viewportScroll", viewport_scroll_op, context_id);
     crate::dom::register(scope, ns, "paddingEdgeBox", padding_edge_box_op, context_id);
 }
 
-// A box that keeps a scroll offset — the root for the viewport — moved to (x, y), an axis given as None staying, each
-// clamped to its scroll range as the scrollTop / scrollLeft setters clamp (one with no range — no box laid out — to 0):
-// `scrollTo(0, scrollHeight)` lands at `scrollHeight - clientHeight`, which puts a list's sentinel INSIDE the viewport
-// where an IntersectionObserver sees it. Where it moved, its document's pending scroll and scrollend event targets have
-// it — the DOCUMENT for its viewport, whose three names (`document`, `documentElement`, `scrollingElement`) are one
-// scrolling box — and the scroll generation moves. Whether it moved. The realm laid out first, by the caller.
-fn scroll_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, id: NodeId, doc: NodeId, to: [Option<f64>; 2]) -> bool {
-    let cid = crate::dom::realm_id(scope, args);
+// A box of realm `cid`'s document that keeps a scroll offset — the root for the viewport — moved to (x, y), an axis given
+// as None staying, each clamped to its scroll range as the scrollTop / scrollLeft setters clamp (one with no range — no
+// box laid out — to 0): `scrollTo(0, scrollHeight)` lands at `scrollHeight - clientHeight`, which puts a list's sentinel
+// INSIDE the viewport where an IntersectionObserver sees it. Where it moved, its document's pending scroll and scrollend
+// event targets have it — the DOCUMENT for its viewport, whose three names (`document`, `documentElement`,
+// `scrollingElement`) are one scrolling box — and the rendering update whose scroll steps fire them is asked for
+// (timers.rs `RENDER_SCROLL`): a document with pending scroll events owes one, so the loop is woken for a page that just
+// scrolled, and the observations a scroll owes noted (walk_ops.rs `note_scrolled`). Whether it moved. The realm laid out
+// first, by the caller.
+pub(crate) fn scroll_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2]) -> bool {
     let arena = crate::dom::realm(scope, cid);
     let range = crate::geometry::scroll_range(arena, id);
     let Some(node) = arena.get(id) else { return false };
@@ -147,9 +150,11 @@ fn scroll_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgu
     if !(0..2).any(|axis| to[axis].is_some_and(|v| v != node.scroll[axis])) {
         return false;
     }
+    let Some(doc) = crate::dom::node_document(scope, id) else { return false };
+    let arena = crate::dom::realm(scope, cid);
     let viewport = document_element(arena, doc) == Some(id)
         || (arena.document_mode(Some(doc)).0
-            && with_engine(scope, args, |engine, arena, now| scrolling_element(engine, arena, doc, true, now) == Some(id)).unwrap_or(false));
+            && with_engine_in(scope, cid, |engine, arena, now| scrolling_element(engine, arena, doc, true, now) == Some(id)).unwrap_or(false));
     let arena = crate::dom::realm(scope, cid);
     arena.scrolled();
     if let Some(node) = arena.get_mut_quietly(id) {
@@ -165,15 +170,100 @@ fn scroll_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgu
     let target = if viewport { doc } else { id };
     arena.queue_scroll_event(doc, target, false);
     arena.queue_scroll_event(doc, target, true);
-    arena.generations.bump(crate::dom::GEN_SCROLL);
+    crate::timers::wake(scope);
+    crate::walk_ops::note_scrolled(scope, cid);
     true
 }
-// __dom.scrollMove(nid, docNid, x, y) -> whether the box moved (`scroll_move`; an axis not a number stays).
-fn scroll_move_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(id), Some(doc)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return rv.set_bool(false) };
-    let to = [2, 3].map(|i| args.get(i).is_number().then(|| args.get(i).number_value(scope)).flatten());
-    let moved = scroll_move(scope, &args, id, doc, to);
-    rv.set_bool(moved);
+// CSSOM View's scroll of element `id` to a position, or `by` an offset (`scroll` / `scrollTo` / `scrollBy`, `scrollTop` /
+// `scrollLeft`), each axis given: only where it keeps a scroll offset (`holds_scroll_offset`) — every other element
+// refuses the write and reads back 0, as Chrome's `overflow: visible` / `clip`, a body whose overflow propagated, a
+// `display: none` box — and of the box it is kept on (`scroll_holder`).
+fn scroll_element(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], by: bool) {
+    let quirks = quirks_of(scope, id);
+    let kept = with_engine_in(scope, cid, |engine, arena, now| {
+        holds_scroll_offset(engine, arena, id, quirks, now).then(|| scroll_holder(engine, arena, id, quirks, now)).flatten()
+    });
+    if let Some(kept) = kept.flatten() {
+        scroll_box(scope, cid, kept, to, by);
+    }
+}
+// …and of the box that keeps an offset itself — the root for the VIEWPORT, which is what the window's scrolls and a
+// driver's move whatever element is the document's scrolling element: one there is none of (a quirks page whose body
+// scrolls itself) scrolls all the same (Chrome: `scrollY` 500 after `scrollTo(0, 500)`).
+fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], by: bool) {
+    if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        return;
+    }
+    // (…by 0 the axis stays)
+    let to = if by { [0, 1].map(|axis| to[axis].filter(|&d| d != 0.0).map(|d| shown_offset(crate::dom::realm(scope, cid), id, axis) + d)) } else { to };
+    scroll_move(scope, cid, id, to);
+}
+// The scroll offset box `id` shows in `axis` as laid out: what it keeps, or 0 while it has no box (CSSOM View: `scrollTop`
+// of an element with no associated box is zero — Chrome reads 0 under `display: none` and the kept offset again once it is
+// shown).
+fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
+    let shown = arena.get(id).filter(|node| Some(id) == arena.layout_root || crate::geometry::laid(arena, node).is_some());
+    shown.map_or(0.0, |node| node.scroll[axis])
+}
+// …read once its realm is laid out, as a browser's is, so an offset whose content has shrunk since reads at its new end
+// (geometry.rs `reclamp_scrolls`) — unless it keeps 0, which is in every range, so no layout can move it and the everyday
+// read pays for none.
+fn settled_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, axis: usize) -> f64 {
+    let kept = crate::dom::realm(scope, cid).get(id).map_or(0.0, |node| node.scroll[axis]);
+    if kept == 0.0 || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        return 0.0;
+    }
+    shown_offset(crate::dom::realm(scope, cid), id, axis)
+}
+// Whether `id`'s node document is in quirks mode.
+fn quirks_of(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> bool {
+    let doc = crate::dom::node_document(scope, id);
+    crate::dom::dom(scope).arena.document_mode(doc).0
+}
+// A scroll's `x, y, by` from argument `at` on: an axis not given (undefined) None, one not finite 0 (CSSOM View "normalize
+// non-finite values").
+fn scroll_args(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> ([Option<f64>; 2], bool) {
+    let to = [at, at + 1].map(|i| args.get(i).is_number().then(|| args.get(i).number_value(scope).filter(|v| v.is_finite()).unwrap_or(0.0)));
+    (to, args.get(at + 2).is_true())
+}
+// __dom.scrollElement(nid, x, y, by) — `scroll_element`.
+fn scroll_element_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let (to, by) = scroll_args(scope, &args, 1);
+    let cid = crate::dom::realm_id(scope, &args);
+    scroll_element(scope, cid, id, to, by);
+}
+// __dom.scrollViewport(x, y, by) — the window's scrolls (`scroll_box` of the root): none of a document with no root.
+fn scroll_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let (to, by) = scroll_args(scope, &args, 0);
+    let cid = crate::dom::realm_id(scope, &args);
+    if let Some(root) = viewport_box(crate::dom::realm(scope, cid), cid) {
+        scroll_box(scope, cid, root, to, by);
+    }
+}
+fn viewport_box(arena: &RealmArena, cid: i32) -> Option<NodeId> {
+    document_element(arena, arena.realm_document(cid)?)
+}
+// __dom.scrollOffset(nid, axis) -> the element's `scrollLeft` (`axis` 0) or `scrollTop` (1): the offset of the box it is
+// kept on (`scroll_holder`, `settled_offset`), 0 where a browser keeps none.
+fn scroll_offset_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_double(0.0) };
+    let axis = axis_arg(scope, &args, 1);
+    let cid = crate::dom::realm_id(scope, &args);
+    let quirks = quirks_of(scope, id);
+    let kept = with_engine_in(scope, cid, |engine, arena, now| scroll_holder(engine, arena, id, quirks, now)).unwrap_or(Some(id));
+    rv.set_double(kept.map_or(0.0, |kept| settled_offset(scope, cid, kept, axis)));
+}
+// __dom.viewportScroll(axis) -> the viewport's own offset, whatever element is the scrolling element: `window.scrollX` /
+// `scrollY`.
+fn viewport_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let axis = axis_arg(scope, &args, 0);
+    let cid = crate::dom::realm_id(scope, &args);
+    let root = viewport_box(crate::dom::realm(scope, cid), cid);
+    rv.set_double(root.map_or(0.0, |root| settled_offset(scope, cid, root, axis)));
+}
+fn axis_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> usize {
+    (args.get(at).int32_value(scope).unwrap_or(0) as usize).min(1)
 }
 
 // __dom.scrollingElement(docNid) -> [the document's scrolling element] or [] (`scrolling_element`), as
@@ -185,32 +275,6 @@ fn scrolling_element_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         scrolling_element(engine, arena, doc, quirks, now)
     })
     .flatten();
-    let cid = crate::dom::realm_id(scope, &args);
-    rv.set(crate::dom::nodes_value(scope, cid, found.as_slice()));
-}
-
-// __dom.holdsScrollOffset(nid, docNid) -> whether the element keeps a scroll offset (`holds_scroll_offset`), in its
-// document's mode (`document_mode`).
-fn holds_scroll_offset_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let doc = nid_arg(scope, &args, 1);
-    let holds = with_engine(scope, &args, |engine, arena, now| {
-        let quirks = arena.document_mode(doc).0;
-        holds_scroll_offset(engine, arena, id, quirks, now)
-    });
-    rv.set_bool(holds.unwrap_or(false));
-}
-
-// __dom.scrollHolder(nid, docNid) -> [the box whose scroll offset the element's is] or [] (`scroll_holder`), as
-// `nodes_value` answers — in its document's mode (`document_mode`).
-fn scroll_holder_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let doc = nid_arg(scope, &args, 1);
-    let found = with_engine(scope, &args, |engine, arena, now| {
-        let quirks = arena.document_mode(doc).0;
-        scroll_holder(engine, arena, id, quirks, now)
-    })
-    .unwrap_or(Some(id));
     let cid = crate::dom::realm_id(scope, &args);
     rv.set(crate::dom::nodes_value(scope, cid, found.as_slice()));
 }

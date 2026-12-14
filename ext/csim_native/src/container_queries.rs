@@ -187,8 +187,7 @@ pub(crate) fn asks(css: &str) -> bool {
 }
 
 // Realm `cid`'s document settled, where anything in it may ask a container its size: styled as the layout leaves every
-// container it asks. The realm's bindings lay it out (layout.js `ensureLayout`), whose own reads ask for no settling
-// meanwhile.
+// container it asks — the layouts made on the way asking for no settling themselves.
 pub(crate) fn settle(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     if realm(scope, cid).generations.get(GEN_CONTAINERS) == 0 {
         return;
@@ -238,7 +237,7 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let rounds = asked(scope);
     if rounds > 0 {
         for _ in 0..rounds + 2 {
-            if lay_out(scope).is_none() {
+            if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
                 // (…what the layout threw is the reader's, and nothing else runs over it)
                 with_engine(scope, cid, |engine, _| engine.containers.settled());
                 return false;
@@ -249,7 +248,7 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
         }
     }
     with_engine(scope, cid, |engine, _| engine.containers.settled());
-    crate::dom::flush_style(scope, cid).is_ok() && asked(scope) > 0 && lay_out(scope).is_some()
+    crate::dom::flush_style(scope, cid).is_ok() && asked(scope) > 0 && crate::walk_ops::lay_out_realm(scope, cid).is_ok()
 }
 // The contents of the containers the layout left at another size marked to be styled again: whether any is.
 fn restyle_moved(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
@@ -259,10 +258,6 @@ fn restyle_moved(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
         !moved.is_empty()
     })
     .unwrap_or(false)
-}
-fn lay_out(scope: &mut v8::PinScope<'_, '_>) -> Option<()> {
-    let this_realm = v8::undefined(scope).into();
-    crate::dom::call_host_step(scope, "ensureLayoutOf", &[this_realm]).map(|_| ())
 }
 fn with_engine<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, f: impl FnOnce(&mut StyleEngine, &RealmArena) -> R) -> Option<R> {
     let d = dom(scope);

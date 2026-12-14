@@ -40,7 +40,6 @@ impl RealmState {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "observationsOwed", observations_owed, context_id);
     crate::dom::register(scope, ns, "observationsChanged", observations_changed, context_id);
 }
 
@@ -69,19 +68,14 @@ pub(crate) fn owe(scope: &mut v8::PinScope<'_, '_>, cid: i32, kinds: u32) {
     }
 }
 
-// __dom.observationsOwed(kinds) — `kinds` owed by the calling realm, of those it has observers of: a scroll's, an
-// intersection observer's delay run out.
-fn observations_owed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let kinds = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
-    owe(scope, cid, kinds);
-}
-
 // __dom.observationsChanged() — something either kind observes may have moved (a DOM mutation, a viewport change): both
 // owed by the calling realm, and by each realm whose observers observe another realm's node that was not asked since its
 // update last ran (foreign_observations.rs), asked now — the event loop woken where any was not owed before.
 fn observations_changed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
+    changed(scope, cid);
+}
+pub(crate) fn changed(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = &mut crate::dom::dom(scope).arena;
     let mut raised = arena.realm_state(cid).is_some_and(|st| st.owe_observations(BOTH));
     for realm in arena.foreign_observers_to_ask(cid) {

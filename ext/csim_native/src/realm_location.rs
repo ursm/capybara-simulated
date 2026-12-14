@@ -8,7 +8,7 @@
 // and the key its origin is matched by (`originKey`), which for an opaque origin is the realm's own unless it inherited
 // one. The realm's for as long as it lives: a page load sets each anew.
 
-use crate::dom::{nid_arg, realm, realm_id, register, NodeId, RealmArena};
+use crate::dom::{dom, nid_arg, realm, realm_id, register, NodeId, RealmArena};
 use crate::url_ops::{PART_HASH as HASH, PART_HREF as HREF, PART_ORIGIN as ORIGIN, PART_PATHNAME as PATHNAME, PART_SEARCH as SEARCH};
 
 pub(crate) struct RealmLocation {
@@ -530,7 +530,7 @@ fn realm_origin_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let key = other_realm(scope, args.get(0), |l, realm| l.origin_key(realm)).unwrap_or_default();
     rv.set(v8::String::new(scope, &key).unwrap().into());
 }
-// Whether two realms' origins are the same, as `sameOriginRealm` compares them: false for a realm gone.
+// Whether two realms' origins are the same: false for a realm gone.
 pub(crate) fn realms_same_origin(scope: &mut v8::PinScope<'_, '_>, a: i32, b: i32) -> bool {
     let arena = &mut crate::dom::dom(scope).arena;
     let mut key = |realm: i32| {
@@ -617,10 +617,15 @@ fn same_origin_domain_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
 // origin is the same with the realms that share it alone (one that inherited it), never with another opaque one; false
 // for a realm gone (fail CLOSED).
 fn same_origin_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let theirs = other_realm(scope, args.get(0), |l, realm| l.origin_key(realm));
     let cid = realm_id(scope, &args);
-    let ours = realm(scope, cid).location.origin_key(cid);
-    rv.set_bool(theirs.is_some_and(|k| k == ours));
+    let other = args.get(0).is_int32().then(|| args.get(0).int32_value(scope)).flatten();
+    rv.set_bool(other.is_some_and(|other| same_origin(scope, cid, other)));
+}
+pub(crate) fn same_origin(scope: &mut v8::PinScope<'_, '_>, cid: i32, other: i32) -> bool {
+    let arena = &mut dom(scope).arena;
+    let mut key = |realm: i32| arena.realm_state_mut(realm).map(|st| st.location.origin_key(realm));
+    let keys = [key(cid), key(other)];
+    !arena.is_dropped(other) && keys[0].is_some() && keys[0] == keys[1]
 }
 
 // __dom.setOriginKey(key) — the key the calling realm's origin is matched by, inherited: a worker's, its creator's.

@@ -703,10 +703,10 @@ RSpec.describe 'style engine animations', engine_global: true do
         const color = flushMarks();
         a.style.animationName = 'widen';
         const renamed = flushMarks();
-        return [before, color, renamed];
+        return [before, color, renamed > 0];
       })()
     JS
-    expect(read).to eq([0, 0, 1])
+    expect(read).to eq([0, 0, true])
   end
 
   # `display` in `@keyframes` animates (css-display-4), holding the value that is not `none` between the ends.

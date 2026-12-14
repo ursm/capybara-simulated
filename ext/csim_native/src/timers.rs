@@ -66,7 +66,7 @@ pub(crate) struct Timers {
     frames: std::collections::VecDeque<(u32, v8::Global<v8::Value>)>,
     running: std::collections::VecDeque<(u32, v8::Global<v8::Value>)>,
     last_frame: u32,
-    // Whether the focus fixup is owed a rendering update (`oweFocusFixup`): a focused element may have stopped being
+    // Whether the focus fixup is owed a rendering update (`owe_focus_fixup`): a focused element may have stopped being
     // focusable, which the realm keeps stepping for until its next update's `RENDER_FOCUS_FIXUP` has run.
     focus_fixup_owed: bool,
     // The repeating timer whose task is running now, with when it ran: scheduled again as its task ends (`end_task`),
@@ -719,7 +719,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "frameNext", frame_next, context_id);
     register(scope, ns, "frameEnd", frame_end, context_id);
     register(scope, ns, "frameCount", frame_count, context_id);
-    register(scope, ns, "oweFocusFixup", owe_focus_fixup, context_id);
     register(scope, ns, "idleAdd", idle_add, context_id);
     register(scope, ns, "idleTake", idle_take, context_id);
     register(scope, ns, "idleBegin", idle_begin, context_id);
@@ -789,10 +788,11 @@ fn frame_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
 }
 
-// __dom.oweFocusFixup(): the calling realm's next rendering update owes the focus fixup (`Timers::focus_fixup_owed`).
-fn owe_focus_fixup(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+// Realm `cid`'s next rendering update owes the focus fixup (focus_update.rs `focus_fixup`): the loop kept stepping until
+// the update that runs it, whatever else a step leaves pending.
+pub(crate) fn owe_focus_fixup(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     dom(scope).arena.enter(cid).timers.focus_fixup_owed = true;
+    wake(scope);
 }
 
 // __dom.frameCount() -> how many callbacks the calling realm has requested for a frame to come.
