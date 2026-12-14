@@ -54,6 +54,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clipboardRead", read_op, context_id);
     register(scope, ns, "clipboardWrite", write_op, context_id);
     register(scope, ns, "clipboardKey", key_op, context_id);
+    register(scope, ns, "clipboardItemTypes", item_types_op, context_id);
+    register(scope, ns, "clipboardItemIndex", item_index_op, context_id);
     register(scope, ns, "clipboardWriteKeys", write_keys_op, context_id);
     register(scope, ns, "clipboardFiles", files_op, context_id);
     register(scope, ns, "clipboardWriteSelected", write_selected_op, context_id);
@@ -76,6 +78,60 @@ fn key(ty: &str) -> Option<String> {
     match custom {
         Some(_) => Some(format!("{WEB}{}", mime.essence)),
         None => KNOWN_TYPES.contains(&mime.essence.as_str()).then_some(mime.essence),
+    }
+}
+
+// A ClipboardItem's type: whether it is a web custom format — "web " and a MIME type — and that MIME type; a TypeError
+// thrown, of the `operation`, for one that is none.
+fn item_type(scope: &mut v8::PinScope<'_, '_>, ty: &str, operation: &str) -> Option<(bool, crate::mime::MimeType)> {
+    let custom = ty.strip_prefix(WEB);
+    let mime = crate::mime::parse(custom.unwrap_or(ty));
+    if mime.is_none() {
+        crate::clone::throw_type_error(scope, &format!("Failed to {operation} 'ClipboardItem': Invalid MIME type '{ty}'."));
+    }
+    mime.map(|mime| (custom.is_some(), mime))
+}
+// A list of strings an op was handed.
+fn strings(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Vec<String> {
+    let Ok(list) = v8::Local::<v8::Array>::try_from(value) else { return Vec::new() };
+    (0..list.length()).filter_map(|i| list.get_index(scope, i)).map(|v| v.to_rust_string_lossy(scope)).collect()
+}
+fn strings_value<'s>(scope: &mut v8::PinScope<'s, '_>, strings: &[String]) -> v8::Local<'s, v8::Value> {
+    let items: Vec<v8::Local<v8::Value>> = strings.iter().filter_map(|s| v8::String::new(scope, s)).map(Into::into).collect();
+    v8::Array::new_with_elements(scope, &items).into()
+}
+
+// __dom.clipboardItemTypes(keys) -> the `types` of a ClipboardItem constructed of a record of those keys (§7.2.1), in
+// order: each a MIME type serialized, a web custom format's after its "web " — a TypeError for no key at all, one that
+// is no MIME type, or one given more than once.
+fn item_types_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let keys = strings(scope, args.get(0));
+    if keys.is_empty() {
+        return crate::clone::throw_type_error(scope, "Failed to construct 'ClipboardItem': Empty dictionary argument");
+    }
+    let mut types: Vec<String> = Vec::with_capacity(keys.len());
+    for key in &keys {
+        let Some((custom, mime)) = item_type(scope, key, "construct") else { return };
+        let ty = format!("{}{}", if custom { WEB } else { "" }, crate::mime::serialize(&mime));
+        if types.contains(&ty) {
+            return crate::clone::throw_type_error(scope, &format!("Failed to construct 'ClipboardItem': The type '{key}' is given more than once."));
+        }
+        types.push(ty);
+    }
+    rv.set(strings_value(scope, &types));
+}
+// __dom.clipboardItemIndex(types, type) -> the index among a ClipboardItem's `types` of the one `getType(type)` asks
+// for (§7.2.3), by its essence and whether it is a web custom format; undefined for none, a TypeError for no MIME type.
+fn item_index_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let types = strings(scope, args.get(0));
+    let ty = args.get(1).to_rust_string_lossy(scope);
+    let Some((custom, mime)) = item_type(scope, &ty, "execute 'getType' on") else { return };
+    let same = |held: &String| {
+        let held_custom = held.strip_prefix(WEB);
+        held_custom.is_some() == custom && crate::mime::parse(held_custom.unwrap_or(held)).is_some_and(|m| m.essence == mime.essence)
+    };
+    if let Some(i) = types.iter().position(same) {
+        rv.set_uint32(i as u32);
     }
 }
 
@@ -120,21 +176,25 @@ fn key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
 }
 
 // __dom.clipboardWriteKeys(types) -> the keys `write()`'s representations of `types` (a web custom format's "web "
-// and its own) are held under, in order — or the index of the first it refuses: a type no page may write, or a key an
-// earlier one has already (a clipboard holding a Blob per type cannot keep both; Chrome refuses a Blob whose type is not
-// its key's).
+// and its own) are held under, in order — a NotAllowedError for a type no page may write, or whose key an earlier one
+// has already (a clipboard holding a Blob per type cannot keep both; Chrome refuses a Blob whose type is not its
+// key's).
 fn write_keys_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(0)) else { return };
-    let mut keys: Vec<String> = Vec::with_capacity(list.length() as usize);
-    for i in 0..list.length() {
-        let ty = list.get_index(scope, i).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
-        match key(&ty).filter(|k| !keys.contains(k)) {
-            Some(k) => keys.push(k),
-            None => return rv.set_uint32(i),
-        }
+    let types = strings(scope, args.get(0));
+    let mut keys: Vec<String> = Vec::with_capacity(types.len());
+    for ty in &types {
+        let refused = match key(ty) {
+            None => "not supported on write",
+            Some(k) if keys.contains(&k) => "is given more than once",
+            Some(k) => {
+                keys.push(k);
+                continue;
+            }
+        };
+        let words = format!("Failed to execute 'write' on 'Clipboard': Type {} {refused}.", if ty.is_empty() { "(none)" } else { ty });
+        return crate::clone::throw_named(scope, "NotAllowedError", &words);
     }
-    let items: Vec<v8::Local<v8::Value>> = keys.iter().filter_map(|k| v8::String::new(scope, k)).map(Into::into).collect();
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    rv.set(strings_value(scope, &keys));
 }
 
 // __dom.clipboardFiles(partition) -> `[type, name, …]`: the session's clipboard's representations a paste event hands
@@ -145,8 +205,7 @@ fn files_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         .get(&partition)
         .map(|c| c.entries.iter().filter_map(|(ty, _)| Some([ty.clone(), file_name(ty)?])).flatten().collect())
         .unwrap_or_default();
-    let items: Vec<v8::Local<v8::Value>> = files.iter().filter_map(|s| v8::String::new(scope, s)).map(Into::into).collect();
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    rv.set(strings_value(scope, &files));
 }
 
 // __dom.clipboardWrite(partition, entries): the session's clipboard holds `entries` — `[type, bytes, …]`, each's bytes a
