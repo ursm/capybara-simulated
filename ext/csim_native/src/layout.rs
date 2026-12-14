@@ -15,14 +15,16 @@
 // `white-space` modes, tab stops, soft hyphens, `text-indent`, `text-align` and justification, `vertical-align` and
 // line-box baselines, atomic inlines, `<br>` / `<wbr>`, and each inline box's fragments; relative, absolute and fixed
 // positioning from the static position; replaced elements and form controls; flex layout on either axis (line breaking,
-// flexible lengths, alignment, baselines); grid (column tracks from the template with `auto-fill` / `auto-fit` repeats,
-// placement, rows from their content or `grid-auto-rows`); CSS Tables 3 auto and fixed table layout with captions;
+// flexible lengths, alignment, baselines); grid (`layout/grid.rs`); CSS Tables 3 auto and fixed table layout with captions;
 // vertical writing modes, orthogonal flows and rtl. A subtree the walk built as the last pass built it gets its measure
 // back from `MeasureCache`. A construct it does not model declines the WHOLE pass (`Outcome::Unsupported`): layout.js
 // then lays out the root box alone and counts the decline by reason — never a page laid out partly. This module is pure
 // (no V8), so its algorithms are unit-tested here.
 
 use std::cell::Cell;
+
+pub(crate) mod grid;
+use grid::{GridMemo, align_frac, grid_intrinsic_widths, item_place, measure_grid};
 
 // Sentinels in the input record: a used value that is `auto` / `none` arrives as f64::NAN (the walk writes
 // NaN for auto width/height/margin and for absent min/max), distinguished from a real 0.
@@ -61,11 +63,9 @@ pub(crate) const DISPLAY_TABLE_ROW: u8 = 6;
 // (…a column or a column group: a child of its table that sizes nothing itself, its declarations in the table's grid
 // stream, from the column `cell_col` on over `cell_colspan` of them)
 pub(crate) const DISPLAY_TABLE_COLUMN: u8 = 8;
-// CSS Grid (§12): the container's `grid_start` indexes the parallel `grids` buffer, which holds the parsed
-// column template + gaps + row height + per-item placement. measure_grid sizes the columns (fixed / % / fr /
-// intrinsic — measuring the items' min/max-content itself, `intrinsic_widths`) and lays out each item at its
-// track width — rows are content-height or the declared `grid-auto-rows` (a coarse row model: no row template
-// sizing). An out-of-flow child is positioned against its containing block, as a block's is (`place_out_of_flow`).
+// CSS Grid (`grid.rs`): the container's `grid_start` indexes the parallel `grids` buffer, which holds the grid it
+// declares and its items' lines. An out-of-flow child is positioned against its containing block, as a block's is
+// (`place_out_of_flow`).
 pub(crate) const DISPLAY_GRID: u8 = 7;
 // A box's self-alignment in one axis of the room it has (`Input::grid_self`, `Input::inset_self`), by its PHYSICAL sides.
 pub(crate) const GRID_STRETCH: u8 = 0;
@@ -77,6 +77,11 @@ pub(crate) const GRID_END: u8 = 3;
 pub(crate) const GRID_SPACE_BETWEEN: u8 = 4;
 pub(crate) const GRID_SPACE_AROUND: u8 = 5;
 pub(crate) const GRID_SPACE_EVENLY: u8 = 6;
+// …and a grid item's `align-self: normal` where it has a preferred aspect ratio: as tall as its ratio makes it of its
+// width, at the start — but stretched where its width is what is asked.
+pub(crate) const GRID_BY_RATIO: u8 = 7;
+// …and a flag on any of them: `safe`, the start where there is no room for it.
+pub(crate) const GRID_SAFE: u8 = 16;
 // A table CAPTION keeps its own block / text display (measure lays out its subtree); it is identified
 // structurally as the table's only non-row/non-group child, not by a display code.
 
@@ -407,17 +412,16 @@ pub(crate) struct Input {
     // …and whether a GRID ITEM is STRETCHED in its inline axis explicitly (`justify-self: stretch`, or `auto` under the
     // container's `justify-items: stretch`), which wins over its ratio there, where `normal` lets the ratio size it.
     pub(crate) stretch_x: bool,
-    // A GRID ITEM's self-alignment in its area, `[inline, block]` (`GRID_STRETCH` … `GRID_END`): stretched to fill it,
-    // or its own size placed at its left or top, centre, right or bottom (CSS Box Alignment 3 §6.1, §6.2).
+    // A GRID ITEM's self-alignment in its area, `[inline, block]` (`GRID_STRETCH` … `GRID_END`, `GRID_BY_RATIO`):
+    // stretched to fill it, or its own size placed at its left or top, centre, right or bottom (CSS Box Alignment 3 §6.1,
+    // §6.2).
     pub(crate) grid_self: [u8; 2],
     // …and an OUT-OF-FLOW box's between its insets, where neither of an axis is `auto` (CSS Positioned Layout 3 §4.1).
     pub(crate) inset_self: [u8; 2],
     // …and a GRID CONTAINER's `justify-content` (`GRID_*`): `normal` / `stretch` its auto columns stretched to fill it
     // (§11.8), any other its columns at their own sizes, placed at its start, centre or end.
     pub(crate) grid_justify: u8,
-    // …and its `align-content` for its rows: `normal` / `stretch` its auto rows stretched to a definite height (§11.8),
-    // any other its rows at their own sizes, distributed in what is left — and START wherever its row template is not
-    // `none`, which no row sizing here models.
+    // …and its `align-content`, the same for its rows.
     pub(crate) grid_align: u8,
     // TABLE CELL: how its content sits in the row-tall box (§17.5.3) — 0 baseline (its first baseline meets the
     // row's), 1 top, 2 middle, 3 bottom.
@@ -437,9 +441,6 @@ pub(crate) struct Input {
     // INDEFINITE basis as nothing, which the layout around it counts (`INDEF_PCT_H_READS`), so a flex column lays an
     // item out again at its flexed height wherever its subtree read one: that measure cannot be reused at a definite basis.
     pub(crate) pct_h_decl: bool,
-    // An AUTO-height GRID ITEM under a declared row height: its border box IS the row, floored at its own padding and
-    // border — imposed by `measure_grid` once the track its percentage edges resolve against is known.
-    pub(crate) row_imposed: bool,
     // TABLE ROW: the height it declares as a MINIMUM — the px length, or the `%` fraction resolved against what
     // the rows share out (each NaN where it declares none) — and its group's rank: 0 header, 1 body, 2 footer,
     // which decides who takes a declared table height's surplus.
@@ -594,7 +595,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_imposed, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -713,7 +714,6 @@ impl Input {
             && anon_group.bit_eq(&o.anon_group)
             && group_pct_h.bit_eq(&o.group_pct_h)
             && pct_h_decl.bit_eq(&o.pct_h_decl)
-            && row_imposed.bit_eq(&o.row_imposed)
             && row_height.bit_eq(&o.row_height)
             && row_pct.bit_eq(&o.row_pct)
             && row_rank.bit_eq(&o.row_rank)
@@ -1581,6 +1581,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // it would clear the memo again immediately, silently, with nothing measuring the loss.
     let _math_guard = MathStore::install(maths);
     let _iw_guard = IwMemo::install(inputs.len());
+    let _grid_guard = GridMemo::install();
     let _frag_guard = FragStore::install(inlines, inputs.len(), texts);
     // Each record in a CELL: a parent resolves its children's percentages against the box it lays them out in
     // (`Input::with_percent_sizes`) and writes the resolved copy back before they are measured.
@@ -4617,9 +4618,7 @@ fn measure_uncached(
         return measure_table(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed);
     }
 
-    // A computed GRID (§12): native sizes the columns (fixed / % / fr / intrinsic) and lays out each item at its
-    // track width; rows are content-height. The parsed template + gaps + placement live in `grids[grid_start..]`.
-    // (A TABLE's own side-channel, `table_col_decls`, lives at the same index.)
+    // A GRID (`grid.rs`). (A TABLE's own side-channel, `table_col_decls`, lives at the same index.)
     if n.display == DISPLAY_GRID {
         return measure_grid(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed);
     }
@@ -5821,7 +5820,7 @@ fn flex_column_sizes(
 // Firefox make a 100x50 canvas 160 wide in an 80px-tall row, and the row that wide where its own width is its content's.
 struct HeldCross<'a> {
     inputs: &'a [Cell<Input>],
-    held: Vec<(usize, Input, Option<Option<(f64, f64)>>)>,
+    held: Vec<(usize, Input)>,
 }
 impl<'a> HeldCross<'a> {
     fn of(n: &Input, items: &[usize], inputs: &'a [Cell<Input>]) -> Self {
@@ -5831,7 +5830,7 @@ impl<'a> HeldCross<'a> {
                 let k = inputs[c].get();
                 if k.out_of_flow == 0 && k.flex_stretch && (k.aspect > 0.0 || (k.replaced && k.ratio)) {
                     inputs[c].set(k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
-                    held.push((c, k, IwMemo::swap(c, None)));
+                    held.push((c, k));
                 }
             }
         }
@@ -5840,9 +5839,8 @@ impl<'a> HeldCross<'a> {
 }
 impl Drop for HeldCross<'_> {
     fn drop(&mut self) {
-        for (c, k, widths) in self.held.drain(..) {
+        for (c, k) in self.held.drain(..) {
             self.inputs[c].set(k);
-            IwMemo::swap(c, widths);
         }
     }
 }
@@ -7309,332 +7307,6 @@ fn measure_table(
     MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
 }
 
-// One column of a computed grid's template (§12.4), decoded from `grids` at 7 values per column: `(base_kind,
-// base_val, limit_kind, limit_val, is_fr, fr_weight, is_auto)`. A SIDE (the track's base or its limit) is either a
-// px length (kind 0), a fraction of the grid's content width (kind 4, beside a constant term; kind 5 is
-// `fit-content` capped at one), or an intrinsic reference resolved from the column's content contribution:
-// kind 1 = the column's min-content, 2 = its max-content, 3 = `fit-content(val)` = max-content capped at `val`,
-// never below min-content. The walk writes the kinds (`GridTrack::side` in walk.rs).
-#[derive(Clone, Copy)]
-struct GridTrack {
-    base_kind: u8,
-    base_val: f64,
-    limit_kind: u8,
-    limit_val: f64,
-    is_fr: bool,
-    fr_weight: f64,
-    is_auto: bool,
-    // …the CONSTANT term beside each side's fraction (slots 7 and 8), for a linear `calc()` track:
-    // `calc(25% + 10px)` is `frac * content_w + px`. 0 for every other kind.
-    base_px: f64,
-    limit_px: f64,
-}
-// …9 values per column: the seven above, then each side's CONSTANT term beside its fraction, so a
-// `calc(25% + 10px)` track is `frac * content_w + px`. A plain percentage sends 0 there.
-const GRID_TRACK_STRIDE: usize = 9;
-// A grid's header in `grids`: the number of track specs that follow, column gap (px, fraction), row gap (px,
-// fraction), declared row height, and the `auto-fill` / `auto-fit` repeat inside those specs — where its ONE
-// marshalled copy starts, how long it is, and its kind (1 fill, 2 fit; -1 / 0 / 0 when there is none).
-// …then each gap's PROGRAM where it is a comparison function (an offset into the pass's math table, NaN = none: its
-// `px + frac` pair is the gap), so a `gap: min(10%, 20px)` is a figure this computes rather than one it has to be
-// handed resolved — and the FLOOR a content row
-// keeps (`minmax(<length>, auto)`: at least that tall, taller round a taller item; NaN = none) — and the rows a row
-// template of `auto` tracks alone makes, which share a definite height whether an item is in them or not (0 = none).
-const GRID_HEADER: usize = 13;
-impl GridTrack {
-    fn decode(grids: &[f64], o: usize) -> GridTrack {
-        GridTrack {
-            base_kind: grids[o] as u8,
-            base_val: grids[o + 1],
-            limit_kind: grids[o + 2] as u8,
-            limit_val: grids[o + 3],
-            is_fr: grids[o + 4] != 0.0,
-            fr_weight: grids[o + 5],
-            is_auto: grids[o + 6] != 0.0,
-            base_px: grids[o + 7],
-            limit_px: grids[o + 8],
-        }
-    }
-    fn needs_content(&self) -> bool {
-        !matches!(self.base_kind, 0 | 4 | 6) || !matches!(self.limit_kind, 0 | 4 | 6)
-    }
-}
-// One side of a track in px, given the column's (min, max) content contribution and the grid's content width, which a
-// PERCENTAGE side is a fraction of (kind 4; kind 5 is `fit-content` capped at such a fraction; kind 6 a program at it,
-// kind 7 `fit-content` capped at one).
-// `px` is the CONSTANT TERM beside a fraction (kinds 4 and 5): a `calc(25% + 10px)` track is
-// `frac * content_w + px`, and a plain percentage sends 0. It is no part of the other kinds — an intrinsic
-// reference has no constant and a px track carries its figure in `val`.
-fn resolve_track_side(kind: u8, val: f64, col: (f64, f64), content_w: f64, px: f64) -> f64 {
-    match kind {
-        1 => col.0,
-        2 => col.1,
-        4 => val * content_w + px,
-        5 => col.0.max((val * content_w + px).min(col.1)),
-        6 => bounded(f64::NAN, val as u32, content_w),
-        7 => col.0.max(bounded(f64::NAN, val as u32, content_w).min(col.1)),
-        3 => col.0.max(val.min(col.1)),
-        _ => val,
-    }
-}
-
-// The column widths a computed grid hands its items (§12.4-12.7). Each track's base and limit resolve from its
-// spec (a px figure, or an intrinsic reference into `cols`, the per-column content contributions — `None` when
-// no track asks for one). It then runs the two distributions: §12.6 "maximize" grows the non-fr tracks
-// toward their limits sharing free space equally, then §12.7 hands the remainder to the `fr` tracks (weight
-// sum floored at 1, floors refrozen), or — with no `fr` — stretches the `auto` tracks to fill
-// (`justify-content: normal`).
-fn grid_column_widths(tracks: &[GridTrack], cols: Option<&[(f64, f64)]>, content_w: f64, col_gap: f64, stretch_autos: bool) -> Vec<f64> {
-    let col_count = tracks.len();
-    let inner = content_w - col_gap * (col_count as f64 - 1.0).max(0.0);
-    let mut base = vec![0.0f64; col_count];
-    let mut limit = vec![0.0f64; col_count];
-    for (c, t) in tracks.iter().enumerate() {
-        let col = cols.map(|cs| cs[c]).unwrap_or((0.0, 0.0));
-        base[c] = resolve_track_side(t.base_kind, t.base_val, col, content_w, t.base_px);
-        limit[c] = if t.is_fr { base[c] } else { resolve_track_side(t.limit_kind, t.limit_val, col, content_w, t.limit_px) };
-    }
-    let mut free = inner - base.iter().sum::<f64>();
-    // §12.6 "maximize tracks": grow the intrinsic (non-fr, limit > base) tracks toward their limits, sharing what
-    // is free equally; a negative free space grows nothing (the grid overflows, as a browser lets it).
-    if free > 0.01 {
-        let mut growable: Vec<usize> = (0..col_count).filter(|&c| !tracks[c].is_fr && limit[c] > base[c]).collect();
-        while free > 0.01 && !growable.is_empty() {
-            let share = free / growable.len() as f64;
-            let mut next = Vec::new();
-            for &c in &growable {
-                let add = (limit[c] - base[c]).min(share);
-                base[c] += add;
-                free -= add;
-                if limit[c] - base[c] > 0.01 {
-                    next.push(c);
-                }
-            }
-            if next.len() == growable.len() && share <= 0.01 {
-                break;
-            }
-            growable = next;
-        }
-    }
-    // §12.7 "find the size of an fr": `fr` divides `inner` less the (grown) non-fr tracks — its own floor is NOT
-    // subtracted first, but is a minimum its share can't fall below (a floor that beats its share refreezes and
-    // leaves the pool). A weight sum below 1 is NOT scaled up.
-    let fr_idx: Vec<usize> = (0..col_count).filter(|&c| tracks[c].is_fr).collect();
-    if !fr_idx.is_empty() {
-        let taken: f64 = (0..col_count).filter(|&c| !tracks[c].is_fr).map(|c| base[c]).sum();
-        let mut flexible = fr_idx;
-        let mut spare = (inner - taken).max(0.0);
-        loop {
-            let weight = flexible.iter().map(|&c| tracks[c].fr_weight).sum::<f64>().max(1.0);
-            let frozen: Vec<usize> = flexible.iter().copied().filter(|&c| base[c] > spare * tracks[c].fr_weight / weight).collect();
-            if frozen.is_empty() {
-                for &c in &flexible {
-                    base[c] = base[c].max(spare * tracks[c].fr_weight / weight);
-                }
-                break;
-            }
-            for &c in &frozen {
-                spare = (spare - base[c]).max(0.0);
-            }
-            flexible.retain(|c| !frozen.contains(c));
-            if flexible.is_empty() {
-                break;
-            }
-        }
-    } else if free > 0.01 && stretch_autos {
-        // No `fr` to absorb the remainder: `auto` tracks stretch to fill the row (the `justify-content: normal`
-        // default behaves as `stretch` for them; any other leaves the remainder, `stretch_autos`); a fixed-only list
-        // keeps its sizes and leaves the remainder.
-        let autos: Vec<usize> = (0..col_count).filter(|&c| tracks[c].is_auto).collect();
-        if !autos.is_empty() {
-            let extra = free / autos.len() as f64;
-            for &c in &autos {
-                base[c] += extra;
-            }
-        }
-    }
-    base.iter().map(|&w| w.max(0.0)).collect()
-}
-
-// One item's place in a computed grid: its first column, its span, and its row (consecutive items on
-// different rows are separated by exactly one row advance).
-#[derive(Clone, Copy)]
-struct GridCell {
-    col: usize,
-    span: usize,
-    row: usize,
-}
-// A declared grid line as a 1-based line NUMBER: a negative one counts back from the end of the track list
-// (`-1` is the line after the last track), so `1 / -1` — the full-bleed idiom — is every column there is.
-fn grid_line(n: f64, cols: usize) -> f64 {
-    if n < 0.0 { cols as f64 + 1.0 + n + 1.0 } else { n }
-}
-// Item `k`'s (start column, span) resolved against a track list `cols` long, from the LINES it declared
-// (`grid_column_placement`: start, end, explicit `span N` — 0 for "auto" in each). The count is what an
-// `auto-fill` repeat makes vary, which is why the lines cross unresolved.
-fn grid_item_columns(grids: &[f64], place_base: usize, k: usize, cols: usize) -> (Option<usize>, usize) {
-    let (start_n, end_n, span_n) = (grids[place_base + 3 * k], grids[place_base + 3 * k + 1], grids[place_base + 3 * k + 2]);
-    let span = if span_n > 0.0 {
-        span_n as usize
-    } else if start_n != 0.0 && end_n != 0.0 {
-        (grid_line(end_n, cols) - grid_line(start_n, cols)).max(1.0) as usize
-    } else {
-        1
-    };
-    let start = if start_n == 0.0 {
-        None
-    } else {
-        let idx = grid_line(start_n, cols) - 1.0;
-        if idx >= 0.0 && (idx as usize) < cols { Some(idx as usize) } else { None }
-    };
-    (start, span.clamp(1, cols.max(1)))
-}
-// How many columns the template makes in a content box `content_w` wide: the marshalled specs as they stand, with the
-// `auto-fill` / `auto-fit` repeat inside them made as many copies as fit (§7.2.3.2) — how many fit is decided by each
-// body track's MINIMUM (a `minmax(200px, 1fr)` card grid fits `content_w / 200` of them and the `1fr` shares out the
-// rest), the minimum falling back to the maximum where it isn't a definite length; a pattern with nothing definite in
-// it, or no width to fit against, is ONE repetition. `auto-fit` then collapses the copies placement leaves empty.
-fn grid_repeat_count(grids: &[f64], gs: usize, tmpl_base: usize, content_w: f64, gap: f64, place_base: usize, n_items: usize) -> usize {
-    let repeat_kind = grids[gs + 8] as u8;
-    let repeat_len = grids[gs + 7] as usize;
-    if repeat_kind == 0 || repeat_len == 0 || grids[gs + 6] < 0.0 {
-        return 1;
-    }
-    let repeat_start = grids[gs + 6];
-    if !content_w.is_finite() {
-        return 1; // no width to fit against — §7.2.3.2 gives it one copy
-    }
-    let fixed_of = |kind: u8, val: f64| match kind {
-        0 => Some(val),
-        4 => Some(val * content_w),
-        6 => Some(bounded(f64::NAN, val as u32, content_w)).filter(|v| v.is_finite()),
-        _ => None,
-    };
-    let mut per = 0.0f64;
-    for k in 0..repeat_len {
-        let t = GridTrack::decode(grids, tmpl_base + GRID_TRACK_STRIDE * (repeat_start as usize + k));
-        // (…the constant term beside a fraction rides along: `calc(25% + 10px)` is a DEFINITE track for the
-        // repeat count as much as `25%` is. Added to kind 0 as well, where it is always 0 — the marshaller
-        // sends a constant only beside a FRACTION — rather than repeating the kind test `fixed_of` just made.)
-        let fixed = fixed_of(t.base_kind, t.base_val).map(|f| f + t.base_px)
-            .or_else(|| fixed_of(t.limit_kind, t.limit_val).map(|f| f + t.limit_px));
-        match fixed {
-            Some(f) if f > 0.0 => per += f + gap,
-            _ => return 1,
-        }
-    }
-    if per <= 0.0 {
-        return 1;
-    }
-    let fits = (((content_w + gap + LINE_FIT_EPS) / per).floor() as usize).max(1);
-    if repeat_kind == 2 {
-        let spanned: usize = (0..n_items)
-            .map(|k| grid_item_columns(grids, place_base, k, fits * repeat_len).1)
-            .sum();
-        if spanned > 0 {
-            return fits.min(spanned.div_ceil(repeat_len)).max(1);
-        }
-    }
-    fits
-}
-// The marshalled specs with the repeat made `count` copies — the track list the grid sizes, and how many
-// columns that is.
-fn grid_expanded_tracks(grids: &[f64], gs: usize, tmpl_base: usize, literal: usize, count: usize) -> Vec<GridTrack> {
-    let decode = |c: usize| GridTrack::decode(grids, tmpl_base + GRID_TRACK_STRIDE * c);
-    let repeat_len = grids[gs + 7] as usize;
-    if grids[gs + 8] as u8 == 0 || repeat_len == 0 || grids[gs + 6] < 0.0 || repeat_len > literal {
-        return (0..literal).map(decode).collect();
-    }
-    let start = (grids[gs + 6] as usize).min(literal - repeat_len);
-    let mut out: Vec<GridTrack> = (0..start).map(decode).collect();
-    for _ in 0..count {
-        out.extend((start..start + repeat_len).map(decode));
-    }
-    out.extend((start + repeat_len..literal).map(decode));
-    out
-}
-// Row-major auto-placement (a coarse §8.5: no dense packing, no row-axis lines): an explicit start that fits resets the
-// column (a new row if the cursor already passed it); otherwise a span that would overflow wraps; a filled row advances
-// at once. `grids[place_base + 3k ..]` holds item k's declared lines (`grid_item_columns`). Shared by the content
-// measure (which columns an item contributes to) and the layout.
-fn grid_placement(grids: &[f64], place_base: usize, col_count: usize, n_items: usize) -> Vec<GridCell> {
-    let mut cells = Vec::with_capacity(n_items);
-    let mut col = 0usize;
-    let mut row = 0usize;
-    for k in 0..n_items {
-        let (start_idx, span) = grid_item_columns(grids, place_base, k, col_count);
-        let start_f = start_idx.map_or(-1.0, |i| i as f64);
-        if start_f >= 0.0 && (start_f as usize) + span <= col_count {
-            let start = start_f as usize;
-            if start < col {
-                row += 1; // the row already passed this line → open a new one
-            }
-            col = start;
-        } else if col + span > col_count {
-            row += 1; // the span would overflow the row → wrap
-            col = 0;
-        }
-        cells.push(GridCell { col, span, row });
-        col += span;
-        if col >= col_count {
-            row += 1;
-            col = 0;
-        }
-    }
-    cells
-}
-
-// Where placement puts the last of a grid's items whose column lines are `places` (3 per item, as the walk writes them):
-// its first column and its span — for a subgrid's walk, which takes its parent's tracks from there.
-pub(crate) fn grid_last_item_columns(places: &[f64], col_count: usize) -> (usize, usize) {
-    let cells = grid_placement(places, 0, col_count, places.len() / 3);
-    cells.last().map_or((0, 1), |cell| (cell.col, cell.span))
-}
-
-// Each column's (min, max) content contribution: the widest item's margin box placed in it — a spanning item's contribution
-// divided EVENLY across its columns (coarser than §12.5's spanning-item distribution). `None` when an item's
-// intrinsic widths aren't measurable, which declines the pass rather than lay out a wrong column.
-fn grid_column_content(
-    grid: &Input,
-    kids: &[usize],
-    cells: &[GridCell],
-    col_count: usize,
-    inputs: &[Cell<Input>],
-    runs: &[Run],
-    run_texts: &[RunText],
-    grids: &[f64],
-    children: &[Vec<usize>],
-) -> Option<Vec<(f64, f64)>> {
-    let mut cols = vec![(0.0f64, 0.0f64); col_count];
-    // A percentage height is of the item's grid area, whose rows are sized after the columns: of a row of a declared height,
-    // or of the one row stretched over a grid of a definite height — where the item's own content does not make it taller,
-    // which of a replaced one is not known here.
-    let decl_row_h = grids[grid.grid_start.max(0) as usize + 5];
-    let one_row = cells.iter().all(|cell| cell.row == 0) && grid.grid_align == GRID_STRETCH;
-    for (k, &c) in kids.iter().enumerate() {
-        let cell = cells[k];
-        let n = inputs[c].get();
-        let answered = n.pct_h_decl.then(|| {
-            let stretched = grid.definite_content_h().filter(|_| one_row && !n.replaced).unwrap_or(f64::NAN);
-            inputs[c].set(n.with_percent_heights(if is_auto(decl_row_h) { stretched } else { decl_row_h }));
-            IwMemo::swap(c, None)
-        });
-        let widths = intrinsic_widths(c, inputs, runs, run_texts, grids, children);
-        if let Some(answered) = answered {
-            inputs[c].set(n);
-            IwMemo::swap(c, answered);
-        }
-        let (min, max) = widths?;
-        let margins = n.decl_margin_x;
-        let span = cell.span as f64;
-        for col in cols.iter_mut().skip(cell.col).take(cell.span) {
-            col.0 = col.0.max((min + margins) / span);
-            col.1 = col.1.max((max + margins) / span);
-        }
-    }
-    Some(cols)
-}
-
 // A box's (min-content, max-content) BORDER-box widths — CSS Sizing 3's intrinsic contribution, on the record tree. A
 // declared width pins both (border-box per `box-sizing`); a text block measures its inline content (`text_intrinsic`);
 // a block container is as wide as its widest child's margin box, for min and max alike; a flex container stacks its
@@ -7646,9 +7318,9 @@ fn grid_column_content(
 // edges a laid-out box uses. Floats pack on a line inside a block container as inline boxes would. `None` for what
 // isn't measured: an unmodelled run. `intrinsic_widths` is a pure function of the RECORD TREE's DECLARED sizing, which
 // no pass ever changes (a parent does write its children's USED sizes — their percentages resolved,
-// `with_percent_sizes` — but no intrinsic measure reads those; and nothing under it touches `boxes` or `failed`) — so
-// within one pass each node's answer is asked once and kept. That is the memo's contract, and a pass that ever DOES
-// adjust a record and measure again owes it a clear (`IwMemo::swap`, as `HeldCross` does).
+// `with_percent_sizes` — but no intrinsic measure reads those; and nothing under it touches `boxes` or `failed`), and of
+// the one size a parent may adjust for the question: the box's own HEIGHT, which a ratio takes a width from
+// (`HeldCross`, `grid.rs` `in_area`) — so within one pass each node's answer is asked once a height and kept.
 // Without the memo every shrink-to-fit route re-walks the whole subtree under it, and since `writing-mode` INHERITS, a
 // vertical page asks for EVERY nested block: the walk goes O(nodes × depth) (measured: 80 records nested 48 deep took
 // 80 ms, against 17 ms for the same tree with declared widths, and it scaled with DEPTH — 20 / 35 / 79 ms at depth 12 /
@@ -7657,20 +7329,29 @@ fn grid_column_content(
 // The memo exists only FOR the duration of a pass (`IwMemo::install`, dropped when `layout_block` returns or
 // unwinds), which is what makes "the tree cannot change under it" true rather than hopeful — a direct caller
 // outside a pass (the unit tests, which mutate their fixtures between asks) memoizes nothing.
+//
+// The FIRST height a node is asked at is all but always the only one: its answer sits in the node's own slot, and one at
+// another height in the map beside them.
+type Widths = Option<(f64, f64)>;
+struct IwAnswers {
+    first: Vec<Option<(u64, Widths)>>,
+    others: std::collections::HashMap<(usize, u64), Widths>,
+}
 thread_local! {
-    static IW_MEMO: std::cell::RefCell<Option<Vec<Option<Option<(f64, f64)>>>>> = const { std::cell::RefCell::new(None) };
+    static IW_MEMO: std::cell::RefCell<Option<IwAnswers>> = const { std::cell::RefCell::new(None) };
 }
 // The guard PARKS whatever memo was installed and restores it on the way out, so a pass nested inside another
 // gets a memo of its own size rather than reading the outer pass's answers at its own indices. (No path nests
 // today, which is exactly why the invariant belongs in the guard.)
-struct IwMemo(Option<Vec<Option<Option<(f64, f64)>>>>);
+struct IwMemo(Option<IwAnswers>);
 impl IwMemo {
     fn install(len: usize) -> Self {
-        IwMemo(IW_MEMO.with(|m| m.borrow_mut().replace(vec![None; len])))
+        IwMemo(IW_MEMO.with(|m| m.borrow_mut().replace(IwAnswers { first: vec![None; len], others: Default::default() })))
     }
-    // Record `i`'s answer set to `answer` (None: asked again), and what it was: around a record adjusted for one question.
-    fn swap(i: usize, answer: Option<Option<(f64, f64)>>) -> Option<Option<(f64, f64)>> {
-        IW_MEMO.with(|m| m.borrow_mut().as_mut().and_then(|v| v.get_mut(i)).and_then(|slot| std::mem::replace(slot, answer)))
+    // The height a record is asked at, its bounds with it, in one figure.
+    fn key(n: &Input) -> u64 {
+        let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(31);
+        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64].into_iter().fold(0, mix)
     }
 }
 impl Drop for IwMemo {
@@ -7678,18 +7359,30 @@ impl Drop for IwMemo {
         IW_MEMO.with(|m| *m.borrow_mut() = self.0.take());
     }
 }
-fn intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
+fn intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
     // The borrow is taken and released around the recursion, never across it (`intrinsic_widths_of` recurses
-    // back in here). The outer Option is "asked before"; the inner one is the answer, `None` included — a
-    // subtree the measure does not model is asked about as often as a measurable one.
-    if let Some(hit) = IW_MEMO.with(|m| m.borrow().as_ref().and_then(|v| v.get(i).copied()).flatten()) {
-        return hit;
+    // back in here). An answer may be `None`: a subtree the measure does not model is asked about as often as a
+    // measurable one.
+    let key = IwMemo::key(&inputs[i].get());
+    let hit = IW_MEMO.with(|m| {
+        let m = m.borrow();
+        let m = m.as_ref()?;
+        match m.first.get(i).copied().flatten()? {
+            (k, answer) if k == key => Some(answer),
+            _ => m.others.get(&(i, key)).copied(),
+        }
+    });
+    if let Some(answer) = hit {
+        return answer;
     }
     let answer = intrinsic_widths_of(i, inputs, runs, run_texts, grids, children);
     IW_MEMO.with(|m| {
-        if let Some(v) = m.borrow_mut().as_mut() {
-            if let Some(slot) = v.get_mut(i) {
-                *slot = Some(answer);
+        if let Some(m) = m.borrow_mut().as_mut() {
+            match m.first.get_mut(i) {
+                Some(slot @ None) => *slot = Some((key, answer)),
+                _ => {
+                    m.others.insert((i, key), answer);
+                }
             }
         }
     });
@@ -7794,66 +7487,12 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         // …a LIST BOX excepted: its rows ARE CSS content, and its min-content width (`min_content_width`) is
         // theirs rather than the control's own width.
         _ if n.replaced && !n.lays_out_children => Some((0.0, 0.0)), // a replaced box holds no CSS content
-        // A GRID answers with its own algorithm: each TRACK contributes the figure its spec names — a length, or
-        // the column's content min / max where it asks for one — and the gaps between them add on (CSS Grid §12.5:
-        // the container's min-content is the sum of its columns' min-content sizes, its max-content the sum of
-        // their max-content sizes). A percentage track and a percentage gap resolve against nothing here, as every
-        // percentage does in an intrinsic measure.
-        DISPLAY_GRID if n.grid_start >= 0 => {
-            let gs = n.grid_start as usize;
-            let literal = *grids.get(gs)? as usize;
-            let tmpl_base = gs + GRID_HEADER;
-            let kids: Vec<usize> = children[i].iter().copied().filter(|&c| inputs[c].get().out_of_flow == 0).collect();
-            let place_base = tmpl_base + GRID_TRACK_STRIDE * literal;
-            if literal == 0 || place_base + 3 * kids.len() > grids.len() {
-                return None;
-            }
-            // An intrinsic measure has NO width for an `auto-fill` / `auto-fit` repeat to fit against, so it
-            // makes the one copy §7.2.3.2 gives it — where the layout makes as many as its content box holds.
-            let count = grid_repeat_count(grids, gs, tmpl_base, f64::NAN, 0.0, place_base, kids.len());
-            let tracks = grid_expanded_tracks(grids, gs, tmpl_base, literal, count);
-            let col_count = tracks.len();
-            let cells = grid_placement(grids, place_base, col_count, kids.len());
-            let cols = grid_column_content(&n, &kids, &cells, col_count, inputs, runs, run_texts, grids, children)?;
-            let gaps = grids[gs + 1].max(0.0) * (col_count as f64 - 1.0).max(0.0);
-            let mut min = gaps;
-            let mut max = gaps;
-            // A PERCENTAGE track (kind 4, `fit-content` of one, kind 5, a program over one, kind 6, or `fit-content` of
-            // that, 7) has nothing to be a percentage OF here, and behaves as `auto` — the column's own content
-            // (Chrome: a `grid-template-columns: 50%` grid measures its column's min and max).
-            let side = |kind: u8, val: f64, col: (f64, f64), want_max: bool| -> f64 {
-                match kind {
-                    4..=7 => if want_max { col.1 } else { col.0 },
-                    _ => resolve_track_side(kind, val, col, 0.0, 0.0),
-                }
-            };
-            // §12.7 Expand Flexible Tracks: with no space to fill, the `fr` tracks do NOT each take their own
-            // content — they take the LARGEST share any one of them asks for, times their own flex factor. So
-            // `1fr 2fr` holding a 34px item and a 16px one measures 34 + 68, not 34 + 16. (A flex factor below
-            // one asks for its content whole — the sum it divides is floored at 1.) The MIN-content side expands
-            // nothing: every track is its base size there.
-            let base_of = |c: usize, t: &GridTrack| side(t.base_kind, t.base_val, cols[c], false);
-            let used_fr = tracks
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.is_fr)
-                .fold(0.0f64, |acc, (c, t)| acc.max(base_of(c, t).max(cols[c].1) / t.fr_weight.max(1.0)));
-            for (c, t) in tracks.iter().enumerate() {
-                let floor = base_of(c, t);
-                if t.is_fr {
-                    min += floor;
-                    max += floor.max(used_fr * t.fr_weight);
-                } else {
-                    min += floor;
-                    max += side(t.limit_kind, t.limit_val, cols[c], true);
-                }
-            }
-            Some((min, max))
-        }
+        // A GRID with its own algorithm: its columns sized round its items under each constraint (`grid::grid_intrinsic_widths`).
+        DISPLAY_GRID => grid_intrinsic_widths(i, inputs, runs, run_texts, grids, children),
         // A FLEX container with its own algorithm as well (CSS Flexbox §9.9.1): its items' contributions summed along a
         // row, the widest down a column — its runs of text among them, as the anonymous items the walk sends them as.
         DISPLAY_FLEX => flex_intrinsic_widths(i, inputs, runs, run_texts, grids, children),
-        DISPLAY_BLOCK | DISPLAY_GRID => {
+        DISPLAY_BLOCK => {
             let (mut min, mut max) = (0.0f64, 0.0f64);
             let mut line = 0.0f64; // floats pack beside each other on a line, as inline boxes would
             for &c in &children[i] {
@@ -7885,7 +7524,7 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
             // content, so a float, or a child that declares a wrapping mode of its own, keeps its min-content there
             // — the only cases where this pin changes anything, each pinned as a gap in the specs. (A child with
             // no mode of its own already pinned itself.)
-            if n.display == DISPLAY_BLOCK && matches!(n.ws_mode, 1 | 2) {
+            if matches!(n.ws_mode, 1 | 2) {
                 return Some((max, max));
             }
             Some((min, max))
@@ -8501,353 +8140,6 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     Some((min.max(0.0), max.max(0.0)))
 }
 
-// A grid container's tracks distributed in `free` of room along one axis (`grid_justify` / `grid_align`, CSS Box Alignment
-// 3 §5.3): the space before the first and between each two, `(lead, between)`, of `n` tracks — a negative free space
-// (overflow) placed by the fallback: `space-between` at the start, the other two centred (Chrome: an overflowing
-// `justify-content: center` column at -50).
-fn grid_distribute(code: u8, free: f64, n: usize) -> (f64, f64) {
-    let n = n.max(1) as f64;
-    match code {
-        GRID_CENTER => (free / 2.0, 0.0),
-        GRID_END => (free, 0.0),
-        GRID_SPACE_BETWEEN if free > 0.0 && n > 1.0 => (0.0, free / (n - 1.0)),
-        GRID_SPACE_AROUND if free > 0.0 => (free / (2.0 * n), free / n),
-        GRID_SPACE_EVENLY if free > 0.0 => (free / (n + 1.0), free / (n + 1.0)),
-        GRID_SPACE_AROUND | GRID_SPACE_EVENLY => (free / 2.0, 0.0),
-        _ => (0.0, 0.0),
-    }
-}
-// Where a box of its own size sits in the room it is aligned in, as a fraction of what it leaves of that (`GRID_*`) — one
-// to stretch that is another size at the start, the right one of an axis running back from it (`reversed`).
-fn grid_align_frac(code: u8, reversed: bool) -> f64 {
-    match code {
-        GRID_CENTER => 0.5,
-        GRID_END => 1.0,
-        GRID_STRETCH if reversed => 1.0,
-        _ => 0.0,
-    }
-}
-// A grid item's used margins in one axis of its area, `room` long, and where its box starts in it: an `auto` one takes
-// the room the box leaves (CSS Grid 2 §10.2), which its alignment places it in otherwise.
-fn grid_item_place(size: f64, room: f64, margins: [f64; 2], autos: [bool; 2], align: u8, reversed: bool) -> (f64, [f64; 2]) {
-    let [lead, trail] = margins;
-    if autos == [false; 2] {
-        return (lead + (room - size - lead - trail) * grid_align_frac(align, reversed), margins);
-    }
-    let [lead, trail] = if reversed {
-        let (trail, lead) = auto_margin_split(autos[1], autos[0], trail, lead, room, size);
-        [lead, trail]
-    } else {
-        auto_margin_split(autos[0], autos[1], lead, trail, room, size).into()
-    };
-    (lead, [lead, trail])
-}
-// A grid row's items aligned in it, now that its height `row_height` is known (CSS Box Alignment 3 §6.2): a STRETCHED
-// one of an automatic height laid out again as tall as its area less its margins (`normal` on a non-replaced box,
-// Chrome's default — a sibling of a 100px item is 100 tall), any other moved to the start, centre or end of the room
-// left. Each item's box keeps the width it was laid out at, `items`' second figure.
-#[allow(clippy::too_many_arguments)]
-fn align_grid_row(
-    items: &[(usize, f64)],
-    row_height: f64,
-    fixed: bool,
-    inputs: &[Cell<Input>],
-    runs: &[Run],
-    run_texts: &[RunText],
-    grids: &[f64],
-    children: &[Vec<usize>],
-    boxes: &mut [Box],
-    failed: &std::cell::Cell<bool>,
-) {
-    for &(c, w) in items {
-        let item = inputs[c].get();
-        let room = row_height - Input::m(item.mt) - Input::m(item.mb);
-        let ih = boxes[c].h;
-        let align = item.grid_self[1];
-        if align == GRID_STRETCH {
-            // (…one a FLOOR row already stretched to its floor goes on to the row's height; a FIXED row's has it)
-            let stretchable = if item.row_imposed { !fixed } else { is_auto(item.height) };
-            if stretchable && (!item.replaced || item.form_control) && room > ih {
-                let (x, y) = (boxes[c].x, boxes[c].y);
-                measure(c, w, room.max(item.edges_y()), inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-                (boxes[c].x, boxes[c].y) = (x, y);
-            }
-        } else {
-            let am = item.auto_margins;
-            let (lead, margins) = grid_item_place(ih, row_height, [Input::m(item.mt), Input::m(item.mb)], [am & 4 != 0, am & 8 != 0], align, false);
-            boxes[c].y += lead - Input::m(item.mt);
-            if let Some([top, _, bottom, _]) = boxes[c].used_margins.as_mut() {
-                [*top, *bottom] = margins;
-            }
-        }
-    }
-}
-
-// A GRID container (§12, see DISPLAY_GRID). Sizes the columns — measuring each item's min/max-content when a
-// track asks for content (`intrinsic_widths`) — then places the items row-major (`grid_placement`): each in-flow
-// item is laid out at its track width (auto fills the track less its margins; a length uses its resolved box);
-// rows are as tall as their content (the tallest item's border box — a top margin moves the item but, coarsely,
-// neither grows the row nor stretches a shorter item) or, under `grid-auto-rows`, the declared height whatever
-// the content (the container still reaches under an overflowing item). Bare text directly in the grid is an
-// anonymous ITEM with a box of its own (CSS Grid §4), placed in a row like any other item and walked here as an
-// ordinary block record with no element behind it, so its height is the row's like any item's (a declared
-// `grid-auto-rows` wins: Chrome gives 5, not the text's 22). An out-of-flow child joins no row: it sits at the grid's content origin as its static position and
-// `place_out_of_flow` sizes and places it. The buffer at `grids[grid_start..]` is the header (`GRID_HEADER`),
-// the template (GRID_TRACK_STRIDE per marshalled column), then each in-flow item's declared lines (3 apiece,
-// `grid_item_columns`).
-fn measure_grid(
-    i: usize,
-    w: f64,
-    imposed_h: f64,
-    inputs: &[Cell<Input>],
-    runs: &[Run],
-    run_texts: &[RunText],
-    grids: &[f64],
-    children: &[Vec<usize>],
-    boxes: &mut [Box],
-    failed: &std::cell::Cell<bool>,
-) -> MInfo {
-    let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
-    let bail = |failed: &std::cell::Cell<bool>| {
-        failed.set(true);
-        MInfo { top: CMargin::of(0.0), top_only: CMargin::of(0.0), bottom: CMargin::of(0.0), collapse_through: false }
-    };
-    let content_w = n.content_w(w);
-    let content_top_rel = n.bt + n.pt;
-    let content_left = n.bl + n.pl;
-    let from_right = n.from_right();
-    let gs = n.grid_start.max(0) as usize;
-    if gs + GRID_HEADER > grids.len() {
-        return bail(failed);
-    }
-    let literal = grids[gs] as usize;
-    // The gaps arrive as `px + fraction` of the content box along their axis: a row gap's fraction resolves
-    // against the content height where that is DEFINITE — declared or imposed — and is nothing where the height is
-    // the rows' own.
-    let col_gap = bounded(grids[gs + 1] + grids[gs + 2] * content_w, math_ref(grids[gs + 9]), content_w).max(0.0);
-    let row_h = n.definite_content_h().unwrap_or(0.0);
-    let row_gap = bounded(grids[gs + 3] + if grids[gs + 4] != 0.0 { grids[gs + 4] * row_h } else { 0.0 }, math_ref(grids[gs + 10]), row_h).max(0.0);
-    let decl_row_h = grids[gs + 5];
-    let row_floor = if grids[gs + 11].is_nan() { 0.0 } else { grids[gs + 11] };
-    let tmpl_base = gs + GRID_HEADER;
-    // The in-flow items, in record order — the out-of-flow children join no row.
-    let kids: Vec<usize> = children[i].iter().copied().filter(|&c| inputs[c].get().out_of_flow == 0).collect();
-    // Template is GRID_TRACK_STRIDE values per marshalled column; placement is 3 per in-flow item.
-    let place_base = tmpl_base + GRID_TRACK_STRIDE * literal;
-    if literal == 0 || place_base + 3 * kids.len() > grids.len() {
-        return bail(failed);
-    }
-    // …and how many columns those specs actually make is this box's own answer: an `auto-fill` / `auto-fit`
-    // repeat makes as many copies as THIS content box fits, with the gap between them counting toward each — a
-    // 1-ulp difference at an exact boundary is a whole column, not a rounding error, hence `LINE_FIT_EPS` there.
-    let count = grid_repeat_count(grids, gs, tmpl_base, content_w, col_gap, place_base, kids.len());
-    let tracks = grid_expanded_tracks(grids, gs, tmpl_base, literal, count);
-    let col_count = tracks.len();
-    let cells = grid_placement(grids, place_base, col_count, kids.len());
-    for &c in &children[i] {
-        let cn = inputs[c].get();
-        if cn.out_of_flow != 0 {
-            // (…sized, and aligned in the content box, by `place_out_of_flow`)
-            [boxes[c].x, boxes[c].y] = [content_left, content_top_rel];
-        }
-    }
-    // An intrinsic track (auto / min|max-content / fit-content / a minmax side) sizes from the items' content —
-    // measured here; a template of px / % / fr sides needs no measure at all.
-    let cols = if tracks.iter().any(GridTrack::needs_content) {
-        match grid_column_content(&n, &kids, &cells, col_count, inputs, runs, run_texts, grids, children) {
-            Some(cols) => Some(cols),
-            None => return bail(failed),
-        }
-    } else {
-        None
-    };
-    let widths = grid_column_widths(&tracks, cols.as_deref(), content_w, col_gap, n.grid_justify == GRID_STRETCH);
-    let mut offsets = vec![0.0f64; col_count];
-    // (…the columns distributed in what they leave of the content box: `justify-content`)
-    let span = widths.iter().sum::<f64>() + col_gap * (col_count as f64 - 1.0).max(0.0);
-    let (lead, between) = grid_distribute(n.grid_justify, content_w - span, col_count);
-    let mut atx = lead;
-    for c in 0..col_count {
-        offsets[c] = atx;
-        atx += widths[c] + col_gap + between;
-    }
-
-    // …and on the BLOCK axis its containing block is the ROW: a DECLARED row height is that basis outright,
-    // and where the rows are content-sized the grid's own definite content height stands in. Loop-invariant,
-    // so it is computed once — a grid item's sizing is a hot path (rule 3).
-    // KNOWN GAP: the fallback is right for the single row a grid usually has and wrong otherwise:
-    // `grid-auto-rows` is the only row declaration read (the walk's `grid_row_height`), a content row's height is
-    // not known until its items are measured, and a `grid-row: span` is not modelled — Chrome gives a
-    // `height: 50%` item in the second of two content rows 50 where this gives 150.
-    let pct_h = if is_auto(decl_row_h) { n.definite_content_h().unwrap_or(f64::NAN) } else { decl_row_h };
-    // Rows advance by the tallest item placed (content rows), or by the declared row height.
-    let mut row_top = 0.0f64; // relative to the content origin
-    let mut row_h = 0.0f64;
-    let mut bottom = 0.0f64;
-    // (…each row's items, and the width each was laid out at, aligned in their row once every row's height is known)
-    let mut rows: Vec<(f64, Vec<(usize, f64)>)> = Vec::new();
-    let mut row_items: Vec<(usize, f64)> = Vec::new();
-    for (k, &c) in kids.iter().enumerate() {
-        let cell = cells[k];
-        if k > 0 && cell.row != cells[k - 1].row {
-            let row_height = if is_auto(decl_row_h) { row_h.max(row_floor) } else { decl_row_h };
-            rows.push((row_height, std::mem::take(&mut row_items)));
-            row_top += row_height + row_gap;
-            row_h = 0.0;
-        }
-        let mut track_w = 0.0;
-        for x in cell.col..cell.col + cell.span {
-            track_w += widths[x] + if x > cell.col { col_gap } else { 0.0 };
-        }
-        // A grid item's containing block is its TRACK, not the grid's content box (§12.1): its percentage
-        // width, min/max-width and EDGES all resolve against that — all four edges against the INLINE size,
-        // as everywhere else. The generic child pass above resolved them against this box's content width,
-        // because it has no tracks to hand out, so they are re-resolved here now that the track is known.
-        // (Idempotent: `with_percent_sizes` always re-derives from `pct_sizes` / `edge_frac`, which are never
-        // written back, so a second measure at another width is clean. A SPANNING item's basis is the tracks
-        // it covers plus the gaps between them, which `track_w` already is.)
-        let mut item = inputs[c].get().on_basis(track_w, pct_h);
-        inputs[c].set(item);
-        // …and an auto-height item under a declared row is that row's height less its margins (its AREA's: Chrome's `<p>`
-        // in a 40px row is 8 tall), imposed as its border box on the edges just resolved and floored at them — a row shorter than the item's own padding and border leaves the
-        // box at those (Chrome), and the box IS that figure, a border-box one included: a table's caption resolves
-        // its percentage offset against it. Derived from the row, never from the height it wrote, so it too is
-        // idempotent.
-        if item.row_imposed && !is_auto(decl_row_h) {
-            item = item.with_imposed_height((decl_row_h - Input::m(item.mt) - Input::m(item.mb)).max(item.edges_y()));
-            inputs[c].set(item);
-        }
-        // …and an intrinsic-size KEYWORD width is the item's own content measured against that AREA: `fit-content`
-        // is the room the area leaves clamped between its min- and max-content, as `block_child_width` gives a
-        // block child the room its containing block leaves.
-        let child_w = if item.width_kw != 0 {
-            let room = (track_w - Input::m(item.ml) - Input::m(item.mr)).max(0.0);
-            match content_sized_width(c, room, inputs, runs, run_texts, grids, children) {
-                Some(w) => used_width(&item, w),
-                None => {
-                    failed.set(true);
-                    0.0
-                }
-            }
-        } else if item.form_control && item.grid_self[0] == GRID_STRETCH && is_auto(item.width) {
-            // (…a form control STRETCHED across its area fills it, as a box does — its replaced size set aside: Chrome's
-            // list box in a 100px track is 100 wide)
-            let fill = (track_w - Input::m(item.ml) - Input::m(item.mr)).max(0.0);
-            let width = if item.border_box { fill } else { (fill - item.edges_x()).max(0.0) };
-            used_width(&Input { width, ..item }, track_w)
-        } else if item.grid_self[0] != GRID_STRETCH && is_auto(item.width) && !item.replaced {
-            // (…one aligned in its area rather than stretched across it is as wide as its content wants there, the
-            // shrink-to-fit width: CSS Box Alignment 3 §6.1 — Chrome's `place-items: center` span is its text wide)
-            let room = (track_w - Input::m(item.ml) - Input::m(item.mr)).max(0.0);
-            match content_sized_width(c, room, inputs, runs, run_texts, grids, children) {
-                Some(w) => ratio_floor(c, used_width(&item, w), inputs, runs, run_texts, grids, children),
-                None => {
-                    failed.set(true);
-                    0.0
-                }
-            }
-        } else {
-            resolve_width(&item, track_w)
-        };
-        measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-        let mut ih = boxes[c].h;
-        // …and one under a row that is only a FLOOR is at least that tall: an item shorter than it stretches to it less
-        // its margins, laid out again at that height as a declared row's would be (Chrome: a one-line item in a
-        // `minmax(100px, auto)` row is 100, a `<p>` in a `minmax(40px, auto)` one beside a taller item 20).
-        let floor_room = row_floor - Input::m(item.mt) - Input::m(item.mb);
-        if item.row_imposed && is_auto(decl_row_h) && ih < floor_room {
-            item = item.with_imposed_height(floor_room.max(item.edges_y()));
-            inputs[c].set(item);
-            measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-            ih = boxes[c].h;
-        }
-        // (…placed in the room its area leaves it across — an area counted from the right, where the inline axis runs from
-        // there)
-        let am = item.auto_margins;
-        let (lead, [ml, mr]) = grid_item_place(child_w, track_w, [Input::m(item.ml), Input::m(item.mr)], [am & 1 != 0, am & 2 != 0], item.grid_self[0], from_right);
-        let area = if from_right { content_w - offsets[cell.col] - track_w } else { offsets[cell.col] };
-        boxes[c].x = content_left + area + lead;
-        boxes[c].y = content_top_rel + row_top + Input::m(item.mt);
-        boxes[c].used_margins = (am != 0).then(|| [Input::m(item.mt), mr, Input::m(item.mb), ml]);
-        row_items.push((c, child_w));
-        // (…the row as tall as its tallest item's MARGIN box: a `<p>`'s margins are in its row — Chrome)
-        let outer_h = ih + Input::m(item.mt) + Input::m(item.mb);
-        if outer_h > row_h {
-            row_h = outer_h;
-        }
-        // …and the content ends where the ROWS do: an item taller than a FIXED row overflows it. A zero declared row
-        // counts as content-sized here, and its items still size the grid.
-        let row_end = if is_auto(decl_row_h) || decl_row_h == 0.0 { outer_h.max(row_floor) } else { decl_row_h };
-        if row_top + row_end > bottom {
-            bottom = row_top + row_end;
-        }
-    }
-
-    if !row_items.is_empty() {
-        let row_height = if is_auto(decl_row_h) { row_h.max(row_floor) } else { decl_row_h };
-        rows.push((row_height, row_items));
-    }
-    // AUTO rows of a grid with a definite height share what it has left over (CSS Grid §11.8, "stretch auto tracks":
-    // `align-content: normal` stretches them) — each row's items moved down by what the rows above it gained — and
-    // each row's items are aligned in its height then (Chrome: a `place-items: center` item in a 100px grid's one
-    // row is centred in the 100).
-    // …and rows of their own sizes are distributed in the height left as `align-content` says (§10.5). An auto height
-    // with a `min-height` is that floor here (§12.8: "use that size to calculate the free space" — Chrome's two rows of
-    // a `min-height: 200px` grid are 100 each).
-    // (…the rows a template of `auto` tracks makes are rows here whether an item is in them or not: the header's last figure)
-    if !rows.is_empty() {
-        let h = n.content_h_or_floor();
-        if !h.is_nan() {
-            let tracks = rows.len().max(grids[gs + 12] as usize);
-            let used: f64 = rows.iter().map(|(rh, _)| rh).sum::<f64>() + row_gap * (tracks - 1) as f64;
-            if n.grid_align == GRID_STRETCH && is_auto(decl_row_h) {
-                let extra = ((h - used) / tracks as f64).max(0.0);
-                if extra > 0.0 {
-                    for (k, (rh, items)) in rows.iter_mut().enumerate() {
-                        *rh += extra;
-                        for &(c, _) in items.iter() {
-                            boxes[c].y += extra * k as f64;
-                        }
-                    }
-                    bottom = bottom.max(h);
-                }
-            } else {
-                let (lead, between) = grid_distribute(n.grid_align, h - used, tracks);
-                for (k, (_, items)) in rows.iter().enumerate() {
-                    for &(c, _) in items.iter() {
-                        boxes[c].y += lead + between * k as f64;
-                    }
-                }
-            }
-        }
-    }
-    for (row_height, items) in &rows {
-        align_grid_row(items, *row_height, !is_auto(decl_row_h) && decl_row_h != 0.0, inputs, runs, run_texts, grids, children, boxes, failed);
-    }
-
-    let (fb, lb, ib) = child_baselines(children[i].iter().copied(), inputs, boxes);
-    boxes[i].first_baseline = fb;
-    boxes[i].last_baseline = lb;
-    boxes[i].inline_block_baseline = ib;
-    boxes[i].nid = n.nid;
-    boxes[i].w = w;
-    let declared = if n.border_box { n.height.max(n.edges_y()) } else { n.height + n.edges_y() };
-    let box_h = if is_auto(n.height) {
-        content_top_rel + bottom + n.pb + n.bb
-    } else if n.height_is_floor {
-        // (…a height its preferred aspect ratio gave it, a FLOOR its rows grow past)
-        (content_top_rel + bottom + n.pb + n.bb).max(declared)
-    } else {
-        declared
-    };
-    let to_border = |v: f64| if is_auto(v) || n.border_box { v } else { v + n.edges_y() };
-    boxes[i].h = clamp_min_max(box_h, to_border(n.min_h), to_border(n.max_h)).max(0.0);
-    boxes[i].clamped_h = is_auto(n.height) && boxes[i].h != box_h;
-    // A grid establishes an independent formatting context: its margins do not collapse with its items'.
-    let top = CMargin::of(Input::m(n.mt));
-    MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
-}
-
 // A container's first / last baseline from its children in the given order — the first that has a first
 // baseline and the last that has a last baseline, each offset by the child's relative top; out-of-flow and
 // floated children give none.
@@ -9131,8 +8423,8 @@ fn static_justify_lead(code: u8, free: f64) -> f64 {
 // insets leave from `start` on — one too long for that moved to stay inside the containing block too, as far as it fits
 // (CSS Box Alignment 3 §4.4, the default overflow alignment of an absolutely positioned box).
 fn aligned_between(start: f64, room: f64, size: f64, cb: f64, align: u8) -> f64 {
-    let at = start + (room - size) * grid_align_frac(align, false);
-    if size <= room {
+    let at = start + (room - size) * align_frac(align, room - size, false);
+    if size <= room || align & GRID_SAFE != 0 {
         return at;
     }
     let (near, far) = (start.min(0.0), (start + room).max(cb));
@@ -9303,8 +8595,8 @@ fn place_out_of_flow(
     } else if pn.display == DISPLAY_GRID {
         // …or for a grid container the box aligned in its content box as its sole item (CSS Grid 2 §9.1: by its own
         // `justify-self` and `align-self`).
-        let (x, _) = grid_item_place(w, pn.content_w(boxes[parent].w), [ml, mr], [false; 2], n.grid_self[0], pn.from_right());
-        let (y, _) = grid_item_place(h, (boxes[parent].h - pn.edges_y()).max(0.0), [mt, mb], [false; 2], n.grid_self[1], false);
+        let (x, _) = item_place(w, pn.content_w(boxes[parent].w), [ml, mr], [false; 2], n.grid_self[0], pn.from_right());
+        let (y, _) = item_place(h, (boxes[parent].h - pn.edges_y()).max(0.0), [mt, mb], [false; 2], n.grid_self[1], false);
         (px + pn.bl + pn.pl + x, py + pn.bt + pn.pt + y)
     } else if pn.from_right() && pn.display != DISPLAY_TABLE {
         // …and an inline axis running from the RIGHT puts the static corner at the content's right edge, less
@@ -9673,7 +8965,6 @@ mod tests {
             anon_group: false,
             group_pct_h: f64::NAN,
             pct_h_decl: false,
-            row_imposed: false,
             row_height: f64::NAN,
             row_pct: f64::NAN,
             row_rank: 1,
@@ -10762,35 +10053,6 @@ mod tests {
         assert_eq!(intrinsic_widths(0, &inputs.map(Cell::new), &[], &[], &[], &children), Some((60.0, 60.0)));
     }
 
-    // ── the grid template's auto repeat ────────────────────────────────────────────────────────────────────
-    // A marshalled grid buffer: the header, `specs` track sides (base kind/val, limit kind/val, is_fr, weight,
-    // is_auto, base px, limit px) and `places` item placements (start line, end line, span) — the shape the walk's `grid`
-    // writes.
-    fn grid_buffer(literal: usize, repeat: (f64, usize, u8), specs: &[[f64; 9]], places: &[[f64; 3]]) -> Vec<f64> {
-        // …GRID_HEADER wide, and the tail is the two gaps' PROGRAMS (none), the row floor (none) and the template's rows
-        // (none). Built by hand here,
-        // so the header's length is one of the three places a stride change has to be made — this test file is the
-        // third, and it is the one that catches it.
-        let mut g = vec![literal as f64, 0.0, 0.0, 0.0, 0.0, f64::NAN, repeat.0, repeat.1 as f64, repeat.2 as f64,
-                         f64::NAN, f64::NAN, f64::NAN, 0.0];
-        for spec in specs {
-            g.extend_from_slice(spec);
-        }
-        for place in places {
-            g.extend_from_slice(place);
-        }
-        g
-    }
-    // …9 wide, spelled as a LITERAL and not as `GRID_TRACK_STRIDE`: these arrays are here to BREAK when the
-    // stride moves, so that whoever moves it has to decide what the new slots hold for each track. Tying them
-    // to the constant compiles clean and tests green through any change, which is the gate cancelling itself
-    // — it was tied for one build, with the comment above still claiming it was the thing that catches a
-    // stride change. The assert below says the same thing to anyone who tries again.
-    const _: () = assert!(GRID_TRACK_STRIDE == 9, "widen the hand-built track arrays in this file too");
-    const FIXED_50: [f64; 9] = [0.0, 50.0, 0.0, 50.0, 0.0, 0.0, 0.0, 0.0, 0.0]; // a plain `50px` track
-    const AUTO_TRACK: [f64; 9] = [1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]; // `auto`: min-content base, max-content limit
-    const NO_PLACE: [f64; 3] = [0.0, 0.0, 0.0];
-
     // A program is `[length, op, a, b, …]` in postfix (the walk's `program`, packed into its `MathTable`), and
     // `math_at` evaluates it: n-ary folds as binary ones, `clamp()` as CSS's `max(lo, min(v, hi))`, a NaN carried
     // through a fold as `Math.min` carries it, and NaN for a table the walk never writes rather than a panic.
@@ -10835,65 +10097,5 @@ mod tests {
         assert!(math_at(&[5.0, MATH_LINE, 1.0, 0.0], 0, 100.0).is_nan());
         assert!(math_at(&program(&[line(1.0, 0.0), fold(MATH_MIN)]), 0, 100.0).is_nan());
         assert_eq!(bounded(7.0, NO_MATH, 100.0), 7.0);
-    }
-
-    #[test]
-    fn auto_fill_makes_as_many_copies_as_the_content_box_fits() {
-        let g = grid_buffer(1, (0.0, 1, 1), &[FIXED_50], &[NO_PLACE]);
-        let count = |w: f64, gap: f64| grid_repeat_count(&g, 0, GRID_HEADER, w, gap, GRID_HEADER + GRID_TRACK_STRIDE, 1);
-        assert_eq!(count(400.0, 0.0), 8);
-        assert_eq!(count(399.0, 0.0), 7);
-        assert_eq!(count(400.0, 10.0), 6); // (400 + 10) / (50 + 10)
-        assert_eq!(count(10.0, 0.0), 1); // never below one copy
-        assert_eq!(count(f64::NAN, 0.0), 1); // an intrinsic measure has no width to fit against (§7.2.3.2)
-        assert_eq!(grid_expanded_tracks(&g, 0, GRID_HEADER, 1, count(400.0, 0.0)).len(), 8);
-    }
-
-    #[test]
-    fn a_repeat_with_nothing_definite_in_it_is_one_copy() {
-        let g = grid_buffer(1, (0.0, 1, 1), &[AUTO_TRACK], &[NO_PLACE]);
-        assert_eq!(grid_repeat_count(&g, 0, GRID_HEADER, 400.0, 0.0, GRID_HEADER + GRID_TRACK_STRIDE, 1), 1);
-        // …and a template with no repeat at all keeps exactly the specs it was handed
-        let plain = grid_buffer(2, (-1.0, 0, 0), &[FIXED_50, AUTO_TRACK], &[NO_PLACE]);
-        assert_eq!(grid_repeat_count(&plain, 0, GRID_HEADER, 400.0, 0.0, GRID_HEADER + 2 * GRID_TRACK_STRIDE, 1), 1);
-        assert_eq!(grid_expanded_tracks(&plain, 0, GRID_HEADER, 2, 1).len(), 2);
-    }
-
-    #[test]
-    fn the_copies_land_between_the_tracks_written_out_beside_them() {
-        // `40px repeat(auto-fill, 50px) auto` — the repeat is track 1 of three marshalled
-        let specs = [[0.0, 40.0, 0.0, 40.0, 0.0, 0.0, 0.0, 0.0, 0.0], FIXED_50, AUTO_TRACK];
-        let g = grid_buffer(3, (1.0, 1, 1), &specs, &[NO_PLACE]);
-        let tracks = grid_expanded_tracks(&g, 0, GRID_HEADER, 3, 3);
-        assert_eq!(tracks.len(), 5); // 40px, three copies, auto
-        assert_eq!(tracks[0].base_val, 40.0);
-        assert!(tracks[1..4].iter().all(|t| t.base_val == 50.0));
-        assert_eq!(tracks[4].limit_kind, 2); // the `auto` suffix survives at the end
-    }
-
-    #[test]
-    fn auto_fit_collapses_the_copies_placement_leaves_empty() {
-        let places = [NO_PLACE, NO_PLACE];
-        let g = grid_buffer(1, (0.0, 1, 2), &[FIXED_50], &places);
-        let place_base = GRID_HEADER + GRID_TRACK_STRIDE;
-        // eight would fit, but two items only ever occupy two
-        assert_eq!(grid_repeat_count(&g, 0, GRID_HEADER, 400.0, 0.0, place_base, 2), 2);
-        // …and a spanning item counts for every column it covers
-        let spanning = grid_buffer(1, (0.0, 1, 2), &[FIXED_50], &[[0.0, 0.0, 3.0], NO_PLACE]);
-        assert_eq!(grid_repeat_count(&spanning, 0, GRID_HEADER, 400.0, 0.0, place_base, 2), 4);
-    }
-
-    #[test]
-    fn a_declared_line_resolves_against_the_track_count_it_is_read_with() {
-        // `grid-column-start: -2` / `grid-column: 1 / -1` / `grid-column: 2 / span 3`
-        let places = [[-2.0, 0.0, 0.0], [1.0, -1.0, 0.0], [2.0, 0.0, 3.0], [9.0, 0.0, 0.0]];
-        let g = grid_buffer(1, (-1.0, 0, 0), &[FIXED_50], &places);
-        let place_base = GRID_HEADER + GRID_TRACK_STRIDE;
-        assert_eq!(grid_item_columns(&g, place_base, 0, 5), (Some(4), 1)); // -2 is the second line from the end
-        assert_eq!(grid_item_columns(&g, place_base, 0, 2), (Some(1), 1)); // …a different column in a shorter list
-        assert_eq!(grid_item_columns(&g, place_base, 1, 5), (Some(0), 5)); // 1 / -1 is every column there is
-        assert_eq!(grid_item_columns(&g, place_base, 1, 2), (Some(0), 2));
-        assert_eq!(grid_item_columns(&g, place_base, 2, 5), (Some(1), 3)); // an end-side span keeps its start line
-        assert_eq!(grid_item_columns(&g, place_base, 3, 5), (None, 1)); // a line past the end auto-places
     }
 }

@@ -32,7 +32,10 @@ RSpec.describe 'the gemspec' do
       dir = File.dirname(extconf)
       expect(spec.files).to include(extconf)
       expect(spec.files).to include("#{dir}/Cargo.toml"), "#{dir}/Cargo.toml is not in spec.files"
-      expect(spec.files.grep(%r{^#{Regexp.escape(dir)}/src/.*\.rs$})).not_to be_empty, "#{dir}/src/*.rs is not in spec.files"
+
+      sources = Dir.chdir(root) { Dir.glob("#{dir}/src/**/*.rs") }
+      expect(sources).not_to be_empty
+      expect(sources - spec.files).to be_empty
     end
   end
 

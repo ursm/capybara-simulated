@@ -343,7 +343,6 @@ css/css-flexbox/alignment/flex-align-baseline-flex-004.html:
 - ".target > * 9"
 css/css-flexbox/alignment/flex-align-baseline-grid-001.html:
 - ".target > * 1"
-- ".target > * 11"
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
@@ -458,9 +457,6 @@ css/css-flexbox/balance/flex-wrap-valid.html:
 - e.style['flex-wrap'] = "balance" should set the property value
 - e.style['flex-wrap'] = "wrap balance" should set the property value
 - e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/dynamic-grid-flex-abspos.html:
-- ".relpos 4"
-- ".relpos 8"
 css/css-flexbox/flex-basis-009.html:
 - "#flexbox 1"
 css/css-flexbox/flex-basis-013.html:
@@ -822,25 +818,9 @@ css/css-sizing/aspect-ratio/flex-aspect-ratio-055.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-sizing/aspect-ratio/floats-aspect-ratio-001.html:
 - "== css/css-sizing/aspect-ratio/floats-aspect-ratio-001-ref.html"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-012.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-024.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/grid-aspect-ratio-028.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/grid-aspect-ratio-029.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-032.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-033.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-034.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-035.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-036.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-037.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/intrinsic-size-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"

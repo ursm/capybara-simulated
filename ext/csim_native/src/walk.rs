@@ -16,6 +16,8 @@
 // the whole page: layout.js lays the root box out alone and counts the reason. So a shape it takes is one whose
 // records say only what the page declares.
 
+mod grid;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -761,11 +763,18 @@ fn self_code(kw: Kw, sized: bool, reversed: bool, own_reversed: bool) -> u8 {
         _ => side(reversed),
     }
 }
+// …`safe` (CSS Box Alignment 3 §5.4): not past the room's start where the box does not fit in it.
+fn safe_code(flags: style::values::specified::align::AlignFlags, code: u8) -> u8 {
+    use crate::layout::{GRID_CENTER, GRID_END, GRID_SAFE};
+    let safe = flags.contains(style::values::specified::align::AlignFlags::SAFE) && matches!(code, GRID_CENTER | GRID_END);
+    if safe { code | GRID_SAFE } else { code }
+}
 // …a grid's anonymous item's, `auto` in both axes: its container's `justify-items` / `align-items`.
 fn anonymous_self(container: &ComputedValues) -> [u8; 2] {
     let pos = container.get_position();
     let reversed = starts_at_right(container);
-    [self_code(align_kw(pos.justify_items.computed.0 .0), false, reversed, reversed), self_code(align_kw(pos.align_items.0), false, false, false)]
+    let (across, down) = (pos.justify_items.computed.0.0, pos.align_items.0);
+    [safe_code(across, self_code(align_kw(across), false, reversed, reversed)), safe_code(down, self_code(align_kw(down), false, false, false))]
 }
 fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
     use style::values::specified::align::AlignFlags as F;
@@ -1260,181 +1269,6 @@ fn combine(a: f64, b: f64) -> f64 {
 // The half of an edge a box owns: none of a suppressed one.
 fn half(w: f64) -> f64 {
     if w < 0.0 { 0.0 } else { w / 2.0 }
-}
-// A grid's column template as the layout takes it: the tracks with an `auto-fill` / `auto-fit`
-// repeat left as ONE copy — where it starts, how long it is, and 1 fill / 2 fit (-1, 0, 0 for none) — and a literal
-// `repeat(N, …)` expanded. `none` is one implicit `auto` column (`grid-auto-columns`' initial value): the full width
-// under `justify-content: normal`, its content's under any other.
-struct GridTemplate {
-    tracks: Vec<GridTrack>,
-    repeat_start: f64,
-    repeat_len: f64,
-    repeat_kind: f64,
-}
-// One track: a length and / or a percentage (a linear `calc()` is both), an `fr`, a keyword, a
-// `fit-content()` cap, and the floor a `minmax()` gives it.
-#[derive(Clone, Default)]
-struct GridTrack {
-    px: Option<f64>,
-    frac: Option<f64>,
-    // (…or, for a comparison or math function over a percentage, its PROGRAM, resolved against the content width)
-    prog: Option<Vec<f64>>,
-    fr: Option<f64>,
-    auto: bool,
-    min: bool,
-    max: bool,
-    fit: Option<Box<GridTrack>>,
-    floor: Option<Box<GridTrack>>,
-}
-impl GridTemplate {
-    fn of(v: &style::values::computed::GridTemplateComponent) -> Result<GridTemplate, &'static str> {
-        use style::values::generics::grid::{GenericGridTemplateComponent as Template, RepeatCount, TrackListValue};
-        let implicit = || GridTemplate {
-            tracks: vec![GridTrack { frac: Some(1.0), ..Default::default() }],
-            repeat_start: -1.0,
-            repeat_len: 0.0,
-            repeat_kind: 0.0,
-        };
-        let list = match v {
-            Template::None => {
-                return Ok(GridTemplate { tracks: vec![GridTrack { auto: true, ..Default::default() }], ..implicit() });
-            }
-            Template::TrackList(list) => list,
-            // (…a `subgrid` takes its parent's tracks — `Walk::subgrid_columns` — and is `none` where it has no grid
-            // to join; `masonry` is unratified)
-            _ => return Ok(implicit()),
-        };
-        let mut out = GridTemplate { tracks: Vec::new(), repeat_start: -1.0, repeat_len: 0.0, repeat_kind: 0.0 };
-        for value in list.values.iter() {
-            match value {
-                TrackListValue::TrackSize(size) => match GridTrack::of(size) {
-                    Some(t) => out.tracks.push(t),
-                    None => return Ok(implicit()),
-                },
-                TrackListValue::TrackRepeat(repeat) => {
-                    let body: Option<Vec<GridTrack>> = repeat.track_sizes.iter().map(GridTrack::of).collect();
-                    let Some(body) = body else { return Ok(implicit()) };
-                    let copies = match repeat.count {
-                        RepeatCount::Number(n) => n.max(1) as usize,
-                        RepeatCount::AutoFill | RepeatCount::AutoFit => {
-                            out.repeat_start = out.tracks.len() as f64;
-                            out.repeat_len = body.len() as f64;
-                            out.repeat_kind = if matches!(repeat.count, RepeatCount::AutoFill) { 1.0 } else { 2.0 };
-                            1
-                        }
-                    };
-                    for _ in 1..copies {
-                        out.tracks.extend(repeat.track_sizes.iter().filter_map(GridTrack::of));
-                    }
-                    out.tracks.extend(body);
-                }
-            }
-        }
-        Ok(if out.tracks.is_empty() { implicit() } else { out })
-    }
-}
-impl GridTrack {
-    // A length and nothing else: the track's size in px.
-    fn fixed(&self) -> Option<f64> {
-        let plain = self.frac.is_none() && self.prog.is_none() && self.fr.is_none() && !self.auto && !self.min && !self.max;
-        self.px.filter(|_| plain && self.fit.is_none() && self.floor.is_none())
-    }
-    fn of(size: &style::values::computed::TrackSize) -> Option<GridTrack> {
-        use style::values::generics::grid::GenericTrackSize as Size;
-        match size {
-            Size::Breadth(b) => GridTrack::breadth(b),
-            Size::Minmax(min, max) => {
-                let mut t = GridTrack::breadth(max)?;
-                t.floor = Some(Box::new(GridTrack::breadth(min)?));
-                Some(t)
-            }
-            Size::FitContent(cap) => Some(GridTrack { fit: Some(Box::new(GridTrack::breadth(cap)?)), ..Default::default() }),
-        }
-    }
-    fn breadth(b: &style::values::computed::TrackBreadth) -> Option<GridTrack> {
-        use style::values::generics::grid::GenericTrackBreadth as Breadth;
-        Some(match b {
-            Breadth::Breadth(lp) => {
-                let s = spec(lp).ok()?;
-                if s.prog.is_some() {
-                    GridTrack { prog: s.prog, ..Default::default() }
-                } else if lp.has_percentage() {
-                    GridTrack { px: Some(s.px), frac: Some(s.frac), ..Default::default() }
-                } else {
-                    GridTrack { px: Some(s.px), ..Default::default() }
-                }
-            }
-            Breadth::Flex(fr) => GridTrack { fr: Some(f32_exact(fr.0)), ..Default::default() },
-            Breadth::Auto => GridTrack { auto: true, ..Default::default() },
-            Breadth::MinContent => GridTrack { min: true, ..Default::default() },
-            Breadth::MaxContent => GridTrack { max: true, ..Default::default() },
-        })
-    }
-    // One side of the track as native resolves it, `[kind, value, px]`: 0 a length, 1 the column's min-content, 2 its
-    // max-content, 3 `fit-content` capped at a length, 4 a fraction of the grid's content width beside a length, 5
-    // `fit-content` capped at such a fraction, 6 a program of the pass's math table (its offset, `math` enters it) at
-    // the content width, 7 `fit-content` capped at such a program. `min` asks the base's question, else the limit's.
-    fn side(&self, min: bool, math: &mut impl FnMut(&[f64]) -> u32) -> [f64; 3] {
-        const SIDE_MIN: [f64; 3] = [1.0, 0.0, 0.0];
-        const SIDE_MAX: [f64; 3] = [2.0, 0.0, 0.0];
-        if let Some(prog) = &self.prog {
-            return [6.0, math(prog) as f64, 0.0];
-        }
-        if let Some(frac) = self.frac {
-            return [4.0, frac, self.px.unwrap_or(0.0)];
-        }
-        if let Some(px) = self.px {
-            return [0.0, px, 0.0];
-        }
-        if let Some(cap) = &self.fit {
-            if min {
-                return SIDE_MIN;
-            }
-            if let Some(prog) = &cap.prog {
-                return [7.0, math(prog) as f64, 0.0];
-            }
-            return match (cap.frac, cap.px) {
-                (Some(frac), px) => [5.0, frac, px.unwrap_or(0.0)],
-                (None, Some(px)) => [3.0, px, 0.0],
-                (None, None) => [3.0, f64::INFINITY, 0.0],
-            };
-        }
-        if self.min {
-            return SIDE_MIN;
-        }
-        if self.max {
-            return SIDE_MAX;
-        }
-        if min { SIDE_MIN } else { SIDE_MAX }
-    }
-}
-// The height of a grid's auto rows: its `grid-auto-rows` where that is one plain length, else None —
-// a `minmax()`, a `fit-content()`, a list and a percentage are content rows here.
-fn grid_row_height(rows: &style::values::computed::ImplicitGridTracks) -> Option<f64> {
-    use style_traits::ToCss;
-    let text = rows.to_css_string();
-    text.strip_suffix("px").and_then(|v| v.parse::<f64>().ok()).filter(|&v| v >= 0.0)
-}
-// …and the floor a content row keeps: the length a single `minmax(<length>, <anything else>)` names.
-fn grid_row_floor(rows: &style::values::computed::ImplicitGridTracks) -> Option<f64> {
-    use style::values::generics::grid::{GenericTrackBreadth as Breadth, GenericTrackSize as Size};
-    let [Size::Minmax(Breadth::Breadth(min), max)] = &rows.0[..] else { return None };
-    if min.has_percentage() || matches!(max, Breadth::Breadth(lp) if !lp.has_percentage()) {
-        return None;
-    }
-    min.to_length().map(|l| f32_exact(l.px()))
-}
-// An item's declared column lines: its start and end LINE numbers (0 for `auto` or a name) and
-// an explicit `span N` (0 for none).
-fn grid_column_placement(style: &ComputedValues) -> [f64; 3] {
-    let pos = style.get_position();
-    let line = |l: &style::values::computed::GridLine| if l.is_span || !l.ident.0.is_empty() { 0.0 } else { l.line_num as f64 };
-    // (…a span to a NAMED line is none: `span b` counts no lines here, in either walk)
-    // (…a span of ONE is no span, whatever line it names — it places the item as one column either way, and `span b` is
-    // `span 1 b` to the style engine)
-    let span = |l: &style::values::computed::GridLine| if l.is_span && l.line_num > 1 { l.line_num as f64 } else { 0.0 };
-    let (start, end) = (&pos.grid_column_start, &pos.grid_column_end);
-    [line(start), line(end), if span(start) != 0.0 { span(start) } else { span(end) }]
 }
 // A plain percentage — `50%`, no math function — as its fraction.
 fn plain_percentage(lp: &LengthPercentage) -> Option<f64> {
@@ -1961,6 +1795,7 @@ impl<'a> Walk<'a> {
     // a preferred aspect ratio, whose height its width gives it (Chrome: an `aspect-ratio: 1` item fills its 100px
     // column and is 100 tall); a baseline coarsely `start`.
     fn grid_self(&self, id: NodeId, style: &ComputedValues) -> [u8; 2] {
+        use style::values::specified::align::AlignFlags;
         let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [crate::layout::GRID_STRETCH; 2] };
         // (…a REPLACED element's, not a form control's, which stretches as any box does — Chrome's list box fills its row
         // — but for a `<progress>`, a `<meter>` and a colour well, which the UA style sizes as a replaced one is sized,
@@ -1976,14 +1811,20 @@ impl<'a> Walk<'a> {
         // box's static position, where it is 0)
         let margin = style.get_margin();
         let in_flow = !matches!(style.get_box().clone_position(), Position::Absolute | Position::Fixed);
-        let own = |own: Kw, items: Kw, auto_margin: bool| match own {
-            _ if auto_margin && in_flow => Kw::Start,
-            Kw::Auto => items,
-            own => own,
+        let own = |own: AlignFlags, items: AlignFlags, auto_margin: bool| match own.value() {
+            _ if auto_margin && in_flow => AlignFlags::START,
+            AlignFlags::AUTO => items,
+            _ => own,
         };
-        let across = own(align_kw(pos.justify_self.0), align_kw(ppos.justify_items.computed.0 .0), margin.margin_left.is_auto() || margin.margin_right.is_auto());
-        let down = own(align_kw(pos.align_self.0), align_kw(ppos.align_items.0), margin.margin_top.is_auto() || margin.margin_bottom.is_auto());
-        [self_code(across, replaced, starts_at_right(&ps), starts_at_right(style)), self_code(down, replaced || ratio, false, false)]
+        let across = own(pos.justify_self.0, ppos.justify_items.computed.0.0, margin.margin_left.is_auto() || margin.margin_right.is_auto());
+        let down = own(pos.align_self.0, ppos.align_items.0, margin.margin_top.is_auto() || margin.margin_bottom.is_auto());
+        [
+            safe_code(across, self_code(align_kw(across), replaced, starts_at_right(&ps), starts_at_right(style))),
+            match align_kw(down) {
+                Kw::Normal | Kw::Auto | Kw::Other if ratio && !replaced => crate::layout::GRID_BY_RATIO,
+                kw => safe_code(down, self_code(kw, replaced, false, false)),
+            }
+        ]
     }
 
     // Whether `id` is a GRID ITEM stretched in its inline axis explicitly: `justify-self: stretch`, or `auto` under its
@@ -2310,7 +2151,7 @@ impl<'a> Walk<'a> {
             return self.flex(id, idx, &style);
         }
         if matches!(display.inside(), DisplayInside::Grid) && !widget_block {
-            return self.grid(id, idx, &style, parent);
+            return self.grid(id, idx, &style);
         }
         if matches!(display.inside(), DisplayInside::Table) && !widget_block {
             return self.table(id, idx, &style, role, parent);
@@ -3084,189 +2925,6 @@ impl<'a> Walk<'a> {
         }
         flush(self, &mut run, &mut items);
         Ok((items, oof))
-    }
-
-    // A `subgrid` column template as the tracks it takes from the grid it is an item of (CSS Grid 2 §9): the ones it
-    // spans where that grid places it, with that grid's column gap where its own is `normal`. None for any other template, and for a subgrid with no grid to join, or one whose
-    // tracks repeat `auto-fill` / `auto-fit` (counted only when laid out), which lays out as `none`.
-    // (…gaps: the parent sizes its tracks without the subgrid's items, and the subgrid's own padding and border are
-    // not added to the margins of the items at its edges)
-    fn subgrid_columns(&self, id: NodeId, style: &ComputedValues) -> Result<Option<(GridTemplate, Spec)>, &'static str> {
-        use style::values::generics::grid::GenericGridTemplateComponent as Template;
-        use style::values::generics::length::GenericLengthPercentageOrNormal as OrNormal;
-        let pos = style.get_position();
-        if !matches!(pos.grid_template_columns, Template::Subgrid(_)) {
-            return Ok(None);
-        }
-        let (Some(parent), Some(parent_style)) = (self.layout_parent(id), self.items_container(id, DisplayInside::Grid)) else { return Ok(None) };
-        let (tracks, parent_gap) = match self.subgrid_columns(parent, &parent_style)? {
-            Some(subgrid) => subgrid,
-            None => (GridTemplate::of(&parent_style.get_position().grid_template_columns)?, gap(&parent_style.get_position().column_gap)?),
-        };
-        if tracks.repeat_kind != 0.0 {
-            return Ok(None);
-        }
-        // (…placed as the layout places it: the parent's items up to this one, each by its column lines)
-        let (items, _) = self.box_items(parent)?;
-        let mut places = Vec::new();
-        for (_, item) in &items {
-            places.extend(match item {
-                FlexItem::Element(c) => grid_column_placement(&*self.style(*c)?),
-                _ => [0.0; 3],
-            });
-            if matches!(item, FlexItem::Element(c) if *c == id) {
-                break;
-            }
-        }
-        let (first, count) = crate::layout::grid_last_item_columns(&places, tracks.tracks.len());
-        let mut taken = tracks.tracks[first..(first + count).min(tracks.tracks.len())].to_vec();
-        let col_gap = match pos.column_gap {
-            OrNormal::Normal => parent_gap,
-            _ => {
-                // A gap of its own that differs from the parent's moves the lines BETWEEN its tracks by half the
-                // difference each way, which keeps the tracks where the parent has them: a fixed track grows by that
-                // half on each side it shares with another (§9.2; Chrome's `column-gap: 4px` in a 10px grid lays two
-                // 200px / 50px tracks out 203px and 53px wide). (…a gap: a track or a gap that is not a fixed length)
-                let own = gap(&pos.column_gap)?;
-                let fixed = |g: &Spec| g.frac == 0.0 && g.prog.is_none();
-                if fixed(&own) && fixed(&parent_gap) {
-                    let half = (parent_gap.px - own.px) / 2.0;
-                    let last = taken.len() - 1;
-                    for (i, track) in taken.iter_mut().enumerate() {
-                        let sides = (i > 0) as u8 + (i < last) as u8;
-                        if let Some(px) = track.fixed() {
-                            track.px = Some(px + half * sides as f64);
-                        }
-                    }
-                }
-                own
-            }
-        };
-        Ok(Some((GridTemplate { tracks: taken, repeat_start: -1.0, repeat_len: 0.0, repeat_kind: 0.0 }, col_gap)))
-    }
-
-    // A GRID container: its gaps, its column template with an auto repeat left for the layout to
-    // count, its auto rows' height, each track's base and limit as the side specs the layout resolves, and each item's
-    // declared column lines — then its items, each its own record, and its out-of-flow children.
-    fn grid(&mut self, id: NodeId, idx: i32, style: &ComputedValues, parent: i32) -> Step {
-        let pos = style.get_position();
-        let (template, col_gap) = match self.subgrid_columns(id, style)? {
-            Some(subgrid) => subgrid,
-            None => (GridTemplate::of(&pos.grid_template_columns)?, gap(&pos.column_gap)?),
-        };
-        let mut row_gap = gap(&pos.row_gap)?;
-        // (…the ROOT's percentage row gap resolves against a height nothing imposes on it — an indefinite one, against
-        // which a percentage gap is 0: Chrome's `html { display: grid; row-gap: 10% }` spaces its rows by nothing)
-        if parent < 0 && self.inputs[idx as usize].height.is_nan() {
-            row_gap.frac = 0.0;
-            row_gap.prog = None;
-        }
-        // (…a comparison gap rides beside its pair as its PROGRAM's offset in the math table, NaN for none)
-        let program = |walk: &mut Self, prog: Option<&[f64]>| prog.map_or(f64::NAN, |p| walk.math(Some(p)) as f64);
-        let (col_gap_math, row_gap_math) = (program(self, col_gap.prog.as_deref()), program(self, row_gap.prog.as_deref()));
-        let (items, oof) = self.box_items(id)?;
-        let row_h = grid_row_height(&pos.grid_auto_rows);
-        let row_floor = if row_h.is_none() { grid_row_floor(&pos.grid_auto_rows) } else { None };
-        let grid_start = self.grids.len() as i32;
-        // (…its `justify-content` and `align-content`: `normal` / `stretch` stretches its auto tracks, any other
-        // distributes them in what they leave; its rows at the start where a row template, which no row sizing here
-        // models, sizes them — but one of `auto` tracks alone is sized as the implicit rows are, its tracks rows there
-        // whether or not an item fills them: Chrome's `repeat(2, auto)` in 200px with three items is three rows of 100)
-        let reversed = starts_at_right(style);
-        let content = |kw: Kw| {
-            use crate::layout::{GRID_CENTER, GRID_END, GRID_SPACE_AROUND, GRID_SPACE_BETWEEN, GRID_SPACE_EVENLY, GRID_START, GRID_STRETCH};
-            match kw {
-                Kw::Normal | Kw::Stretch | Kw::Auto => GRID_STRETCH,
-                Kw::Center => GRID_CENTER,
-                Kw::End | Kw::FlexEnd => GRID_END,
-                // (…the inline axis's alone: a physical side)
-                Kw::Left if reversed => GRID_END,
-                Kw::Right if !reversed => GRID_END,
-                Kw::SpaceBetween => GRID_SPACE_BETWEEN,
-                Kw::SpaceAround => GRID_SPACE_AROUND,
-                Kw::SpaceEvenly => GRID_SPACE_EVENLY,
-                _ => GRID_START,
-            }
-        };
-        let plain_auto = |t: &GridTrack| matches!(t, GridTrack { auto: true, px: None, frac: None, fr: None, fit: None, floor: None, .. });
-        let auto_rows = match &pos.grid_template_rows {
-            style::values::generics::grid::GenericGridTemplateComponent::None => Some(0),
-            rows => GridTemplate::of(rows).ok().filter(|t| t.repeat_len == 0.0 && t.tracks.iter().all(plain_auto)).map(|t| t.tracks.len()),
-        };
-        self.inputs[idx as usize].grid_justify = content(align_kw(pos.justify_content.primary()));
-        self.inputs[idx as usize].grid_align = if auto_rows.is_none() { crate::layout::GRID_START } else { content(align_kw(pos.align_content.primary())) };
-        self.grids.extend([
-            template.tracks.len() as f64,
-            col_gap.px,
-            col_gap.frac,
-            row_gap.px,
-            row_gap.frac,
-            row_h.unwrap_or(f64::NAN),
-            template.repeat_start,
-            template.repeat_len,
-            template.repeat_kind,
-            col_gap_math,
-            row_gap_math,
-            row_floor.unwrap_or(f64::NAN),
-            auto_rows.unwrap_or(0) as f64,
-        ]);
-        for t in &template.tracks {
-            let mut math = |p: &[f64]| self.math(Some(p));
-            let base = t.floor.as_deref().unwrap_or(t).side(true, &mut math);
-            let limit = if t.fr.is_some() { base } else { t.side(false, &mut math) };
-            let is_auto = t.auto || t.floor.as_deref().is_some_and(|f| f.auto);
-            self.grids.extend([base[0], base[1], limit[0], limit[1], t.fr.is_some() as u8 as f64, t.fr.unwrap_or(0.0), is_auto as u8 as f64, base[2], limit[2]]);
-        }
-        for (_, item) in &items {
-            let [start, end, span] = match item {
-                FlexItem::Element(c) => grid_column_placement(&*self.style(*c)?),
-                _ => [0.0; 3],
-            };
-            self.grids.extend([start, end, span]);
-        }
-        {
-            let r = &mut self.inputs[idx as usize];
-            r.display = crate::layout::DISPLAY_GRID;
-            r.grid_start = grid_start;
-        }
-        for (_, item) in &items {
-            let at = self.inputs.len() as i32;
-            match item {
-                FlexItem::Element(c) => self.record(*c, idx)?,
-                item => self.anonymous_item(id, idx, style, item)?,
-            }
-            // Under `grid-auto-rows`, an AUTO-height item IS the row height: the layout imposes the row on it as a definite
-            // border-box height (a replaced one keeps its own, and an anonymous one is auto).
-            // (…and under a row that is only a FLOOR, stretched to it where it is shorter — its height still its own —
-            // where it STRETCHES across its row at all: `align-self`, else the grid's `align-items`; under a fixed row too,
-            // an item that does not stretch keeping its own height, placed in the row by its alignment, layout.rs
-            // `align_grid_row`)
-            let (auto, stretches) = match item {
-                FlexItem::Element(c) => {
-                    let cs = self.style(*c)?;
-                    let own = align_kw(cs.get_position().align_self.0);
-                    let align = if own == Kw::Auto { align_kw(pos.align_items.0) } else { own };
-                    let auto = size_lp(&cs.get_position().height).is_none() && self.intrinsic(*c)?.is_none();
-                    // (…an `auto` margin in the block axis takes the room instead)
-                    let m = cs.get_margin();
-                    let auto_margin = m.margin_top.is_auto() || m.margin_bottom.is_auto();
-                    (auto, !auto_margin && matches!(align, Kw::Normal | Kw::Stretch | Kw::Auto | Kw::Left | Kw::Right))
-                }
-                _ => (true, matches!(align_kw(pos.align_items.0), Kw::Normal | Kw::Stretch | Kw::Auto | Kw::Left | Kw::Right)),
-            };
-            let fixed = row_h.is_some_and(|h| h != 0.0);
-            if auto && stretches && (fixed || row_floor.is_some()) {
-                let r = &mut self.inputs[at as usize];
-                r.row_imposed = true;
-                if fixed {
-                    r.item_auto_height = false;
-                }
-            }
-        }
-        for &c in &oof {
-            self.out_of_flow(c, idx)?;
-        }
-        Ok(())
     }
 
     // A FLEX container: its axes as the codes the layout reads, its gaps, and its items — in
@@ -4255,7 +3913,11 @@ impl<'a> Walk<'a> {
         // (…in the containing block's axes, where its own alignment is not `auto`, which is `normal` there: CSS Box Alignment 3
         // §6.1.1, §6.2.1)
         let reversed = cb.and_then(|cb| self.style(cb).ok()).is_some_and(|cb| starts_at_right(&cb));
-        let inset_self = [self_code(align_kw(pos.justify_self.0), false, reversed, starts_at_right(&style)), self_code(align_kw(pos.align_self.0), false, false, false)];
+        let (across, down) = (pos.justify_self.0, pos.align_self.0);
+        let inset_self = [
+            safe_code(across, self_code(align_kw(across), false, reversed, starts_at_right(&style))),
+            safe_code(down, self_code(align_kw(down), false, false, false))
+        ];
         self.inputs[at as usize].inset_self = inset_self;
         Ok(at)
     }
@@ -5277,7 +4939,6 @@ pub(crate) fn fresh_record() -> Input {
         anon_group: false,
         group_pct_h: nan,
         pct_h_decl: false,
-        row_imposed: false,
         row_height: nan,
         row_pct: nan,
         row_rank: 0,

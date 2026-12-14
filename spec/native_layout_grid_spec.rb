@@ -382,7 +382,7 @@ RSpec.describe 'native layout grid' do
     it 'measures empty and whitespace-only items as zero' do
       expect_layout(%(<div style="#{two_auto}"><div></div><div>   </div></div>))
     end
-    it 'splits a spanning item evenly over its columns and honours an explicit column start' do
+    it 'grows the columns an item spans alike and honours an explicit column start' do
       expect_layout('<div style="display:grid;grid-template-columns:auto auto auto;width:600px"><div style="grid-column:span 2">spans two columns with lots of text</div><div>c</div><div style="grid-column:3">explicit third</div><div>x</div><div>yy</div></div>')
     end
     it 'takes the widest item from a later row' do
@@ -489,13 +489,6 @@ RSpec.describe 'native layout grid' do
     # A grid item's containing block is its GRID AREA (§12.1) — its TRACK across, its ROW down — not the grid's
     # own content box on the block axis. A golden recorded with that rule wrong would hold it, so every figure
     # here is Chrome's.
-    #
-    # All four declare `grid-auto-rows`, which is the only row declaration native reads. A CONTENT row
-    # cannot be anchored this way and is not: its height is not known until its items are measured, so native
-    # falls back to the grid's own content height and is wrong — TWO content rows in a 300px grid shift a
-    # `position:relative;top:50%` item by 150 where Chrome shifts it by 75, the exact sibling of the
-    # `height: 50%` figure recorded in `measure_grid`. (With ONE row the fallback coincides with Chrome and says
-    # nothing.) Recorded there, not fixed — these four are the rule, not the whole family.
     {
       'a percentage height is the ROW\'s, not the grid\'s' =>
         ['<div style="display:grid;grid-template-columns:100px;grid-auto-rows:40px;width:400px;height:300px">' \
@@ -507,6 +500,10 @@ RSpec.describe 'native layout grid' do
       'a percentage bottom, in a grid with no height of its own' =>
         ['<div style="display:grid;grid-template-columns:100px;grid-auto-rows:40px;width:400px">' \
          '<div id="m" style="position:relative;bottom:25%">a</div></div>', [0, -10, 100, 40]],
+      # …of a row of its CONTENT's height too, one of two stretched over the grid's 300px.
+      'a percentage top in a content row' =>
+        ['<div style="display:grid;grid-template-columns:100px;width:400px;height:300px">' \
+         '<div id="m" style="position:relative;top:50%">a</div><div>b</div></div>', [0, 75, 100, 150]],
       # …and the INLINE axis, which is the track and not the grid: 50% of a 100px track is 50, and of the
       # 400px grid around it would be 200.
       'a percentage padding is the TRACK\'s' =>
@@ -556,14 +553,13 @@ RSpec.describe 'native layout grid' do
       expect_layout('<div id="g" style="display:grid;grid-template-columns:200px 1fr;grid-auto-rows:15px;width:300px;font:16px monospace"><table style="box-sizing:border-box;padding:20px 0"><caption id="m" style="position:relative;top:10%">cap</caption><tr><td>t</td></tr></table><div>z</div></div>')
     end
     # A row whose figure is only a FLOOR (`minmax(20px, auto)`, the card-grid idiom) grows round a taller item in
-    # Chrome, so the grid does not end at the floor: 50, where ending at the rows said 20. (A LATER row still starts
-    # at the floor — 20 where Chrome says 22 — see `grid_row_height`.) Chrome's figure.
+    # Chrome, so the grid does not end at the floor: 50, where ending at the floor said 20.
     it 'ends the grid round an item taller than a row that is only a floor' do
       body = '<div id="g" style="display:grid;grid-template-columns:100px 1fr;grid-auto-rows:minmax(20px, auto);width:300px;font:16px monospace"><div id="m" style="height:50px">aa</div><div>z</div></div>'
       expect_layout(body)
       expect(laid_out_session(body).evaluate_script("document.getElementById('g').getBoundingClientRect().height")).to eq(50)
     end
-    it 'keeps an auto-height item content-sized under grid-auto-rows: 0 (a 0 height is no declared height)' do
+    it 'stretches an auto-height item to nothing under grid-auto-rows: 0' do
       expect_layout('<div style="display:grid;grid-template-columns:100px;grid-auto-rows:0px;width:400px"><div><p style="margin:0">text</p></div><div>b</div></div>')
     end
     it 'resolves a % gap inside an item against the row height it was given (definite at gap time)' do
@@ -861,9 +857,10 @@ RSpec.describe 'native layout grid' do
       expect_layout(%(<div style="display:flex;height:200px;width:300px"><div style="display:grid;flex:1;max-height:100px;row-gap:10%">#{rows}</div></div>))
       expect_layout(%(<div style="position:relative;height:200px;width:300px"><div style="position:absolute;top:0;bottom:0;max-height:100px;display:grid;row-gap:10%">#{rows}</div></div>))
     end
-    # …where nothing imposes one, an auto-height grid's percentage row gap resolves to nothing, whatever box it is
-    # placed in (an out-of-flow grid with no bottom inset, an item of a flex row that does not stretch it).
-    it 'resolves a row gap to nothing under an auto height' do
+    # …where nothing imposes one, an auto-height grid's percentage row gap is nothing to the height its rows come to and
+    # a part of that height between them (CSS Grid 2 §12.1), whatever box it is placed in: an out-of-flow grid with no
+    # bottom inset, an item of a flex row that does not stretch it.
+    it 'resolves a row gap against the height its rows come to under an auto height' do
       rows = '<div style="height:20px"></div><div style="height:20px"></div>'
       expect_layout(%(<div style="position:relative;padding:5%"><div style="position:absolute;top:0;left:0;right:0;display:grid;row-gap:10%">#{rows}</div></div>))
       expect_layout(%(<div style="display:flex;align-items:flex-start;width:300px"><div style="display:grid;row-gap:10%;width:100px">#{rows}</div><div style="width:50px;height:200px"></div></div>))

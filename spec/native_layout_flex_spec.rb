@@ -1627,21 +1627,25 @@ RSpec.describe 'native layout flex' do
         expect(laid_out_rect(body)[index]).to eq(size)
       end
     end
-    # …where three bases part from Chrome (the review of 34298827), pinned: a negative linear
-    # basis is not floored at zero (the grown item 100 wide, Chrome 135); a column with only a `min-height` resolves
-    # a percentage basis against it (30, Chrome 18 — its main size is indefinite there); and a column stretched to
-    # its GRID row is not definite for one (18, Chrome 80).
-    it 'resolves three percentage bases apart from Chrome (shared gaps)' do
+    # …where two bases part from Chrome (the review of 34298827), pinned: a negative linear
+    # basis is not floored at zero (the grown item 100 wide, Chrome 135); and a column with only a `min-height` resolves
+    # a percentage basis against it (30, Chrome 18 — its main size is indefinite there).
+    it 'resolves two percentage bases apart from Chrome (shared gaps)' do
       {
         '<div style="display:flex;width:300px"><div id="m" style="flex-basis:calc(10% - 100px);flex-grow:1;min-width:0">a</div>' \
         '<div style="flex:none;width:30px"></div><div style="flex:1 1 0px;min-width:0">b</div></div>'                                  => [2, 100, 135],
-        '<div style="display:flex;flex-direction:column;width:200px;min-height:150px"><div id="m" style="flex-basis:20%">a</div></div>' => [3, 30, 18],
-        '<div style="display:grid;grid-template-rows:100px;width:200px"><div style="display:flex;flex-direction:column">' \
-        '<div id="m" style="flex-basis:80%">a</div></div></div>'                                                                        => [3, 18, 80]
+        '<div style="display:flex;flex-direction:column;width:200px;min-height:150px"><div id="m" style="flex-basis:20%">a</div></div>' => [3, 30, 18]
       }.each do |body, (index, shared, chrome)|
         expect_layout(body)
         expect_shared_gap(laid_out_rect(body)[index], shared: shared, chrome: chrome, what: "#{body}: #m rect[#{index}]")
       end
+    end
+    # …and a column stretched to its GRID row is definite for one, as Chrome's is.
+    it 'resolves a percentage basis against the grid row a column is stretched to' do
+      body = '<div style="display:grid;grid-template-rows:100px;width:200px"><div style="display:flex;flex-direction:column">' \
+             '<div id="m" style="flex-basis:80%">a</div></div></div>'
+      expect_layout(body)
+      expect(laid_out_rect(body)[3]).to eq(80)
     end
     it 'keeps an out-of-flow container\'s auto height indefinite, and a percentage inherited' do
       two = '<div style="width:300px;height:20px"></div><div style="width:300px;height:20px"></div>'
