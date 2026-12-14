@@ -1072,15 +1072,52 @@ impl<'a> Laid<'a> {
         self.gaps[1] = self.rows.axis.gap(height);
         true
     }
+    // What an item asks of the rows it spans, `height` tall in its margins.
+    fn row_contribution(&self, k: usize, item: &Input, height: f64) -> Contribution {
+        let tracks = self.cells[k][1];
+        let margins = Input::m(item.mt) + Input::m(item.mb);
+        let outer = height + margins;
+        let to_border = |v: f64| if item.border_box { v.max(item.edges_y()) } else { v + item.edges_y() };
+        let floor = if item.pct_size(4) { 0.0 } else { item.min_h };
+        let minimum = minimum_contribution(outer, !is_auto(item.height) || item.height_kw, (!is_auto(floor)).then(|| to_border(floor) + margins), item.scrolls_y, item.edges_y() + margins, tracks, &self.tracks[1], self.gaps[1]);
+        Contribution { tracks, minimum, min_content: outer, max_content: outer }
+    }
+    // The rows as they come to without a layout, where each item they are sized by has a height of its own: one it
+    // declares, or a replaced box's. None where some item's height is its content's. A grid of no definite height is no
+    // room for them yet, whatever its `min-height` and `max-height`: no row is a size the container gives it before the
+    // columns are sized (§12.1 step 1) — Chrome's and Firefox's `1fr` row of a 20x10 picture in a `min-height: 90px` grid
+    // leaves the grid 20 wide.
+    fn rows_of_themselves(&self, n: &Input) -> Option<Sized> {
+        let rows = &self.tracks[1];
+        let sized = |&(k, _): &(usize, &usize)| rows[self.cells[k][1].range()].iter().any(|t| t.asks(!is_auto(self.rows_room.size)));
+        let ask = |(k, &c): (usize, &usize)| {
+            let item = self.pass.inputs[c].get().with_percent_heights(f64::NAN);
+            let height = if item.replaced {
+                replaced_height(&item, used_width(&item, replaced_own_width(&item, None)?))
+            } else {
+                item.definite_content_h()? + item.edges_y()
+            };
+            Some(self.row_contribution(k, &item, height))
+        };
+        let items = self.kids.iter().enumerate().filter(sized).map(ask).collect::<Option<Vec<Contribution>>>()?;
+        let room = if is_auto(self.rows_room.size) { Room { size: f64::NAN, min: f64::NAN, max: f64::NAN } } else { self.rows_room };
+        Some(self.rows_in(n, &items, room))
+    }
     // The columns' contributions before the rows are sized.
     fn column_contributions_ahead(&self, n: &Input, definite: bool) -> Option<Vec<Contribution>> {
         let [columns, rows] = &self.tracks;
+        // (…an intrinsic width has no second look, so it takes the first one at the rows as they come to, where that is
+        // known)
+        let ahead = if !definite && self.kids.iter().any(|&c| reads_height(c, self.pass.inputs)) { self.rows_of_themselves(n) } else { None };
+        if let Some(rows) = ahead {
+            return self.pass.column_contributions(&self.kids, &self.cells, columns, self.gaps[0], definite, &|k| rows.area(self.cells[k][1]));
+        }
         let mut open = (0..rows.len()).filter(|&at| rows[at].definite_max().is_none());
         let open = open.next().filter(|_| open.next().is_none());
         self.pass.column_contributions(&self.kids, &self.cells, columns, self.gaps[0], definite, &|k| {
             let tracks = self.cells[k][1];
             // (…not a replaced item's, whose own height may be what its row is sized by — where the rows are sized after,
-            // and the columns again: an intrinsic width has no second look)
+            // and the columns again)
             if definite && self.pass.inputs[self.kids[k]].get().replaced && rows[tracks.range()].iter().any(|t| t.definite_max().is_none()) {
                 return f64::NAN;
             }
@@ -1094,8 +1131,12 @@ impl<'a> Laid<'a> {
     }
     // The rows, round `items`.
     fn rows_round(&self, n: &Input, items: &[Contribution]) -> Sized {
-        let tracks = size_tracks(&self.tracks[1], self.gaps[1], items, self.rows_room, Constraint::Layout, n.grid_align == GRID_STRETCH);
-        Sized::new(tracks, self.gaps[1], self.rows_room.size, n.grid_align)
+        self.rows_in(n, items, self.rows_room)
+    }
+    // …in `room`.
+    fn rows_in(&self, n: &Input, items: &[Contribution], room: Room) -> Sized {
+        let tracks = size_tracks(&self.tracks[1], self.gaps[1], items, room, Constraint::Layout, n.grid_align == GRID_STRETCH);
+        Sized::new(tracks, self.gaps[1], room.size, n.grid_align)
     }
     // …with what the items ask of them: as tall as they are at their columns' widths (§11.1, step 2).
     fn size_rows(&self, n: &Input, columns: &Sized, laid_out: &mut [Option<LaidItem>], boxes: &mut [Box], failed: &std::cell::Cell<bool>) -> (Vec<Contribution>, Sized) {
@@ -1115,12 +1156,7 @@ impl<'a> Laid<'a> {
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
             laid_out[k] = Some(LaidItem { stands, w, indefinite: INDEF_PCT_H_READS.with(|n| n.get()) != reads });
-            let margins = Input::m(item.mt) + Input::m(item.mb);
-            let outer = boxes[c].h + margins;
-            let to_border = |v: f64| if item.border_box { v.max(item.edges_y()) } else { v + item.edges_y() };
-            let floor = if item.pct_size(4) { 0.0 } else { item.min_h };
-            let minimum = minimum_contribution(outer, !is_auto(item.height) || item.height_kw, (!is_auto(floor)).then(|| to_border(floor) + margins), item.scrolls_y, item.edges_y() + margins, down, rows, self.gaps[1]);
-            items.push(Contribution { tracks: down, minimum, min_content: outer, max_content: outer });
+            items.push(self.row_contribution(k, &item, boxes[c].h));
         }
         let rows = self.rows_round(n, &items);
         (items, rows)

@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/layout_measure'
+require_relative 'support/chrome_figures'
 
 # Grid COLUMN track sizing — CSS Grid §12, as much of it as the track lists real
 # stylesheets are written in need. Before this, the pass counted the tracks and
@@ -273,5 +274,54 @@ RSpec.describe 'grid track sizing' do
     HTML
     boxes, = measure(body, %w[#s1 #s2], style: 'margin:0;font:16px Arial')
     expect(boxes.map {|b| [b[0], b[1], b[2]] }).to eq([[50, 0, 100], [50, 10, 100]])
+  end
+
+  # (A percentage height in a grid is of the area, whose row is as tall as the picture of itself. Chrome and Firefox.)
+  it 'makes a grid as wide as its pictures are at the heights its rows come to' do
+    expect_boxes(
+      '<div class="m" style="display:flex;align-items:start"><div class="m" style="display:grid;height:54px"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="float:left;display:grid;height:54px"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="float:left;display:grid;height:54px;grid-template-rows:1fr"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="float:left;display:grid;height:54px;grid-template-rows:100%"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="float:left;display:grid;height:54px;grid-template-rows:minmax(0,1fr)"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="float:left;display:grid;height:54px"><canvas class="m" width=20 height=60 style="height:50%"></canvas></div>' =>
+        [[0, 0, 10, 54], [0, 0, 10, 30]],
+      '<div class="m" style="float:left;display:grid;height:90px"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 30, 90], [0, 0, 30, 90]],
+      '<div class="m" style="float:left;display:grid;height:90px"><canvas class="m" width=20 height=60 style="height:50%"></canvas></div>' =>
+        [[0, 0, 15, 90], [0, 0, 15, 45]],
+      '<div class="m" style="float:left;display:grid"><canvas class="m" width=20 height=60 style="height:50%"></canvas></div>' =>
+        [[0, 0, 10, 60], [0, 0, 10, 30]],
+      '<div class="m" style="display:flex;height:90px"><div class="m" style="display:grid"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 30, 90], [0, 0, 30, 90]],
+      '<div class="m" style="display:flex;height:90px"><div class="m" style="display:grid"><canvas class="m" width=20 height=60 style="height:50%"></canvas></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 15, 90], [0, 0, 15, 45]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:grid;min-height:0;overflow:hidden"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 20, 60]]
+    )
+  end
+
+  # A flexible row of a grid whose height is only floored is not resolved against that floor while the columns are asked
+  # (CSS Grid 2 §12.1 step 1): its picture is as wide as its own height makes it there. Chrome and Firefox.
+  it 'leaves no room in the rows of a grid of no definite height while its columns are sized' do
+    expect_boxes(
+      '<div class="m" style="display:inline-grid;grid-template-rows:1fr;min-height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 0, 20, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:minmax(0,1fr);min-height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 0, 20, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:flex"><div class="m" style="display:grid;grid-template-rows:1fr;min-height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 20, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:1fr;height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 0, 180, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:90px;min-height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 0, 180, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:1fr;max-height:5px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 7, 20, 5], [0, 7, 20, 10]]
+    )
   end
 end

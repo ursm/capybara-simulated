@@ -814,17 +814,12 @@ css/css-flexbox/balance/flex-wrap-valid.html:
 css/css-flexbox/flex-basis-009.html:
 - "#flexbox 1"
 css/css-flexbox/flex-basis-013.html:
-- ".container 1"
 - ".container 10"
 - ".container 16"
 - ".container 17"
 - ".container 18"
 - ".container 19"
-- ".container 2"
 - ".container 20"
-- ".container 3"
-- ".container 4"
-- ".container 5"
 - ".container 6"
 - ".container 7"
 - ".container 8"
@@ -846,9 +841,6 @@ css/css-flexbox/flex-item-compressible-002.html:
 - ".flexbox 5"
 - ".flexbox 8"
 - ".flexbox 9"
-css/css-flexbox/flex-item-percentage-height-img-001.html:
-- ".flex-item 1"
-- ".flex-item 2"
 css/css-flexbox/flex-minimum-size-001.html:
 - ".flexbox, .inline-flexbox 6"
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:

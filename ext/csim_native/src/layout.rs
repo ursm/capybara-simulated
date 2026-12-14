@@ -6192,15 +6192,16 @@ impl<'a> Held<'a> {
     fn hold(&mut self, c: usize, record: Input) {
         self.held.push((c, self.inputs[c].replace(record)));
     }
-    // The cross size of a flex ROW's stretched items whose width is their height's through a ratio, while that width is
-    // asked: in a single line of a definite cross size it is definite, the line's (§9.8) — Chrome and Firefox make a 100x50
-    // canvas 160 wide in an 80px-tall row, and the row that wide where its own width is its content's.
+    // The cross size of a flex ROW's stretched items while their widths are asked, which may be that height's through a ratio
+    // — theirs, or one of something in them: in a single line of a definite cross size it is definite, the line's (§9.8) —
+    // Chrome and Firefox make a 100x50 canvas 160 wide in an 80px-tall row, and the row that wide where its own width is its
+    // content's.
     fn cross(n: &Input, items: &[usize], inputs: &'a [Cell<Input>]) -> Self {
         let mut held = Held::new(inputs);
         if let Some(cross) = n.definite_content_h().filter(|_| n.flex_main_is_x && !n.flex_wrap) {
             for &c in items {
                 let k = inputs[c].get();
-                if k.takes_width_of_cross() {
+                if k.out_of_flow == 0 && k.flex_stretch {
                     held.hold(c, k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
                 }
             }

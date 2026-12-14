@@ -438,6 +438,18 @@ RSpec.describe 'grid rows' do
     )
   end
 
+  # …and where the columns changed by the rows of the first round: an item of `height: 100%` is that tall in step 3, so the flex
+  # row in it holds its items at 264 while its width is asked, and comes to Chrome's 321.6 (Firefox has no step 3: 115.2) — at
+  # which width the rows are 189 again, its first neighbour's. Chrome and Firefox leave the row at the 264 of the first round.
+  it 'sizes its rows again where the first round of them changed its columns' do
+    item = '<div class="m" style="overflow:auto">dddddd a cccc cccc<br>dddddd cccc dddddd cccc dddddd bb bb dddddd</div>' \
+           '<div class="m" style="flex:1;aspect-ratio:1">dddddd a cccc</div>'
+    expect_boxes(
+      %(<div class="m" style="display:inline-grid;grid-template-columns:60px auto;width:40px;font:16px/22px monospace"><div style="height:189px">t</div><div class="m" style="display:flex;height:100%"><div class="m" style="display:flex;width:50%">#{item}</div></div></div>) =>
+        [[0, 0, 40, 189], [60, 0, 322, 189], [60, 0, 161, 189], [60, 0, 0, 189], [60, 0, 189, 189]]
+    )
+  end
+
   # A grid in a grid in a grid …, each level's rows asking its items' heights at more than one width: the innermost is
   # laid out as often as there are levels, not twice as often for each.
   it 'lays out grids nested deep' do
