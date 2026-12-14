@@ -1302,8 +1302,7 @@ pub(super) fn measure_grid(
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);
     }
 
-    // …its baselines the first and the last item's, row by row — an item with none its bottom edge (§10.6) — and its
-    // first the one it hangs from a line by.
+    // …its baselines the first and the last item's, row by row — an item with none its bottom edge (§10.6).
     let in_order = |k: &usize| (laid.cells[*k][1].start, laid.cells[*k][0].start);
     let baseline = |k: usize, of: fn(&Box) -> Option<f64>| {
         let item = &boxes[laid.kids[k]];
@@ -1312,9 +1311,6 @@ pub(super) fn measure_grid(
     let items = 0..laid.kids.len();
     let first = items.clone().min_by_key(in_order).map(|k| baseline(k, |item| item.first_baseline));
     let last = items.max_by_key(in_order).map(|k| baseline(k, |item| item.last_baseline));
-    boxes[i].first_baseline = first;
-    boxes[i].last_baseline = last;
-    boxes[i].inline_block_baseline = first;
     boxes[i].nid = n.nid;
     boxes[i].w = w;
     let to_border = |v: f64| if is_auto(v) || n.border_box { v } else { v + n.edges_y() };
@@ -1329,6 +1325,7 @@ pub(super) fn measure_grid(
     };
     boxes[i].h = clamp_min_max(box_h, to_border(n.min_h), to_border(n.max_h)).max(0.0);
     boxes[i].clamped_h = is_auto(n.height) && boxes[i].h != box_h;
+    set_item_baselines(&n, &mut boxes[i], first, last);
     margins(&n)
 }
 

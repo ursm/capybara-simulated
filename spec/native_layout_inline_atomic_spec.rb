@@ -866,14 +866,12 @@ RSpec.describe 'native layout inline-atomic' do
 
   # Where an atomic's own box or its place on the line differs from Chrome's, one shape a family, Chrome's figure
   # beside the layout's:
-  #   * an inline-flex line is 44 tall where Chrome's is 40 — the flex container's baseline sits lower;
   #   * the marker after an inline-table with a `<thead>` sits at 35, on the second row's baseline, where Chrome's sits
   #     at 17, on the header's;
   #   * a wrapping inline-flex capped at `max-width: 40px` is as wide as its 80px item, Chrome's is 40;
   #   * an inline list box is 35.83 wide, Chrome's 20.83 (its options' rows 15 tall where Chrome's are 17).
   it 'places an atomic where Chrome does not, one family at a time' do
     [
-      [3, 44, 40, '<div id="m" style="width:400px">text <span style="display:inline-flex"><div style="width:50px;height:30px"></div><div style="width:80px;height:40px"></div></span> after</div>'],
       [1, 35, 17, '<div style="width:400px">x <table style="display:inline-table"><thead><tr><td>h</td></tr></thead><tbody><tr><td>b</td></tr></tbody></table><span id="m" style="display:inline-block;width:4px;height:4px"></span> y</div>'],
       [2, 80, 40, '<div style="width:400px">text <span id="m" style="display:inline-flex;flex-wrap:wrap;max-width:40px"><div style="width:80px;height:10px;flex-shrink:0"></div></span> after</div>'],
       [2, 35.83, 20.83, '<div style="width:400px">text <select id="m" multiple size="3" style="display:inline"><option>a</option><option>bb</option></select> after</div>']
@@ -881,6 +879,22 @@ RSpec.describe 'native layout inline-atomic' do
       expect_layout(body)
       expect_shared_gap(laid_out_rect(body)[index], shared: shared, chrome: chrome, what: "#{body}: #m rect[#{index}]")
     end
+  end
+
+  # A flex container hangs from its line by its first item (CSS Flexbox 1 §8.5), where an inline-block hangs by its last
+  # line. Every figure is Chrome's and Firefox's.
+  it 'hangs a flex container from its first item' do
+    p = ->(css, text = 'aa bb cc') { %(<p style="margin:0;#{css}">#{text}</p>) }
+    expect_boxes(
+      %(<div class=m style="display:inline-flex;width:30px;height:20px">#{p['']}</div><i class=m>z</i>)                                              => [[0, 0, 30, 20], [30, 0, 10, 22]],
+      %(<div class=m style="display:inline-block;width:30px;height:20px">#{p['']}</div><i class=m>z</i>)                                             => [[0, 0, 30, 20], [30, 44, 10, 22]],
+      %(<div class=m style="display:inline-block;width:30px;height:20px"><div style="display:flex">#{p['']}</div></div><i class=m>z</i>)             => [[0, 0, 30, 20], [30, 0, 10, 22]],
+      %(<div class=m style="display:inline-flex;width:30px;height:20px;overflow:hidden">#{p['']}</div><i class=m>z</i>)                              => [[0, 0, 30, 20], [30, 0, 10, 22]],
+      %(<div class=m style="display:inline-flex;width:30px;height:20px;overflow:hidden;align-items:center">#{p['height:90px', '']}</div><i class=m>z</i>) => [[0, 0, 30, 20], [30, 3, 10, 22]],
+      %(<div class=m style="display:inline-flex;width:30px;height:20px;align-items:flex-end">#{p['']}</div><i class=m>z</i>)                         => [[0, 46, 30, 20], [30, 0, 10, 22]],
+      %(<div class=m style="display:inline-flex;width:30px;height:30px;flex-direction:column-reverse">#{p['', 'a']}#{p['', 'b']}</div><i class=m>z</i>) => [[0, 14, 30, 30], [30, 0, 10, 22]],
+      %(<div class=m style="display:inline-flex;width:60px;height:20px">#{p['width:9px;height:5px', '']}#{p['']}</div><i class=m>z</i>)              => [[0, 12, 60, 20], [60, 0, 10, 22]]
+    )
   end
 
   # A button holding no line sits on the bottom of its content box, where another inline-block would on its margin edge.
