@@ -215,9 +215,10 @@ fn perspective(d: f64) -> M {
 
 // ── the methods ──
 // Each a DOMMatrix method's "post-multiply", from `m` (2D where `is_2d`) and its arguments, defaulted as its IDL has
-// them: the result and whether it is 2D.
-pub(crate) fn method(m: &M, is_2d: bool, name: &str, a: &[f64]) -> Option<(M, bool)> {
-    let arg = |i: usize| a.get(i).copied().unwrap_or(f64::NAN);
+// them — none where one with no default was left out: the result and whether it is 2D.
+pub(crate) fn method(m: &M, is_2d: bool, name: &str, a: &[Option<f64>]) -> Option<(M, bool)> {
+    let given = |i: usize| a.get(i).copied().flatten();
+    let arg = |i: usize| given(i).unwrap_or(f64::NAN);
     Some(match name {
         "translate" => {
             let (x, y, z) = (arg(0), arg(1), arg(2));
@@ -225,7 +226,8 @@ pub(crate) fn method(m: &M, is_2d: bool, name: &str, a: &[f64]) -> Option<(M, bo
         }
         // scale(sx, sy, sz, ox, oy, oz): about the origin, which a translation either side moves.
         "scale" => {
-            let (sx, sy, sz, ox, oy, oz) = (arg(0), arg(1), arg(2), arg(3), arg(4), arg(5));
+            let (sx, sz, ox, oy, oz) = (arg(0), arg(2), arg(3), arg(4), arg(5));
+            let sy = given(1).unwrap_or(sx);
             let origin = ox != 0.0 || oy != 0.0 || oz != 0.0;
             let mut r = *m;
             if origin {
@@ -237,9 +239,14 @@ pub(crate) fn method(m: &M, is_2d: bool, name: &str, a: &[f64]) -> Option<(M, bo
             }
             (r, is_2d && sz == 1.0 && oz == 0.0)
         }
-        // rotate(rx, ry, rz): Z, then Y, then X.
+        "scaleNonUniform" => return method(m, is_2d, "scale", &[given(0), given(1), Some(1.0), Some(0.0), Some(0.0), Some(0.0)]),
+        "scale3d" => return method(m, is_2d, "scale", &[given(0), given(0), given(0), given(1), given(2), given(3)]),
+        // rotate(rx, ry, rz): Z, then Y, then X — a lone angle about Z.
         "rotate" => {
-            let (rx, ry, rz) = (arg(0), arg(1), arg(2));
+            let (rx, ry, rz) = match (arg(0), given(1), given(2)) {
+                (angle, None, None) => (0.0, 0.0, angle),
+                (rx, ry, rz) => (rx, ry.unwrap_or(0.0), rz.unwrap_or(0.0)),
+            };
             let mut r = *m;
             if rz != 0.0 {
                 r = mul(&r, &rotation_z(rz));
@@ -251,6 +258,11 @@ pub(crate) fn method(m: &M, is_2d: bool, name: &str, a: &[f64]) -> Option<(M, bo
                 r = mul(&r, &rotation_x(rx));
             }
             (r, is_2d && rx == 0.0 && ry == 0.0)
+        }
+        // (…the angle between the vector (1, 0) and (x, y), in the clockwise direction: 0 where both are 0 or -0)
+        "rotateFromVector" => {
+            let angle = if arg(0) == 0.0 && arg(1) == 0.0 { 0.0 } else { arg(1).atan2(arg(0)).to_degrees() };
+            return method(m, is_2d, "rotate", &[Some(angle)]);
         }
         "rotateAxisAngle" => {
             let (x, y, z, angle) = (arg(0), arg(1), arg(2), arg(3));
@@ -393,6 +405,7 @@ fn matrix_arguments(text: &str) -> Vec<Option<Vec<f64>>> {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "matrixParse", matrix_parse, context_id);
     crate::dom::register(scope, ns, "matrixMethod", matrix_method, context_id);
+    crate::dom::register(scope, ns, "matrixText", matrix_text, context_id);
     crate::dom::register(scope, ns, "matrixMultiply", matrix_multiply, context_id);
     crate::dom::register(scope, ns, "matrixPoint", matrix_point, context_id);
     crate::dom::register(scope, ns, "matrixFromSequence", matrix_from_sequence, context_id);
@@ -411,21 +424,42 @@ fn answer(scope: &mut v8::PinScope<'_, '_>, rv: &mut v8::ReturnValue<'_, v8::Val
     rv.set(crate::dom::f64_array(scope, &out).into());
 }
 
-// __dom.matrixParse(text) -> `[…m, is2D]` of a transform list (`parse`), or null where it is none.
+// __dom.matrixParse(text) -> `[…m, is2D]` of a transform list (`parse`); a SyntaxError where it is none.
 fn matrix_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let text = args.get(0).to_rust_string_lossy(scope);
     match parse(&text) {
         Some(done) => answer(scope, &mut rv, done),
-        None => rv.set_null(),
+        None => crate::clone::throw_named(scope, "SyntaxError", &format!("DOMMatrix: '{text}' is not a transform list")),
     }
 }
 
-// __dom.matrixMethod(m, is2D, name, args) -> `[…m, is2D]` after the method `name` (`method`).
+// The stringifier: `matrix(a, b, c, d, e, f)`, or `matrix3d(…)` of all sixteen, each number as JavaScript writes it —
+// None where one is not finite.
+fn text_of(scope: &mut v8::PinScope<'_, '_>, m: &M, is_2d: bool) -> Option<String> {
+    if !m.iter().all(|n| n.is_finite()) {
+        return None;
+    }
+    let mut written = |numbers: &[f64]| numbers.iter().map(|&n| v8::Number::new(scope, n).to_rust_string_lossy(scope)).collect::<Vec<_>>().join(", ");
+    Some(if is_2d { format!("matrix({})", written(&[m[0], m[1], m[4], m[5], m[12], m[13]])) } else { format!("matrix3d({})", written(m)) })
+}
+// __dom.matrixText(m, is2D) -> `text_of`; an InvalidStateError where a number of it is not finite.
+fn matrix_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(m) = matrix_arg(args.get(0)) else { return };
+    match text_of(scope, &m, args.get(1).is_true()) {
+        Some(text) => rv.set(v8::String::new(scope, &text).map_or_else(|| v8::undefined(scope).into(), Into::into)),
+        None => crate::clone::throw_named(scope, "InvalidStateError", "DOMMatrix: cannot serialize a non-finite matrix"),
+    }
+}
+
+// __dom.matrixMethod(m, is2D, name, args) -> `[…m, is2D]` after the method `name` (`method`), `args` a list of its
+// arguments.
 fn matrix_method(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(m) = matrix_arg(args.get(0)) else { return };
     let is_2d = args.get(1).is_true();
     let name = args.get(2).to_rust_string_lossy(scope);
-    let a = crate::dom::f64_arg(args.get(3)).to_vec();
+    let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(3)) else { return };
+    let a: Vec<Option<f64>> =
+        (0..list.length()).map(|i| list.get_index(scope, i).filter(|v| !v.is_undefined()).and_then(|v| v.number_value(scope))).collect();
     if let Some(done) = method(&m, is_2d, &name, &a) {
         answer(scope, &mut rv, done);
     }

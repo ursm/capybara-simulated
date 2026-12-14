@@ -77,4 +77,13 @@ RSpec.describe 'geometry interfaces' do
     expect(s.evaluate_async_script("arguments[0](document.getElementById('d').getBoundingClientRect())")['width']).to eq(30)
     expect(s.evaluate_script("document.getElementById('d').getClientRects()").map {|r| r['width'] }).to eq([30])
   end
+
+  it 'rotates by no angle from a vector of two zeros, whatever their signs' do
+    expect(session.evaluate_script(<<~JS)).to eq([0, 0, 0, 180])
+      [[0, 0], [-0, 0], [-0, -0], [-1, 0]].map(([x, y]) => {
+        const m = new DOMMatrix().rotateFromVector(x, y);
+        return Math.round(Math.atan2(m.b, m.a) * 180 / Math.PI);
+      })
+    JS
+  end
 end
