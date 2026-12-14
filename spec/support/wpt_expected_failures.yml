@@ -865,8 +865,6 @@ css/css-flexbox/flex-item-percentage-height-img-001.html:
 - ".flex-item 2"
 css/css-flexbox/flex-minimum-size-001.html:
 - ".flexbox, .inline-flexbox 6"
-css/css-flexbox/flex-minimum-size-002.html:
-- ".flexbox 1"
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
@@ -892,28 +890,6 @@ css/css-flexbox/flex-wrap-column-grow.html:
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_min-auto-size.html:
 - Computed min-width/min-height of specified auto with display:none which would otherwise
   have been a flex item.
-css/css-flexbox/image-as-flexitem-size-002.html:
-- ".flexbox > img 4"
-css/css-flexbox/image-as-flexitem-size-002v.html:
-- ".flexbox > img 4"
-css/css-flexbox/image-as-flexitem-size-006.html:
-- ".flexbox > img 1"
-- ".flexbox > img 15"
-- ".flexbox > img 3"
-- ".flexbox > img 4"
-- ".flexbox > img 5"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-- ".flexbox > img 8"
-css/css-flexbox/image-as-flexitem-size-006v.html:
-- ".flexbox > img 1"
-- ".flexbox > img 15"
-- ".flexbox > img 3"
-- ".flexbox > img 4"
-- ".flexbox > img 5"
-- ".flexbox > img 6"
-- ".flexbox > img 7"
-- ".flexbox > img 8"
 css/css-flexbox/inline-flexbox-wrap-vertically-width-calculation.html:
 - ".inline-flexbox 14"
 - ".inline-flexbox 6"
@@ -960,10 +936,6 @@ css/css-flexbox/justify-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/main-axis-margin-rounding.html:
 - The last item should match the end edge.
-css/css-flexbox/percentage-heights-003.html:
-- ".flexbox 3"
-- ".flexbox 4"
-- ".flexbox 5"
 css/css-flexbox/percentage-heights-013.html:
 - ".flexbox 4"
 css/css-flexbox/percentage-size-quirks-002.html:

@@ -5857,6 +5857,7 @@ fn flex_column_sizes(
     content_w: f64,
     main: f64,
     percentage_h: f64,
+    inline_is_y: bool,
     height_definite: bool,
     capacity: f64,
     cap: f64,
@@ -6132,13 +6133,16 @@ fn flex_column_sizes(
             // content` / keyword item's base is its content's, the declaration set aside, and one that comes to exactly
             // that is laid out at auto like any measured item — Chrome: a `height: 50%` child of a `flex: 1 1 content;
             // height: 200px` item that flexed to its 50px content is 0 tall, not 25.)
+            // (…and an INLINE size is definite always: the main size of a container whose inline axis runs down, or that of an
+            // item whose own does, csswg-drafts #1679)
+            let definite = !percentage_h.is_nan() || inline_is_y || k.block_axis_is_x;
             let imposed = restretched[p] || reshaped || (!is_auto(decl_h[p]) && !base_measured[p]) ||
-                          measured[p].map_or(true, |m| m.w != width[p] || m.h != h || (!percentage_h.is_nan() && m.stale));
+                          measured[p].map_or(true, |m| m.w != width[p] || m.h != h || (definite && m.stale));
             let relaid = if !imposed {
                 (!measured[p].is_some_and(|m| m.stands)).then_some(Relaid::AtAuto)
             } else if !base_measured[p] && h == base[p] {
                 Some(Relaid::AtBase(h))
-            } else if base_measured[p] && percentage_h.is_nan() {
+            } else if base_measured[p] && !definite {
                 Some(Relaid::AsTall(h))
             } else {
                 Some(Relaid::Flexed(h))
@@ -6258,7 +6262,7 @@ fn measure_flex(
         let cap_main = if is_auto(n.max_h) || n.max_h < 0.0 { f64::NAN } else { (to_border_y(n.max_h) - edges_y).max(0.0).max(min_main) };
         let main = n.content_h_or_floor();
         let capacity = if height_definite { main } else { cap_main };
-        let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, main, main_basis, height_definite, capacity, cap_main, gap, cross_gap, n.flex_wrap, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
+        let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, main, main_basis, n.block_axis_is_x, height_definite, capacity, cap_main, gap, cross_gap, n.flex_wrap, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
             Some(sz) => sz,
             None => {
                 failed.set(true);

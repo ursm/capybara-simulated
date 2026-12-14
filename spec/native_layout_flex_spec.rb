@@ -1925,4 +1925,15 @@ RSpec.describe 'native layout flex' do
         [[0, 0, 300, 200], [0, 0, 300, 44], [0, 0, 300, 44], [0, 0, 0, 44], [0, 22, 0, 0], [0, 0, 300, 44]]
     )
   end
+
+  # …but an INLINE size is definite always (csswg-drafts #1679): that of an item whose inline axis runs down the column, or
+  # of a container whose own does.
+  it 'gives a percentage the inline size of a vertical item or container' do
+    expect_boxes(
+      '<div style="display:flex;min-height:60px;writing-mode:vertical-rl"><div class="m" style="flex:1;writing-mode:horizontal-tb"><div class="m" style="height:50%">a</div></div></div>' =>
+        [[0, 0, 10, 60], [0, 0, 10, 30]],
+      '<div style="display:flex;min-height:60px;writing-mode:vertical-rl"><div class="m" style="writing-mode:horizontal-tb"><div class="m" style="height:50%">a</div><div style="height:40px">b</div></div></div>' =>
+        [[0, 0, 10, 62], [0, 0, 10, 31]]
+    )
+  end
 end
