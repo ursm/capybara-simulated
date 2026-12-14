@@ -428,8 +428,8 @@ RSpec.describe 'grid rows' do
 
   # CSS Grid 2 §12.1, step 4: "if the min-content contribution of any grid item has changed based on the column sizes and
   # alignment calculated in step 3, re-resolve the sizes of the grid rows" — the text is four lines tall beside the column
-  # its neighbour's ratio made 22px wider than its first one, its row as tall. Chrome and Firefox leave the row at the 88
-  # of the first round, and the text past it.
+  # its neighbour's ratio made 22px wider than its first one, its row as tall, and so the container (§5.2: the sum of the
+  # tracks as the grid is sized). Chrome and Firefox leave the container at the 88 of the first round, the text past it.
   it 'sizes its rows again where its columns changed' do
     text = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr ssss tttt uuuu vvvv wwww'
     expect_boxes(
