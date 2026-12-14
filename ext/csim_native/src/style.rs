@@ -2611,6 +2611,10 @@ impl StyleEngine {
     pub(crate) fn marker_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.pseudo_style(arena, id, PseudoElement::Marker, &*primary_style(arena, id)?)
     }
+    // …and a file `<input>`'s `::file-selector-button`.
+    pub(crate) fn file_button_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_style(arena, id, PseudoElement::FileSelectorButton, &*primary_style(arena, id)?)
+    }
     // …and a `<details>`'s `::details-content`.
     pub(crate) fn details_content_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.pseudo_style(arena, id, PseudoElement::DetailsContent, &*primary_style(arena, id)?)

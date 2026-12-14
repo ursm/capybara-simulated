@@ -515,4 +515,20 @@ RSpec.describe 'flex sizing' do
         [[0, 0, 100, 50], [0, 0, 0, 50], [0, 0, 0, 80]]
     )
   end
+
+  # A percentage `max-height` makes a picture compressible across only, not along a column (CSS Sizing 3 §5.2.2 names the
+  # width's): it is 40 tall at `max-height: 40%` however its siblings crowd it, and a field of `height: 100%` shrinks to its
+  # share. Chrome and Firefox.
+  it 'keeps a picture of a percentage max-height at it in a column its siblings crowd' do
+    expect_boxes(
+      '<div class="m" style="display:flex;flex-direction:column;height:100px"><canvas class="m" width=30 height=20 style="height:40px;max-height:40%"></canvas><div class="m" style="height:80px">z</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 40], [0, 40, 300, 60]],
+      '<div class="m" style="display:flex;flex-direction:column;height:100px"><canvas class="m" width=30 height=20 style="max-height:40%"></canvas><div class="m" style="height:80px">z</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 40], [0, 40, 300, 60]],
+      '<div class="m" style="display:flex;flex-direction:column;height:100px"><canvas class="m" width=30 height=20 style="height:120px;max-height:40%"></canvas><div class="m" style="height:80px">z</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 40], [0, 40, 300, 60]],
+      '<div class="m" style="display:flex;flex-direction:column;height:100px"><input class="m" style="height:100%"><div class="m" style="height:80px">z</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 58], [0, 58, 300, 42]]
+    )
+  end
 end

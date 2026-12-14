@@ -298,17 +298,20 @@ input, select, textarea, button {
 }
 input {
   border: 2px inset rgb(118, 118, 118);
-  padding: 1px 2px;
+  padding-block: 1px;
+  padding-inline: 2px;
   background-color: rgb(255, 255, 255);
   cursor: text;
 }
 input:is([type=date i], [type=datetime-local i], [type=month i], [type=week i], [type=time i]) {
   font-family: monospace;
-  padding: 0 1px;
+  padding-block: 0;
+  padding-inline: 1px 0;
 }
 input:is([type=button i], [type=submit i], [type=reset i]), button {
   border: 2px outset rgb(0, 0, 0);
-  padding: 1px 6px;
+  padding-block: 1px;
+  padding-inline: 6px;
   background-color: rgb(239, 239, 239);
   cursor: default;
 }
@@ -326,7 +329,8 @@ input[type=image i] { cursor: pointer; overflow-clip-margin: content-box !import
 input[type=range i] { margin: 2px; color: rgb(157, 150, 142); background-color: rgb(255, 255, 255); }
 input[type=color i] {
   border: 1px solid rgb(0, 0, 0);
-  padding: 1px 2px;
+  padding-block: 1px;
+  padding-inline: 2px;
   background-color: rgb(239, 239, 239);
 }
 textarea {
@@ -349,7 +353,22 @@ select:-servo-list-box {
   overflow-y: scroll;
 }
 ::placeholder { color: rgb(117, 117, 117); }
-::file-selector-button { display: inline-block; text-align: center; }
+::file-selector-button {
+  display: inline-block;
+  box-sizing: border-box;
+  margin-inline-end: 4px;
+  border: 2px outset rgb(0, 0, 0);
+  padding-block: 1px;
+  padding-inline: 6px;
+  font-family: Arial;
+  line-height: normal;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: center;
+  white-space: nowrap;
+  color: rgb(0, 0, 0);
+  background-color: rgb(239, 239, 239);
+}
 
 /* 15.3.11 The hr element */
 hr {

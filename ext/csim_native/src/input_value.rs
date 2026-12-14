@@ -2,6 +2,8 @@
 // number written back as its value (`valueAsNumber`, `valueAsDate`), and the step `stepUp()` / `stepDown()` take —
 // what constraint validation (validity.rs) and the page's `value` accessors read alike.
 
+use std::borrow::Cow;
+
 use crate::civil::{civil_from_days, days_from_civil};
 use crate::dom::{NodeData, Text};
 use crate::numbers::{to_js_string, to_precision};
@@ -327,18 +329,67 @@ fn range_value(v: &str, a: &Attrs<'_>) -> f64 {
     to_precision(snapped, 15)
 }
 
+// ── the fields a date or time control shows ──
+// What such a control of type `ty` holding the value `v` draws, in order, as Chrome lays it out in en-US: a text between
+// two fields, or a FIELD, which is as wide as the widest of what it may show. (HTML leaves both to the engine.)
+pub(crate) enum Part {
+    Text(&'static str),
+    Field(Vec<Cow<'static, str>>),
+}
+pub(crate) fn temporal_parts(ty: &str, v: &str, a: &Attrs<'_>) -> Vec<Part> {
+    let field = |shown: &[&'static str]| Part::Field(shown.iter().map(|&s| s.into()).collect());
+    // (…a year as long as the last one it takes, of `max` or of any)
+    let year = |empty: &'static str| {
+        let digits = a.max.filter(|max| number_of(ty, max).is_some()).and_then(|max| max.find('-')).unwrap_or(6);
+        Part::Field(vec![empty.into(), "0".repeat(digits).into()])
+    };
+    let date = || vec![field(&["mm", "00"]), Part::Text("/"), field(&["dd", "00"]), Part::Text("/"), year("yyyy")];
+    // (…its seconds where its step, its step base or its value has any, and their fraction likewise)
+    let time = || {
+        let (step, base) = allowed_step(ty, a).unwrap_or((60_000.0, 0.0));
+        let whole = |unit: f64| [step, base, number_of(ty, v).unwrap_or(0.0)].iter().all(|n| n % unit == 0.0);
+        let mut parts = vec![field(&["--", "00"]), Part::Text(":"), field(&["--", "00"])];
+        if !whole(60_000.0) {
+            parts.extend([Part::Text(":"), field(&["--", "00"])]);
+        }
+        if !whole(1000.0) {
+            parts.extend([Part::Text("."), field(&["---", "000"])]);
+        }
+        parts.extend([Part::Text("\u{202f}"), field(&["--", "AM", "PM"])]);
+        parts
+    };
+    match ty {
+        "date" => date(),
+        "time" => time(),
+        "datetime-local" => date().into_iter().chain([Part::Text(", ")]).chain(time()).collect(),
+        "month" => vec![field(&MONTHS), Part::Text(" "), year("----")],
+        "week" => vec![Part::Text("Week "), field(&["--", "00"]), Part::Text(", "), year("----")],
+        _ => Vec::new(),
+    }
+}
+const MONTHS: [&str; 13] = [
+    "---------", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+];
+
 // ── stepping ──
+// The allowed value step of a control and its step base, as numbers of its type — the base its `min`, else its `value`
+// attribute, else the type's own — None where it has no step: its type has none, or it is `any`.
+fn allowed_step(ty: &str, a: &Attrs<'_>) -> Option<(f64, f64)> {
+    let (scale, default_step) = step_scale(ty)?;
+    if a.step.is_some_and(|s| s.eq_ignore_ascii_case("any")) {
+        return None;
+    }
+    let step = a.step.and_then(parse_float).filter(|&s| s > 0.0).unwrap_or(default_step) * scale;
+    let base = [a.min, a.value].into_iter().flatten().find_map(|v| number_of(ty, v));
+    Some((step, base.unwrap_or_else(|| if ty == "week" { number_of("week", "1970-W01").unwrap_or(0.0) } else { 0.0 })))
+}
 // What `stepUp(delta)` / `stepDown(-delta)` make of the value `v` (§4.10.5.4): Err where the type has no allowed step
 // (no numeric type, or step `any`) — an InvalidStateError; Ok(None) where nothing changes (a reversed range, or a
 // step that clamping would turn back); else the new value. From the step base (min, else the value attribute, else
 // the type's default), a value on the step grid moves `delta` steps, one off it to the next grid point that way — an
 // empty one starting from 0 (or min / max where 0 is outside them) — clamped onto the grid within [min, max].
 pub(crate) fn step(ty: &str, v: &str, a: &Attrs<'_>, delta: f64) -> Result<Option<String>, ()> {
-    let Some((scale, default_step)) = step_scale(ty) else { return Err(()) };
-    if a.step.is_some_and(|s| s.eq_ignore_ascii_case("any")) {
-        return Err(());
-    }
-    let step = a.step.and_then(parse_float).filter(|&s| s > 0.0).unwrap_or(default_step) * scale;
+    let (step, base) = allowed_step(ty, a).ok_or(())?;
     let min = a.min.and_then(|m| number_of(ty, m));
     let max = a.max.and_then(|m| number_of(ty, m));
     if let (Some(lo), Some(hi)) = (min, max) {
@@ -346,9 +397,6 @@ pub(crate) fn step(ty: &str, v: &str, a: &Attrs<'_>, delta: f64) -> Result<Optio
             return Ok(None);
         }
     }
-    let base = min
-        .or_else(|| a.value.and_then(|v| number_of(ty, v)))
-        .unwrap_or_else(|| if ty == "week" { number_of("week", "1970-W01").unwrap_or(0.0) } else { 0.0 });
     const EPS: f64 = 1e-9;
     let cur = number_of(ty, v).unwrap_or_else(|| match (min, max) {
         (Some(lo), _) if lo > 0.0 => lo,

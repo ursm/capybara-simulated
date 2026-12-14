@@ -828,17 +828,7 @@ css/css-flexbox/flex-basis-intrinsics-001.html:
 - ".flex-item 7"
 - ".flex-item 9"
 css/css-flexbox/flex-item-compressible-002.html:
-- ".flexbox 10"
-- ".flexbox 11"
 - ".flexbox 12"
-- ".flexbox 13"
-- ".flexbox 14"
-- ".flexbox 15"
-- ".flexbox 3"
-- ".flexbox 4"
-- ".flexbox 5"
-- ".flexbox 8"
-- ".flexbox 9"
 css/css-flexbox/flex-minimum-size-001.html:
 - ".flexbox, .inline-flexbox 6"
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
@@ -1022,14 +1012,6 @@ css/css-shadow/part/pseudo-elements-after-part.html:
   ::part styles with ::part(mypart)::details-content {
                     height: 371px;
                   } and <details part='mypart'><summary style="height:47px">summary</summary>details</details>
-- |-
-  ::part styles with ::part(mypart)::file-selector-button {
-                    height: 94px;
-                    padding: 0;
-                    margin: 0;
-                    border: none;
-                    appearance: none;
-                  } and <input type=file part=mypart>
 - |-
   ::part styles with ::part(mypart)::marker {
                     font: 63px/1.0 Ahem;

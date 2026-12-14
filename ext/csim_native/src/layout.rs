@@ -482,8 +482,9 @@ pub(crate) struct Input {
     // whose percentage max-width compresses nothing, where every other replaced box's does (CSS Sizing 3 §5.2.2 as
     // Chrome and Firefox read it).
     pub(crate) form_control: bool,
-    // …and whether its container can squeeze it to nothing: one sized by a percentage (walk.rs `compressible`).
-    pub(crate) compressible: bool,
+    // …and in which axes, [x, y], its container can squeeze it to nothing: one sized by a percentage there (walk.rs
+    // `compressible`).
+    pub(crate) compressible: [bool; 2],
     // A REPLACED box's baseline: 0 none — every one but a control's; 1 a text-drawing control's font — the font box
     // (`control_font_box`) centred in the content box plus its ascent (`control_font_asc`); 2 a list box — its content
     // box's bottom; 3 the BORDER box's bottom, which every OTHER control gives (a checkbox, a radio, a range, a meter, a
@@ -6011,7 +6012,9 @@ fn flex_column_sizes(
                 } else {
                     own_height(p, width)?
                 };
-                if is_auto(decl_h[p]) { m } else { decl_h[p].min(m) }
+                // (…of a declared height, a compressible one's percentage against zero)
+                let declared = if k.compressible[1] && !is_auto(decl_h[p]) { compressed_height(&k, decl_h[p] - k.edges_y()) + k.edges_y() } else { decl_h[p] };
+                if is_auto(declared) { m } else { declared.min(m) }
             });
         }
         auto_min[p]
@@ -7877,7 +7880,7 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
             (bounded(inner_min), bounded(inner_max))
         }
     };
-    let inner_min = if n.compressible { compressed_width(&n, inner_min) } else { inner_min };
+    let inner_min = if n.compressible[0] { compressed_width(&n, inner_min) } else { inner_min };
     // `width: min-content` / `max-content` PIN the box to that one figure (CSS Sizing 3 §5) — the box asks for
     // the same width whatever room it is offered, so both of an ancestor's figures see it; `fit-content` leaves
     // the range, and the room decides between them. (A keyword is basis-independent, so the same bit that
@@ -7911,7 +7914,7 @@ fn within_bounds(i: usize, (min, max): (f64, f64), inputs: &[Cell<Input>], runs:
 }
 // What a keyword `min-width` or `max-width` of box `i` is of: the widths it would have were it to declare none.
 fn own_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
-    let mut n = Input { width: f64::NAN, min_w: f64::NAN, max_w: f64::NAN, decl_w: f64::NAN, decl_min_w: f64::NAN, decl_max_w: f64::NAN, width_kw: 0, bound_kw: [0; 2], compressible: false, ..inputs[i].get() };
+    let mut n = Input { width: f64::NAN, min_w: f64::NAN, max_w: f64::NAN, decl_w: f64::NAN, decl_min_w: f64::NAN, decl_max_w: f64::NAN, width_kw: 0, bound_kw: [0; 2], compressible: [false; 2], ..inputs[i].get() };
     for k in [0, 2, 3] {
         (n.pct_sizes[k], n.pct_math[k]) = (f64::NAN, NO_MATH);
     }
@@ -7955,6 +7958,22 @@ fn compressed_width(n: &Input, own: f64) -> f64 {
         return width.max(replaced_box(&across, 0.0).0 - n.edges_x());
     }
     width
+}
+// …and its min-content HEIGHT, the same down: its percentage height and max-height against zero, its `min-width` through its
+// ratio at least — what is left of a `height: 100%` input in a column a sibling fills (Chrome and Firefox: as tall as the room
+// that leaves, not its length).
+fn compressed_height(n: &Input, own: f64) -> f64 {
+    let at_zero = |k: usize| {
+        let v = bounded(n.pct_px[k], n.pct_math[k], 0.0).max(0.0);
+        if n.border_box { (v - n.edges_y()).max(0.0) } else { v }
+    };
+    let height = if n.pct_size(1) { at_zero(1) } else { own };
+    let height = if n.pct_size(5) { height.min(at_zero(5)) } else { height };
+    if n.ratio && n.min_w > 0.0 {
+        let across = Input { height: f64::NAN, min_h: f64::NAN, max_h: f64::NAN, width: n.min_w, max_w: f64::NAN, ..*n };
+        return height.max(replaced_box(&across, 0.0).1 - n.edges_y());
+    }
+    height
 }
 
 // What a box CONTAINS, as (min-content, max-content) content widths: a text block's inline content
@@ -8072,7 +8091,7 @@ fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     let n = inputs[i].get();
     // (…the specified size suggestion, a percentage against the container resolved: its size is settled here)
     let suggested = |content: f64| if is_auto(n.width) { content } else { content.min(n.width + if n.border_box { 0.0 } else { n.edges_x() }) };
-    if n.compressible && n.form_control {
+    if n.compressible[0] && n.form_control {
         return Some(compressed_width(&n, 0.0) + n.edges_x());
     }
     if let Some(w) = Some(&n).filter(|n| n.replaced && !n.lays_out_children).and_then(|n| replaced_own_width(n, None)) {
@@ -9552,7 +9571,7 @@ mod tests {
             ratio: false,
             ratio_only: false,
             form_control: false,
-            compressible: false,
+            compressible: [false; 2],
             control_baseline: 0,
             control_font_box: 0.0,
             control_font_asc: 0.0,

@@ -1683,13 +1683,15 @@ pub(crate) fn widget_tag(tag: &str) -> bool {
     matches!(tag, "button" | "input" | "select" | "textarea" | "fieldset" | "meter" | "progress" | "marquee")
 }
 
-// Whether a replaced box is COMPRESSIBLE (CSS Sizing 3 §5.2.2): sized by a percentage width — or, any but a form control, a
-// `<meter>` or a `<progress>`, as Chrome and Firefox have it, by a percentage max-width, whatever width it declares — and no
-// control like a button, whose label is its content.
-fn compressible(rec: &Input, tag: &str, input_type: Option<&str>) -> bool {
+// In which axes, [x, y], a replaced box is COMPRESSIBLE (CSS Sizing 3 §5.2.2): sized by a percentage width or height there —
+// or across, any but a form control, a `<meter>` or a `<progress>`, as Chrome and Firefox have it, by a percentage `max-width`,
+// whatever width it declares; a percentage `max-height` compresses nothing in either (an image of `max-height: 40%` in a
+// 100px column is 40 tall in both, wherever its siblings crowd it) — and no control like a button, whose label is its content.
+fn compressible(rec: &Input, tag: &str, input_type: Option<&str>) -> [bool; 2] {
     let percentage = |k: usize| !rec.pct_sizes[k].is_nan() || rec.pct_math[k] != crate::layout::NO_MATH;
     let button = tag == "input" && input_type.is_some_and(|t| ["button", "reset", "submit", "color"].iter().any(|b| t.eq_ignore_ascii_case(b)));
-    !button && (percentage(0) || (!rec.form_control && percentage(3)))
+    // (…`pct_sizes` holds width, height, min-width, max-width, min-height, max-height)
+    [!button && (percentage(0) || (!rec.form_control && percentage(3))), !button && percentage(1)]
 }
 
 impl<'a> Walk<'a> {
@@ -2636,7 +2638,7 @@ impl<'a> Walk<'a> {
     fn natural_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let Some(content) = self.content_intrinsic(id)? else { return Ok(None) };
         let empty = match self.node(id).rendering_tag() {
-            "select" => self.empty_select(id),
+            "select" => self.along_lines(id, self.empty_select(id))?,
             _ if sized_by_content(self.node(id)) => [0.0; 2],
             _ => [content.w, content.h],
         };
@@ -2654,7 +2656,20 @@ impl<'a> Walk<'a> {
     fn empty_select(&self, id: NodeId) -> [f64; 2] {
         if self.arena.is_list_box(id) { [0.0, 17.0 * self.arena.select_display_size(id) as f64] } else { [SELECT_ARROW, 17.0] }
     }
+    // `[inline, block]` of a control, `[width, height]`: one of a vertical writing mode stands on its end (HTML §15.5.1).
+    fn along_lines(&self, id: NodeId, [inline, block]: [f64; 2]) -> Result<[f64; 2], &'static str> {
+        Ok(if self.style(id)?.writing_mode.is_horizontal() { [inline, block] } else { [block, inline] })
+    }
     fn content_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
+        let Some(content) = self.content_along_lines(id)? else { return Ok(None) };
+        if !matches!(self.node(id).rendering_tag(), "input" | "select" | "textarea" | "meter" | "progress") || is_input(self.node(id), &["image"]) {
+            return Ok(Some(content));
+        }
+        let [w, h] = self.along_lines(id, [content.w, content.h])?;
+        Ok(Some(Intrinsic { w, h, ..content }))
+    }
+    // …a control's as its lines run, its inline size the width.
+    fn content_along_lines(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
         let node = self.node(id);
         Ok(Some(match node.rendering_tag() {
@@ -2679,16 +2694,15 @@ impl<'a> Walk<'a> {
                 let ty = node.get_attr("type").map(|t| t.to_ascii_lowercase()).filter(|t| !t.is_empty()).unwrap_or_else(|| "text".into());
                 match ty.as_str() {
                     "checkbox" | "radio" => sized(13.0, 13.0),
-                    "file" => sized(253.0, 21.0),
-                    "range" => sized(129.0, 16.0),
+                    "file" => self.file_size(id)?,
+                    "range" => {
+                        let zoom = self.style(id)?.effective_zoom.value() as f64;
+                        sized(129.0 * zoom, 16.0 * zoom)
+                    }
                     "color" => sized(44.0, 23.0),
                     // (…an image button's its decoded image's, as an `<img>`'s: Chrome and Firefox, a 100x50 one 100x50)
                     "image" => node.natural_size.map_or(sized(0.0, 0.0), Intrinsic::of),
-                    "date" => sized(118.33, 20.0),
-                    "time" => sized(97.0, 20.0),
-                    "datetime-local" => sized(204.33, 20.0),
-                    "month" => sized(148.33, 20.0),
-                    "week" => sized(140.33, 20.0),
+                    "date" | "time" | "datetime-local" | "month" | "week" => self.temporal_size(id)?,
                     "submit" | "reset" | "button" => {
                         let default = match ty.as_str() {
                             "submit" => "Submit",
@@ -2768,6 +2782,58 @@ impl<'a> Walk<'a> {
             width = width.max(self.measure(&font, line));
         }
         Ok(sized(width, lines.len() as f64 * font.lh))
+    }
+    // A date or time `<input>`'s content box: its fields (`input_value::temporal_parts`), each with 1px of padding around
+    // it, beside the button that opens its picker — a glyph of the font's size in 2px of padding, a clock's in 3px, a little
+    // larger and 8px apart (Chrome).
+    fn temporal_size(&mut self, id: NodeId) -> Result<Intrinsic, &'static str> {
+        use crate::input_value::Part;
+        let style = self.style(id)?;
+        let font = self.font_info(&style, &style)?;
+        let zoom = style.effective_zoom.value() as f64;
+        let node = self.node(id);
+        let ty = node.input_type();
+        let wide = |text: &str| self.measure(&font, &text.encode_utf16().collect::<Vec<_>>());
+        let fields: f64 = crate::input_value::temporal_parts(ty, &self.arena.sanitized_value(node, ty), &crate::input_value::Attrs::of(node))
+            .iter()
+            .map(|part| match part {
+                Part::Text(text) => wide(text),
+                Part::Field(shown) => shown.iter().map(|text| wide(text)).fold(0.0, f64::max) + 2.0 * zoom,
+            })
+            .sum();
+        let (button, gap) = if ty == "time" { (1.05 * font.size + 6.0 * zoom, 8.0 * zoom) } else { (font.size + 4.0 * zoom, 0.0) };
+        Ok(Intrinsic { w: fields.ceil() + gap + button, h: (font.lh + 2.0 * zoom).max(button), ratio: false, ratio_only: false })
+    }
+    // …and a file `<input>`'s: 34 zeros wide, its line as tall as its text and the margin box of the button on it, its
+    // `::file-selector-button`, take together (Chrome).
+    fn file_size(&mut self, id: NodeId) -> Result<Intrinsic, &'static str> {
+        let style = self.style(id)?;
+        let font = self.font_info(&style, &style)?;
+        let w = (34.0 * self.measure(&font, &[u16::from(b'0')])).ceil();
+        let mut sides = [font.asc, font.lh - font.asc];
+        if let Some(button) = self.engine.and_then(|e| e.file_button_style(self.arena, id)).filter(|b| !b.get_box().clone_display().is_none()) {
+            let label = self.font_info(&button, &button)?;
+            let (edges, borders, position) = (edge_lps(&button)?.0, used_borders(&button), button.get_position());
+            let px = |lp: &LengthPercentage| f64::from(lp.resolve(style::values::computed::Length::new(w as f32)).px());
+            let (block, [height, least]) = if style.writing_mode.is_horizontal() {
+                ([0, 2], [&position.height, &position.min_height])
+            } else {
+                ([1, 3], [&position.width, &position.min_width])
+            };
+            let around = block.map(|side| borders[side] + edges[4 + side].map_or(0.0, px));
+            let content = match position.box_sizing {
+                style::computed_values::box_sizing::T::BorderBox => around[0] + around[1],
+                style::computed_values::box_sizing::T::ContentBox => 0.0,
+            };
+            let asked = |size| size_lp(size).filter(|lp| !lp.has_percentage()).map(|lp| px(lp) - content);
+            let tall = asked(height).unwrap_or(label.lh).max(asked(least).unwrap_or(0.0));
+            // (…its label in the middle of a height of its own)
+            let above = label.asc + (tall - label.lh) / 2.0;
+            for (k, line) in [above, tall - above].into_iter().enumerate() {
+                sides[k] = sides[k].max(line + around[k] + edges[block[k]].map_or(0.0, px));
+            }
+        }
+        Ok(Intrinsic { w, h: sides[0] + sides[1], ratio: false, ratio_only: false })
     }
     // A run of text's advance in a font (`FontMetrics::measure_run`).
     fn measure(&self, font: &FontInfo, text: &[u16]) -> f64 {
@@ -5111,7 +5177,7 @@ pub(crate) fn fresh_record() -> Input {
         ratio: false,
         ratio_only: false,
         form_control: false,
-        compressible: false,
+        compressible: [false; 2],
         control_baseline: 0,
         control_font_box: 0.0,
         control_font_asc: 0.0,

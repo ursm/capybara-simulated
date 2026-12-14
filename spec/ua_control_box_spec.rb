@@ -1,6 +1,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 
 # The UA stylesheet's form-control box. A control's border, padding, background and font come from
 # the UA sheet, and they are part of its BOX — a `<button>` that measures its label but not its
@@ -330,6 +331,97 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(style(s, 'd', 'fontFamily', 'paddingTop', 'paddingLeft')).to eq(['monospace', '0px', '1px'])
   end
 
+  # …in the font they are in, and with the fields its attributes and its value call for: a year as long as the last the
+  # control takes, seconds and their fraction where its step, its least time or its value has any. (Chrome's figures; HTML
+  # leaves the fields to the engine, and Firefox, which draws others, shows the seconds and the fraction in the same cases.)
+  it 'sizes a date and time field by its font, its step, its bounds and its value' do
+    {
+      'type="date" style="font: 20px sans-serif"'             => [169, 29],
+      'type="time" style="font: 20px sans-serif"'             => [131, 31],
+      'type="datetime-local" style="font: 20px sans-serif"'   => [270, 29],
+      'type="month" style="font: 20px sans-serif"'            => [204, 29],
+      'type="week" style="font: 20px sans-serif"'             => [190, 29],
+      'type="date" style="font: 20px/30px monospace"'         => [179, 36],
+      'type="date" style="letter-spacing: 2px"'               => [148.33, 24],
+      'type="time" step="1"'                                  => [129, 24],
+      'type="time" step="90"'                                 => [129, 24],
+      'type="time" step="3600"'                               => [103, 24],
+      'type="time" step="any"'                                => [103, 24],
+      'type="time" step="0.1"'                                => [163, 24],
+      'type="time" min="00:00:30"'                            => [129, 24],
+      'type="time" value="13:05:00"'                          => [103, 24],
+      'type="time" value="13:05:07"'                          => [129, 24],
+      'type="time" value="13:05:07.5"'                        => [163, 24],
+      'type="datetime-local" value="2020-01-01T10:00:05"'     => [236.33, 24],
+      'type="date" max="2030-01-01"'                          => [108.33, 24],
+      'type="date" max="12030-01-01"'                         => [116.33, 24],
+      'type="month" max="2030-01"'                            => [138.33, 24],
+      'type="week" max="2030-W01"'                            => [130.33, 24]
+    }.each do |attributes, expected|
+      expect(size(page_with(%(<input id="c" #{attributes}>)), 'c')).to eq(expected), attributes
+    end
+  end
+
+  it 'sizes a time field again as its value or its step changes' do
+    s = page_with('<input id="c" type="time">')
+    expect(size(s, 'c')).to eq([103, 24])
+    s.execute_script("document.getElementById('c').value = '13:05:07'")
+    expect(size(s, 'c')).to eq([129, 24])
+    s.execute_script("document.getElementById('c').value = ''")
+    expect(size(s, 'c')).to eq([103, 24])
+    s.execute_script("document.getElementById('c').step = '0.5'")
+    expect(size(s, 'c')).to eq([163, 24])
+  end
+
+  # A file field is 34 zeros of its font wide in Chrome, and its line holds its button. A `line-height` of the button's is
+  # the exception Chrome makes of it, where Firefox, as CSS Pseudo-Elements 4 §5.1 says, restricts no property.
+  it 'sizes a file field by its font and its button' do
+    {
+      'input { font: 16px sans-serif }'                                                                   => [303, 24],
+      'input { font: 20px/30px monospace }'                                                               => [408, 30],
+      'input { zoom: 2 }'                                                                                 => [505, 43],
+      '::file-selector-button { padding: 10px 20px }'                                                     => [253, 39],
+      '::file-selector-button { border: 0; padding: 0 }'                                                  => [253, 15],
+      '::file-selector-button { display: none }'                                                          => [253, 15],
+      '::file-selector-button { width: 400px }'                                                           => [253, 21],
+      '::file-selector-button { height: 60px }'                                                           => [253, 60],
+      '::file-selector-button { min-height: 50px }'                                                       => [253, 50],
+      '::file-selector-button { line-height: 40px }'                                                      => [253, 46],
+      '::file-selector-button { margin: 5px; padding: 8px 16px; border: 0; font-size: 20px }'             => [253, 49]
+    }.each do |css, expected|
+      expect(size(page_with(%(<style>#{css}</style><input id="c" type="file">)), 'c')).to eq(expected), css
+    end
+  end
+
+  # (Chrome; Firefox's the same but for the width of the margin and the padding, and its colours)
+  it 'gives a file field\'s button a button\'s box' do
+    s = page_with('<div style="color: red; font: 20px/30px serif"><input id="c" type="file"></div>')
+    expect(s.evaluate_script(<<~JS)).to eq(['1px 6px', '0px 4px 0px 0px', '2px outset rgb(0, 0, 0)', 'border-box', 'nowrap', 'normal', 'rgb(0, 0, 0)'])
+      (cs => [cs.padding, cs.margin, cs.border, cs.boxSizing, cs.whiteSpace, cs.lineHeight, cs.color])(
+        getComputedStyle(document.getElementById('c'), '::file-selector-button'))
+    JS
+  end
+
+  it 'stands a control of a vertical writing mode on its end' do
+    s = page_with('<style>input, select, textarea, progress, meter { writing-mode: vertical-lr }</style>' \
+                  '<input id="t"><input id="n" type="number"><input id="r" type="range"><input id="c" type="color">' \
+                  '<input id="f" type="file"><textarea id="a"></textarea><select id="s"><option>abcdef</select>' \
+                  '<progress id="p"></progress><meter id="m"></meter><input id="b" type="submit">')
+    # Chrome: each the width and height of the horizontal one, the other way round.
+    expect(%w[t n r c f a s p m b].to_h {|id| [id, size(s, id)] }).to eq(
+      't' => [21, 185],
+      'n' => [21, 185],
+      'r' => [16, 129],
+      'c' => [27, 50],
+      'f' => [21, 253],
+      'a' => [42, 201],
+      's' => [19, 63],
+      'p' => [16, 160],
+      'm' => [16, 80],
+      'b' => [21, 57.5]   # Chrome: 57.48
+    )
+  end
+
   it 'lets a control take a flex line\'s cross size over its own' do
     # Chrome, in a 100px row and a 200px column: a control whose height (or width) comes from the
     # element rather than its content still stretches to the line. `align-items: center` does not.
@@ -418,4 +510,22 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(size(s, 'b')).to eq([136, 126])   # the float's 120px margin box, plus the button's chrome
   end
 
+
+  # A control's percentage height is resolved against zero for its least height in a column, as its percentage width is for
+  # its least width (CSS Sizing 3 §5.2.2, "in the corresponding axis"): the column squeezes it to the room its sibling leaves.
+  # A button keeps its label (Chrome 122.69 here, Firefox 105.8).
+  it 'lets a column squeeze a control of a percentage length, vertical or not' do
+    expect_boxes(
+      '<div class="m" style="display:inline-flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="text" style="writing-mode:vertical-lr;height:100%;appearance:none;border:0;padding:0;margin:0"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="range" style="writing-mode:vertical-lr;height:100%;appearance:none;border:0;padding:0;margin:0"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="text" style="writing-mode:vertical-lr;height:calc(10px + 50%);appearance:none;border:0;padding:0;margin:0"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="text" style="writing-mode:vertical-lr;height:100%;box-sizing:border-box;padding:5px"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]],
+      '<div class="m" style="display:flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="text" style="height:100%"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]]
+    )
+  end
 end
