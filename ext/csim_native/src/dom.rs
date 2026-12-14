@@ -1701,10 +1701,15 @@ impl RealmArena {
             stack.extend(node.assigned_slot);
         }
     }
-    // `id`'s `style` attribute written: whether it may ask a container its size.
-    fn note_style_attribute(&self, id: NodeId) {
-        if let Some(css) = self.get(id).and_then(|n| n.plain_attr("style")) {
-            self.generations.note_style(css);
+    // The attributes of `id` that `written` names written: whether what they say of its style — its `style`, or a
+    // presentation attribute of an SVG element (its `d` aside, whose path has no unit in it) — may ask a container its size.
+    fn note_style_attributes(&self, id: NodeId, written: impl Fn(&str) -> bool) {
+        let Some(node) = self.get(id).filter(|_| self.generations.get(GEN_CONTAINERS) == 0) else { return };
+        let svg = node.ns == ns!(svg);
+        for (name, value) in &node.attributes {
+            if (name == "style" || svg && name != "d") && written(name) {
+                self.generations.note_style(value);
+            }
         }
     }
     // …and one the style engine RESTYLED: stamped, as a write is, and kept for this side to take.
@@ -4626,9 +4631,7 @@ fn attribute_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, names
     if names.iter().any(|n| matches!(*n, "name" | "content")) {
         arena.meta_referrer_steps(id);
     }
-    if names.contains(&"style") {
-        arena.note_style_attribute(id);
-    }
+    arena.note_style_attributes(id, |name| names.contains(&name));
 }
 // …and the attribute change steps': a slottable's `slot` changed, so the slot it was assigned is assigned anew and then
 // the one that takes it now (DOM "slottable" attribute change steps: its old slot's `slotchange` first) — the rest of
@@ -4939,7 +4942,7 @@ pub(crate) fn replace_attributes(
             arena.autofocus.note_source();
         }
     }
-    arena.note_style_attribute(id);
+    arena.note_style_attributes(id, |_| true);
     if reassigns {
         slot_attribute_steps(scope, cid, id, &["slot", "name"]);
     }

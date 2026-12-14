@@ -31,6 +31,9 @@ pub(crate) struct Containers {
     // (`styled`): whatever it was answered, its contents are to be styled again. (…any element a lookup passed, a
     // container or not: what it is says its style, which a traversal may be writing as it asks.)
     answered: RefCell<HashMap<NodeId, Option<Answer>>>,
+    // Whether a style computed as it was read — under a `display: none`, of a `::placeholder` — asked a container the
+    // document was not laid out to answer, none of its traversal's styles having asked one (`settle_read`).
+    unanswered: Cell<bool>,
     // Whether the document is being settled (`settle`), whose own steps' reads ask for no settling; and whether the styles
     // a flush makes are INTERIM ones, which start, update and cancel no animation until they are settled.
     busy: bool,
@@ -51,6 +54,9 @@ impl Containers {
         // (…two answers no one size stands for: whatever it comes to, one of them was another)
         self.answered.borrow_mut().entry(id).and_modify(|a| *a = a.filter(|a| *a == size)).or_insert(Some(size));
         arena.generations.set(GEN_CONTAINERS, 1);
+        if !self.busy && self.settled_at.is_none() {
+            self.unanswered.set(true);
+        }
         size
     }
 
@@ -153,7 +159,8 @@ fn content_size(arena: &RealmArena, id: NodeId, display: &Display) -> Answer {
 }
 
 // Whether the style text `css` can ask a container its size: an `@container` rule, or a number in a container length unit
-// (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`), whatever else they are part of.
+// (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`), whatever else they are part of — or an escape that spells a letter, which
+// either may be written with (`10c\71w`), and nothing else is.
 pub(crate) fn asks(css: &str) -> bool {
     const RULE: &[u8] = b"@container";
     let css = css.as_bytes();
@@ -164,9 +171,17 @@ pub(crate) fn asks(css: &str) -> bool {
             && (tail.first().is_some_and(|c| b"whib".contains(&c.to_ascii_lowercase()))
                 || tail.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(b"min") || t.eq_ignore_ascii_case(b"max")))
     };
+    let letter = |at: usize| {
+        let digits = css[at..].iter().take(6).take_while(|c| c.is_ascii_hexdigit()).count();
+        match std::str::from_utf8(&css[at..at + digits]).ok().and_then(|hex| u32::from_str_radix(hex, 16).ok()) {
+            Some(code) => u8::try_from(code).is_ok_and(|c| c.is_ascii_alphabetic()),
+            None => css.get(at).is_some_and(u8::is_ascii_alphabetic),
+        }
+    };
     css.iter().enumerate().any(|(at, c)| match c {
         b'@' => css.get(at..at + RULE.len()).is_some_and(|t| t.eq_ignore_ascii_case(RULE)),
         b'c' | b'C' => css.get(at + 1).is_some_and(|q| q.eq_ignore_ascii_case(&b'q')) && unit(at),
+        b'\\' => letter(at + 1),
         _ => false,
     })
 }
@@ -200,15 +215,26 @@ pub(crate) fn settle(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
 }
 const ANIMATED_ROUNDS: u32 = 4;
 
+// Realm `cid`'s document settled for the style just read, where that asked what nothing had laid it out to answer:
+// whether it did, and is to be read again.
+pub(crate) fn settle_read(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
+    let unanswered = dom(scope).styles.get(&cid).is_some_and(|engine| engine.containers.unanswered.take());
+    if unanswered {
+        settle(scope, cid);
+    }
+    unanswered
+}
+
 // The document styled and laid out until no container comes out another size than its contents were styled with, then what
 // that makes of its animations: whether anything asked a container its size.
 fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     with_engine(scope, cid, |engine, _| engine.containers.settling = true);
     crate::dom::flush_style(scope, cid);
     // (…each round settles the containers inside the last's, so there are no more of them than containers)
-    let asked = with_engine(scope, cid, |engine, _| engine.containers.answered.borrow().len()).unwrap_or(0);
-    if asked > 0 {
-        for _ in 0..asked + 2 {
+    let asked = |scope: &mut v8::PinScope<'_, '_>| with_engine(scope, cid, |engine, _| engine.containers.answered.borrow().len()).unwrap_or(0);
+    let rounds = asked(scope);
+    if rounds > 0 {
+        for _ in 0..rounds + 2 {
             if lay_out(scope).is_none() {
                 // (…what the layout threw is the reader's, and nothing else runs over it)
                 with_engine(scope, cid, |engine, _| engine.containers.settled());
@@ -221,7 +247,7 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     }
     with_engine(scope, cid, |engine, _| engine.containers.settled());
     crate::dom::flush_style(scope, cid);
-    asked > 0 && lay_out(scope).is_some()
+    asked(scope) > 0 && lay_out(scope).is_some()
 }
 // The contents of the containers the layout left at another size marked to be styled again: whether any is.
 fn restyle_moved(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
@@ -252,6 +278,10 @@ mod tests {
         assert!(asks("width: 10cqw"));
         assert!(asks("width: calc(.5CQMIN + 2px)"));
         assert!(asks("font-size:clamp(1rem,2.5cqi,2rem)"));
+        assert!(asks("width: 10c\\71w"));
+        assert!(asks("width: 10c\\qw"));
+        assert!(asks("@\\43 ontainer (width){}"));
+        assert!(!asks(".md\\:w-1\\/2, .\\31 0 { content: '\\e900\\a' } \\"));
         assert!(!asks(".container { container: a / size }"));
         assert!(!asks("src: url(data:x;base64,9cqz0cq) .cqw"));
         assert!(!asks("a 5cq"));

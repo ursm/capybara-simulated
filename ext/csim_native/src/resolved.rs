@@ -409,8 +409,12 @@ fn resolved_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let laid_out = args.get(3).is_true();
     let read = |scope: &mut v8::PinScope<'_, '_>| with_engine(scope, &args, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now));
     let mut answer = read(scope);
-    // (…read again once the faces a font metric was computed without are told: font_resolve.rs `teach_style_faces`)
+    // (…read again once the faces a font metric was computed without are told: font_resolve.rs `teach_style_faces` — and
+    // once the document is laid out for a container it asked)
     let cid = crate::dom::realm_id(scope, &args);
+    if crate::container_queries::settle_read(scope, cid) {
+        answer = read(scope);
+    }
     if crate::font_resolve::teach_style_faces(scope, cid) {
         answer = read(scope);
     }

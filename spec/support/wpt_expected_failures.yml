@@ -166,12 +166,6 @@ css/css-animations/inheritance-pseudo-element.html:
 css/css-animations/parent-after-change-style-pseudo-element-flicker.html:
 - "== css/css-animations/parent-after-change-style-pseudo-element-flicker-ref.html
   (both renderings blank)"
-css/css-animations/parsing/animation-delay-computed.html:
-- Property animation-delay value 'calc(10s + (sign(2cqw - 10px) * 5s))'
-css/css-animations/parsing/animation-duration-computed.html:
-- Property animation-duration value 'calc(10s + (sign(2cqw - 10px) * 5s))'
-css/css-animations/parsing/animation-iteration-count-computed.html:
-- Property animation-iteration-count value 'calc(10 + (sign(2cqw - 10px) * 5))'
 css/css-animations/parsing/keyframe-selectors.html:
 - "'calc(10% * sibling-index())' should be a valid keyframe selector"
 - "'calc(10% * sign(1em - 1px))' should be a valid keyframe selector"
@@ -207,36 +201,6 @@ css/css-conditional/container-queries/container-selection-unknown-features.html:
 - 'style query with (foo: bar)'
 - 'width query with (foo: bar)'
 - width query with foo(bar)
-css/css-conditional/container-queries/container-units-animation.html:
-- CSS Animation using cqb unit
-- CSS Animation using cqb unit responds to changing container size
-- CSS Animation using cqh unit
-- CSS Animation using cqh unit responds to changing container size
-- CSS Animation using cqi unit
-- CSS Animation using cqi unit responds to changing container size
-- CSS Animation using cqmax unit
-- CSS Animation using cqmax unit responds to changing container size
-- CSS Animation using cqmin unit
-- CSS Animation using cqmin unit responds to changing container size
-- CSS Animation using cqw unit
-- CSS Animation using cqw unit responds to changing container size
-- Web Animation using cqb unit
-- Web Animation using cqb unit responds to changing container size
-- Web Animation using cqh unit
-- Web Animation using cqh unit responds to changing container size
-- Web Animation using cqi unit
-- Web Animation using cqi unit responds to changing container size
-- Web Animation using cqmax unit
-- Web Animation using cqmax unit responds to changing container size
-- Web Animation using cqmin unit
-- Web Animation using cqmin unit responds to changing container size
-- Web Animation using cqw unit
-- Web Animation using cqw unit responds to changing container size
-css/css-conditional/container-queries/container-units-auto.html:
-- Resolving cqh against a auto height size container should be 0
-css/css-conditional/container-queries/container-units-basic.html:
-- Container relative units
-- Container relative units in math functions
 css/css-conditional/container-queries/container-units-computational-independence.html:
 - Container relative unit cqb is not computationally independent
 - Container relative unit cqh is not computationally independent
@@ -244,69 +208,14 @@ css/css-conditional/container-queries/container-units-computational-independence
 - Container relative unit cqmax is not computationally independent
 - Container relative unit cqmin is not computationally independent
 - Container relative unit cqw is not computationally independent
-css/css-conditional/container-queries/container-units-content-box.html:
-- Container units are relative to the content box of the container
-- 'Container units are relative to the content box of the container (box-sizing: border-box)'
 css/css-conditional/container-queries/container-units-gradient-invalidation.html:
 - "== css/css-conditional/container-queries/container-units-gradient-ref.html (both
   renderings blank)"
 css/css-conditional/container-queries/container-units-gradient.html:
 - "== css/css-conditional/container-queries/container-units-gradient-ref.html (both
   renderings blank)"
-css/css-conditional/container-queries/container-units-in-at-container-dynamic.html:
-- Query with container-relative units are responsive to changes
 css/css-conditional/container-queries/container-units-in-at-container-fallback.html:
 - Use small viewport size as fallback
-css/css-conditional/container-queries/container-units-in-at-container.html:
-- cqb unit resolves against appropriate container
-- cqb unit resolves against appropriate container (vertical writing-mode on container)
-- cqb unit resolves against appropriate container (vertical writing-mode on subject)
-- cqh unit resolves against appropriate container
-- cqh unit resolves against appropriate container (vertical writing-mode on container)
-- cqh unit resolves against appropriate container (vertical writing-mode on subject)
-- cqi unit resolves against appropriate container
-- cqi unit resolves against appropriate container (vertical writing-mode on container)
-- cqi unit resolves against appropriate container (vertical writing-mode on subject)
-- cqmax unit resolves against appropriate container
-- cqmax unit resolves against appropriate container (vertical writing-mode on container)
-- cqmax unit resolves against appropriate container (vertical writing-mode on subject)
-- cqmin unit resolves against appropriate container
-- cqmin unit resolves against appropriate container (vertical writing-mode on container)
-- cqmin unit resolves against appropriate container (vertical writing-mode on subject)
-- cqw unit resolves against appropriate container
-- cqw unit resolves against appropriate container (vertical writing-mode on container)
-- cqw unit resolves against appropriate container (vertical writing-mode on subject)
-css/css-conditional/container-queries/container-units-ineligible-container.html:
-- "/* basic */"
-- 'container-type: inline-size'
-- 'container-type: inline-size; writing-mode: vertical-lr'
-- 'container-type: normal'
-- 'display: contents'
-- 'display: inline'
-- 'display: none'
-- 'display: table'
-- 'display: table-cell'
-css/css-conditional/container-queries/container-units-invalidation.html:
-- cqb respond when intermediate container changes type (inline-size -> size)
-- cqb respond when selected container changes block-size
-- cqb respond when selected container changes type (size -> normal)
-- cqi respond when selected container changes inline-size
-- cqi respond when selected container changes type (inline-size -> normal)
-css/css-conditional/container-queries/container-units-media-queries.html:
-- "@media(height:100cqb) applies"
-- "@media(height:100cqh) applies"
-- "@media(height:100cqmin) applies"
-- "@media(width:100cqi) applies"
-- "@media(width:100cqmax) applies"
-- "@media(width:100cqw) applies"
-css/css-conditional/container-queries/container-units-rule-cache.html:
-- "== css/css-conditional/container-queries/container-units-rule-cache-ref.html"
-css/css-conditional/container-queries/container-units-selection.html:
-- Container units select the proper container
-- Units respond to the writing-mode of the element
-css/css-conditional/container-queries/container-units-shadow.html:
-- Direct slotted child queries flat tree
-- Nondirect slotted child queries flat tree ancestors
 css/css-conditional/container-queries/container-units-sharing-via-rule-node.html:
 - "== css/css-conditional/container-queries/container-units-sharing-via-rule-node-ref.html"
 css/css-conditional/container-queries/container-units-small-viewport-fallback.html:
@@ -350,8 +259,6 @@ css/css-conditional/container-queries/counters-in-container.html:
 - "== css/css-conditional/container-queries/counters-ref.html"
 css/css-conditional/container-queries/custom-layout-container-001.https.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-conditional/container-queries/custom-property-style-queries.html:
-- Match registered <length> custom property with cqi unit.
 css/css-conditional/container-queries/custom-property-style-query-multiline-var.html:
 - multi-line var() fallback
 - newline before closing parentheses in var() fallback
@@ -361,8 +268,6 @@ css/css-conditional/container-queries/dialog-backdrop-create.html:
 css/css-conditional/container-queries/display-none.html:
 - getComputedStyle when display:none inner container has forced style
 - getComputedStyle when intermediate ancestor is display:none
-css/css-conditional/container-queries/flex-basis-with-container-type.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-conditional/container-queries/font-relative-units-dynamic.html:
 - rlh units respond to changes
 css/css-conditional/container-queries/font-relative-units.html:
@@ -414,32 +319,8 @@ css/css-conditional/container-queries/percentage-padding-orthogonal.html:
 - "#container width 400px after padding is applied."
 css/css-conditional/container-queries/pseudo-elements-002b.html:
 - "== css/css-conditional/container-queries/pseudo-elements-002b-ref.html"
-css/css-conditional/container-queries/pseudo-elements-006.html:
-- Originating element container for ::after
-- Originating element container for ::backdrop
-- Originating element container for ::before
-- Originating element container for ::first-letter
-- Originating element container for ::first-line
-- Originating element container for ::marker
-- Originating element container for outer ::first-letter
-- Originating element container for outer ::first-line
-css/css-conditional/container-queries/pseudo-elements-007.html:
-- font-size for ::after depending on container
-- font-size for ::backdrop depending on container
-- font-size for ::before depending on container
-- font-size for ::first-letter depending on container
-- font-size for ::first-line depending on container
-- font-size for ::marker depending on container
 css/css-conditional/container-queries/pseudo-elements-008.html:
 - Originating element container  for ::highlight
-- Originating element container for ::after
-- Originating element container for ::backdrop
-- Originating element container for ::before
-- Originating element container for ::first-letter
-- Originating element container for ::first-line
-- Originating element container for ::marker
-- Originating element container for outer ::first-letter
-- Originating element container for outer ::first-line
 css/css-conditional/container-queries/pseudo-elements-009.html:
 - "== css/css-conditional/container-queries/pseudo-elements-009-ref.html"
 css/css-conditional/container-queries/pseudo-elements-010.html:
@@ -701,8 +582,6 @@ css/css-conditional/container-queries/scroll-state/scroll-state-stuck-writing-di
 - bottom edge matching inline-start for vertical-rl/rtl
 css/css-conditional/container-queries/scroll-state/scroll-state-target-query-change.html:
 - 'scroll-state(snapped) queried for #snapped after adding class to #target'
-css/css-conditional/container-queries/scrollbar-container-units-block.html:
-- "== css/css-conditional/container-queries/scrollbar-container-units-block-ref.html"
 css/css-conditional/container-queries/style-container-for-shadow-dom.html:
 - Match ::slotted as a container for its ::before
 css/css-conditional/container-queries/svg-foreignobject-child-container.html:
@@ -1081,15 +960,6 @@ css/css-flexbox/justify-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/main-axis-margin-rounding.html:
 - The last item should match the end edge.
-css/css-flexbox/parsing/flex-computed.html:
-- Property flex value '1 1 calc(10px + (sign(20cqw - 10px) * 5px))'
-- Property flex value 'calc(10 + (sign(20cqw - 10px) * 5)) calc(10 + (sign(20cqw -
-  10px) * 5)) 1px'
-css/css-flexbox/parsing/flex-valid.html:
-- e.style['flex'] = "1 1 calc(10px + (sign(20cqw - 10px) * 5px))" should set the property
-  value
-- e.style['flex'] = "calc(10 + (sign(20cqw - 10px) * 5)) calc(10 + (sign(20cqw - 10px)
-  * 5)) 1px" should set the property value
 css/css-flexbox/percentage-heights-003.html:
 - ".flexbox 3"
 - ".flexbox 4"

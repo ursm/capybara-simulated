@@ -977,8 +977,7 @@ RSpec.describe 'native layout flex' do
       route = %(<div style="#{col};flex-wrap:wrap;height:200px;font:16px monospace"><div style="align-self:flex-start">) +
               '<table style="writing-mode:vertical-rl"><tr><td style="min-width:40%">aa</td><td>bb</td></tr></table></div><div style="width:30px;height:20px"></div></div>'
       expect_layout(route)
-      # …and a percentage the cascade cannot resolve at ANY basis (a container-query unit beside it) lays that box out
-      # as `auto` (SHARED with Chrome, which resolves it)
+      # …and a percentage beside a container length, the small viewport's where no container answers
       expect_layout(%(<div style="#{col};height:200px"><div style="flex:1 1 auto"><div style="height:calc(50% + 1cqh)">pct</div></div><div style="flex:1 1 auto">plain</div></div>))
       # …where a comparison inside a `calc()` sum — scaled and subtracted too — is native's as the rest are
       [%(<div style="#{col};height:200px"><div style="flex:1 1 auto"><div style="min-height:calc(100% - 2 * min(25%, 40px))">pct</div></div><div style="flex:1 1 auto">plain</div></div>),

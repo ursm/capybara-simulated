@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
 
 # CONTAINER QUERIES (CSS Conditional 5 §4-§6): a `@container` rule holds by the size the layout gives the nearest ancestor
 # that is a container of the axes it asks. Every figure is Chrome's and, but where one says so, Firefox's.
@@ -190,5 +191,190 @@ RSpec.describe 'container queries' do
     HTML
     expect(color(session, 'slotted')).to eq(green)
     expect(session.evaluate_script("getComputedStyle(host.shadowRoot.querySelector('i')).color")).to eq(green)
+  end
+
+  it 'resolves the container length units by the nearest container of the axis, or the small viewport' do
+    session = visit(<<~CSS, <<~HTML)
+      .outer { container-type: size; width: 400px; height: 300px }
+      .inner { container-type: inline-size; width: 200px }
+      p { margin: 0; position: absolute; width: 10cqw; height: 10cqh }
+      #minmax { width: 10cqmin; height: 10cqmax }
+      #none { width: 25cqw }
+      #math { width: calc(5cqi + 1px); height: clamp(1px, 50cqb, 20px) }
+      @container (width > 40cqw) { #queried { color: green } }
+    CSS
+      <div class=outer><div class=inner><p id=both></p><p id=minmax></p><p id=math></p><p id=queried></p></div></div><p id=none></p>
+    HTML
+    read = "['both', 'minmax', 'math', 'none'].map((id) => { const r = getComputedStyle(document.getElementById(id)); return [r.width, r.height]; })"
+    none = session.evaluate_script("[innerWidth / 4 + 'px', innerHeight / 10 + 'px']")
+    expect(session.evaluate_script(read)).to eq([%w[20px 30px], %w[20px 30px], %w[11px 20px], none])
+    expect(color(session, 'queried')).to eq(green)
+
+    session.execute_script("document.querySelector('.inner').style.width = '100px'")
+    expect(session.evaluate_script(read)).to eq([%w[10px 30px], %w[10px 30px], %w[6px 20px], none])
+  end
+
+  it 'resolves them anew as a container around them moves, in a shadow tree and through a slot, or the viewport does' do
+    session = visit(<<~CSS, <<~HTML)
+      #box { container-type: inline-size; width: 200px }
+      #host { display: block; width: 50cqw }
+      #slotted { width: 10cqw }
+      #none, #high { width: 10cqw; height: 10cqh }
+    CSS
+      <div id=box><section id=host><p id=slotted></p></section></div><p id=none></p>
+    HTML
+    session.execute_script(<<~JS)
+      window.shadow = host.attachShadow({ mode: 'open' });
+      shadow.innerHTML = '<style>#inner { container-type: inline-size; width: 50px } i { display: block; width: 10cqw }</style><i></i><div id=inner><slot></slot></div>';
+      window.read = () => [host, shadow.querySelector('i'), slotted].map((e) => getComputedStyle(e).width);
+    JS
+    expect(session.evaluate_script('read()')).to eq(%w[100px 20px 5px])
+    expect(session.evaluate_script("(box.style.width = '300px', read())")).to eq(%w[150px 30px 5px])
+    expect(session.evaluate_script("(shadow.getElementById('inner').style.width = '80px', read())")).to eq(%w[150px 30px 8px])
+
+    viewport = "(() => { const r = getComputedStyle(none); return [r.width, r.height]; })()"
+    session.current_window.resize_to 800, 600
+    expect(session.evaluate_script(viewport)).to eq(%w[80px 60px])
+    session.current_window.resize_to 500, 400
+    expect(session.evaluate_script(viewport)).to eq(%w[50px 40px])
+  end
+
+  it 'resolves them by the viewport of the frame, whose document no container outside it holds' do
+    session = visit('#box { container-type: size; width: 200px; height: 100px } iframe { border: 0; width: 50cqw }', '<div id=box><iframe id=f></iframe></div>')
+    session.execute_script(<<~JS)
+      f.contentDocument.body.innerHTML = '<p id=t style="width: 10cqw"></p>';
+      window.read = () => [getComputedStyle(f).width, f.contentWindow.getComputedStyle(f.contentDocument.getElementById('t')).width];
+    JS
+    expect(session.evaluate_script('read()')).to eq(%w[100px 10px])
+    expect(session.evaluate_async_script(<<~JS)).to eq(%w[200px 20px])
+      const done = arguments[0];
+      box.style.width = '400px';
+      requestAnimationFrame(() => setTimeout(() => done(read())));
+    JS
+  end
+
+  it 'holds a rule whose condition is in container lengths by the containers of the container' do
+    session = visit(<<~CSS, '<div id=outer><div id=inner><p id=t></p></div></div>')
+      #outer { container-type: inline-size; width: 400px }
+      #inner { container-type: inline-size; width: 200px }
+      @container (width >= 50cqw) { #t { color: green } }
+    CSS
+    expect(color(session, 't')).to eq(green)
+    session.execute_script("outer.style.width = '500px'")
+    expect(color(session, 't')).to eq(black)
+    session.execute_script("inner.style.width = '300px'")
+    expect(color(session, 't')).to eq(green)
+  end
+
+  # (…a style the traversal makes none of, made as it is read: nothing else asked the container, nor was it laid out.
+  # The `::first-line`'s 30px is Firefox's: Chrome leaves it the 20 it had)
+  it 'answers a style computed as it is read' do
+    styles = {
+      "getComputedStyle(hidden).letterSpacing"                 => '20px',
+      "getComputedStyle(input, '::placeholder').letterSpacing" => '20px',
+      "getComputedStyle(line, '::first-line').letterSpacing"   => '20px'
+    }
+    styles.each do |read, value|
+      session = visit(<<~CSS, '<div id=box><div style="display: none"><p id=hidden></p></div><input id=input placeholder=x><p id=line>x</p></div>')
+        #box { container-type: inline-size; width: 200px }
+        #hidden, #input::placeholder, #line::first-line { letter-spacing: 10cqw }
+      CSS
+      expect(session.evaluate_script(read)).to eq(value)
+      expect(session.evaluate_script("(box.style.width = '300px', #{read})")).to eq('30px')
+    end
+  end
+
+  it 'lays nothing out to read a style while nothing asks the container' do
+    EngineGlobal.within do
+      session = visit('#box { container-type: inline-size } @container (width > 1px) { .none { color: red } }', '<div id=box><p id=t>x</p></div>')
+      expect(session.evaluate_script(<<~JS)).to eq([0, '10px'])
+        (() => {
+          const passes = () => RustyRacer.steps.nativeLayoutStats().rust, first = passes();
+          for (const color of ['red', 'green', 'blue']) { t.style.color = color; getComputedStyle(t).color; }
+          const without = passes() - first;
+          t.style.letterSpacing = '1cqw';
+          box.style.width = '1000px';
+          return [without, getComputedStyle(t).letterSpacing];
+        })()
+      JS
+    end
+  end
+
+  # (…of a page that had none)
+  it 'finds them wherever a style is written' do
+    writes = {
+      "t.style.letterSpacing = '10cqw'"                                                                        => 't',
+      "document.styleSheets[0].insertRule('#t { letter-spacing: 10cqw }')"                                     => 't',
+      "document.styleSheets[0].insertRule(String.raw`#t { letter-spacing: 10c\\71w }`)"                        => 't',
+      "text.setAttribute('letter-spacing', '10cqw')"                                                           => 'text',
+      "box.insertAdjacentHTML('beforeend', '<svg><text id=parsed letter-spacing=10cqw>x</text></svg>')"         => 'parsed',
+      "t.animate({ letterSpacing: ['10cqw', '10cqw'] }, 1000)"                                                 => 't',
+      "t.animate({ opacity: [0, 1] }, 1000).effect.setKeyframes({ letterSpacing: ['10cqw', '10cqw'] })"        => 't'
+    }
+    writes.each do |write, id|
+      session = visit('#box { container-type: inline-size; width: 200px }', '<div id=box><p id=t></p><svg><text id=text>x</text></svg></div>')
+      read    = "getComputedStyle(document.getElementById('#{id}')).letterSpacing"
+      session.evaluate_script('getComputedStyle(t).letterSpacing')
+      session.execute_script(write)
+      expect([write, session.evaluate_script(read)]).to eq([write, '20px'])
+    end
+  end
+
+  it 'animates between container lengths as the container moves' do
+    session = visit(<<~CSS, '<div id=box><p id=t></p></div>')
+      #box { container-type: size; width: 200px; height: 100px }
+      @keyframes grow { from { width: 10cqw } to { width: 30cqw } }
+      #t { animation: grow 10s linear -5s paused }
+    CSS
+    expect(session.evaluate_script('getComputedStyle(t).width')).to eq('40px')
+    expect(session.evaluate_script("(box.style.width = '300px', getComputedStyle(t).width)")).to eq('60px')
+  end
+
+  # (…the originating element a container of its pseudo-elements' too. Firefox takes no `::placeholder` for an effect's target)
+  it 'animates a pseudo-element between container lengths, its keyframes and its transitions' do
+    pseudos = {
+      '#box::before'        => ["'::before'", 'width', 'content: ""; display: block'],
+      '#item::before'       => ["'::before'", 'width', 'content: ""; display: block'],
+      '#item::marker'       => ["'::marker'", 'font-size', ''],
+      '#dialog::backdrop'   => ["'::backdrop'", 'width', ''],
+      '#input::placeholder' => ["'::placeholder'", 'font-size', '']
+    }
+    pseudos.each do |selector, (pseudo, property, own)|
+      id      = selector[/\w+/]
+      session = visit(<<~CSS, '<div id=box><li id=item>x</li><dialog id=dialog></dialog><input id=input placeholder=x></div>')
+        #box { container-type: size; width: 200px; height: 100px }
+        #{selector} { #{own}; #{property}: 10cqw }
+      CSS
+      session.execute_script('dialog.showModal()')
+      read = "getComputedStyle(#{id}, #{pseudo}).getPropertyValue('#{property}')"
+      expect([selector, session.evaluate_script(read)]).to eq([selector, '20px'])
+      session.execute_script(<<~JS)
+        const animation = #{id}.animate({ '#{property.gsub(/-(\w)/) { $1.upcase }}': ['10cqw', '30cqw'] }, { duration: 1000, pseudoElement: #{pseudo} });
+        animation.pause();
+        animation.currentTime = 500;
+      JS
+      expect([selector, session.evaluate_script(read)]).to eq([selector, '40px'])
+      expect([selector, session.evaluate_script("(box.style.width = '400px', #{read})")]).to eq([selector, '80px'])
+    end
+  end
+
+  it 'starts a transition of a pseudo-element to a container length, and where its container moves' do
+    session = visit(<<~CSS, '<div id=box><li id=item>x</li></div>')
+      #box { container-type: inline-size; width: 200px }
+      #item::before { content: ""; display: block; width: 10cqw; transition: width 1s linear }
+      #item.wide::before { width: 30cqw }
+      #item::marker { font-size: 10cqw; transition: font-size 1s linear }
+    CSS
+    session.execute_script(<<~JS)
+      window.halfway = () => document.getAnimations().map((a) => { a.pause(); a.currentTime = 500; return a.effect.pseudoElement; });
+      window.read = () => [getComputedStyle(item, '::before').width, getComputedStyle(item, '::marker').fontSize];
+    JS
+    expect(session.evaluate_script('read()')).to eq(%w[20px 20px])
+    expect(session.evaluate_script("(item.className = 'wide', read(), halfway())")).to eq(%w[::before])
+    expect(session.evaluate_script('read()')).to eq(%w[40px 20px])
+
+    session.execute_script("document.getAnimations().forEach((a) => a.finish()); read(); box.style.width = '400px'; read()")
+    expect(session.evaluate_script('halfway().sort()')).to eq(%w[::before ::marker])
+    expect(session.evaluate_script('read()')).to eq(%w[90px 30px])
   end
 end

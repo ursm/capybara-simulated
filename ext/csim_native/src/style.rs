@@ -1974,48 +1974,52 @@ impl StyleEngine {
         let style = self.effect_target_style(arena, target)?;
         let base = self.base_style(arena, target, &style);
         let parent = self.target_parent_style(arena, target);
-        let guard = self.lock.read();
-        let device = self.stylist.device();
-        let builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
-        let mut conditions = RuleCacheConditions::default();
-        let mut counting = TreeCountingCaches::default();
-        let mut context = Context::new_for_animation(
-            builder,
-            self.quirks,
-            &mut conditions,
-            ContainerSizeQuery::none(),
-            &DummyElementContext,
-            &mut counting,
-        );
-        let mut computed = waapi::ComputedKeyframes::default();
-        let mut contextual = false;
-        for keyframe in &effect.keyframes {
-            let block = keyframe.block.read_with(&guard);
-            contextual = contextual || block.declarations().iter().any(refers_beyond_the_style);
-            // (Each value is of the physical property the target's writing mode maps it to: one keyframe that sets a
-            // property twice — logical and physical — sets it to the value declared last.)
-            let mut values: Vec<AnimationValue> = Vec::new();
-            for value in block.to_animation_value_iter(&mut context, &base, device.default_computed_values()) {
-                values.retain(|v| v.id() != value.id());
-                values.push(value);
-            }
-            for value in values {
-                let id = value.id().to_owned();
-                let frame = waapi::ComputedFrame {
-                    offset: keyframe.offset,
-                    easing: keyframe.easing.clone(),
-                    composite: keyframe.composite.unwrap_or(effect.composite),
-                    value,
-                };
-                match computed.properties.iter_mut().find(|(p, ..)| *p == id) {
-                    Some((_, frames, _)) => frames.push(frame),
-                    None => computed.properties.push((id, vec![frame], None)),
+        // (…the style of the container a `cqw` is of read out of the arena)
+        let (computed, contextual) = in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let device = self.stylist.device();
+            let builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
+            let mut conditions = RuleCacheConditions::default();
+            let mut counting = TreeCountingCaches::default();
+            let mut context = Context::new_for_animation(
+                builder,
+                self.quirks,
+                &mut conditions,
+                ContainerSizeQuery::for_element(StyleNode::new(arena, target.node), parent.as_deref(), target.pseudo.is_some()),
+                &DummyElementContext,
+                &mut counting,
+            );
+            let mut computed = waapi::ComputedKeyframes::default();
+            let mut contextual = false;
+            for keyframe in &effect.keyframes {
+                let block = keyframe.block.read_with(&guard);
+                contextual = contextual || block.declarations().iter().any(refers_beyond_the_style);
+                // (Each value is of the physical property the target's writing mode maps it to: one keyframe that sets a
+                // property twice — logical and physical — sets it to the value declared last.)
+                let mut values: Vec<AnimationValue> = Vec::new();
+                for value in block.to_animation_value_iter(&mut context, &base, device.default_computed_values()) {
+                    values.retain(|v| v.id() != value.id());
+                    values.push(value);
+                }
+                for value in values {
+                    let id = value.id().to_owned();
+                    let frame = waapi::ComputedFrame {
+                        offset: keyframe.offset,
+                        easing: keyframe.easing.clone(),
+                        composite: keyframe.composite.unwrap_or(effect.composite),
+                        value,
+                    };
+                    match computed.properties.iter_mut().find(|(p, ..)| *p == id) {
+                        Some((_, frames, _)) => frames.push(frame),
+                        None => computed.properties.push((id, vec![frame], None)),
+                    }
                 }
             }
-        }
-        for (id, _, base_value) in &mut computed.properties {
-            *base_value = AnimationValue::from_computed_values(id.as_borrowed(), &base);
-        }
+            for (id, _, base_value) in &mut computed.properties {
+                *base_value = AnimationValue::from_computed_values(id.as_borrowed(), &base);
+            }
+            (computed, contextual)
+        });
         Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual }))
     }
 
@@ -3548,6 +3552,7 @@ impl<'a> TNode for StyleNode<'a> {
     }
     // The FLAT-tree parent: a slotted node's slot, a shadow tree's top-level node's host — and none for a host's
     // child no slot takes, which is in no flat tree.
+    #[inline(always)]
     fn traversal_parent(&self) -> Option<Self::ConcreteElement> {
         let p = self.parent_node()?;
         let pn = p.node();
@@ -3787,8 +3792,15 @@ impl<'a> TElement for StyleNode<'a> {
     }
     // An element inherits from its flat-tree parent (a shadow tree's top-level element from its host, a slotted one
     // from its slot) — not from its DOM parent element, which a shadow tree's top-level element does not have.
+    // (Inlined, and both `traversal_parent`s with it: the style sharing cache asks it of every candidate it holds a restyled element
+    // against, 31 an element — a call each was 12 % of a 3000-element recolour.)
+    #[inline(always)]
     fn inheritance_parent(&self) -> Option<Self> {
         TElement::traversal_parent(self)
+    }
+    #[inline(always)]
+    fn traversal_parent(&self) -> Option<Self> {
+        TNode::traversal_parent(self)
     }
     fn traversal_children(&self) -> LayoutIterator<Self::TraversalChildrenIterator> {
         let node = self.node();

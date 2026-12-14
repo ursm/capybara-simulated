@@ -256,8 +256,11 @@ fn composite_arg(text: Option<&str>) -> Option<CompositeOperation> {
 
 // Keyframes as the bindings read them (keyframes.rs `process`), processed and made the engine's: each its computed
 // offset, its easing and composite, its declarations parsed — and what the page wrote — or why they are none.
-fn keyframes_arg(engine: &StyleEngine, items: &[Item]) -> Result<Vec<Keyframe>, crate::keyframes::Refusal> {
+fn keyframes_arg(engine: &StyleEngine, arena: &RealmArena, items: &[Item]) -> Result<Vec<Keyframe>, crate::keyframes::Refusal> {
     let frames = crate::keyframes::process(items)?;
+    for (_, value) in frames.iter().flat_map(|f| &f.written.declared) {
+        arena.generations.note_style(value);
+    }
     Ok(frames
         .into_iter()
         .map(|f| Keyframe {
@@ -291,7 +294,7 @@ fn target_arg(
 // constructor) — and the timing as the bindings read it; or the message of the TypeError either is refused with, no
 // effect made.
 fn anim_effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, _arena| {
+    with_engine(scope, &args, |scope, engine, arena| {
         let composite = composite_arg(string_arg(scope, args.get(3)).as_deref()).unwrap_or(CompositeOperation::Replace);
         let accumulate = string_arg(scope, args.get(4)).as_deref() == Some("accumulate");
         // (…the timing checked first, then the keyframes: Web Animations' constructor updates the timing properties
@@ -303,7 +306,7 @@ fn anim_effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         let source = args.get(5);
         let keyframes = match source.is_number().then(|| source.number_value(scope)).flatten() {
             Some(source) => engine.web_animations.effects.get(&(source as EffectId)).map_or_else(Vec::new, |e| e.keyframes.clone()),
-            None => match keyframes_arg(engine, &array_arg(scope, args.get(5))) {
+            None => match keyframes_arg(engine, arena, &array_arg(scope, args.get(5))) {
                 Ok(keyframes) => keyframes,
                 Err(refusal) => return rv.set(refusal_value(scope, &refusal)),
             },
@@ -338,7 +341,7 @@ fn anim_timing_check(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // answered with the TypeError's message where it is refused), `target` (a: node | -1, b: pseudo), `keyframes` (a: keyframes as the bindings read them — answered with
 // the TypeError's message where they are none), `composite` / `iterationComposite` (a: the operation). What a page sets of a CSS animation's effect, its style no longer does.
 fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine_marking(scope, &args, |scope, engine, _arena| {
+    with_engine_marking(scope, &args, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         match string_arg(scope, args.get(1)).as_deref() {
             Some("timing") => {
@@ -385,7 +388,7 @@ fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
                 });
             },
             Some("keyframes") => {
-                let keyframes = match keyframes_arg(engine, &array_arg(scope, args.get(2))) {
+                let keyframes = match keyframes_arg(engine, arena, &array_arg(scope, args.get(2))) {
                     Ok(keyframes) => keyframes,
                     Err(refusal) => return rv.set(refusal_value(scope, &refusal)),
                 };
