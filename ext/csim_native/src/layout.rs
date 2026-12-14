@@ -6154,8 +6154,8 @@ fn flex_column_sizes(
             // that comes to exactly that is laid out at auto like any measured item — Chrome: a `height: 50%` child of a
             // `flex: 1 1 content; height: 200px` item that flexed to its 50px content is 0 tall, not 25.)
             // (…and an INLINE size is definite always: the main size of a container whose inline axis runs down, or that of
-            // an item whose own does, csswg-drafts #1679)
-            let definite = !percentage_h.is_nan() || inline_is_y || k.block_axis_is_x;
+            // an item whose own does, csswg-drafts #1679; and so is the main size of an item of a definite `flex-basis`, §9.8)
+            let definite = !percentage_h.is_nan() || inline_is_y || k.block_axis_is_x || (k.flex_basis_kw == 0 && !is_auto(k.flex_basis_at(percentage_h)));
             let imposed = restretched[p] || reshaped || (!is_auto(decl_h[p]) && !base_measured[p]) ||
                           measured[p].map_or(true, |m| m.w != width[p] || m.h != h || (definite && m.stale));
             // (…a table never `AsTall`: that holds the box between bounds, and the bounds of a table are its grid's, its

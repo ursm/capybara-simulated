@@ -1967,4 +1967,18 @@ RSpec.describe 'native layout flex' do
         [[0, 0, 90, 40], [0, 0, 90, 40]]
     )
   end
+
+  # The main size of an item of a definite `flex-basis` is definite (Flexbox §9.8), whatever it flexes to and where its
+  # automatic minimum holds it — in a column of no definite height too. (Chrome and Firefox.)
+  it 'finds the height of a percentage in an item of a definite flex-basis' do
+    item = ->(flex) { %(<div class="m" style="flex:#{flex}"><div class="m" style="height:50%;width:9px">z</div><div style="height:30px"></div></div>) }
+    expect_boxes(
+      %(<div style="display:flex;flex-direction:column">#{item['0 0 20px']}</div>)                 => [[0, 0, 300, 52], [0, 0, 9, 26]],
+      %(<div style="display:flex;flex-direction:column">#{item['1 1 0px']}</div>)                  => [[0, 0, 300, 52], [0, 0, 9, 26]],
+      %(<div style="display:flex;flex-direction:column;max-height:40px">#{item['0 1 20px']}</div>) => [[0, 0, 300, 52], [0, 0, 9, 26]],
+      %(<div style="display:flex;flex-direction:column;contain:size">#{item['0 0 20px']}</div>)    => [[0, 0, 300, 52], [0, 0, 9, 26]],
+      %(<div style="display:flex;flex-direction:column">#{item['0 0 auto']}</div>)                 => [[0, 0, 300, 52], [0, 0, 9, 22]],
+      %(<div style="display:flex;flex-direction:column">#{item['0 0 50%']}</div>)                  => [[0, 0, 300, 52], [0, 0, 9, 22]]
+    )
+  end
 end
