@@ -5998,7 +5998,11 @@ fn flex_column_sizes(
                 0.0
             } else {
                 let m = if !k.replaced {
-                    measure_of(p, width, measured, boxes)?
+                    // (…within what its ratio makes of its `min-width` and `max-width`, §4.5)
+                    let own = k.with_imposed_height(MEASURE_AUTO_HEIGHT);
+                    let (least, most) = own.width_bounds();
+                    let height_of = |w: f64| if w >= 0.0 { own.ratio_height(w).unwrap_or(f64::NAN) } else { f64::NAN };
+                    clamp_min_max(measure_of(p, width, measured, boxes)?, height_of(least), height_of(most))
                 } else if k.flex_stretch {
                     // (…at the container's width where it is to be stretched to its line's, whatever that comes to)
                     replaced_height(&k.with_imposed_height(MEASURE_AUTO_HEIGHT), width[p])
@@ -7863,9 +7867,8 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         // empty `min-height: 20px; aspect-ratio: 1` float is 20 x 20, one of a `max-height: 50px` no wider than 50 whatever
         // is in it)
         None => {
-            let bound = |h: f64| height_bound_width(&n, h).map(|w| w - n.edges_x());
-            let (least, most) = (bound(n.min_h).unwrap_or(0.0), bound(n.max_h).unwrap_or(f64::INFINITY));
-            (inner_min.min(most).max(least), inner_max.min(most).max(least))
+            let bounded = |inner: f64| within_height_bounds(&n, inner + n.edges_x()) - n.edges_x();
+            (bounded(inner_min), bounded(inner_max))
         }
     };
     let inner_min = if n.compressible { compressed_width(&n, inner_min) } else { inner_min };
@@ -8030,7 +8033,8 @@ fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     if let Some(transferred) = ratio_width(&n).filter(|_| is_auto(n.width)) {
         return Some(transferred.max(content));
     }
-    Some(suggested(content))
+    // (…and one whose ratio transfers its `min-height` or `max-height`, between those)
+    Some(suggested(within_height_bounds(&n, content)))
 }
 
 // A flex container's (min-content, max-content) CONTENT widths (CSS Flexbox §9.9.1, coarsely): its in-flow
@@ -9027,7 +9031,7 @@ fn place_out_of_flow(
         held.hold(c, sized);
     }
     let auto_w = if (stretched && n.width_kw == 0) || (n.replaced && n.ratio_only) {
-        fill_w
+        within_height_bounds(&n, fill_w)
     } else if !is_auto(n.width) {
         // A DECLARED width: `used_width` answers from the declaration and discards `auto_w`, so the
         // shrink-to-fit measure is not merely wasted work (an O(subtree) walk per out-of-flow box) — asked, it
@@ -9148,7 +9152,7 @@ fn place_out_of_flow(
 // then converted to border-box; clamped by min/max (which are treated in the same box model).
 fn resolve_width(n: &Input, cb_w: f64) -> f64 {
     // auto: fill the containing block, less horizontal margins (auto margins count 0 in L1).
-    used_width(n, (cb_w - Input::m(n.ml) - Input::m(n.mr)).max(0.0))
+    used_width(n, within_height_bounds(n, (cb_w - Input::m(n.ml) - Input::m(n.mr)).max(0.0)))
 }
 // How far right a box's IN-FLOW content reaches, off its own border-box origin, recursively — never short of the
 // box itself. An out-of-flow box is not part of what its parent wraps, and neither is anything inside it. A
@@ -9303,6 +9307,12 @@ fn ratio_width(n: &Input) -> Option<f64> {
 fn height_bound_width(n: &Input, h: f64) -> Option<f64> {
     let asks = h >= 0.0 && !n.replaced && is_auto(n.height) && is_auto(n.decl_w);
     asks.then(|| ratio_width(&Input { height: h, item_auto_height: false, ..*n })).flatten()
+}
+// …and the width those make of `w`, an automatic one (CSS Sizing 4 §4.4: the transferred minimum over the transferred
+// maximum): Chrome's and Firefox's `aspect-ratio: 2; max-height: 11px` block in 60px is 22 wide.
+fn within_height_bounds(n: &Input, w: f64) -> f64 {
+    let (least, most) = (height_bound_width(n, n.min_h), height_bound_width(n, n.max_h));
+    w.min(most.unwrap_or(f64::INFINITY)).max(least.unwrap_or(0.0))
 }
 // The border-box width of a box stretched across `room`, within its least and its most.
 fn stretched_width(n: &Input, room: f64) -> f64 {

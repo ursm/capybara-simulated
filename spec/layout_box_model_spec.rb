@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 
 # The box model: padding, border and margin participate in geometry. Before this
 # the layout produced content-only boxes — a padded block measured its text and
@@ -386,5 +387,63 @@ RSpec.describe 'layout box model' do
       x, _y, w = boxes('<div style="width:300px"><div id="t" style="writing-mode:vertical-lr;margin:0 auto"><div style="width:40px;height:90px"></div></div></div>', ['#t']).first
       expect([x, w]).to eq([130, 40])                    # (300 - 40) / 2 = 130
     end
+  end
+
+  # (CSS Sizing 4 §4.4: the transferred minimum over the transferred maximum, its own bounds over both. Chrome and Firefox.)
+  it 'transfers a minimum and a maximum height through a ratio to an automatic width' do
+    expect_boxes(
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;min-width:30px">ab</div></div>' =>
+        [[0, 0, 30, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;margin:auto">ab</div></div>' =>
+        [[19, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;max-width:70px">ab</div></div>' =>
+        [[0, 0, 70, 41]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;padding:3px">ab</div></div>' =>
+        [[0, 0, 88, 47]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:auto 2;min-height:41px;padding:3px;box-sizing:border-box">ab</div></div>' =>
+        [[0, 0, 76, 41]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px">abcdef</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;min-height:0">abcdef</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px;display:flex;flex-direction:column"><div class="m" style="aspect-ratio:2;min-height:41px;align-self:start">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px;display:flex;flex-direction:column"><div class="m" style="aspect-ratio:2;max-height:11px;align-self:start">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px;display:flow-root"><div class="m" style="aspect-ratio:2;max-height:11px;float:left">ab</div></div>' =>
+        [[0, 0, 19, 11]],
+      '<div style="width:60px;display:flex"><div class="m" style="aspect-ratio:2;max-height:11px;flex:1">ab</div></div>' =>
+        [[0, 0, 60, 11]],
+      '<div style="width:60px;display:flex"><div class="m" style="aspect-ratio:2;min-height:41px;flex:1">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px;position:relative;height:60px"><div class="m" style="position:absolute;left:0;right:0;aspect-ratio:2;max-height:11px">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px;position:relative;height:60px"><div class="m" style="position:absolute;left:0;right:0;aspect-ratio:2;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px;height:100px"><div class="m" style="aspect-ratio:2;max-height:11%">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11%">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;height:50%">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;width:100%">ab</div></div>' =>
+        [[0, 0, 60, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;width:fit-content">ab</div></div>' =>
+        [[0, 0, 19, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;width:max-content">ab</div></div>' =>
+        [[0, 0, 19, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;display:flex">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;display:grid">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:fit-content">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]]
+    )
   end
 end

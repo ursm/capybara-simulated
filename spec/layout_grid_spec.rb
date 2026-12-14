@@ -306,6 +306,64 @@ RSpec.describe 'grid track sizing' do
     )
   end
 
+  # (…and a table that clips its overflow has no automatic minimum by its ratio: CSS Sizing 4 §4.3, §4.4. Chrome and Firefox.)
+  it 'transfers the bounds on the height of an item of a ratio to its width' do
+    expect_boxes(
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;overflow:hidden;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;min-width:0">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;max-height:11px">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;justify-self:start;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px;height:50px"><div class="m" style="aspect-ratio:2;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="display:grid;width:60px;height:50px"><div class="m" style="aspect-ratio:2;min-height:41px;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;overflow:hidden;min-height:20px">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2">ab<br>c</div></div>' =>
+        [[0, 0, 88, 44]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;overflow:hidden;border-spacing:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 44]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;border-spacing:0;overflow:hidden"><caption>cap</caption><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 66]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;border-spacing:0;overflow:hidden;min-height:41px"><td style="padding:0">ab</table></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;border-spacing:0;min-height:41px"><td style="padding:0">ab</table></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:160px"><table class="m" style="aspect-ratio:2;overflow:hidden;border-spacing:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 160, 80]],
+      '<div style="display:grid;width:160px"><table class="m" style="aspect-ratio:2;border-spacing:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 160, 80]],
+      '<div style="display:grid;width:160px"><table class="m" style="overflow:hidden;border-spacing:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 160, 44]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;overflow:hidden;border-spacing:0;min-width:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 44]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;border-spacing:0;min-width:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 44]],
+      '<div style="display:grid;width:60px;height:50px"><table class="m" style="aspect-ratio:2;border-spacing:0;overflow:hidden"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 44]],
+      '<div style="display:grid;justify-content:start"><div class="m" style="aspect-ratio:2;overflow:hidden">ab<br>c</div></div>' =>
+        [[0, 0, 19, 10]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;overflow:hidden">ab<br>c</div><div style="height:50px;grid-area:1/1"></div></div>' =>
+        [[0, 50, 60, 30]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2">ab</div><div style="height:50px;grid-area:1/1"></div></div>' =>
+        [[0, 50, 60, 30]]
+    )
+  end
+
   # A flexible row of a grid whose height is only floored is not resolved against that floor while the columns are asked
   # (CSS Grid 2 §12.1 step 1): its picture is as wide as its own height makes it there. Chrome and Firefox.
   it 'leaves no room in the rows of a grid of no definite height while its columns are sized' do

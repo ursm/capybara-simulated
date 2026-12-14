@@ -466,6 +466,42 @@ RSpec.describe 'flex sizing' do
     )
   end
 
+  # (CSS Flexbox 1 §4.5, the content size suggestion. Chrome and Firefox.)
+  it 'holds the content minimum of an item of a ratio to what its width bounds make of its height' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:29px">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:29px;align-self:start">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;width:29px">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;min-width:100px;align-self:start">abc de</div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><div class="m" style="aspect-ratio:2;min-width:100px;align-self:start">abc de</div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><div class="m" style="aspect-ratio:2;max-width:29px;align-self:start">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:29px"><div class="m" style="aspect-ratio:2">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column;width:29px"><div class="m" style="aspect-ratio:2;max-width:100px">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:50%">abc de<br>f<br>g</div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:29px;padding:3px">abc de</div></div>' =>
+        [[0, 0, 35, 21]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:29px;flex:1">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="max-width:29px">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><div class="m" style="aspect-ratio:2;max-width:29px;height:30px">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><canvas width=20 height=40 class="m" style="max-width:10px"></canvas></div>' =>
+        [[0, 0, 10, 20]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><canvas width=20 height=40 class="m" style="min-width:30px;align-self:start"></canvas></div>' =>
+        [[0, 0, 30, 60]]
+    )
+  end
+
   # A keyword `min-height` is the content's height (CSS Sizing 3 §3.2), so the item it is on is taller than the line its row's
   # ratio makes, and the row grows to it: Chrome's figures. Firefox takes the keyword for `auto` and keeps the row 50 tall; with
   # no `min-height` all three say 50.

@@ -946,13 +946,15 @@ struct Pass<'a> {
 }
 impl Pass<'_> {
     // What `ask` says of item `c`'s width in an area `area_h` tall (NaN: not known): its percentage heights resolved
-    // against that, and an automatic height stretched to it.
+    // against that, and an automatic height stretched to it — or taken for it, that of a box its ratio makes tall, which is
+    // the automatic minimum of its width: none where it clips its overflow, as a table alone has one all the same, its rows'.
     fn in_area<T>(&self, c: usize, area_h: f64, ask: impl FnOnce() -> T) -> T {
         if is_auto(area_h) || !reads_height(c, self.inputs) {
             return ask();
         }
         let item = self.inputs[c].get().with_percent_heights(area_h);
-        let stretched = is_auto(item.height) && !item.height_kw && matches!(item.grid_self[1], GRID_STRETCH | GRID_BY_RATIO);
+        let by_ratio = item.grid_self[1] == GRID_BY_RATIO && !(item.display == DISPLAY_TABLE && item.clip != 0);
+        let stretched = is_auto(item.height) && !item.height_kw && (item.grid_self[1] == GRID_STRETCH || by_ratio);
         let mut held = Held::new(self.inputs);
         held.hold(c, if stretched { item.with_imposed_height(stretched_height(&item, area_h)) } else { item });
         ask()
