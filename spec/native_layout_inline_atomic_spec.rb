@@ -897,6 +897,131 @@ RSpec.describe 'native layout inline-atomic' do
     )
   end
 
+  # …or by the items aligned by their baseline on its first line — its topmost, whichever way its lines go — where there
+  # are any. Every figure is Chrome's and Firefox's, here and to the end of the file.
+  it 'gives a flex container the baseline its first line shares' do
+    expect_boxes(
+      '<i class="m">k</i><div class="m" style="display:inline-flex;"><div>a</div><div style="align-self:baseline;padding-top:15px">b</div></div>' =>
+        [[0, 15, 10, 22], [10, 0, 19, 37]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;"><div style="width:9px;height:40px"></div><div style="align-self:baseline">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 40]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;height:60px;align-items:center"><div>a</div><div style="align-self:baseline">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 60]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;height:60px;align-items:center"><div>a</div><div style="align-self:last baseline">b</div></div>' =>
+        [[0, 38, 10, 22], [10, 0, 19, 60]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;align-items:last baseline"><div>a<br>c</div><div>b</div></div>' =>
+        [[0, 22, 10, 22], [10, 0, 19, 44]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;flex-direction:column;height:60px"><div>a</div><div style="align-self:baseline;padding-top:9px">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 10, 60]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;width:30px;flex-wrap:wrap"><div style="width:20px">a</div><div style="width:20px;align-self:baseline">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 30, 44]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;width:30px;flex-wrap:wrap-reverse"><div style="width:20px">a</div><div style="width:20px">b</div><div style="width:20px">c</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 30, 66]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;width:30px;flex-flow:row-reverse wrap"><div style="width:20px">a</div><div style="width:20px">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 30, 44]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;flex-flow:row-reverse"><div>a</div><div style="margin-top:20px">b</div></div>' =>
+        [[0, 20, 10, 22], [10, 0, 19, 42]],
+      '<i class="m">k</i><div style="display:inline-flex;height:30px;flex-flow:column wrap-reverse"><div style="height:20px;padding-top:5px">a</div><div style="height:20px">b</div></div>' =>
+        [[0, 0, 10, 22]],
+      '<div style="display:flex;align-items:last baseline"><i class="m">k</i><div class="m" style="display:flex;width:30px;flex-wrap:wrap"><div style="width:20px">a</div><div style="width:20px;height:40px">b</div></div></div>' =>
+        [[0, 22, 10, 22], [10, 0, 30, 62]],
+      '<i class="m">k</i><div class="m" style="display:inline-block"><div style="display:flex"><div style="width:9px;height:40px"></div><div style="align-self:baseline">b</div></div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 40]]
+    )
+  end
+
+  # …and a grid's by those on its first row (CSS Grid 2 §10.6).
+  it 'gives a grid container the baseline its first row shares' do
+    expect_boxes(
+      '<i class="m">k</i><div class="m" style="display:inline-grid;grid-template-columns:auto auto"><div style="width:9px;height:40px"></div><div style="align-self:baseline">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 40]],
+      '<i class="m">k</i><div class="m" style="display:inline-grid;grid-template-columns:auto auto;height:60px;align-items:center"><div>a</div><div style="align-self:baseline">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 60]],
+      '<i class="m">k</i><div class="m" style="display:inline-grid;grid-template-rows:auto auto"><div style="grid-row:2;align-self:baseline">a</div><div style="grid-row:1/3;grid-column:2;align-self:baseline;padding-top:9px">b</div></div>' =>
+        [[0, 9, 10, 22], [10, 0, 19, 31]],
+      '<i class="m">k</i><div class="m" style="display:inline-grid;height:60px;align-items:last baseline"><div>a<br>c</div></div>' =>
+        [[0, 38, 10, 22], [10, 0, 10, 60]],
+      '<div style="display:flex;align-items:last baseline"><i class="m">k</i><div class="m" style="display:grid;grid-template-columns:auto auto"><div>a<br>c</div><div style="align-self:last baseline">b</div></div></div>' =>
+        [[0, 22, 10, 22], [10, 0, 19, 44]]
+    )
+  end
+
+  # A scroll container's baseline is never past its edges (CSS Align 3 §9.1) — and none a block's, where a flex or a grid
+  # container still has its items'. A textarea's is its first line's.
+  it 'keeps the baseline of what scrolls within its border box' do
+    expect_boxes(
+      '<i class="m">k</i><div class="m" style="display:inline-flex;"><div style="overflow:hidden;height:5px"><svg width=8 height=25></svg></div></div>' =>
+        [[0, 0, 10, 22], [10, 12, 8, 5]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;"><div style="overflow:hidden;height:5px">a</div></div>' =>
+        [[0, 0, 10, 22], [10, 12, 10, 5]],
+      '<i class="m">k</i><div class="m" style="display:inline-grid;"><div style="overflow:hidden;height:5px">a</div></div>' =>
+        [[0, 0, 10, 22], [10, 12, 10, 5]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;"><div style="display:flex;overflow:hidden;height:5px">a</div></div>' =>
+        [[0, 0, 10, 22], [10, 12, 10, 5]],
+      '<i class="m">k</i><div class="m" style="display:inline-block"><div style="display:grid;overflow:hidden">a<br>b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 10, 44]],
+      '<i class="m">k</i><div class="m" style="display:inline-block"><div>z</div><div style="display:flex;overflow:auto;height:60px">a</div></div>' =>
+        [[0, 22, 10, 22], [10, 0, 10, 82]],
+      '<i class="m">k</i><div style="display:inline-flex"><textarea style="height:40px">x</textarea><div>b</div></div>' =>
+        [[0, 0, 10, 22]],
+      '<div style="display:flex;align-items:baseline"><i class="m">k</i><textarea style="height:40px;padding-top:20px">x</textarea></div>' =>
+        [[0, 18, 10, 22]]
+    )
+  end
+
+  # An item with no baseline is taken to have one at the bottom of its border box, not of its margin.
+  it 'takes an item with no baseline by its border box' do
+    expect_boxes(
+      '<div style="display:flex;align-items:baseline"><i class="m">k</i><div class="m" style="width:5px;height:32px;margin-bottom:9px"></div></div>' =>
+        [[0, 15, 10, 22], [10, 0, 5, 32]],
+      '<div style="display:flex;align-items:last baseline;height:80px"><i class="m">k</i><div class="m" style="width:5px;height:32px;margin-bottom:9px"></div></div>' =>
+        [[0, 54, 10, 22], [10, 39, 5, 32]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;"><div style="width:5px;height:32px;margin-bottom:9px"></div></div>' =>
+        [[0, 15, 10, 22], [10, 0, 5, 41]]
+    )
+  end
+
+  # CSS Contain 2 §3.3 — of a box the containment applies to, and a control keeps its own.
+  it 'takes no baseline from a box under layout containment' do
+    expect_boxes(
+      '<i class="m">k</i><div class="m" style="display:inline-block;contain:layout">a</div>' =>
+        [[0, 5, 10, 22], [10, 0, 10, 22]],
+      '<i class="m">k</i><div class="m" style="display:inline-block;contain:paint">a</div>' =>
+        [[0, 0, 10, 22], [10, 0, 10, 22]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;contain:layout">a</div>' =>
+        [[0, 5, 10, 22], [10, 0, 10, 22]],
+      '<i class="m">k</i><table class="m" style="display:inline-table;font:inherit;contain:layout;border-spacing:0"><tr><td style="padding:0">a<tr><td style="padding:0">b</table>' =>
+        [[0, 27, 10, 22], [10, 0, 10, 44]],
+      '<i class="m">k</i><div class="m" style="display:inline-block"><div style="contain:layout">a</div>b</div>' =>
+        [[0, 22, 10, 22], [10, 0, 10, 44]],
+      '<i class="m">k</i><div class="m" style="display:inline-block"><div style="contain:layout;margin-bottom:5px">a</div></div>' =>
+        [[0, 10, 10, 22], [10, 0, 10, 27]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;"><div><div style="contain:layout">a</div>b</div></div>' =>
+        [[0, 22, 10, 22], [10, 0, 10, 44]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;"><div style="contain:layout">a<br>b</div></div>' =>
+        [[0, 27, 10, 22], [10, 0, 10, 44]],
+      '<div style="display:flex;align-items:baseline"><i class="m">k</i><div class="m" style="contain:layout;padding:5px;margin-bottom:9px">a</div></div>' =>
+        [[0, 15, 10, 22], [10, 0, 20, 32]],
+      '<i class="m">k</i><input type="checkbox" style="contain:layout;margin:0 0 6px">' =>
+        [[0, 0, 10, 22]]
+    )
+  end
+
+  it 'sits a replaced element that is no control on its bottom margin edge' do
+    expect_boxes(
+      '<i class="m">k</i><canvas class="m" width="10" height="30" style="margin-bottom:6px"></canvas>' =>
+        [[0, 19, 10, 22], [10, 0, 10, 30]],
+      '<i class="m">k</i><iframe class="m" style="width:20px;height:40px;margin-bottom:6px"></iframe>' =>
+        [[0, 33, 10, 22], [10, 0, 24, 44]],
+      '<i class="m">k</i><video class="m" style="width:20px;height:40px;margin-bottom:6px"></video>' =>
+        [[0, 29, 10, 22], [10, 0, 20, 40]],
+      '<i class="m">k</i><svg class="m" width="10" height="30" style="margin-bottom:6px"></svg>' =>
+        [[0, 19, 10, 22], [10, 0, 10, 30]],
+      %(<i class="m">k</i><input type="image" class="m" style="width:20px;height:40px;margin-bottom:6px" src="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/&gt;">) =>
+        [[0, 29, 10, 22], [10, 0, 20, 40]]
+    )
+  end
+
   # A button holding no line sits on the bottom of its content box, where another inline-block would on its margin edge.
   it 'sits a button with no text on its content box' do
     expect_boxes(

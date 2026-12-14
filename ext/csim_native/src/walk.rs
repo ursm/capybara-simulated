@@ -750,7 +750,7 @@ enum Kw {
 // stretch but on a box that keeps its own size (`sized`), at the start. Whether that axis runs back from the right:
 // `reversed` the room's, `own_reversed` the box's.
 fn self_code(kw: Kw, sized: bool, reversed: bool, own_reversed: bool) -> u8 {
-    use crate::layout::{GRID_CENTER, GRID_END, GRID_START, GRID_STRETCH};
+    use crate::layout::{GRID_BASELINE, GRID_CENTER, GRID_END, GRID_START, GRID_STRETCH};
     let side = |end: bool| if end { GRID_END } else { GRID_START };
     match kw {
         Kw::Stretch => GRID_STRETCH,
@@ -758,7 +758,9 @@ fn self_code(kw: Kw, sized: bool, reversed: bool, own_reversed: bool) -> u8 {
         Kw::Center => GRID_CENTER,
         Kw::Left => GRID_START,
         Kw::Right => GRID_END,
-        Kw::End | Kw::FlexEnd | Kw::LastBaseline => side(!reversed),
+        Kw::End | Kw::FlexEnd => side(!reversed),
+        Kw::Baseline => side(reversed) | GRID_BASELINE,
+        Kw::LastBaseline => side(!reversed) | GRID_BASELINE,
         Kw::SelfStart => side(own_reversed),
         Kw::SelfEnd => side(!own_reversed),
         _ => side(reversed),
@@ -2128,6 +2130,7 @@ impl<'a> Walk<'a> {
         rec.scrolls_x = scrolls(b.overflow_x);
         rec.scrolls_y = scrolls(b.overflow_y);
         rec.clip = self.clip_flags(id, &style);
+        rec.contained = self.takes_layout_containment(id, &style);
         // (…and its preferred aspect ratio, which a non-replaced box's automatic height goes through: a replaced one's is in
         // its intrinsic size, `intrinsic`)
         // (…a grid item's self-alignment in its area)
@@ -2775,7 +2778,7 @@ impl<'a> Walk<'a> {
             let kids: Vec<NodeId> = self.children(id).collect();
             return self.block_contents(&kids, idx, style);
         }
-        let draws_text = tag == "select"
+        let draws_text = matches!(tag, "select" | "textarea")
             || (tag == "input"
                 && !matches!(
                     node.get_attr("type").map(|t| t.to_ascii_lowercase()).as_deref(),
@@ -2801,12 +2804,17 @@ impl<'a> Walk<'a> {
         r.compressible = compressible(r, tag, node.get_attr("type"));
         match baseline {
             Some((font_box, asc)) => {
-                // (…a list box's baseline is its content box's bottom, a text control's its font box's)
-                r.control_baseline = if list_box { 2 } else { 1 };
+                // (…a list box's baseline is its content box's bottom, a textarea's its first line's, and a text control's
+                // its font box's)
+                r.control_baseline = match tag {
+                    "textarea" => 4,
+                    _ if list_box => 2,
+                    _ => 1,
+                };
                 r.control_font_box = font_box;
                 r.control_font_asc = asc;
             }
-            None if tag != "img" => r.control_baseline = 4,
+            None if r.form_control && !is_input(node, &["image"]) => r.control_baseline = 3,
             None => {}
         }
         self.control_text(id, idx, style)
@@ -4730,6 +4738,18 @@ impl<'a> Walk<'a> {
             cur = self.parent_of(p);
         }
         Ok(false)
+    }
+
+    // Is the box under LAYOUT CONTAINMENT, whose baseline is as if it had none (CSS Contain 2 §3.3)? Declared, or turned
+    // on by a `content-visibility` other than `visible` (§4) — on any box but a non-replaced inline one and a table's
+    // internal ones.
+    fn takes_layout_containment(&self, id: NodeId, style: &ComputedValues) -> bool {
+        use style::computed_values::content_visibility::T as ContentVisibility;
+        use style::values::computed::Contain;
+        let b = style.get_box();
+        let asked = b.contain.contains(Contain::LAYOUT) || b.content_visibility != ContentVisibility::Visible;
+        let d = self.laid_display(id, b);
+        asked && (matches!(d.inside(), DisplayInside::Table) || crate::geometry::takes_size_containment(self.arena, id, &d))
     }
 
     // Does the element establish a block formatting context? Asked of a block-level

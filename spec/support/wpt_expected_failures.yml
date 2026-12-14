@@ -770,9 +770,6 @@ css/css-flexbox/align-items-baseline-column-vert-rl-table-item.html:
 css/css-flexbox/align-items-baseline-column-vert.html:
 - "#target > div 2"
 - "#target > div 3"
-css/css-flexbox/align-items-baseline-row-horz.html:
-- "#target > div 1"
-- "#target > div 2"
 css/css-flexbox/align-items-baseline-row-vert.html:
 - "#target > div 1"
 - "#target > div 2"
@@ -831,14 +828,6 @@ css/css-flexbox/alignment/flex-align-baseline-fieldset-002.html:
 css/css-flexbox/alignment/flex-align-baseline-fieldset-003.html:
 - ".target > * 1"
 - ".target > * 3"
-css/css-flexbox/alignment/flex-align-baseline-flex-001.html:
-- ".target > * 21"
-- ".target > * 23"
-- ".target > * 29"
-- ".target > * 33"
-- ".target > * 35"
-- ".target > * 41"
-- ".target > * 43"
 css/css-flexbox/alignment/flex-align-baseline-flex-002.html:
 - ".target > * 1"
 - ".target > * 11"
@@ -864,15 +853,6 @@ css/css-flexbox/alignment/flex-align-baseline-flex-002.html:
 - ".target > * 5"
 - ".target > * 7"
 - ".target > * 9"
-css/css-flexbox/alignment/flex-align-baseline-flex-003.html:
-- ".target > * 1"
-- ".target > * 11"
-- ".target > * 13"
-- ".target > * 15"
-- ".target > * 3"
-- ".target > * 5"
-- ".target > * 7"
-- ".target > * 9"
 css/css-flexbox/alignment/flex-align-baseline-flex-004.html:
 - ".target > * 1"
 - ".target > * 11"
@@ -885,8 +865,6 @@ css/css-flexbox/alignment/flex-align-baseline-flex-004.html:
 css/css-flexbox/alignment/flex-align-baseline-grid-001.html:
 - ".target > * 1"
 - ".target > * 3"
-- ".target > * 5"
-- ".target > * 7"
 css/css-flexbox/alignment/flex-align-baseline-grid-002.html:
 - ".target > * 1"
 - ".target > * 11"

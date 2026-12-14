@@ -1177,7 +1177,7 @@ pub(super) fn grid_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Ru
 // (`GRID_*`) — one to stretch that is another size at the start, the right one of an axis running back from it
 // (`reversed`).
 pub(super) fn align_frac(code: u8, free: f64, reversed: bool) -> f64 {
-    match code & !GRID_SAFE {
+    match code & !(GRID_SAFE | GRID_BASELINE) {
         GRID_CENTER | GRID_END if code & GRID_SAFE != 0 && free < 0.0 => reversed as u8 as f64,
         GRID_CENTER => 0.5,
         GRID_END => 1.0,
@@ -1302,15 +1302,18 @@ pub(super) fn measure_grid(
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);
     }
 
-    // …its baselines the first and the last item's, row by row — an item with none its bottom edge (§10.6).
+    // …its baselines its first and its last row's, by the items aligned by theirs in it, else by the first and the last
+    // item, row by row (§10.6).
     let in_order = |k: &usize| (laid.cells[*k][1].start, laid.cells[*k][0].start);
-    let baseline = |k: usize, of: fn(&Box) -> Option<f64>| {
-        let item = &boxes[laid.kids[k]];
-        item.y + of(item).unwrap_or(item.h)
+    let aligned = |c: usize, last: bool| inputs[c].get().grid_self[1] == GRID_BASELINE | if last { GRID_END } else { GRID_START };
+    let baseline = |last: bool| {
+        let items = 0..laid.kids.len();
+        let end = if last { items.clone().max_by_key(in_order)? } else { items.clone().min_by_key(in_order)? };
+        let row = if last { laid.tracks[1].len() - 1 } else { 0 };
+        let in_row = items.filter(|&k| laid.cells[k][1].range().contains(&row)).map(|k| laid.kids[k]);
+        items_baseline(in_row, laid.kids[end], last, aligned, inputs, boxes)
     };
-    let items = 0..laid.kids.len();
-    let first = items.clone().min_by_key(in_order).map(|k| baseline(k, |item| item.first_baseline));
-    let last = items.max_by_key(in_order).map(|k| baseline(k, |item| item.last_baseline));
+    let (first, last) = (baseline(false), baseline(true));
     boxes[i].nid = n.nid;
     boxes[i].w = w;
     let to_border = |v: f64| if is_auto(v) || n.border_box { v } else { v + n.edges_y() };

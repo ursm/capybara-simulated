@@ -80,7 +80,10 @@ pub(crate) const GRID_SPACE_EVENLY: u8 = 6;
 // …and a grid item's `align-self: normal` where it has a preferred aspect ratio: as tall as its ratio makes it of its
 // width, at the start — but stretched where its width is what is asked.
 pub(crate) const GRID_BY_RATIO: u8 = 7;
-// …and a flag on any of them: `safe`, the start where there is no room for it.
+// …a flag on the side a `baseline` or `last baseline` one falls back to, which its baseline is not yet aligned from:
+// its container's baseline is its (`grid.rs`).
+pub(crate) const GRID_BASELINE: u8 = 8;
+// …and one on any of them: `safe`, the start where there is no room for it.
 pub(crate) const GRID_SAFE: u8 = 16;
 // A table CAPTION keeps its own block / text display (measure lays out its subtree); it is identified
 // structurally as the table's only non-row/non-group child, not by a display code.
@@ -274,7 +277,8 @@ pub(crate) struct Input {
     pub(crate) plaintext: bool,
     // Whether a text block that nothing makes a line of has one all the same, of its strut alone (walk.rs `keeps_line`).
     pub(crate) keeps_line: bool,
-    // A box its contents give no baseline: size containment's (CSS Contain 2 §3.1; walk.rs `contents_block`).
+    // A box its contents give no baseline: layout containment's (CSS Contain 2 §3.3), and skipped contents' (walk.rs
+    // `contents_block`).
     pub(crate) contained: bool,
     // A block's OWN `white-space` mode — a text block's, and a block container's too, whose
     // intrinsic measure PINS min to max under 1 / 2 (`content_intrinsic`): 0 normal, 1 nowrap, 2 pre, 3 pre-wrap, 4 pre-line,
@@ -476,12 +480,11 @@ pub(crate) struct Input {
     pub(crate) form_control: bool,
     // …and whether its container can squeeze it to nothing: one sized by a percentage (walk.rs `compressible`).
     pub(crate) compressible: bool,
-    // A REPLACED box's baseline: 0 none — an `<img>`, the only one that has
-    // none at all; 1 a text-drawing control's font — the font box (`control_font_box`) centred in the content
-    // box plus its ascent (`control_font_asc`); 2 a list box — its content box's bottom; 4 the BORDER box's
-    // bottom, which every OTHER replaced box gives (a checkbox, a radio, a range, an image input, and the
-    // non-controls: canvas, svg, video, iframe, object, embed, meter, progress, textarea). A `file` input is
-    // not one of them — it draws text, so it is kind 1. (3 is unused.)
+    // A REPLACED box's baseline: 0 none — every one but a control's; 1 a text-drawing control's font — the font box
+    // (`control_font_box`) centred in the content box plus its ascent (`control_font_asc`); 2 a list box — its content
+    // box's bottom; 3 the BORDER box's bottom, which every OTHER control gives (a checkbox, a radio, a range, a meter, a
+    // progress); 4 a textarea — its bottom on a line, and its first line of text's to a flex or grid container it is an
+    // item of. A `file` input draws text, so it is kind 1.
     pub(crate) control_baseline: u8,
     pub(crate) control_font_box: f64,
     pub(crate) control_font_asc: f64,
@@ -4600,13 +4603,13 @@ fn measure_uncached(
         boxes[i].h = h;
         // A replaced box has TWO baselines that do not agree, so the two answers are kept apart. What a container's
         // baseline scan takes from it is the CHROME's baseline where the control draws text and NOTHING otherwise.
-        // What it hands the line it sits on is its control baseline (`control_baseline`) for any replaced box,
-        // which for one that draws no text is its border-box bottom (a checkbox, a radio, a range, an image input, and every
-        // non-control replaced box; only an `<img>` has none, and a box that SCROLLS is answered before this
-        // — which is why a `<textarea>` gives none: it scrolls, not because it draws no text).
+        // What it hands the line it sits on is its control baseline (`control_baseline`), which for a control that draws no
+        // text is its border-box bottom (a checkbox, a radio, a range) — no other replaced box has one, and one that
+        // SCROLLS is answered before this (a `<textarea>`).
         let chrome = match n.control_baseline {
             1 => Some(n.pt + n.bt + ((h - n.edges_y()).max(0.0) - n.control_font_box) / 2.0 + n.control_font_asc),
             2 => Some((h - n.pb - n.bb).max(0.0)),
+            4 => Some(n.pt + n.bt + n.control_font_asc),
             _ => None,
         };
         boxes[i].first_baseline = chrome;
@@ -4694,25 +4697,25 @@ fn measure_uncached(
                 measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
                 let h = boxes[c].h;
                 // The baseline the atomic hands its line: an inline-block that SCROLLS has no baseline of its own (CSS
-                // Align §9 reads one off its border box) except a button, which is a button however it scrolls —
-                // and everything else hands over its own, a flex or grid container however it scrolls (`set_item_baselines`). For a REPLACED box `inline_block_baseline` is None for
-                // the ones that have none (an image, a chromeless control) and the CHROME's baseline for the ones
+                // Align §9 reads one off its border box; `hangs_by_edge`), nor one whose contents give it none, and
+                // everything else hands over its own. For a REPLACED box `inline_block_baseline` is None for the ones
+                // that have none (an image, a chromeless control) and the CHROME's baseline for the ones
                 // that do. Refusing it here would hang a text-drawing control from its bottom margin edge and grow
                 // every line it sat on by its descent.
-                let own = if k.scrolls_y && !k.is_button && !matches!(k.display, DISPLAY_FLEX | DISPLAY_GRID) {
+                let own = if hangs_by_edge(&k) {
                     None
                 } else if k.replaced {
-                    // The line takes the control baseline of ANY replaced box, which is its
-                    // border-box bottom where the control draws no text (kind 4) — not the `None` that the
-                    // box-scan answer carries for one. Only an `<img>` (kind 0) has no baseline at all.
+                    // The line takes the control baseline of a control: its border-box bottom where it draws no text
+                    // (kind 3) or scrolls what it draws (kind 4) — not the box scan's answer — under layout containment
+                    // too (Chrome and Firefox). One that is no control (kind 0) has no baseline at all.
                     match k.control_baseline {
                         0 => None,
-                        4 => Some(boxes[c].h),
-                        _ => boxes[c].inline_block_baseline,
+                        3 | 4 => Some(boxes[c].h),
+                        _ => boxes[c].inline_block_baseline.filter(|_| !k.contained),
                     }
                 } else {
                     // (…a button with no line of its own sits on the bottom of its CONTENT box)
-                    boxes[c].inline_block_baseline.or_else(|| k.is_button.then(|| boxes[c].h - k.pb - k.bb))
+                    boxes[c].inline_block_baseline.filter(|_| !k.contained).or_else(|| k.is_button.then(|| boxes[c].h - k.pb - k.bb))
                 };
                 // The run's `line_height` / `metric` slots arrive as the alignment code and the parent-font figure
                 // it reads (the walk's `vertical_align`), and leave as the box's outer height and advance.
@@ -6025,9 +6028,8 @@ fn measure_flex(
     let mut line_first_extent = vec![0.0f64; nlines];
     let mut line_last_asc = vec![0.0f64; nlines];
     let mut line_last_extent = vec![0.0f64; nlines];
-    // Each item's baseline ASCENT within its margin box: its own first (or, for a `last baseline` item, last)
-    // baseline plus its top margin, clamped into the box when the item scrolls down (a scroll container's baseline
-    // comes from its border box), else its bottom margin edge when it has no line to give.
+    // Each item's baseline ASCENT within its margin box: its own first (or, for a `last baseline` item, last) baseline
+    // (`own_baseline`), the bottom of its border box where it has none to give, plus its top margin.
     // …asked only where a member actually hangs from a baseline, which almost no page does: the scan below
     // reads two `Box` fields per item and allocates a vector per container, on a path every flex container
     // takes (rule 3: gate the work on a constant-time question first). One pass over the aligns answers it.
@@ -6037,11 +6039,7 @@ fn measure_flex(
     let bl_asc: Vec<f64> = if !any_baseline { Vec::new() } else { (0..cnt).map(|p| {
         let c = kids[p];
         let k = inputs[c].get();
-        let own = if k.flex_cross_align == CROSS_BASELINE_LAST { boxes[c].last_baseline } else { boxes[c].first_baseline };
-        match own {
-            Some(o) => (if k.scrolls_y { o.max(0.0).min(boxes[c].h) } else { o }) + Input::m(k.mt),
-            None => boxes[c].h + Input::m(k.mt) + Input::m(k.mb),
-        }
+        own_baseline(&k, &boxes[c], k.flex_cross_align == CROSS_BASELINE_LAST).unwrap_or(boxes[c].h) + Input::m(k.mt)
     }).collect() };
     // …so the table is EMPTY when no item hangs from a baseline, and the readers say so themselves rather than
     // leaning on that (an index would panic if the two ever disagreed): every arm that uses an ascent is an
@@ -6297,13 +6295,17 @@ fn measure_flex(
         }
     }
 
-    // The container's baselines: from its items in FLEX order — record order, reversed for a `*-reverse`
-    // direction (an rtl row is not reversed: its order is the flex order, only its axis runs backwards).
-    let order: Vec<usize> = if n.flex_dir_reverse { flow.iter().rev().map(|&p| kids[p]).collect() } else { flow.iter().map(|&p| kids[p]).collect() };
-    // Its first is its first item's — the bottom edge of one with none (CSS Flexbox 1 §8.5) — and the one it hangs from a
-    // line by, where an inline-block takes its last line's.
-    let first = order.first().map(|&c| boxes[c].y + boxes[c].first_baseline.unwrap_or(boxes[c].h));
-    let (_, last, _) = child_baselines(order.into_iter(), inputs, boxes);
+    // The container's baselines (CSS Flexbox 1 §8.5): its first and its last line's — the topmost and the lowest where
+    // `wrap-reverse` stacks them upwards (Chrome and Firefox) — by the items aligned by theirs on it, else by the first
+    // and the last item of it, in FLEX order: record order, reversed for a `*-reverse` direction (an rtl row is not
+    // reversed: its order is the flex order, only its axis runs backwards).
+    let aligned = |c: usize, last: bool| any_baseline && inputs[c].get().flex_cross_align == if last { CROSS_BASELINE_LAST } else { CROSS_BASELINE };
+    let baseline = |last: bool| {
+        let line = if last != n.flex_cross_flip { lines.last()? } else { lines.first()? };
+        let end = if last != n.flex_dir_reverse { line.last()? } else { line.first()? };
+        items_baseline(line.iter().map(|&p| kids[p]), kids[*end], last, aligned, inputs, boxes)
+    };
+    let (first, last) = (baseline(false), baseline(true));
 
     boxes[i].nid = n.nid;
     boxes[i].w = box_w;
@@ -8162,17 +8164,33 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     Some((min.max(0.0), max.max(0.0)))
 }
 
-// A container's first / last baseline from its children in the given order — the first that has a first
-// baseline and the last that has a last baseline, each offset by the child's relative top; out-of-flow and
-// floated children give none.
+// Whether a box hangs from a line by its bottom margin edge whatever is in it: a scroll container (CSS 2.1 §10.8.1), but
+// for a BUTTON, which is a button however it scrolls, and a flex or grid container, which has its items'
+// (`set_item_baselines`).
+fn hangs_by_edge(k: &Input) -> bool {
+    k.scrolls_y && !k.is_button && !matches!(k.display, DISPLAY_FLEX | DISPLAY_GRID)
+}
 // What a box hands its PARENT under the ATOMIC rules (CSS 2.1 §10.8.1's inline-block baseline), applied at every
-// level of the recursion: a scroll container gives its bottom margin edge (a BUTTON excepted, which is a button
-// however it scrolls) and masks everything inside it, anything else hands over what its own children gave it.
-// `Box::inline_block_baseline` is only that second half, so a table's CELL, ROW or ROW GROUP that is itself a
-// scroll container needs this on top of it (the line is 22 tall, not 18).
+// level of the recursion: one that hangs by its edge masks everything inside it, anything else hands over what its own
+// children gave it. `Box::inline_block_baseline` is only that second half, so a table's CELL, ROW or ROW GROUP that is
+// itself a scroll container needs this on top of it (the line is 22 tall, not 18).
 fn atomic_baseline_of(b: usize, inner: Option<f64>, inputs: &[Cell<Input>], boxes: &[Box]) -> Option<f64> {
     let k = inputs[b].get();
-    if k.scrolls_y && !k.is_button { Some(boxes[b].h + Input::m(k.mb)) } else { inner }
+    if hangs_by_edge(&k) { Some(boxes[b].h + Input::m(k.mb)) } else { inner }
+}
+// The baseline box `b` of record `k` gives by itself, its first or its `last`: within its border box where it scrolls,
+// and none where its contents give none.
+fn own_baseline(k: &Input, b: &Box, last: bool) -> Option<f64> {
+    let own = if last { b.last_baseline } else { b.first_baseline };
+    own.filter(|_| !k.contained).map(|o| if k.scrolls_y { o.clamp(0.0, b.h) } else { o })
+}
+// What the `items` of a flex container's line, or of a grid's row, make its baseline, its first or its `last`, in its
+// coordinates: the one those `aligned` by such a baseline share, else by the other one, else item `end`'s — the first or
+// the last — the bottom edge of one with none.
+fn items_baseline(items: impl Iterator<Item = usize> + Clone, end: usize, last: bool, aligned: impl Fn(usize, bool) -> bool, inputs: &[Cell<Input>], boxes: &[Box]) -> Option<f64> {
+    let sharing = |last: bool| items.clone().find(|&c| aligned(c, last)).map(|c| (c, last));
+    let (c, by_last) = sharing(last).or_else(|| sharing(!last)).unwrap_or((end, last));
+    Some(boxes[c].y + own_baseline(&inputs[c].get(), &boxes[c], by_last).unwrap_or(boxes[c].h))
 }
 // The baselines a FLEX or GRID container `n` takes from its items — and the one it hangs from a line by, its first — within
 // its border box where it scrolls (CSS Align 3 §9.1).
@@ -8183,6 +8201,9 @@ fn set_item_baselines(n: &Input, container: &mut Box, first: Option<f64>, last: 
     container.last_baseline = last;
     container.inline_block_baseline = first;
 }
+// A container's first / last baseline from its children in the given order — the first that has a first
+// baseline and the last that has a last baseline, each offset by the child's relative top; out-of-flow and
+// floated children give none.
 fn child_baselines(order: impl Iterator<Item = usize> + Clone, inputs: &[Cell<Input>], boxes: &[Box]) -> (Option<f64>, Option<f64>, Option<f64>) {
     let mut first = None;
     let mut last = None;
@@ -8200,8 +8221,7 @@ fn child_baselines(order: impl Iterator<Item = usize> + Clone, inputs: &[Cell<In
         if let Some(b) = boxes[c].last_baseline {
             last = Some(boxes[c].y + b);
         }
-        // A scroll container gives its bottom margin edge — except a BUTTON, which is a button however it
-        // scrolls.
+        // A scroll container gives its bottom margin edge (`hangs_by_edge`).
         //
         // …and a TABLE child answers NOTHING here, at every level: an atomic hangs from a LINE BOX (CSS 2.1
         // §10.8.1) and a table generates none, so an `inline-block` whose content is a table — however deep —
@@ -8210,7 +8230,7 @@ fn child_baselines(order: impl Iterator<Item = usize> + Clone, inputs: &[Cell<In
         //
         // (A FLEX or GRID container's is its first item's, table included: `measure_flex`, `measure_grid`.)
         if cn.display != DISPLAY_TABLE {
-            if cn.scrolls_y && !cn.is_button {
+            if hangs_by_edge(&cn) {
                 inline_block = Some(boxes[c].y + boxes[c].h + Input::m(cn.mb));
             } else if let Some(b) = boxes[c].inline_block_baseline {
                 inline_block = Some(boxes[c].y + b);
