@@ -363,8 +363,10 @@ RSpec.describe 'Worker clock', engine_global: true do
       l.size == 9 && l
     }
     expect(log.map(&:first)).to eq(%w[self T50 T100 B150 T200 Cport220 T250 A300 T350])
-    _, date, virtual = log.last
-    expect(date - virtual).to be_between(0, 30)
+    # (…from the first timer's reading on, before any answer: the page's scripts until then, its workers' making among them,
+    # take real time its `Date` reads and its virtual clock does not)
+    ahead = log.to_h {|tag, date, virtual| [tag, date - virtual] }
+    expect(ahead['T350'] - ahead['T50']).to be_between(0, 30)
   end
 
   # A worker busy on its own while the window waits on nothing of it is none of the window's time, however the host

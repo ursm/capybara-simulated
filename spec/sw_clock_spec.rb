@@ -215,6 +215,8 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
   # …and the worker's clock on with the page's after it: a quick answer at once, the worker's `Date` the page's, however
   # long the page's clock stood held at the busy answer's time — the worker's ran on beneath it by every step of the
   # page's virtual clock, and a step further where its own scripts ran past the window's: its `Date` 32 ms ahead, before.
+  # (…busy for less than the second a step of the window's waits for a worker in all, `ROUND_TRIP_BUDGET`: an answer that
+  # came just as that ran out left the quick one's request to a step that waits no more, its virtual time 100)
   it "keeps the worker's clock on the page's after a busy answer" do
     s = controlled_session
     s.execute_script(<<~JS)
@@ -225,7 +227,7 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
         return [sw - d, Date.now() - d, RustyRacer.steps.virtualNow() - v];
       };
       (async () => {
-        await fetch('/d.txt?spin=1000');
+        await fetch('/d.txt?spin=500');
         const a = await quick();
         await new Promise((r) => setTimeout(r, 1500));
         got = [a, await quick()];
