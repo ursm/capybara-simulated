@@ -52,4 +52,29 @@ RSpec.describe 'the keepalive quota' do
     JS
     expect(poll_until { session.evaluate_script('window.got') }).to eq(%w[TypeError network d sw TypeError network])
   end
+
+  it "gives a frame of the next page a quota of its own, whatever the last page's frame still has in flight" do
+    release = Queue.new
+    app     = lambda {|env|
+      case env['PATH_INFO']
+      when '/slow' then release.pop(timeout: 10) and [200, {'content-type' => 'text/plain'}, ['slow']]
+      when '/sink' then [200, {'content-type' => 'text/plain'}, ['network']]
+      else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><iframe src="about:blank"></iframe>']]
+      end
+    }
+    session = simulated_session(app)
+    send    = <<~JS
+      ((url) => {
+        window.got = null;
+        frames[0].fetch(url, {method: 'POST', body: 'x'.repeat(60000), keepalive: true}).then((r) => r.text(), (e) => e.name).then((got) => { window.got = got; });
+      })(...arguments)
+    JS
+    session.visit '/a'
+    session.execute_script send, '/slow'
+    session.visit '/b'
+    session.execute_script send, '/sink'
+    expect(poll_until { session.evaluate_script('window.got') }).to eq('network')
+  ensure
+    release << true
+  end
 end

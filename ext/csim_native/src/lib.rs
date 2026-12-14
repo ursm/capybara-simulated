@@ -379,7 +379,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("keepalive_session_new", magnus::function!(keepalive::session_new_for_ruby, 0))?;
     native.define_module_function("keepalive_reserve", magnus::function!(keepalive::reserve, 3))?;
     native.define_module_function("keepalive_release", magnus::function!(keepalive::release, 1))?;
-    native.define_module_function("keepalive_retire", magnus::function!(keepalive::retire, 2))?;
+    native.define_module_function("keepalive_groups", magnus::function!(keepalive::groups, 1))?;
+    native.define_module_function("keepalive_retire_page", magnus::function!(keepalive::retire_page, 1))?;
     native.define_module_function("keepalive_clear", magnus::function!(keepalive::clear, 1))?;
     native.define_module_function("structured_exports_held", magnus::function!(clone::exports_held_for_ruby, 1))?;
     native.define_module_function("structured_drop", magnus::function!(clone::drop_wire_for_ruby, 2))?;

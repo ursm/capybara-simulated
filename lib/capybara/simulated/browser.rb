@@ -466,13 +466,10 @@ module Capybara
         # - each version's lifecycle: whose next step is queued, what a step it took waits for (`step`);
         # - the registrations unregistered whose Clear Registration waits (`unregister`);
         # - whether a frame navigation waits on an activating registration (`retry_navs`).)
-        # keepalive_start machinery: each request under way — its fetch group, a realm's or a worker's (negated) — and the
-        # answers come for a realm's, `[id, realm, answer]`, until the window delivers them (`deliver_keepalives`); each
-        # request's reservation of its fetch group's 64 KiB in-flight payload quota (keepalive.rs, this window's session of
-        # it). Survives per-visit rebuilds by design.
-        @keepalive_live    = {}
+        # keepalive_start machinery: this window's session of the requests under way (keepalive.rs), and the answers come
+        # for a realm's, `[id, realm, answer]`, until the window delivers them (`deliver_keepalives`). Survives per-visit
+        # rebuilds by design.
         @keepalive_done    = []
-        @keepalive_seq     = 0
         @keepalive_lock    = Mutex.new
         @keepalive_session = Native.keepalive_session_new
         # Images' fetches (`image_fetch_start`): made on threads of their own, a page's all at once as a browser makes them,
@@ -5723,11 +5720,9 @@ module Capybara
         @keepalive_lock.synchronize do
           # (…its fetch group its client's: its document's realm, or a worker — whose realm id is its own isolate's — by its
           # handle, negated)
-          group  = (worker = Thread.current[:csim_worker_handle]) ? -worker.to_i : request.to_h['clientRealm'].to_i
-          ticket = Native.keepalive_reserve(@keepalive_session, group, size) or return -1
+          group = (worker = Thread.current[:csim_worker_handle]) ? -worker.to_i : request.to_h['clientRealm'].to_i
+          id    = Native.keepalive_reserve(@keepalive_session, group, size) or return -1
 
-          id = (@keepalive_seq += 1)
-          @keepalive_live[id] = group
           spawn_app_request_thread do
             r = nil
             begin
@@ -5739,23 +5734,19 @@ module Capybara
                 nil
               end
             ensure
-              # Release + answer under `ensure`: an escaping non-StandardError (or a
-              # kill) must not strand the reservation for the session, nor leave a
-              # live page's promise unanswered forever. The ticket makes the
-              # release GENERATION-SAFE: one reset_workers cleared, or of a document
-              # its realm no longer shows, lets nothing of the quota now go.
-              Native.keepalive_release(ticket)
-              keepalive_answered(id, r)
+              # (…under `ensure`: an escaping non-StandardError (or a kill) must not strand the reservation for the
+              # session, nor leave a live page's promise unanswered forever)
+              keepalive_answered id, r
             end
           end
         end
         id
       end
-      # …its answer come (`r`, rack_fetch's, nil a network error): a worker's into its inbox, a realm's for the window's
-      # next drain — none of a request the session let go of meanwhile (a reset's).
+      # …its answer come (`r`, rack_fetch's, nil a network error), its reservation let go: a worker's into its inbox, a
+      # realm's for the window's next drain — none of a request let go meanwhile (a reset's, a page's document gone).
       private def keepalive_answered(id, r)
         @keepalive_lock.synchronize do
-          group = @keepalive_live.delete(id) or return
+          group = Native.keepalive_release(id) or return
           if group.negative?
             @workers.dig(-group, :inbox)&.push({kind: 'keepalive', id: id, response: r})
           else
@@ -5764,16 +5755,11 @@ module Capybara
         end
       end
       # …whether one is answered, or under way for a client still there to take its answer, which a settle waits for: the
-      # page's document that made it, a frame's — loading or loaded — or a worker's. (The map read empty without the lock,
-      # as a worker thread's `keepalive_start` may add to it: what is in it, under it.)
+      # page's document that made it, a frame's — loading or loaded — or a worker's.
       def keepalive_pending?
-        return true unless @keepalive_done.empty?
-        return false if @keepalive_live.empty?
-
-        @keepalive_lock.synchronize { @keepalive_live.each_value.any? {|group| keepalive_client_there?(group) } }
+        !@keepalive_done.empty? || Native.keepalive_groups(@keepalive_session).any? {|group| keepalive_client_there?(group) }
       end
       private def keepalive_client_there?(group)
-        return false if group.nil?
         return true if group.zero?
 
         group.positive? ? @runtime.frame_realm_present?(group) : @workers.key?(-group)
@@ -5795,7 +5781,7 @@ module Capybara
       # it — whatever numbers the next document's realms take.
       private def keepalive_document_gone
         @keepalive_lock.synchronize do
-          @keepalive_live.transform_values! {|group| group && group >= 0 ? nil : group }
+          Native.keepalive_retire_page @keepalive_session
           @keepalive_done.reject! {|_, realm, _| realm >= 0 }
         end
       end
@@ -8797,10 +8783,9 @@ module Capybara
         # drain_app_request_threads before this runs. A late release is generation-safe against this clear regardless
         # (keepalive.rs).
         @keepalive_lock.synchronize do
-          @keepalive_live.clear
+          Native.keepalive_clear @keepalive_session
           @keepalive_done.clear
         end
-        Native.keepalive_clear(@keepalive_session)
         # (…the session's MessagePort channels its host's to clear: port_channels.rs)
         Native.port_channels_clear(@session_partition) if sw_host?
         @transfer_buffer_lock.synchronize {
@@ -11973,7 +11958,7 @@ module Capybara
         # …and the document it replaces gone, in the order every commit takes (`commit_steps`, document_init.rs
         # `COMMIT_ORDER`): unloaded first (HTML "unload a document and its descendants"): its pagehide and unload, and its
         # frames', while its realms still live — what their handlers send (a beacon, a keepalive fetch) is the old
-        # document's, its fetch group's quota with it (`keepalive_retire` below). (…what they do to the session history
+        # document's, its fetch group's quota with it (`keepalive_document_gone` below). (…what they do to the session history
         # taken by none: navigables.rs `session_history_takes`, HTML's explicit step over Chrome, which keeps a pagehide's
         # pushState)
         commit_steps(
@@ -12005,8 +11990,7 @@ module Capybara
             drop_document_websockets
           }
         )
-        # (…the page's next document a fetch group of its own: its keepalive quota anew — keepalive.rs `retire`)
-        Native.keepalive_retire(@keepalive_session, 0)
+        # (…the page's next document a fetch group of its own: its keepalive quota anew)
         keepalive_document_gone
         # (…its time origin now, as `Date` reads it: the wall clock's, as its server's `Time.now` is — not where the last
         # page's `Date` had gone on to, however far its virtual clock ran ahead of real time: a page's `Date` 30 s ahead of

@@ -1,8 +1,9 @@
-// Fetch "inflight keepalive bytes": each fetch group's total of the bodies its keepalive requests carry while they are in
-// flight, which may not pass 64 KiB (Fetch "fetch" step 12.3: a keepalive request whose body would take it past is a
-// network error). A fetch group is its environment's — a document's (each realm's of a session, the page's anew with each
-// document it shows) or a worker's — so one's beacons spend none of another's quota. The host reserves a request's bytes
-// as it starts it and lets them go as it ends, on whatever thread it ran.
+// The keepalive requests a session has under way, each of a fetch group: its environment's — a document's (a realm's of
+// the session, the page's and its frames' anew with each document the page shows) or a worker's. Fetch's "inflight
+// keepalive bytes": the bodies of a group's requests may not pass 64 KiB (Fetch "fetch" step 12.3: a keepalive request
+// whose body would take it past is a network error), so one group's beacons spend none of another's quota. The host
+// starts a request (`reserve`) and ends it on whatever thread it ran (`release`), whose client, if it is there still,
+// takes its answer.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -10,24 +11,19 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 // The quota of a fetch group (Fetch: 64 kibibytes).
 const QUOTA: u64 = 64 * 1024;
 
-// A fetch group's key: its session and the realm (a worker's: its handle, negated) whose environment it is.
-type Key = (u64, i32);
-
-// A fetch group: which of its realm's environments it is (`generation`, moved on as the realm shows another document) and
-// its bytes in flight.
-#[derive(Default)]
-struct Group {
-    generation: u64,
-    inflight: u64,
+// A request under way: its session, the realm (a worker's: its handle, negated) whose fetch group it is of, and the
+// size of its body.
+struct Request {
+    session: u64,
+    realm: i32,
+    size: u64,
 }
 
 #[derive(Default)]
 struct Registry {
-    // (…one counter for sessions, generations and tickets alike: each only needs to be unique)
+    // (…one counter for sessions and requests alike: each only needs to be unique)
     next: u64,
-    // Each reservation's fetch group, the generation it was made in and its size, by the ticket it was given.
-    tickets: HashMap<u64, (Key, u64, u64)>,
-    groups: HashMap<Key, Group>,
+    requests: HashMap<u64, Request>,
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
@@ -35,42 +31,38 @@ fn lock() -> MutexGuard<'static, Registry> {
     REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-// A keepalive request's `size` bytes reserved in the fetch group of realm `realm` of session `session`: its ticket, or
+// A keepalive request of `size` bytes begun in the fetch group of realm `realm` of session `session`: its number, or
 // None where they would take the group past its quota.
 pub(crate) fn reserve(session: u64, realm: i32, size: u64) -> Option<u64> {
     let mut reg = lock();
+    let inflight: u64 = reg.requests.values().filter(|r| (r.session, r.realm) == (session, realm)).map(|r| r.size).sum();
+    inflight.checked_add(size).filter(|&total| total <= QUOTA)?;
     reg.next += 1;
-    let ticket = reg.next;
-    let group = reg.groups.entry((session, realm)).or_default();
-    let total = group.inflight.checked_add(size).filter(|&t| t <= QUOTA)?;
-    group.inflight = total;
-    let generation = group.generation;
-    reg.tickets.insert(ticket, ((session, realm), generation, size));
-    Some(ticket)
+    let request = reg.next;
+    reg.requests.insert(request, Request { session, realm, size });
+    Some(request)
 }
-// …let go as its request ends (a ticket let go already, cleared with its session, or of a document its realm no longer
-// shows: nothing).
-pub(crate) fn release(ticket: u64) {
-    let mut reg = lock();
-    let Some((key, generation, size)) = reg.tickets.remove(&ticket) else { return };
-    if let Some(group) = reg.groups.get_mut(&key).filter(|g| g.generation == generation) {
-        group.inflight = group.inflight.saturating_sub(size);
-    }
+// …ended: the realm whose fetch group it was of, which takes its answer — None for one let go meanwhile, with its
+// document or its session.
+pub(crate) fn release(request: u64) -> Option<i32> {
+    lock().requests.remove(&request).map(|r| r.realm)
 }
-// The fetch group of realm `realm` of `session` anew: the realm shows another document (the page on each top-level
-// navigation), whose quota is its own — a request of the old one's still running lets nothing of it go as it ends.
-pub(crate) fn retire(session: u64, realm: i32) {
-    let mut reg = lock();
-    reg.next += 1;
-    let generation = reg.next;
-    reg.groups.insert((session, realm), Group { generation, inflight: 0 });
+// The fetch groups of `session` with a request under way, each once.
+pub(crate) fn groups(session: u64) -> Vec<i32> {
+    let mut groups: Vec<i32> = lock().requests.values().filter(|r| r.session == session).map(|r| r.realm).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    groups
 }
-// Every reservation of `session` let go (a test's reset, the window disposed): a request still running then spends
-// nothing of the next one's quota as it ends.
+// The page of `session` shows another document, its frames gone with the one before: what they have under way answers
+// no one and spends nothing of the quota of the documents to come, whatever realms they take.
+pub(crate) fn retire_page(session: u64) {
+    lock().requests.retain(|_, r| r.session != session || r.realm < 0);
+}
+// Every request of `session` let go (a test's reset, the window disposed): one still running spends nothing of the next
+// one's quota as it ends.
 pub(crate) fn clear(session: u64) {
-    let mut reg = lock();
-    reg.tickets.retain(|_, (key, _, _)| key.0 != session);
-    reg.groups.retain(|key, _| key.0 != session);
+    lock().requests.retain(|_, r| r.session != session);
 }
 
 // — for the host —
@@ -91,21 +83,20 @@ mod tests {
         assert_eq!(reserve(session, 0, 5 * 1024), None);
         // (…another environment's group a quota of its own: a frame's, a worker's)
         assert!(reserve(session, 1, 60 * 1024).is_some());
-        assert!(reserve(session, -1, 60 * 1024).is_some());
-        release(a);
-        release(a);
+        let worker = reserve(session, -1, 60 * 1024).unwrap();
+        assert_eq!(groups(session), [-1, 0, 1]);
+        assert_eq!((release(a), release(a)), (Some(0), None));
         assert!(reserve(session, 0, 64 * 1024).is_some());
-        // (…a session cleared, its tickets let go: one released after spends nothing)
-        clear(session);
-        assert!(reserve(session, 0, 64 * 1024).is_some());
-        // (…a group retired its next document's anew, the old one's ticket letting nothing of it go)
+        // (…the page's document gone, its frames' groups with it and no worker's)
         let old = reserve(session, 2, 60 * 1024).unwrap();
-        retire(session, 2);
-        let new = reserve(session, 2, 60 * 1024).unwrap();
-        release(old);
+        retire_page(session);
+        assert_eq!(groups(session), [-1]);
+        assert!(reserve(session, 2, 60 * 1024).is_some());
+        assert_eq!(release(old), None);
         assert_eq!(reserve(session, 2, 5 * 1024), None);
-        release(new);
-        assert!(reserve(session, 2, 5 * 1024).is_some());
+        assert_eq!(release(worker), Some(-1));
+        clear(session);
+        assert!(groups(session).is_empty() && reserve(session, 0, 64 * 1024).is_some());
         assert_eq!(reserve(session, 3, u64::MAX), None);
     }
 }
