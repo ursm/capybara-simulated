@@ -4,7 +4,7 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # CONTAINER QUERIES (CSS Conditional 5 §4-§6): a `@container` rule holds by the size the layout gives the nearest ancestor
-# that is a container of the axes it asks. Every figure is Chrome's and Firefox's.
+# that is a container of the axes it asks. Every figure is Chrome's and, but where one says so, Firefox's.
 RSpec.describe 'container queries' do
   def visit(css, body)
     html    = "<!doctype html><meta charset=utf-8><style>body { margin: 0 } #{css}</style>#{body}"
@@ -85,6 +85,7 @@ RSpec.describe 'container queries' do
       'wrap => { wrap.className = "wide" }'               => [green, 50, false],
       '(wrap, box) => { box.className = "not" }'          => [black, 20, true],
       '(wrap, box) => { box.className = "" }'             => [green, 50, false],
+      # (…Firefox leaves the rule on where only the padding moves the content box)
       '(wrap, box) => { box.style.padding = "0 101px" }'  => [black, 20, true],
       '(wrap, box) => { wrap.before(box) }'               => [green, 50, false]
     }.each do |change, figures|
@@ -128,6 +129,32 @@ RSpec.describe 'container queries' do
     CSS
     expect(session.evaluate_script('[getComputedStyle(t).opacity, t.getAnimations().length]')).to eq(['1', 0])
     expect(session.evaluate_script("(box.style.width = '200px', [getComputedStyle(t).opacity, t.getAnimations().length])")).to eq(['1', 1])
+  end
+
+  it 'lays out a generated box a rule restyles' do
+    session = visit(<<~CSS, '<div id=box><p id=p>text</p><div id=c><i></i></div></div>')
+      body { font: 16px/20px monospace }
+      p { margin: 0 }
+      i { float: left; width: 10px; height: 10px }
+      #box { container-type: inline-size; width: 250px }
+      #p::before { content: 'zz'; display: block }
+      #c::after { content: ''; display: block; clear: both; height: 20px }
+      @container (max-width: 300px) { #p::before { height: 90px } #c::after { height: 60px } }
+    CSS
+    read = "[p.offsetHeight, getComputedStyle(p, '::before').height, c.offsetHeight]"
+    expect(session.evaluate_script(read)).to eq([110, '90px', 70])
+    expect(session.evaluate_script("(box.style.width = '400px', #{read})")).to eq([40, '20px', 30])
+  end
+
+  it 'asks a box an inline display leaves atomic' do
+    session = visit(<<~CSS, <<~HTML)
+      svg, button { container-type: inline-size; width: 100px; padding: 0; border: 0 }
+      button { display: inline }
+      @container (width = 100px) { rect, b { color: green } }
+    CSS
+      <svg><rect id=in_svg width=1 height=1></rect></svg><button><b id=in_button>text</b></button>
+    HTML
+    expect([color(session, 'in_svg'), color(session, 'in_button')]).to eq([green, green])
   end
 
   it 'asks the host\'s ancestors from a shadow tree, and the slot\'s from a slotted element' do

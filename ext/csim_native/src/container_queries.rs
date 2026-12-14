@@ -143,7 +143,7 @@ fn is_container(style: &ComputedValues) -> bool {
 // The content box the last layout gave `id`, where a box of `display` can take size containment: one that can't is no
 // container of size queries, which find its size unknown (CSS Conditional 5 §4.1).
 fn content_size(arena: &RealmArena, id: NodeId, display: &Display) -> Answer {
-    if !crate::style::takes_size_containment(display) {
+    if !crate::geometry::takes_size_containment(arena, id, display) {
         return Answer::default();
     }
     let Some([_, _, w, h]) = arena.get(id).and_then(|n| crate::geometry::laid(arena, n)).map(crate::geometry::content_box) else {

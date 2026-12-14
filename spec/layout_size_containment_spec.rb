@@ -122,7 +122,8 @@ RSpec.describe 'size containment' do
     )
   end
 
-  it 'leaves a control its own size, and gives a replaced element none of its own' do
+  it 'leaves a control its own size, and gives a replaced element and a label none of theirs' do
+    picture = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'/>"
     expect_boxes(
       '<canvas class="m" width=40 height=20 style="contain:inline-size"></canvas>' =>
         [[0, 17, 0, 0]],
@@ -134,8 +135,31 @@ RSpec.describe 'size containment' do
         [[0, 0, 80, 40]],
       '<canvas class="m" width=40 height=20 style="contain:inline-size;contain-intrinsic-size:30px 7px"></canvas>' =>
         [[0, 2, 30, 15]],
-      '<img class="m" style="contain:size" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">' =>
+      '<canvas class="m" style="contain:inline-size;width:50px"></canvas>' =>
+        [[0, 0, 50, 150]],
+      '<svg class="m" viewBox="0 0 40 20" style="contain:inline-size"></svg>' =>
+        [[0, 0, 0, 150]],
+      %(<img class="m" style="contain:inline-size;width:50px" src="#{picture}">) =>
+        [[0, 0, 50, 20]],
+      %(<img class="m" style="contain:inline-size;contain-intrinsic-width:30px" src="#{picture}">) =>
+        [[0, 0, 30, 20]],
+      %(<img class="m" style="contain:inline-size;width:50px;aspect-ratio:2" src="#{picture}">) =>
+        [[0, 0, 50, 25]],
+      %(<img class="m" style="contain:size" src="#{picture}">) =>
         [[0, 17, 0, 0]]
+    )
+    # (…its chrome Chrome's, where Firefox draws its own)
+    expect_boxes(
+      '<select class="m" style="contain:size"><option>some option</option></select>' =>
+        [[0, 3, 22, 19]],
+      '<select class="m" style="contain:size;contain-intrinsic-size:50px 30px"><option>some option</option></select>' =>
+        [[0, 0, 52, 32]],
+      '<select class="m" size="4" style="contain:inline-size"><option>some option</option></select>' =>
+        [[0, 0, 2, 70]],
+      '<input type="submit" class="m" style="contain:inline-size">' =>
+        [[0, 2, 16, 21]],
+      '<button class="m" style="display:inline;contain:inline-size">a button</button>' =>
+        [[0, 0, 16, 36]]
     )
   end
 end

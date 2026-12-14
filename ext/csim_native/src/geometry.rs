@@ -14,7 +14,7 @@ use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
 use style::properties::ComputedValues;
 use style::values::computed::Length;
-use style::values::specified::box_::{DisplayInside, DisplayOutside};
+use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
 // A node's parent in the FLAT tree (the style engine's `traversal_parent`): a slotted node's slot, a
 // shadow tree's top-level node's host — none for a host's child no slot takes — and a generated box's element.
@@ -779,6 +779,12 @@ pub(crate) fn inline_by_display(arena: &RealmArena, node: NodeId, style: &Comput
     let Some(n) = arena.get(node) else { return false };
     let d = style.get_box().walk_display(n.rendering_tag());
     matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) && !atomic(arena, node, n)
+}
+// Whether `id`'s box, of `display`, can take size containment: any its display lets, and one an inline display leaves
+// atomic — a `<button style="display: inline">`, an `<svg>`.
+pub(crate) fn takes_size_containment(arena: &RealmArena, id: NodeId, display: &Display) -> bool {
+    crate::style::takes_size_containment(display)
+        || (matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::Flow) && arena.get(id).is_some_and(|n| atomic(arena, id, n)))
 }
 // A widget's inline-level box is an inline-block whatever the lines made of it — HTML's button layout — a replaced
 // element's is atomic, and a fieldset's rendered legend is a block whatever it declares.

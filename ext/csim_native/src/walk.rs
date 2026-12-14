@@ -58,6 +58,7 @@ impl WalkDisplay for style::properties::style_structs::Box {
                 let internal = !matches!(d.inside(), DisplayInside::Ruby);
                 if matches!(d.outside(), DisplayOutside::Block) || (internal && tag == "button") { Display::Block } else { Display::Inline }
             }
+            DisplayInside::Flow if tag == "button" && matches!(d.outside(), DisplayOutside::Inline) => Display::InlineBlock,
             _ => d,
         }
     }
@@ -1561,6 +1562,18 @@ pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::
         ),
     }
 }
+// The room a drop-down's arrow takes beside its widest option.
+const SELECT_ARROW: f64 = 20.0;
+// …and whether that size is its content's, which size containment sets aside: a control's is its label's, its options' or
+// its image's, where it has any, and otherwise the UA's own (Chrome and Firefox: a contained text field or checkbox is as
+// large as any).
+fn sized_by_content(node: &crate::dom::NodeData) -> bool {
+    match node.rendering_tag() {
+        "textarea" | "meter" | "progress" => false,
+        "input" => node.get_attr("type").is_some_and(|t| ["submit", "reset", "button", "image", "file"].iter().any(|of_content| t.eq_ignore_ascii_case(of_content))),
+        _ => true,
+    }
+}
 // What an `<img>` that does not represent an image renders instead (HTML §15.4.4 "Images"): with alt text, a
 // NON-REPLACED phrasing element whose content is that text — its dimension attributes and `width` ignored as an inline's
 // are — or None where it is a replaced element all the same: one that represents an image; one whose image is coming
@@ -2129,8 +2142,8 @@ impl<'a> Walk<'a> {
             rec.aspect_content = auto;
             rec.stretch_x = self.grid_stretched_x(id, &style);
         }
-        if intrinsic.is_none() && crate::style::takes_size_containment(&style.get_box().clone_display()) {
-            rec.contain_size = contained_size(&style);
+        if intrinsic.is_none() && crate::geometry::takes_size_containment(self.arena, id, &style.get_box().clone_display()) {
+            rec.contain_size = contained_size(&style, [0.0; 2]);
         }
         rec.legacy_align = self.legacy_align(id);
         rec.legend_align = self.legend_align(id, &style);
@@ -2544,23 +2557,25 @@ impl<'a> Walk<'a> {
             _ => natural,
         }))
     }
-    // …what its content gives it, before its `aspect-ratio` — none of it under size containment (CSS Contain 2 §3.2.1: a
-    // replaced element's natural size its `contain-intrinsic-size`, 0 where it names none, and no natural ratio — the UA
-    // sheet's for an `<img sizes=auto>`, 300x150), and only its height through its ratio under the inline axis's alone
-    // (Chrome and Firefox: a 40x20 canvas of `contain-intrinsic-width: 30px` is 30x15). A control's size is none of its
-    // contents': Chrome and Firefox keep it (a text field is 185 wide in the one, 180 in the other, contained or not).
+    // …what its content gives it, before its `aspect-ratio` — under size containment (CSS Contain 2 §3.2.1) its
+    // `contain-intrinsic-size`, its size with nothing in it where it names none, in each axis contained, and no natural
+    // ratio in either: a 40x20 image of `contain: inline-size; width: 50px` is 50x20 in Chrome and Firefox — and 50x25 a
+    // canvas, whose size attributes are its `aspect-ratio`.
     fn natural_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let Some(content) = self.content_intrinsic(id)? else { return Ok(None) };
-        let Some(style) = crate::style::primary_style(self.arena, id).filter(|_| !widget_tag(self.node(id).rendering_tag())) else {
+        let empty = if self.node(id).rendering_tag() == "select" { self.empty_select(id) } else { [0.0; 2] };
+        let contained = contained_size(&*self.style(id)?, empty);
+        if contained.iter().all(|v| v.is_nan()) || !sized_by_content(self.node(id)) {
             return Ok(Some(content));
-        };
-        let [w, h] = contained_size(&style);
-        Ok(Some(match [w.is_nan(), h.is_nan()] {
-            [true, true] => content,
-            [false, false] => Intrinsic { w, h, ratio: false, ratio_only: false },
-            [false, true] => Intrinsic { w, h: if content.ratio && content.w > 0.0 { w * content.h / content.w } else { content.h }, ..content },
-            [true, false] => Intrinsic { w: if content.ratio && content.h > 0.0 { h * content.w / content.h } else { content.w }, h, ..content },
-        }))
+        }
+        // (…a view box alone gives the axis left no size: the default object size's)
+        let natural = if content.ratio_only { [300.0, 150.0] } else { [content.w, content.h] };
+        let [w, h] = [0, 1].map(|axis| if contained[axis].is_nan() { natural[axis] } else { contained[axis] });
+        Ok(Some(Intrinsic { w, h, ratio: false, ratio_only: false }))
+    }
+    // A `<select>`'s content box with no option in it: a drop-down's arrow on its line, a list box's rows.
+    fn empty_select(&self, id: NodeId) -> [f64; 2] {
+        if self.arena.is_list_box(id) { [0.0, 17.0 * self.arena.select_display_size(id) as f64] } else { [SELECT_ARROW, 17.0] }
     }
     fn content_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
@@ -2617,11 +2632,8 @@ impl<'a> Walk<'a> {
                 // (…a drop-down is its widest option and an arrow, in whole px; a LIST BOX has no arrow and no rounding,
                 // and a row per displayed row)
                 let widest = self.widest_option(id, id, 0.0, 0.0)?;
-                if self.arena.is_list_box(id) {
-                    sized(widest + 19.0, 17.0 * self.arena.select_display_size(id) as f64)
-                } else {
-                    sized((widest + 20.0).ceil(), 17.0)
-                }
+                let [_, rows] = self.empty_select(id);
+                if self.arena.is_list_box(id) { sized(widest + 19.0, rows) } else { sized((widest + SELECT_ARROW).ceil(), rows) }
             }
             "textarea" => sized(195.0, 36.0),
             "audio" => sized(300.0, 54.0),
@@ -5189,10 +5201,11 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     b.will_change.bits.intersects(WillChangeBits::FIXPOS_CB_NON_SVG | WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
 }
 
-// The content size SIZE CONTAINMENT gives a box of `style` that takes it, `[width, height]`, NaN in an axis its contents
-// size (`Input::contain_size`): in both under `contain: size`, `container-type: size` and `content-visibility: hidden`,
-// in its inline one under `inline-size` (CSS Contain 2 §3.2, 3 §3.2, CSS Conditional 5 §4.1).
-pub(crate) fn contained_size(style: &ComputedValues) -> [f64; 2] {
+// The content size SIZE CONTAINMENT gives a box of `style` that takes it, `[width, height]`: its
+// `contain-intrinsic-size`, `empty` where it names none, NaN in an axis its contents size (`Input::contain_size`) — in
+// both under `contain: size`, `container-type: size` and `content-visibility: hidden`, in its inline one under
+// `inline-size` (CSS Contain 2 §3.2, 3 §3.2, CSS Conditional 5 §4.1).
+pub(crate) fn contained_size(style: &ComputedValues, empty: [f64; 2]) -> [f64; 2] {
     use style::computed_values::content_visibility::T as ContentVisibility;
     use style::values::computed::{Contain, ContainerType};
     use style::values::generics::box_::ContainIntrinsicSize as Cis;
@@ -5202,15 +5215,15 @@ pub(crate) fn contained_size(style: &ComputedValues) -> [f64; 2] {
     if !inline {
         return [f64::NAN; 2];
     }
-    let px = |c: &style::values::computed::ContainIntrinsicSize| match c {
+    let px = |c: &style::values::computed::ContainIntrinsicSize, empty: f64| match c {
         Cis::Length(l) | Cis::AutoLength(l) => f64::from(l.px()),
-        Cis::None | Cis::AutoNone => 0.0,
+        Cis::None | Cis::AutoNone => empty,
     };
     let p = style.get_position();
     let horizontal = style.writing_mode.is_horizontal();
     [
-        if both || horizontal { px(&p.contain_intrinsic_width) } else { f64::NAN },
-        if both || !horizontal { px(&p.contain_intrinsic_height) } else { f64::NAN },
+        if both || horizontal { px(&p.contain_intrinsic_width, empty[0]) } else { f64::NAN },
+        if both || !horizontal { px(&p.contain_intrinsic_height, empty[1]) } else { f64::NAN },
     ]
 }
 
