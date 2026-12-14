@@ -1622,4 +1622,27 @@ x</div>))
         [[-50, 0, 350, 100]]
     )
   end
+
+  # A box stretched between its block insets has a definite height (CSS Position 3 §4.1), which a percentage height or a ratio in
+  # it makes its width of, and so the box's own.
+  it 'asks an absolutely positioned box its width at the height its insets give it' do
+    expect_boxes(
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0;display:flex;flex-direction:column"><div class="m" style="height:50%;aspect-ratio:2">a</div></div></div>' =>
+        [[0, 0, 100, 100], [0, 0, 100, 50]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0"><div class="m" style="height:50%;aspect-ratio:2">a</div></div></div>' =>
+        [[0, 0, 100, 100], [0, 0, 100, 50]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;justify-self:center;margin:auto;max-width:50px;display:flex"><div class="m" style="height:50%;width:min-content;aspect-ratio:2;overflow:clip">a</div></div></div>' =>
+        [[125, 0, 50, 100], [125, 0, 100, 50]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0;display:grid"><div class="m" style="aspect-ratio:1">a</div></div></div>' =>
+        [[0, 0, 100, 100], [0, 0, 100, 100]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0;display:flex"><div class="m" style="aspect-ratio:1">a</div></div></div>' =>
+        [[0, 0, 100, 100], [0, 0, 100, 100]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0;display:flex"><canvas class="m" width="20" height="10"></canvas></div></div>' =>
+        [[0, 0, 200, 100], [0, 0, 200, 100]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0"><canvas class="m" width="20" height="10" style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 200, 100], [0, 0, 200, 100]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0;overflow:auto"><canvas class="m" width="20" height="10" style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 200, 100], [0, 0, 200, 100]]
+    )
+  end
 end
