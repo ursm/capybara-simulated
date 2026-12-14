@@ -679,6 +679,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clockBy", clock_by, context_id);
     register(scope, ns, "clockFollow", clock_follow, context_id);
     register(scope, ns, "timersWake", timers_wake, context_id);
+    register(scope, ns, "timersWakeForRendering", timers_wake_for_rendering, context_id);
     register(scope, ns, "timersIdle", timers_idle, context_id);
     register(scope, ns, "timersHold", timers_hold, context_id);
     register(scope, ns, "timersActive", timers_active, context_id);
@@ -968,6 +969,20 @@ pub(crate) fn wake(scope: &mut v8::PinScope<'_, '_>) {
         tell(scope, true);
     }
 }
+// …for the frames an animation of realm `cid`'s a style flush or a Web Animations call started needs — one waiting on one
+// to start (its `ready`), or running to an end its events and its finished state fall at: time passes for it as it would
+// in a browser, though nothing else on the page waits (one with no end — a spinner — does not keep the page busy alone:
+// frames for it would be rendered for as long as the page is open) — or for the images a flush left owed their fetch: a
+// read's restyle of a page with nothing else to run, which the next rendering update fetches.
+pub(crate) fn wake_for_rendering(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    if dom(scope).arena.event_loop.active {
+        return;
+    }
+    let images = dom(scope).arena.realm_state(cid).is_some_and(|st| st.css_images.borrow().owed());
+    if images || crate::animation_ops::frames_due(scope, cid) {
+        tell(scope, true);
+    }
+}
 // …and told it has none, unless it is held (`EventLoop::held`) or has work still: the calling realm, or any realm the
 // event loop steps from the main one down — its frames, the windows it opened, theirs. A frame's queue empty is not the
 // loop idle: the callback it just ran may have queued a task in its parent (a cross-realm `postMessage`), which the
@@ -992,6 +1007,11 @@ fn tell(scope: &mut v8::PinScope<'_, '_>, active: bool) {
 // __dom.timersWake() — the host told the event loop has work (`wake`).
 fn timers_wake(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     wake(scope);
+}
+// __dom.timersWakeForRendering() — …for what a style flush or a Web Animations call started (`wake_for_rendering`).
+fn timers_wake_for_rendering(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    wake_for_rendering(scope, cid);
 }
 // __dom.timersIdle() — …and told it has none, where it has none (`idle`): as a step of it ends, or a task it was to run
 // is gone.
@@ -1526,7 +1546,7 @@ fn frames_owed(scope: &mut v8::PinScope<'_, '_>, animations: bool) -> bool {
         return requested;
     }
     let realms = dom(scope).arena.event_loop_realms();
-    realms.into_iter().any(|r| crate::animation_ops::next_frame_delay_of(scope, r) == Some(0.0))
+    realms.into_iter().any(|r| crate::animation_ops::frame_due(scope, r))
 }
 
 // The event loop's rendering opportunities, as a step takes them (timers.js `runLoopStepBody`): one a frame's interval
@@ -1642,7 +1662,7 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
         }
         // (…those made since the update moved the timeline: what its animation frame callbacks or its style update made,
         // pending until a frame starts them — animations.rs `commit_pending`)
-        RENDER_COMMIT => dom(scope).styles.contains_key(&realm) && crate::animation_ops::next_frame_delay_of(scope, realm) == Some(0.0),
+        RENDER_COMMIT => dom(scope).styles.contains_key(&realm) && crate::animation_ops::frame_due(scope, realm),
         _ => true,
     }
 }

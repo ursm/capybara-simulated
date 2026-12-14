@@ -202,7 +202,7 @@ fn ro_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         crate::observations::owe(scope, cid, crate::observations::RESIZE);
     }
     // (…the generation the layout its callbacks left is valid for)
-    let generation = crate::observations::layout_generation(scope);
+    let generation = crate::walk_ops::geometry_generation(scope, cid).ok();
     crate::dom::realm(scope, cid).resize_observers.last_generation = generation;
 }
 

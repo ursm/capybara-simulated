@@ -337,7 +337,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     let asked = crate::dom::dom(scope).arena.observers.observations_asked.store();
     crate::dom::view_word(scope, ns, "observationsAsked", asked);
     crate::dom::register(scope, ns, "noteParsed", note_parsed, context_id);
-    crate::dom::register(scope, ns, "flushParsedMarks", flush_parsed_marks, context_id);
     crate::dom::register(scope, ns, "moQueue", queue, context_id);
     crate::dom::register(scope, ns, "moTakePending", take_pending, context_id);
     crate::dom::register(scope, ns, "moHasPending", has_pending, context_id);
@@ -540,12 +539,11 @@ fn note_parsed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     }
 }
 
-// __dom.flushParsedMarks(): a layout pass begins — the nodes the parse changed under since the last one marked, in the
+// A layout pass of realm `cid` begins — the nodes the parse changed under since the last one marked, in the
 // realm whose tree each is in, each with its subtree where it is an element (`GEN_DIRTY`, `GEN_SUBTREE_MARKS`), as the
 // childList records would have marked them, and kept from now on; the calling realm's change noted
 // (`note_state_changed`), as the records' would have been: the cascade's structural memos move with it.
-fn flush_parsed_marks(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+pub(crate) fn mark_parsed(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = crate::dom::realm(scope, cid);
     arena.parsed.layout_ran = true;
     let parents = std::mem::take(&mut arena.parsed.parents);

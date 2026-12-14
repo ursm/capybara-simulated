@@ -1480,7 +1480,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "offsets", offsets_op, context_id);
     register(scope, ns, "firstBoxOrigin", first_box_origin_op, context_id);
     register(scope, ns, "scrollOffset", scroll_offset, context_id);
-    register(scope, ns, "layoutRootAlone", layout_root_alone, context_id);
 }
 
 // __dom.renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box as the page measures it
@@ -1618,12 +1617,10 @@ pub(crate) fn unscroll(arena: &mut crate::dom::RealmArena, id: crate::dom::NodeI
     }
 }
 
-// __dom.layoutRootAlone(rootNid): a page laid out as its root box alone (`layoutRootAlone`)
-// — that box at the origin, as wide as the viewport or its declared width, its declared height else none, and no other
-// box of an earlier layout left standing.
-fn layout_root_alone(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some(root) = crate::dom::nid_arg(scope, &args, 0) else { return };
+// A document the Rust walk lays nothing out for laid out as its root box alone: that box at the origin, as wide as the
+// viewport or its declared width, its declared height else none, and an extent the viewport tall (Chrome: an SVG document
+// hit-tests its root) — and no other box of an earlier layout left standing.
+pub(crate) fn lay_out_root_alone(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId) {
     let [vw, vh] = crate::viewport::of(scope, cid);
     let arena = crate::dom::realm(scope, cid);
     let declared = |size: Option<&style::values::computed::Size>, basis: f64| {

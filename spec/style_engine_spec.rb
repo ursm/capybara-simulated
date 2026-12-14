@@ -270,7 +270,7 @@ RSpec.describe 'style engine invalidation', engine_global: true do
   end
 
   # A screenshot's recording pass is the Rust walk's too: each text piece comes back with its text and the element it
-  # was written in (`layoutBuild`'s paint rows). And a control's text is drawn by its computed alignment, indent and
+  # was written in (walk_ops.rs `paint_rows`). And a control's text is drawn by its computed alignment, indent and
   # spacing, where the document-wide gates asked them.
   it 'records a paint with the Rust walk' do
     s = visit('<p>Hello <b>bold</b> <span style="vertical-align: super">sup</span></p><div style="display: table-cell">orphan</div>' \

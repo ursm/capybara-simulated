@@ -1,4 +1,4 @@
-// Where the text of the last layout that recorded it is (layout.js `recordingPass`): each piece a line placed (`layout::TextRow`), the run it draws from, and what each part of that run's text came from (`walk::Source`) —
+// Where the text of the last layout that recorded it is (walk_ops.rs `RECORD_GEOMETRY`): each piece a line placed (`layout::TextRow`), the run it draws from, and what each part of that run's text came from (`walk::Source`) —
 // what a caret from a point is read off (CSSOM View's `caretPositionFromPoint`, where a press sets the caret, where
 // ArrowUp / ArrowDown go) and a range's rects. The runs, their texts and their marks are the pass the walk keeps
 // (`walk::Prior`), read through a `TextView`; the rows are the layout's, kept here.
@@ -848,7 +848,6 @@ fn source_at(sources: &[Source], at: u32) -> Option<&Source> {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "caretPositionFromPoint", caret_position_from_point, context_id);
-    crate::dom::register(scope, ns, "textCurrent", text_current, context_id);
     crate::dom::register(scope, ns, "caretRect", caret_rect, context_id);
     crate::dom::register(scope, ns, "caretMoveKeep", caret_move_keep, context_id);
     crate::dom::register(scope, ns, "caretMoveForget", caret_move_forget, context_id);
@@ -896,13 +895,11 @@ fn caret_position_from_point(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     rv.set(v8::Array::new_with_elements(scope, &[node, offset]).into());
 }
 
-// __dom.textCurrent() -> whether the text geometry is the current layout's (`RealmArena::text_current`).
-fn text_current(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+// Whether realm `cid`'s text geometry is its current layout's (`RealmArena::text_current`).
+pub(crate) fn current(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let d = crate::dom::dom(scope);
     let prior = d.walk_reuse.get(&cid).and_then(|r| r.last());
-    let current = d.arena.enter_known(cid).is_some_and(|arena| arena.text_current(prior));
-    rv.set_bool(current);
+    d.arena.enter_known(cid).is_some_and(|arena| arena.text_current(prior))
 }
 
 // __dom.caretRect(nid, offset, upstream) -> [x, y, width, height]: the caret's rect at the place (`caret_rect`), or

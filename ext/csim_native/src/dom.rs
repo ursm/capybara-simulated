@@ -1285,9 +1285,11 @@ pub(crate) struct RealmState {
     pub(crate) displayed: crate::displayed::Kept,
     // …and what the command queries of its selection found (command_state.rs `Kept`).
     pub(crate) command_reads: crate::command_state::Kept,
-    // The generations its document was last laid out as of (walk_ops.rs `layoutDue`), none where it is to be laid out
-    // whatever they are.
+    // The generations its document was last laid out as of (walk_ops.rs `laid_out`), none where it is to be laid out
+    // whatever they are — how often it was — and whether each layout is checked against one that reuses nothing.
     pub(crate) laid_out_at: Option<[u32; 3]>,
+    pub(crate) layout_counts: crate::walk_ops::LayoutCounts,
+    pub(crate) verify_layout_reuse: bool,
     // Moves with every write to the realm's nodes that can change an element's STATE (`:checked`, `:focus`, `:valid`, `:default`, …): a
     // state write, a value, a tree change (form owners, radio groups, fieldsets), an attribute a state reads.
     pub(crate) state_epoch: u64,
@@ -1363,9 +1365,6 @@ pub(crate) struct RealmState {
     pub(crate) intersection_observers: crate::intersection_observers::IntersectionObservers,
     // The faces its families resolve to, which its walks and its style engine's font metrics read (`SharedFaces`).
     pub(crate) faces: crate::walk::SharedFaces,
-    // How many elements a restyle REPLACED the style of since this side last took them (`note_restyled`,
-    // `styleRestyled`): what the JS side's layout gate has to hear of, since the engine decides what a change restyles.
-    pub(crate) restyled: std::cell::Cell<u32>,
     // The images restyled content uses that no rendering update has fetched yet (rendered.rs `note_css_images`).
     pub(crate) css_images: std::cell::RefCell<crate::rendered::CssImages>,
     // …and the resources connecting an element fetched for no consumer, by initiator and URL (subresources.rs).
@@ -1715,10 +1714,11 @@ impl RealmArena {
             }
         }
     }
-    // …and one the style engine RESTYLED: stamped, as a write is, and kept for this side to take.
+    // …and one the style engine RESTYLED: stamped, as a write is, and marked to be laid out again with its subtree — the
+    // engine decides what a class, a state or a sheet reaches.
     pub(crate) fn note_restyled(&self, id: NodeId) {
         self.stamp_change(id);
-        self.restyled.set(self.restyled.get().saturating_add(1));
+        self.mark_shown(1);
     }
     // Something a geometry read reads moved: its memo is no longer the page's — `boxes_moved` where it may have moved a
     // box, `scrolled` where it moved a scroll offset alone.
@@ -2030,6 +2030,7 @@ impl RealmArena {
         // (…nor what the old page planned for its navigable, which the host took or let go — and the form it held with it)
         self.navigation_plan = Default::default();
         self.laid_out_at = None;
+        self.layout_counts = Default::default();
         self.generations.set(GEN_CONTAINERS, 0);
         self.form_facts.get_mut().clear();
         self.directionality.get_mut().1.clear();
@@ -3558,8 +3559,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "cssNumber", css_number, context_id);
     register(scope, ns, "mediaMatches", media_matches, context_id);
     register(scope, ns, "cssEscape", css_escape, context_id);
-    register(scope, ns, "styleRestyled", style_restyled, context_id);
-    register(scope, ns, "styleFlush", style_flush, context_id);
     register(scope, ns, "styleTick", style_tick, context_id);
     register(scope, ns, "styleCommitPending", style_commit_pending, context_id);
     register(scope, ns, "styleTakeAnimationEvents", style_take_animation_events, context_id);
@@ -3721,7 +3720,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "dropRealm", drop_realm, context_id);
     register(scope, ns, "discardRealm", discard_realm, context_id);
     register(scope, ns, "forgetRealmObjects", forget_realm_objects, context_id);
-    // The layout walk's reuse counts (the pass itself, `layoutBuild`, is walk_ops.rs's).
+    // The layout walk's reuse counts (the pass itself, `ensureLayout`, is walk_ops.rs's).
     register(scope, ns, "layoutMeasureCounts", layout_measure_counts, context_id);
     register(scope, ns, "childEntriesMoved", child_entries_moved, context_id);
     register(scope, ns, "engineOf", engine_of, context_id);
@@ -6051,18 +6050,6 @@ fn decl_supports_condition(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     rv.set_bool(crate::cssom_decl::supports_condition(&text));
 }
 
-// __dom.styleRestyled() -> how many elements a restyle replaced the style of since the last call
-// (`RealmArena::note_restyled`), taken.
-fn style_restyled(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
-    mut rv: v8::ReturnValue<'_, v8::Value>,
-) {
-    let cid = realm_id(scope, &args);
-    let Some(arena) = dom(scope).arena.enter_known(cid) else { return };
-    rv.set_uint32(arena.restyled.take());
-}
-
 // The time the calling realm's style engine answers an op's question at — where its animations are sampled: its
 // document timeline's (`RealmArena::timeline_time`).
 pub(crate) fn realm_clock(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> f64 {
@@ -6084,21 +6071,14 @@ pub(crate) fn threw_verify_failures(scope: &mut v8::PinScope<'_, '_>, failures: 
     true
 }
 
-// __dom.styleFlush(): a style flush at the event loop's clock — what a forced `getComputedStyle` or layout read is in a
-// browser: the style engine's animations move to it and the document is styled, starting the animations and
-// transitions a change since the last one owes, and the elements whose animations' properties changed marked
-// (`mark_retargeted`). The events wait for the rendering update (`styleTakeAnimationEvents`).
-fn style_flush(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
-    _rv: v8::ReturnValue<'_, v8::Value>,
-) {
-    let cid = realm_id(scope, &args);
-    flush_style(scope, cid);
-}
-pub(crate) fn flush_style(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+// A style flush at the event loop's clock: the style engine's animations move to it and the document is styled, starting
+// the animations and transitions a change since the last one owes, and the elements whose animations' properties changed
+// marked (`mark_retargeted`). The events wait for the rendering update (`styleTakeAnimationEvents`). Err where the verify
+// mode threw what it found.
+pub(crate) fn flush_style(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), crate::font_files::Terminated> {
     let now = dom(scope).arena.timeline_time(cid);
-    let flush = |scope: &mut v8::PinScope<'_, '_>| {
+    let mut threw = false;
+    let mut flush = |scope: &mut v8::PinScope<'_, '_>| {
         style_op(scope, cid, |scope| {
             let d = dom(scope);
             let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
@@ -6111,7 +6091,7 @@ pub(crate) fn flush_style(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
                 arena.generations.bump(GEN_CASCADE);
             }
             arena.mark_retargeted(&laid_out);
-            threw_verify_failures(scope, failures);
+            threw |= threw_verify_failures(scope, failures);
         });
     };
     flush(scope);
@@ -6120,10 +6100,11 @@ pub(crate) fn flush_style(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     if crate::font_resolve::teach_style_faces(scope, cid) {
         flush(scope);
     }
+    if threw { Err(crate::font_files::Terminated) } else { Ok(()) }
 }
 
 // __dom.styleTick(): a rendering update at the event loop's clock: the Web Animations' frame, then a style flush — the
-// elements whose animations' properties changed marked, as `styleFlush` marks them. The events the update owes stay
+// elements whose animations' properties changed marked, as `flush_style` marks them. The events the update owes stay
 // queued for `styleTakeAnimationEvents`.
 fn style_tick(
     scope: &mut v8::PinScope<'_, '_>,

@@ -1,29 +1,22 @@
-// The Rust walk's ops: `layoutBuild`, the layout pass the Rust walk builds from the style engine's values, the faces it
-// asks for resolved on the way (font_resolve.rs).
+// The layout of a realm's document: the pass the Rust walk builds from the style engine's values, made where a read of
+// its geometry finds it due, the faces it asks for resolved on the way (font_resolve.rs).
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{dom, realm, realm_id, register, NodeId, RealmArena, GEN_CASCADE, GEN_DIRTY, GEN_SCROLL, GEN_SETTLE};
+use crate::font_files::Terminated;
 use crate::walk::{self, Basis, Face, Outcome};
 use crate::walk_reuse;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "layoutBuild", layout_build, context_id);
-    register(scope, ns, "layoutDue", layout_due, context_id);
+    register(scope, ns, "ensureLayout", ensure_layout, context_id);
+    register(scope, ns, "layoutStats", layout_stats, context_id);
+    register(scope, ns, "verifyLayoutReuse", verify_layout_reuse, context_id);
     register(scope, ns, "forgetLayout", forget_layout, context_id);
-    register(scope, ns, "layoutGeneration", layout_generation, context_id);
     register(scope, ns, "noteScrolled", note_scrolled, context_id);
 }
 
-// __dom.layoutDue() -> whether the realm's document is to be laid out again: what a pass reads moved since the last —
-// the settle generation (a mutation), the rule set's, and the layout dirty sequence (the marks a restyle made, which move
-// neither) — taken as laid out as of them now.
-fn layout_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let arena = realm(scope, cid);
-    let due = !laid_out(arena);
-    arena.laid_out_at = Some(layout_state(arena));
-    rv.set_bool(due);
-}
+// What a pass reads: the settle generation (a mutation), the rule set's, and the layout dirty sequence — the marks a
+// restyle made, which move neither of the two.
 pub(crate) fn layout_state(realm: &crate::dom::RealmState) -> [u32; 3] {
     [GEN_SETTLE, GEN_CASCADE, GEN_DIRTY].map(|w| realm.generations.get(w))
 }
@@ -37,14 +30,15 @@ fn forget_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let cid = realm_id(scope, &args);
     realm(scope, cid).laid_out_at = None;
 }
-// __dom.layoutGeneration() -> the generation geometry is valid for: two reads of one value cannot see different boxes,
-// so a repeated observer pass over unchanged geometry returns at once — the settle, rule set, scroll and layout dirty
-// generations' sum, which moves whenever one does (each only counts up; four u32 words stay inside a double's exact
-// integers).
-fn layout_generation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+// The generation realm `cid`'s geometry is valid for, its document styled as it stands: two reads of one value cannot see
+// different boxes, so a repeated observer pass over unchanged geometry returns at once — the settle, rule set, scroll and
+// layout dirty generations' sum, which moves whenever one does (each only counts up). Styled first, as a restyle moves the dirty sequence alone: a flip nobody read geometry after would
+// otherwise sit undetected behind that early return. A scroll moves every rendered box without touching the others, so it
+// has a generation of its own.
+pub(crate) fn geometry_generation(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<u32, Terminated> {
+    crate::sheet_feed::styled(scope, cid)?;
     let g = &realm(scope, cid).generations;
-    rv.set_double([GEN_SETTLE, GEN_CASCADE, GEN_SCROLL, GEN_DIRTY].iter().map(|&w| f64::from(g.get(w))).sum());
+    Ok([GEN_SETTLE, GEN_CASCADE, GEN_SCROLL, GEN_DIRTY].iter().fold(0, |sum, &w| u32::wrapping_add(sum, g.get(w))))
 }
 // __dom.noteScrolled(): a scroll offset moved, or a scroll into view was asked for — the scroll generation moved.
 fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -52,51 +46,141 @@ fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     realm(scope, cid).generations.bump(GEN_SCROLL);
 }
 
-// __dom.layoutBuild(rootNid, records, check, wanted): a whole layout pass the Rust walk builds from the arena and the style
-// engine — its records, runs and tables — and lays out against the realm's viewport (viewport.rs, the root placed
-// natively), its boxes kept in the arena for the geometry (geometry.rs `store_layout`) — `records` `RECORD_GEOMETRY` or
-// `RECORD_PAINT` recording its text pieces for the text geometry too (text_geometry.rs) — and where it is `RECORD_PAINT`,
-// for a pass a painter records,
-// each text piece as it draws it, kept for the painter (paint.rs `Painted`): answered `true`. Or `false`: the faces the
-// walk needed first were told (font_resolve.rs `teach`), and the pass is to be asked again once the style engine has
-// restyled with them — or the walk's decline, a string. A pass built is laid out again, once, where the `unicode-range`
-// faces its text asked for are loaded and one's file was there at once (font_resolve.rs `faces_wanted`) — unless
-// `wanted` says it was already — and a pass laid out again so that needed faces first answers `null`: its faces told,
-// and the rounds counted again from there (layout.js `nlRustPass`).
-fn layout_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.ensureLayout(records): the realm's document styled and laid out as it stands — what a read of its geometry is in
+// a browser (`lay_out`) — `records` its text pieces asked for besides: `RECORD_GEOMETRY` the text geometry's
+// (text_geometry.rs), which is this layout's then, `RECORD_PAINT` the painter's, the document laid out again for them.
+fn ensure_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
-    let Some(root) = NodeId::from_i64(args.get(0).number_value(scope).unwrap_or(-1.0) as i64) else { return };
-    let [w, h] = crate::viewport::here(scope, &args);
-    let basis = Basis { w, h };
-    let records = args.get(1).integer_value(scope).unwrap_or(0);
-    // …and whether to CHECK every measure put back against laying it out again (`CSIM_NL_REUSE_VERIFY`).
-    let check = args.get(2).is_true();
-    let mut wanted = args.get(3).is_true();
-    let mut again = false;
-    let answer = loop {
-        match build_pass(scope, cid, root, basis, records, check) {
-            Pass::Built if !wanted && crate::font_resolve::faces_wanted(scope, cid) => (wanted, again) = (true, true),
-            Pass::Built => break Ok(Some(true)),
-            Pass::NeedsFaces(faces) => {
-                let told = crate::font_resolve::teach(scope, cid, &faces, true).map_err(|_| "terminated".to_owned());
-                break told.map(|()| (!again).then_some(false));
-            }
-            Pass::Declined(why) => break Err(why),
-            Pass::Gone => return,
-        }
-    };
-    match answer {
-        Ok(Some(built)) => rv.set_bool(built),
-        Ok(None) => rv.set_null(),
-        Err(why) => rv.set(v8::String::new(scope, &why).unwrap().into()),
+    let records = args.get(0).integer_value(scope).unwrap_or(0);
+    if records == RECORD_PAINT {
+        realm(scope, cid).laid_out_at = None;
+    }
+    if lay_out(scope, cid, records).is_ok() && records == RECORD_GEOMETRY && !crate::text_geometry::current(scope, cid) {
+        // (…a layout made before without recording followed by one that does)
+        realm(scope, cid).laid_out_at = None;
+        let _ = lay_out(scope, cid, records);
     }
 }
-// What a pass came to: built and kept, the faces it needs first, its decline (or a reuse mismatch, by name) — or nothing,
-// the realm gone.
+// Realm `cid`'s document — where it has a document element — styled as it stands (`styled`) and laid out where what a pass
+// reads moved since the last (`laid_out`): by the Rust walk from its root element, its boxes kept in the arena for the
+// geometry (geometry.rs `store_layout`). What the walk lays nothing out for — an SVG or other XML document's root, which
+// is no box it lays out, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box alone.
+pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64) -> Result<(), Terminated> {
+    let root = |scope: &mut v8::PinScope<'_, '_>| {
+        let arena = realm(scope, cid);
+        arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc))
+    };
+    if root(scope).is_none() {
+        return Ok(());
+    }
+    crate::sheet_feed::styled(scope, cid)?;
+    // (…and what the streaming parser inserted since the last pass marked; a `dir=auto` scope a mutation turned around is
+    // the style engine's restyle, its `direction` changed)
+    crate::mutation_observers::mark_parsed(scope, cid);
+    let Some(root) = root(scope) else { return Ok(()) };
+    let arena = realm(scope, cid);
+    if laid_out(arena) {
+        return Ok(());
+    }
+    arena.laid_out_at = Some(layout_state(arena));
+    arena.layout_counts.passes += 1;
+    if arena.get(root).is_some_and(|n| n.is_html()) {
+        let declined = walk_pass(scope, cid, root, records)?;
+        let counts = &mut realm(scope, cid).layout_counts;
+        match declined {
+            None => {
+                counts.walked += 1;
+                return Ok(());
+            }
+            Some(why) => *counts.declined.entry(why).or_default() += 1,
+        }
+    }
+    crate::geometry::lay_out_root_alone(scope, cid, root);
+    Ok(())
+}
+// The whole pass the Rust walk builds from the arena and the style engine — its records, runs and tables — laid out
+// against the realm's viewport (viewport.rs, the root placed natively): why it declined, or None for one built. The faces
+// it needs are told on the way (font_resolve.rs `teach`), the document styled with them before it is built again: a
+// fourth time is one too many — counted again from the pass laid out once more for the `unicode-range` faces its text
+// asked for, where one's file was there at once (font_resolve.rs `faces_wanted`), which is done once. A measure put back
+// that laid out differently, under the reuse check (`verifyLayoutReuse`), is thrown: a decline would hide it.
+fn walk_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, records: i64) -> Result<Option<String>, Terminated> {
+    let [w, h] = crate::viewport::of(scope, cid);
+    let check = realm(scope, cid).verify_layout_reuse;
+    let (mut wanted, mut told) = (false, 0);
+    loop {
+        match build_pass(scope, cid, root, Basis { w, h }, records, check) {
+            Pass::Built if !wanted && crate::font_resolve::faces_wanted(scope, cid) => (wanted, told) = (true, 0),
+            Pass::Built => return Ok(None),
+            Pass::NeedsFaces(faces) => {
+                crate::font_resolve::teach(scope, cid, &faces, true)?;
+                if told == FACE_ROUNDS {
+                    return Ok(Some("faces unresolved".to_owned()));
+                }
+                told += 1;
+                // (…a face a font metric was computed without restyles the realm: `walk_face`)
+                crate::sheet_feed::styled(scope, cid)?;
+            }
+            Pass::Declined(why) => return Ok(Some(why)),
+            Pass::Mismatch(why) => {
+                let words = v8::String::new(scope, &format!("reuse mismatch: {why}")).ok_or(Terminated)?;
+                let error = v8::Exception::error(scope, words);
+                scope.throw_exception(error);
+                return Err(Terminated);
+            }
+            Pass::Gone => return Ok(Some("no realm".to_owned())),
+        }
+    }
+}
+const FACE_ROUNDS: u32 = 3;
+
+// The layouts of a realm's document since its page began: how many passes, how many of them the Rust walk built, and its
+// declines by reason.
+#[derive(Default)]
+pub(crate) struct LayoutCounts {
+    passes: u32,
+    walked: u32,
+    declined: std::collections::BTreeMap<String, u32>,
+}
+// __dom.layoutStats() -> `{passes, rust, rustFellBack}`: the realm's `LayoutCounts` — the host's to read after each spec
+// session (spec/support/session_teardown.rb), and the perf gate's count of the passes (spec/support/perf_gate.rb).
+fn layout_stats(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let counted = &realm(scope, cid).layout_counts;
+    let (passes, walked) = (counted.passes, counted.walked);
+    let declined: Vec<_> = counted.declined.iter().map(|(why, &n)| (why.clone(), n)).collect();
+    let counts = |scope: &mut v8::PinScope<'_, '_>, object: v8::Local<'_, v8::Object>, entries: &[(&str, u32)]| {
+        for &(name, n) in entries {
+            let Some(key) = v8::String::new(scope, name) else { continue };
+            let n = v8::Integer::new_from_unsigned(scope, n).into();
+            object.set(scope, key.into(), n);
+        }
+    };
+    let stats = v8::Object::new(scope);
+    counts(scope, stats, &[("passes", passes), ("rust", walked)]);
+    let reasons = v8::Object::new(scope);
+    counts(scope, reasons, &declined.iter().map(|(why, n)| (why.as_str(), *n)).collect::<Vec<_>>());
+    if let Some(key) = v8::String::new(scope, "rustFellBack") {
+        stats.set(scope, key.into(), reasons.into());
+    }
+    rv.set(stats.into());
+}
+// __dom.verifyLayoutReuse(on): the reuse check (`CSIM_NL_REUSE_VERIFY`) — every pass walked and laid out again with no
+// reuse, every record built and no block put back, and what that answered held against the reusing pass's, box by box and
+// fragment by fragment. It checks what a kept block does end to end, its placing included; a difference in an input that
+// moves no box is not one it can see, and needs none. The kept MEASURES are checked besides, against laying the subtree
+// out again on the spot, which sees what a measure writes that no box shows (a record, a count).
+fn verify_layout_reuse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    realm(scope, cid).verify_layout_reuse = args.get(0).is_true();
+}
+// What a build came to: built and kept, the faces it needs first, its decline, what reusing the last pass got wrong — or
+// nothing, the realm gone.
 enum Pass {
     Built,
     NeedsFaces(Vec<walk::FaceKey>),
     Declined(String),
+    Mismatch(String),
     Gone,
 }
 const RECORD_GEOMETRY: i64 = 1;
@@ -136,7 +220,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         _ => None,
     };
     if let Some(why) = mismatch {
-        return Pass::Declined(format!("reuse mismatch: {why}"));
+        return Pass::Mismatch(why);
     }
     let built = match built {
         Outcome::Built(built) => built,
@@ -185,7 +269,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     };
     reuse.keep(kept, ends, ids);
     if let Some(why) = mismatch {
-        return Pass::Declined(format!("reuse mismatch: {why}"));
+        return Pass::Mismatch(why);
     }
     let crate::layout::Outcome::LaidOut(mut laid) = out else { return Pass::Declined("native declined".to_owned()) };
     // (…and each box's `position`, which the walk read off the same style: the writer's own question of it, answered

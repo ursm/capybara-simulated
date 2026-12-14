@@ -15,6 +15,7 @@ use crate::dom::{dom, nid_arg, realm_id, register, style_op, RealmArena};
 use crate::style::StyleEngine;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+    register(scope, ns, "animationFrameDue", animation_frame_due, context_id);
     register(scope, ns, "animEffect", anim_effect, context_id);
     register(scope, ns, "animEffectSet", anim_effect_set, context_id);
     register(scope, ns, "animNew", anim_new, context_id);
@@ -28,7 +29,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "animDrop", anim_drop, context_id);
     register(scope, ns, "animStrayed", anim_strayed, context_id);
     register(scope, ns, "animCommitValues", anim_commit_values, context_id);
-    register(scope, ns, "animNextFrameDelay", anim_next_frame_delay, context_id);
     register(scope, ns, "animList", anim_list, context_id);
     register(scope, ns, "keyframeProperty", keyframe_property_op, context_id);
     register(scope, ns, "animAdopt", anim_adopt, context_id);
@@ -73,7 +73,15 @@ pub(crate) fn next_frame_delay_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) 
     let event_loop = &dom(scope).arena.event_loop;
     delay.map(|delay| if delay > 0.0 { delay + event_loop.now() - event_loop.clock } else { delay })
 }
-// …whether it needs frames at all: what keeps the driver stepping the page.
+// …whether one is due now (__dom.animationFrameDue() of the calling realm's)…
+pub(crate) fn frame_due(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
+    next_frame_delay_of(scope, realm) == Some(0.0)
+}
+fn animation_frame_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    rv.set_bool(frame_due(scope, cid));
+}
+// …and whether it needs frames at all: what keeps the driver stepping the page.
 pub(crate) fn frames_due(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
     next_frame_delay_of(scope, realm).is_some()
 }
@@ -98,7 +106,7 @@ fn with_engine(
 
 // …an op that may move what an element shows otherwise than with the clock — an animation made, sought, paused,
 // canceled, its effect, timing, target or keyframes changed: each element it touched marked, with its subtree, to be laid
-// out again. The restyle the next flush makes marks it too (layout.js `markRestyles`), but a read that asks first
+// out again. The restyle the next flush makes marks it too (dom.rs `note_restyled`), but a read that asks first
 // whether the element is rendered (rendered.rs `Answered`: `offsetHeight`, `innerText`, `checkVisibility`) answers off
 // the generations before any flush — a `display: none` animation canceled read as not rendered still.
 fn with_engine_marking(
@@ -616,12 +624,6 @@ fn border_box_size(engine: &StyleEngine, arena: &RealmArena, id: AnimationId) ->
     let target = model.effects.get(&effect)?.target.as_ref()?.node;
     let [_, _, w, h] = crate::rendered::has_own_box(arena, target).then(|| crate::geometry::laid_out_box(arena, target)).flatten()?;
     Some([w, h])
-}
-
-// __dom.animNextFrameDelay() -> ms until an animation of the calling realm next needs a frame, or -1 (none runs).
-fn anim_next_frame_delay(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = realm_id(scope, &args);
-    rv.set_double(next_frame_delay_of(scope, realm).unwrap_or(-1.0));
 }
 
 fn optional_number<'s>(scope: &mut v8::PinScope<'s, '_>, value: Option<f64>) -> v8::Local<'s, v8::Value> {

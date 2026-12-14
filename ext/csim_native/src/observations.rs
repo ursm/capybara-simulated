@@ -49,7 +49,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // the generation is read (the sheets handed, the restyles marked) is this update's.
 pub(crate) fn due(scope: &mut v8::PinScope<'_, '_>, cid: i32, kind: u32, last: impl FnOnce(&mut RealmState) -> &mut Option<u32>) -> bool {
     let observing = crate::dom::realm(scope, cid).generations.get(GEN_OBSERVERS) & kind != 0;
-    let generation = if observing { layout_generation(scope) } else { None };
+    let generation = if observing { crate::walk_ops::geometry_generation(scope, cid).ok() } else { None };
     let st = &mut **crate::dom::realm(scope, cid);
     let owed = st.generations.get(GEN_OBSERVATIONS);
     st.generations.set(GEN_OBSERVATIONS, owed & !kind);
@@ -60,14 +60,6 @@ pub(crate) fn due(scope: &mut v8::PinScope<'_, '_>, cid: i32, kind: u32, last: i
     }
     *last = Some(generation);
     true
-}
-
-// The generation the realm's layout is valid for (the bindings' `layoutGeneration`, layout.js: its sheets handed to the
-// style engine and its restyles marked first, as what they change moves it): two reads of the same can see no different
-// boxes. None where the realm has no bindings to ask.
-pub(crate) fn layout_generation(scope: &mut v8::PinScope<'_, '_>) -> Option<u32> {
-    let generation = crate::dom::call_host_step(scope, "layoutGeneration", &[])?;
-    generation.uint32_value(scope)
 }
 
 // …kinds owed in the calling realm, the event loop woken where one was not owed before.

@@ -392,7 +392,7 @@ fn font_fetch_land(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 }
 
 // __dom.fontFacesWanted() -> whether what was laid out is to be laid out again (`faces_wanted`): asked at each rendering
-// update and as a canvas's text is measured or drawn — what a layout pass asks itself (walk_ops.rs `layoutBuild`).
+// update and as a canvas's text is measured or drawn — what a layout pass asks itself (walk_ops.rs `walk_pass`).
 fn font_faces_wanted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     rv.set_bool(faces_wanted(scope, cid));

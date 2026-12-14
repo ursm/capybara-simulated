@@ -229,7 +229,10 @@ pub(crate) fn settle_read(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
 // that makes of its animations: whether anything asked a container its size.
 fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     with_engine(scope, cid, |engine, _| engine.containers.settling = true);
-    crate::dom::flush_style(scope, cid);
+    if crate::dom::flush_style(scope, cid).is_err() {
+        with_engine(scope, cid, |engine, _| engine.containers.settled());
+        return false;
+    }
     // (…each round settles the containers inside the last's, so there are no more of them than containers)
     let asked = |scope: &mut v8::PinScope<'_, '_>| with_engine(scope, cid, |engine, _| engine.containers.answered.borrow().len()).unwrap_or(0);
     let rounds = asked(scope);
@@ -246,8 +249,7 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
         }
     }
     with_engine(scope, cid, |engine, _| engine.containers.settled());
-    crate::dom::flush_style(scope, cid);
-    asked(scope) > 0 && lay_out(scope).is_some()
+    crate::dom::flush_style(scope, cid).is_ok() && asked(scope) > 0 && lay_out(scope).is_some()
 }
 // The contents of the containers the layout left at another size marked to be styled again: whether any is.
 fn restyle_moved(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {

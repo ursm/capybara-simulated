@@ -161,7 +161,7 @@ mod pointer;
 mod webcrypto;
 mod import_map;
 mod image_source;
-// Layout: the records the walk builds (mod walk) laid out, driven by the `layoutBuild` op (mod walk_ops).
+// Layout: the records the walk builds (mod walk) laid out, driven by the `ensureLayout` op (mod walk_ops).
 mod keyframes;
 mod layout;
 mod legacy;

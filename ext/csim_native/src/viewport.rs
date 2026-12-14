@@ -132,6 +132,23 @@ fn stands(scope: &mut v8::PinScope<'_, '_>, mut cid: i32) -> bool {
     true
 }
 
+// Frame realm `cid` — the current realm — given its container's content box before what reads its viewport is styled or
+// laid out, where that may have moved (`stands`): the bindings ask the parent realm's layout for it (layout.js
+// `takeFrameViewport`). None of a top-level window's.
+pub(crate) fn take(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), crate::font_files::Terminated> {
+    if crate::dom::dom(scope).arena.live_container(cid).is_none() || stands(scope, cid) {
+        return Ok(());
+    }
+    let Some(step) = crate::dom::host_step(scope, "takeFrameViewport") else { return Ok(()) };
+    let undefined = v8::undefined(scope).into();
+    v8::tc_scope!(let tc, scope);
+    step.call(tc, undefined, &[]);
+    if tc.has_terminated() {
+        return Err(crate::font_files::Terminated);
+    }
+    Ok(())
+}
+
 fn size_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> Option<[f64; 2]> {
     if args.get(at).is_null_or_undefined() {
         return None;

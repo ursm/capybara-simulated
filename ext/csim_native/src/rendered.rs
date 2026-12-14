@@ -894,7 +894,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "innerText", inner_text_op, context_id);
     crate::dom::register(scope, ns, "renderedRangeText", rendered_range_text_op, context_id);
     crate::dom::register(scope, ns, "boxKind", box_kind_op, context_id);
-    crate::dom::register(scope, ns, "cssImagesWaiting", css_images_waiting_op, context_id);
     crate::dom::register(scope, ns, "transparent", transparent_op, context_id);
 }
 
@@ -1034,13 +1033,6 @@ pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>, args: &v8::
         crate::dom::realm(scope, cid).css_images.get_mut().owed.clear();
         Vec::new()
     })
-}
-
-// __dom.cssImagesWaiting() -> whether the calling realm's restyles left images owed their fetch (`CssImages::owed`):
-// what wakes an idle event loop after a read's style flush (timers.js `realmHooks.wakeForRendering`).
-fn css_images_waiting_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    rv.set_bool(crate::dom::realm(scope, cid).css_images.borrow().owed());
 }
 
 // Whether `id` or an element of its flat-tree ancestry has an `opacity` of 0 — what `checkVisibility({opacityProperty})`

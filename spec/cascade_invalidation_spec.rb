@@ -6,7 +6,7 @@ require_relative 'support/engine_global'
 # A selector matches against the live state — that is how a DYNAMIC pseudo-class takes effect at all — so every
 # input a selector reads has to reach the style engine as a restyle of what it changes. Most move `settleGen` (an
 # attribute, the tree, the location) or `cascadeVersion` (a stylesheet); the rest move `styleStateGen`. What a flip
-# does to the BOXES is marked by the style engine's restyle (layout.js `markRestyles`); the layout epoch moves with
+# does to the BOXES is marked by the style engine's restyle (dom.rs `note_restyled`); the layout epoch moves with
 # the rule set alone.
 #
 # This file exists because ENUMERATING those inputs by hand failed three times. Each round the
@@ -1484,7 +1484,7 @@ RSpec.describe 'cascade invalidation', engine_global: true do
 
   # ── dynamic-state flips ─────────────────────────────────────────────────────────────────────
   # A focus / hover / checked flip must not move the layout epoch — that killed every box memo on
-  # the page — and the boxes it restyles are marked by the restyle (layout.js `markRestyles`).
+  # the page — and the boxes it restyles are marked by the restyle (dom.rs `note_restyled`).
 
   it 'keeps the layout epoch still on a focus flip the dynamic rule matches' do
     body = '<div class="dd" tabindex="0"><div class="dd-content">content</div></div>' \
@@ -1507,7 +1507,7 @@ RSpec.describe 'cascade invalidation', engine_global: true do
   it 'relays out a table grid when a dynamic display rule flips a row' do
     # A `display` flip on a row changes which rows the table's grid holds, with no child-list
     # change and no move of the layout epoch — so the restyle has to mark it as the structural
-    # change it is (`realmHooks.markRestyled`): marked as none, the grid kept the hidden row.
+    # change it is (dom.rs `note_restyled`): marked as none, the grid kept the hidden row.
     css = '.toggle:checked ~ table .maybe-row { display: none }'
     body = '<input type="checkbox" class="toggle" id="t">' \
            '<table><tbody><tr class="maybe-row"><td>a</td></tr><tr><td id="keep">b</td></tr></tbody></table>'
@@ -1525,7 +1525,7 @@ RSpec.describe 'cascade invalidation', engine_global: true do
   end
 
   it 'delivers an IntersectionObserver update for a state-revealed target' do
-    # The IO recheck early-returns on layoutGeneration(); the restyle marks move neither
+    # The IO recheck early-returns on the geometry generation (walk_ops.rs `geometry_generation`); the restyle marks move neither
     # settleGen nor the epoch, so the generation carries the dirty sequence too.
     s = simulated_session(styled_page('<div class="dd" tabindex="0"><div class="dd-content" id="c">content</div></div>'))
     s.visit '/'
@@ -1536,7 +1536,7 @@ RSpec.describe 'cascade invalidation', engine_global: true do
         for (const e of entries) {
           if (!delivered) {
             // The INITIAL delivery is unconditional; the RE-check after the flip is what the
-            // layoutGeneration gate can wrongly skip — flip only after the first delivery.
+            // geometry generation's gate can wrongly skip — flip only after the first delivery.
             delivered = true;
             if (e.isIntersecting) { io.disconnect(); done('early'); return; }
             document.querySelector('.dd').focus();

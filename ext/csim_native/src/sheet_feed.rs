@@ -18,6 +18,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "ownerSheet", owner_sheet_op, context_id);
     register(scope, ns, "fetchedSheet", fetched_sheet_op, context_id);
     register(scope, ns, "styleFresh", style_fresh_op, context_id);
+    register(scope, ns, "styleFlush", style_flush_op, context_id);
     register(scope, ns, "cascadeStale", cascade_stale_op, context_id);
 }
 
@@ -376,14 +377,47 @@ pub(crate) fn blocks_scripts(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v
     let Some(made) = style_sheet(scope, cid, host, owner)? else { return Ok(false) };
     Ok(crate::sheet_fetch::imports_due(realm(scope, cid), cid, owner, made) >= 0.0)
 }
-// __dom.styleFresh(host): the realm's style engine handed what it is to style with, where it was not yet (`fresh`) —
+// __dom.styleFresh(): the realm's style engine handed what it is to style with, where it was not yet (`brought_up`) —
 // asked by the bindings before a read where a mark says so.
 fn style_fresh_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(host) = host_arg(&args, 0) else { return };
     let cid = realm_id(scope, &args);
-    if fresh(scope, cid, host).is_ok() {
-        crate::container_queries::settle(scope, cid);
+    let _ = brought_up(scope, cid);
+}
+// …of realm `cid`, the current one: its sheets fetched through its bindings' steps (`fresh`), none where it has none, and
+// then its containers settled (container_queries.rs `settle`).
+fn brought_up(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    if !feed_due(realm(scope, cid), cid) {
+        return Ok(());
     }
+    let Some(host) = crate::dom::host_step(scope, "subresourceHost") else { return Ok(()) };
+    fresh(scope, cid, host)?;
+    crate::container_queries::settle(scope, cid);
+    Ok(())
+}
+// Whether `fresh` has anything to do: what generations.js `styleFeedDue` reads off the same words with no call.
+fn feed_due(arena: &RealmArena, cid: i32) -> bool {
+    let g = &arena.generations;
+    let cascade = g.get(GEN_CASCADE);
+    g.get(GEN_STYLE_STALE) != 0
+        || g.get(GEN_STYLE_FED) != cascade
+        || g.get(GEN_CONTAINERS) != 0
+        || (arena.realm_state(cid).is_some_and(|s| s.shadow_hosts) && [g.get(GEN_SHADOWS_FED), g.get(GEN_SHADOWS_TREE)] != [cascade, g.get(GEN_TREE)])
+}
+// __dom.styleFlush(): the realm's document styled as it stands (`styled`), as a forced `getComputedStyle` has it.
+fn style_flush_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    let _ = styled(scope, cid);
+}
+// Realm `cid`'s document — the current realm's — styled as it stands: a frame's against its container's box as it is now
+// (viewport.rs `take`), its engine handed what changed since it was last, and a style flush (`flush_style`), which is
+// what starts the transitions a change since the last flush owes — the event loop woken for the frames one it started
+// needs from now on (timers.rs `wake_for_rendering`).
+pub(crate) fn styled(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    crate::viewport::take(scope, cid)?;
+    brought_up(scope, cid)?;
+    crate::dom::flush_style(scope, cid)?;
+    crate::timers::wake_for_rendering(scope, cid);
+    Ok(())
 }
 
 // __dom.cascadeStale(what): the realm's cascade stale (`STALE`) and its rule set moved (`VERSION`) — either or both — where
