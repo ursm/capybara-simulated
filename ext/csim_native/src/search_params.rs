@@ -219,7 +219,7 @@ fn serialize_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     rv.set(serialized);
 }
 // Name-value pairs as the bindings take them: [[name, value], …].
-pub(crate) fn pairs_value<'s>(scope: &mut v8::PinScope<'s, '_>, pairs: &[(String, String)]) -> v8::Local<'s, v8::Value> {
+fn pairs_value<'s>(scope: &mut v8::PinScope<'s, '_>, pairs: &[(String, String)]) -> v8::Local<'s, v8::Value> {
     let items: Vec<v8::Local<v8::Value>> = pairs
         .iter()
         .map(|(n, v)| {

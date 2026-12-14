@@ -17,7 +17,7 @@ pub(crate) struct Part {
 
 // The boundary a `Content-Type` of `multipart/form-data` names, as written (a boundary is case-sensitive).
 pub(crate) fn boundary(content_type: &str) -> Option<String> {
-    let mime = crate::mime::parse(content_type)?;
+    let mime = crate::mime::extract(content_type)?;
     if mime.essence != "multipart/form-data" {
         return None;
     }
@@ -162,7 +162,7 @@ pub(crate) fn encode(entries: &[(String, Value<'_>)], encoding: Option<&'static 
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "multipartFormData", multipart_op, context_id);
+    crate::dom::register(scope, ns, "formDataParts", form_data_op, context_id);
     crate::dom::register(scope, ns, "multipartEncode", encode_op, context_id);
 }
 // __dom.multipartEncode(entries, boundary) -> the body (`encode`, in UTF-8) as a Uint8Array: `entries` a flat array,
@@ -204,13 +204,23 @@ fn encode_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let body = encode(&entries, None, &boundary);
     rv.set(crate::blob_data::byte_array(scope, body));
 }
-// __dom.multipartFormData(bytes, contentType) -> [name, filename (null for a field), type, value, …] — a field's value
-// UTF-8 decoded (a BOM kept), a file's its bytes, a Uint8Array — or null where the body is no `multipart/form-data` of
-// the type's boundary. `bytes` a body's bytes object, or a view (blob_data.rs `bytes_arg`).
-fn multipart_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(body) = crate::blob_data::bytes_arg(scope, args.get(0)) else { return };
+// __dom.formDataParts(bytes, contentType) -> [name, filename (null for a field), type, value, …]: the entries of a body (its
+// bytes object, or a view: blob_data.rs `bytes_arg`) of that type, as `formData()` takes them — an
+// application/x-www-form-urlencoded one's pairs, a multipart/form-data one's parts, each field's value UTF-8 decoded (a BOM
+// kept), each file's its bytes, a Uint8Array — or a TypeError: for a body no part of which may be wrong (a boundary not
+// followed by "--" or CRLF, a part naming no field, bytes after the close delimiter: response-form-data "Validate buggy form
+// data"), and for any other type.
+fn form_data_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let body = crate::blob_data::bytes_arg(scope, args.get(0)).unwrap_or_default();
     let content_type = args.get(1).to_rust_string_lossy(scope);
-    let Some(parts) = boundary(&content_type).and_then(|b| parse(&body, &b)) else { return rv.set_null() };
+    let essence = crate::mime::extract(&content_type).map(|m| m.essence);
+    let field = |(name, value): (String, String)| Part { name, filename: None, content_type: String::new(), value: value.into_bytes() };
+    let (parts, words) = match essence.as_deref() {
+        Some("application/x-www-form-urlencoded") => (Some(crate::search_params::parse_pairs(&String::from_utf8_lossy(&body)).into_iter().map(field).collect()), ""),
+        Some("multipart/form-data") => (boundary(&content_type).and_then(|b| parse(&body, &b)), "Failed to parse multipart form data."),
+        _ => (None, "Body cannot be decoded as form data, mime type is not multipart/form-data or application/x-www-form-urlencoded"),
+    };
+    let Some(parts) = parts else { return crate::clone::throw_type_error(scope, words) };
     let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(parts.len() * 4);
     for p in parts {
         items.push(string(scope, &p.name));

@@ -15,7 +15,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "urlCanRewrite", url_can_rewrite, context_id);
     register(scope, ns, "postMessageTarget", post_message_target_op, context_id);
     register(scope, ns, "postMessageReaches", post_message_reaches_op, context_id);
-    register(scope, ns, "urlencodedParse", urlencoded_parse, context_id);
     register(scope, ns, "metaReferrerSteps", meta_referrer_steps_op, context_id);
     register(scope, ns, "noteRequestPolicy", note_request_policy_op, context_id);
     register(scope, ns, "requestPolicy", request_policy_op, context_id);
@@ -632,15 +631,6 @@ pub(crate) fn set_part(url: &mut Url, part: &str, value: &str) -> bool {
         }
         _ => false,
     }
-}
-
-// __dom.urlencodedParse(input) -> [[name, value], …]: the application/x-www-form-urlencoded parser's tuples (URL
-// Standard §5.1) of `input`'s UTF-8 bytes — `+` a space, each `%XX` its byte, the bytes UTF-8 decoded without BOM, an
-// invalid sequence U+FFFD.
-fn urlencoded_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let input = usv(scope, args.get(0));
-    let pairs = crate::search_params::parse_pairs(&input);
-    rv.set(crate::search_params::pairs_value(scope, &pairs));
 }
 
 // The script a `javascript:` URL runs (HTML "evaluate a javascript: URL"): its serialization with the scheme taken off,
