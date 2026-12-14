@@ -1570,6 +1570,8 @@ pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::
 }
 // The room a drop-down's arrow takes beside its widest option.
 const SELECT_ARROW: f64 = 20.0;
+// …a textarea's scroll bar.
+const SCROLL_BAR: f64 = 15.0;
 // …and a number field's spinner beside its digits, where its bounds say how many (`number_columns`).
 const NUMBER_SPINNER: f64 = 15.0;
 // The characters the numbers a number field takes are written in: the longest integer part of its `min`, `max` and `step`
@@ -2685,7 +2687,15 @@ impl<'a> Walk<'a> {
                 let [_, rows] = self.empty_select(id);
                 if self.arena.is_list_box(id) { sized(widest + 19.0, rows) } else { sized((widest + SELECT_ARROW).ceil(), rows) }
             }
-            "textarea" => sized(195.0, 36.0),
+            // (…its `cols` characters of its average width and its `rows` lines, and a scroll bar beside them, HTML
+            // §15.5.17 — whatever its `overflow`, no scroll bar here taking room of its own. The one it adds below them too
+            // neither Chrome nor Firefox leaves room for)
+            "textarea" => {
+                let count = |name: &str, default: u64| node.get_attr(name).and_then(crate::validity::parse_positive).unwrap_or(default) as f64;
+                let (cols, rows) = (count("cols", 20), count("rows", 2));
+                let ([avg, _], line) = self.char_widths(id)?;
+                sized((cols * avg).ceil() + SCROLL_BAR, rows * line)
+            }
             "audio" => sized(300.0, 54.0),
             "meter" => sized(80.0, 16.0),
             "progress" => sized(160.0, 16.0),

@@ -55902,9 +55902,6 @@ html/rendering/widgets/shadow-dom.html:
 - "<select></select> has a shadow tree with slot"
 - <video controls=""></video> has a shadow tree with no slots
 - "<video></video> has a shadow tree with no slots"
-html/rendering/widgets/textarea-cols-rows.html:
-- The height depends on a rows attribute
-- The width depends on a cols attribute
 html/rendering/widgets/the-select-element/option-add-label-quirks.html:
 - "== html/rendering/widgets/the-select-element/option-label-ref.html"
 html/rendering/widgets/the-select-element/option-add-label.html:

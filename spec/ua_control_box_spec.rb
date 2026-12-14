@@ -116,6 +116,28 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     end
   end
 
+  # HTML §15.5.17: `cols` of the average character width and a scroll bar, by `rows` lines. (Chrome's 15px, which it leaves out
+  # where `overflow` is `hidden` and puts under the lines as well where it is `scroll`: 42 wide and 57 tall there. Firefox's
+  # overlay the text: 180, then 52 of 4 columns.)
+  it 'makes a textarea as large as its `cols` and `rows` in its font' do
+    {
+      ''                                          => [201, 42],
+      'cols=4'                                    => [57, 42],
+      'cols=10 rows=5'                            => [111, 96],
+      'cols=0 rows=0'                             => [201, 42],
+      'cols=2147483648 rows=2147483648'           => [201, 42],
+      'rows=1'                                    => [201, 24],
+      'cols=4 wrap=off'                           => [57, 42],
+      'cols=4 style="overflow:hidden"'            => [57, 42],
+      'cols=4 style="overflow:scroll"'            => [57, 42],
+      'cols=4 style="line-height:30px"'           => [57, 66],
+      'cols=10 style="font:16px/22px monospace"'  => [125, 50],
+      'style="font:16px sans-serif"'              => [207, 42]
+    }.each do |attributes, box|
+      expect([attributes, size(page_with("<textarea id=t #{attributes}></textarea>"), 't')]).to eq([attributes, box])
+    end
+  end
+
   # A number field has no `size` (HTML §4.10.5): it is as wide as what its bounds and its step are written in, and its
   # spinner, or as a text field without a `size` where one is missing. (Chrome; Firefox is 2px narrower, 5 without
   # bounds, and takes the `size`: 70.)

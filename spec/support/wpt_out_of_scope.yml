@@ -69975,12 +69975,6 @@ service-workers/service-worker/tentative/static-router/static-router-resource-ti
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-shadow-dom/Document-caretPositionFromPoint.tentative.html:
-- name: document.caretPositionFromPoint() should return a CaretPosition at the specified
-    location pointing to a textarea element which is the offsetNode.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 shadow-dom/accesskey.tentative.html:
 - name: button element with accesskey in the shadow tree of closed mode
   reason: Tentative accesskey activation, driven via testdriver input injection (WebDriver);
