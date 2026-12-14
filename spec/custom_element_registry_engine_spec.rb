@@ -135,6 +135,31 @@ RSpec.describe 'custom element registries in the engine' do
     expect(got).to eq(['window window window', 'window window', 'R null null'])
   end
 
+  # …as a node of none set is, out of a document without a window's registry: it was null there. Chrome and Firefox give
+  # the `<p>`s of a scoped parent the window's again, where step 3.3.2 has them none.
+  it "gives a node back from an inert document its parent's effective global registry" do
+    s = session_for('/' => '<!doctype html><meta charset=utf-8><body>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const R = new CustomElementRegistry();
+        const names = (...nodes) => nodes.map(({ customElementRegistry: r }) => (r === null ? 'null' : r === customElements ? 'window' : 'R')).join(' ');
+        const host = document.createElement('div');
+        const root = host.attachShadow({ mode: 'open', customElementRegistry: R });
+        const p = root.appendChild(document.createElement('p')), q = p.appendChild(document.createElement('q'));
+        const plain = document.createElement('div');
+        plain.innerHTML = '<p><q></q></p>';
+        const made = [names(host, root, p, q)];
+        for (const doc of [document.implementation.createHTMLDocument(''), document]) {
+          doc.adoptNode(host);
+          doc.adoptNode(plain);
+          made.push(names(host, root, p, q), names(plain, plain.firstChild, plain.firstChild.firstChild));
+        }
+        return made;
+      })()
+    JS
+    expect(got).to eq(['window R window window', 'null R null null', 'null null null', 'window R null null', 'window window window'])
+  end
+
   # "Create an element for a token" looks its registry up through the intended parent, so a declarative shadow root of
   # the null registry holds elements of none even in a fragment parsed in a scoped registry's context — whether the
   # engine builds the parse or the bindings replay it (a lone surrogate in the markup). Chrome 155:

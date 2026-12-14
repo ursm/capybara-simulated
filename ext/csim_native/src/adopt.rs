@@ -113,7 +113,9 @@ fn adopt_tree<'s>(
     // (…registries are re-pointed where the window registry changes: a frame's boot skeleton and its current document
     // are of one window)
     let window = window_registry_of(scope, doc);
-    let registry_change = old.map(|d| window_registry_of(scope, d)) != Some(window);
+    let old_window = old.map(|d| window_registry_of(scope, d));
+    let registry_change = old_window != Some(window);
+    let out_of_inert = registry_change && old_window == Some(UNSET);
     let (handles, registries, steps, shadow_roots) = {
         let arena = realm(scope, cid);
         let reactions = &arena.ce_reactions;
@@ -136,8 +138,12 @@ fn adopt_tree<'s>(
                 let next = if contents {
                     code
                 } else {
-                    // (…template contents' null registry is none set once the node is out of them)
-                    let next = if code == TRACKING { UNSET } else { code };
+                    // (…template contents' null registry is none set once the node is out of them — and none set is null
+                    // in a document without a window's)
+                    let next = match code {
+                        TRACKING | UNSET => if out_of_inert { NULL } else { UNSET },
+                        _ => code,
+                    };
                     if next >= FIRST_REGISTRY && !scoped(next) {
                         // A window's registry is the new document's, tracked…
                         if next == window && !registry_change { next } else { UNSET }
