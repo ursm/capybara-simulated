@@ -488,22 +488,31 @@ fn credentials_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     }
 }
 
-// __dom.xhrFinal(state, contentType) -> `[mime, isXml, label]`: XHR "get a final MIME type" and "get a final encoding",
-// as the body is first read (from LOADING, when overrideMimeType() can no longer change them) — the override's type
+// __dom.xhrFinal(state, contentType) -> `[mime, isXml, label, document]`: XHR "get a final MIME type" and "get a final
+// encoding", as the body is first read (from LOADING, when overrideMimeType() can no longer change them) — the override's type
 // over the one the response's `Content-Type` gives (Fetch "extract a MIME type"), `text/xml` where it gives none (an
 // empty one, `bogus`, `application`), so it parses as XML (responsexml-media-type); whether that is an XML MIME type;
-// and the final encoding's label, the override's charset over the response's — null for none, or for one that names no
-// encoding.
+// the final encoding's label, the override's charset over the response's — null for none, or for one that names no
+// encoding; and whether it has a document response ("set a document response"): where its response type is `document`, of
+// an HTML or XML MIME type, or the default one, of an XML one alone (any other — text/plain — a null document:
+// responsexml-invalid-type; an HTML response under '' leaves responseXML null — a Turbo / AJAX HTML fetch pays no parse it
+// won't read).
 fn final_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let content_type = args.get(1).to_rust_string_lossy(scope);
     let Some(s) = state(scope, args.get(0)) else { return };
     let response = crate::mime::extract(&content_type);
-    let (overridden, override_charset) = match &s.borrow().override_mime {
+    let s = s.borrow();
+    let (overridden, override_charset) = match &s.override_mime {
         Some((essence, charset)) => (Some(essence.clone()), charset.clone()),
         None => (None, None),
     };
     let mime = overridden.or_else(|| response.as_ref().map(|r| r.essence.clone())).unwrap_or_else(|| "text/xml".into());
     let is_xml = crate::mime::is_xml(&mime);
+    let document = match RESPONSE_TYPES[s.response_type] {
+        "document" => is_xml || mime == "text/html",
+        "" => is_xml,
+        _ => false,
+    };
     // (…a label that names no encoding none at all — XHR "get a final encoding": "get an encoding" of it, failure null —
     // so an XML response's own declaration decides: Chrome reads `charset=""` and `charset=bogus` so)
     let label = override_charset
@@ -515,8 +524,8 @@ fn final_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         Some(l) => l.into(),
         None => v8::null(scope).into(),
     };
-    let is_xml = v8::Boolean::new(scope, is_xml).into();
-    rv.set(v8::Array::new_with_elements(scope, &[mime_value, is_xml, label_value]).into());
+    let items = [mime_value, v8::Boolean::new(scope, is_xml).into(), label_value, v8::Boolean::new(scope, document).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // __dom.xhrSend(state, uploadListened) -> the open() this send is of (its count, which `xhrCurrent` checks against), or
