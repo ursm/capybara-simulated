@@ -618,6 +618,16 @@ impl Sizing<'_> {
     fn limited(&self, item: &Contribution, size: f64) -> f64 {
         self.fixed_max(item.tracks).map_or(size, |max| size.min(max)).max(item.minimum)
     }
+    // What an `auto` minimum asks for an item: its minimum contribution, or its limited min-content one where the grid is
+    // sized under a constraint (§12.5) — but for an item of one track under a min-content one. Chrome, Firefox and WPT's
+    // grid-aspect-ratio-027 have the track as narrow as that item may be: a `1fr` one round a scroll container is empty.
+    fn at_least(&self, item: &Contribution) -> f64 {
+        match self.constraint {
+            Constraint::Layout => item.minimum,
+            Constraint::MinContent if item.tracks.len == 1 => item.minimum,
+            _ => self.limited(item, item.min_content),
+        }
+    }
     // §12.5: the base size and the growth limit of every track an item's content sizes — by the items in one track
     // each, then by the ones across more, the shorter spans first, then by those across a flexible one.
     fn resolve_intrinsic(&mut self, items: &[Contribution]) {
@@ -631,8 +641,7 @@ impl Sizing<'_> {
                 Min::Fixed(_) => 0.0,
                 Min::MinContent => item.min_content,
                 Min::MaxContent => item.max_content,
-                Min::Auto if self.constraint == Constraint::Layout => item.minimum,
-                Min::Auto => self.limited(item, item.min_content),
+                Min::Auto => self.at_least(item),
             };
             self.base[at] = self.base[at].max(base);
             let limit = match track.max {
@@ -693,8 +702,7 @@ impl Sizing<'_> {
                 continue;
             }
             let size = match step {
-                Step::IntrinsicMinimums if self.constraint == Constraint::Layout => item.minimum,
-                Step::IntrinsicMinimums => self.limited(item, item.min_content),
+                Step::IntrinsicMinimums => self.at_least(item),
                 Step::ContentMinimums | Step::IntrinsicMaximums => item.min_content,
                 Step::MaxContentMinimums if tracks.iter().any(|&at| self.tracks[at].min == Min::Auto) => self.limited(item, item.max_content),
                 Step::MaxContentMinimums | Step::MaxContentMaximums => item.max_content,

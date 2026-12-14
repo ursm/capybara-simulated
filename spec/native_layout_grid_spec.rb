@@ -1004,4 +1004,24 @@ RSpec.describe 'native layout grid' do
       '<div style="position:relative;height:80px"><img class=m width=30 height=20 style="position:absolute;inset:0;place-self:center"></div>' => [[135, 30, 30, 20]]
     )
   end
+
+  # An item alone in an `auto` or `fr` track gives a grid its minimum contribution as the grid is made as narrow as it goes:
+  # nothing of a scroll container, the `min-width` another declares. Chrome, Firefox and WPT (grid-aspect-ratio-027), where
+  # CSS Grid 2 §12.5 says the limited min-content contribution.
+  it 'sizes a grid as narrow as its items may be' do
+    expect_boxes(
+      '<div style="display:flex;width:30px"><div class="m" style="display:grid;grid-template-columns:1fr"><div class="m" style="overflow:auto">aaaaaaaa bb</div></div></div>' =>
+        [[0, 0, 30, 44], [0, 0, 30, 44]],
+      '<div style="display:flex;width:30px"><div class="m" style="display:grid"><div class="m" style="min-width:20px">aaaaaaaa bb</div><div class="m">cccc</div></div></div>' =>
+        [[0, 0, 38, 66], [0, 0, 38, 44], [0, 44, 38, 22]],
+      '<div style="display:flex;width:30px"><div class="m" style="display:grid"><div class="m">aaaaaaaa bb</div></div></div>' =>
+        [[0, 0, 77, 44], [0, 0, 77, 44]],
+      '<div class="m" style="display:grid;width:min-content;grid-template-columns:min-content"><div class="m" style="overflow:auto">aaaa bb</div></div>' =>
+        [[0, 0, 38, 44], [0, 0, 38, 44]],
+      '<div class="m" style="display:grid;width:max-content"><div class="m" style="min-width:0">aaaa bb</div></div>' =>
+        [[0, 0, 67, 22], [0, 0, 67, 22]],
+      '<div style="display:flex;height:130px"><div class="m" style="display:grid;grid-template-columns:50px 1fr;aspect-ratio:2"><div class="m" style="grid-column:2;overflow:auto"><div style="width:300px">b</div></div></div></div>' =>
+        [[0, 0, 260, 130], [50, 0, 210, 130]]
+    )
+  end
 end
