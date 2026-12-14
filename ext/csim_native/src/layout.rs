@@ -85,6 +85,10 @@ pub(crate) const GRID_BY_RATIO: u8 = 7;
 pub(crate) const GRID_BASELINE: u8 = 8;
 // …and one on any of them: `safe`, the start where there is no room for it.
 pub(crate) const GRID_SAFE: u8 = 16;
+// …and two on an out-of-flow box's (`Input::inset_self`): its containing block's axis runs back from the right, and it keeps
+// its own size in the room where `normal` fills that (a table).
+pub(crate) const GRID_REVERSED: u8 = 32;
+pub(crate) const GRID_OWN_SIZE: u8 = 64;
 // A table CAPTION keeps its own block / text display (measure lays out its subtree); it is identified
 // structurally as the table's only non-row/non-group child, not by a display code.
 
@@ -8756,16 +8760,25 @@ fn static_justify_lead(code: u8, free: f64) -> f64 {
     }
 }
 
-// Where an out-of-flow box's margin box, `size` long, starts in its containing block, `cb` long, aligned in the `room` its
-// insets leave from `start` on — one too long for that moved to stay inside the containing block too, as far as it fits
-// (CSS Box Alignment 3 §4.4, the default overflow alignment of an absolutely positioned box).
-fn aligned_between(start: f64, room: f64, size: f64, cb: f64, align: u8) -> f64 {
-    let at = start + (room - size) * align_frac(align, room - size, false);
-    if size <= room || align & GRID_SAFE != 0 {
-        return at;
+// Where an out-of-flow box, `size` long, starts in its containing block, `cb` long, between its insets, `start` and what is
+// `room` from it, and its used margins: an `auto` one takes the room it leaves, else its alignment places it — one too
+// long for the room moved to stay inside the containing block too, as far as it fits (CSS Box Alignment 3 §4.4, the default
+// overflow alignment of an absolutely positioned box), but not where that is `normal`, the start.
+fn between_insets(size: f64, [start, room, cb]: [f64; 3], margins: [f64; 2], autos: [bool; 2], align: u8) -> (f64, [f64; 2]) {
+    let side = align & !(GRID_REVERSED | GRID_OWN_SIZE);
+    if side == GRID_STRETCH || autos != [false; 2] {
+        let (at, margins) = item_place(size, room, margins, autos, GRID_STRETCH, align & GRID_REVERSED != 0);
+        return (start + at, margins);
     }
-    let (near, far) = (start.min(0.0), (start + room).max(cb));
-    at.min(far - size).max(near)
+    let outer = size + margins[0] + margins[1];
+    let at = start + (room - outer) * align_frac(side, room - outer, false);
+    let at = if outer <= room || side & GRID_SAFE != 0 {
+        at
+    } else {
+        let (near, far) = (start.min(0.0), (start + room).max(cb));
+        at.min(far - outer).max(near)
+    };
+    (at + margins[0], margins)
 }
 
 // Size and place an OUT-OF-FLOW box (§10.3.7 / §10.6.4) from its containing
@@ -8827,12 +8840,11 @@ fn place_out_of_flow(
     );
     let (ml, mr, mt, mb) = (Input::m(n.ml), Input::m(n.mr), Input::m(n.mt), Input::m(n.mb));
     // (…the box filling the room between BOTH insets of an axis — or, where its own alignment says another, its own size
-    // placed in it: CSS Positioned Layout 3 §4.1)
+    // placed in it, whatever its margins: CSS Positioned Layout 3 §4.1)
     let am = n.auto_margins;
     let (between, between_v) = (!is_auto(left) && !is_auto(right), !is_auto(top) && !is_auto(bottom));
-    let align_x = if between && am & 3 == 0 { n.inset_self[0] } else { GRID_STRETCH };
-    let align_y = if between_v && am & 12 == 0 { n.inset_self[1] } else { GRID_STRETCH };
-    let (stretched, stretched_v) = (between && align_x == GRID_STRETCH, between_v && align_y == GRID_STRETCH);
+    let fills = |axis: usize| n.inset_self[axis] & !GRID_REVERSED == GRID_STRETCH;
+    let (stretched, stretched_v) = (between && fills(0), between_v && fills(1));
     let or0 = |v: f64| if is_auto(v) { 0.0 } else { v };
     let avail_w = (cb_w - or0(left) - or0(right)).max(0.0);
     let avail_h = if between_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
@@ -8887,8 +8899,10 @@ fn place_out_of_flow(
     let imposed = if is_auto(n.height) && auto_h > 0.0 && !n.replaced && !ratio_sets_height { auto_h } else { f64::NAN };
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     let h = boxes[c].h;
-    let (mx_lead, mx_trail) = if stretched { auto_margin_split(am & 1 != 0, am & 2 != 0, ml, mr, avail_w, w) } else { (ml, mr) };
-    let (my_lead, my_trail) = if stretched_v { auto_margin_split(am & 4 != 0, am & 8 != 0, mt, mb, avail_h, h) } else { (mt, mb) };
+    let across = between.then(|| between_insets(w, [left, avail_w, cb_w], [ml, mr], [am & 1 != 0, am & 2 != 0], n.inset_self[0]));
+    let down = between_v.then(|| between_insets(h, [top, avail_h, cb_h], [mt, mb], [am & 4 != 0, am & 8 != 0], n.inset_self[1]));
+    let [mx_lead, mx_trail] = across.map_or([ml, mr], |(_, margins)| margins);
+    let [my_lead, my_trail] = down.map_or([mt, mb], |(_, margins)| margins);
     // The static position, in absolute coordinates: the parent's origin plus what it recorded, where the box's MARGIN
     // edge goes (§10.6.4) — or, for a flex
     // container, the box aligned as the line's sole item (§4.1: justify-content along the main axis, its own
@@ -8944,8 +8958,8 @@ fn place_out_of_flow(
     } else {
         (px + static_rx + mx_lead, py + static_ry + my_lead)
     };
-    let x = if between && align_x != GRID_STRETCH {
-        cb_x + aligned_between(left, avail_w, w + ml + mr, cb_w, align_x) + ml
+    let x = if let Some((at, _)) = across {
+        cb_x + at
     } else if !is_auto(left) {
         cb_x + left + mx_lead
     } else if !is_auto(right) {
@@ -8953,8 +8967,8 @@ fn place_out_of_flow(
     } else {
         static_x
     };
-    let y = if between_v && align_y != GRID_STRETCH {
-        cb_y + aligned_between(top, avail_h, h + mt + mb, cb_h, align_y) + mt
+    let y = if let Some((at, _)) = down {
+        cb_y + at
     } else if !is_auto(top) {
         cb_y + top + my_lead
     } else if !is_auto(bottom) {

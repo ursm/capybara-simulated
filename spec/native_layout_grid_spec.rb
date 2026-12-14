@@ -1024,4 +1024,44 @@ RSpec.describe 'native layout grid' do
         [[0, 0, 260, 130], [50, 0, 210, 130]]
     )
   end
+
+  # …which says what size it has there too, an `auto` margin only where it goes: one of `normal` fills the room, but a table,
+  # which keeps its content's size (CSS Positioned Layout 3 §4.1) — at the side its containing block's lines start from.
+  # Chrome's and Firefox's figures.
+  it 'sizes an absolutely positioned box between its insets by its own alignment' do
+    expect_boxes(
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;display:table">a</div></div>' =>
+        [[0, 0, 10, 22]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:10px 20px;display:table;margin:auto">a</div></div>' =>
+        [[145, 39, 10, 22]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;display:table;margin:5px;width:30px">a</div></div>' =>
+        [[5, 5, 30, 22]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;display:table;margin:5px;width:100%;height:100%">a</div></div>' =>
+        [[5, 5, 300, 100]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0;display:table;aspect-ratio:2">a</div></div>' =>
+        [[0, 0, 10, 22]],
+      '<div style="position:relative;height:100px;direction:rtl"><div class="m" style="position:absolute;inset:0;display:table">a</div></div>' =>
+        [[290, 0, 10, 22]],
+      '<div style="position:relative;width:100px;height:100px;margin:0 50px"><div class="m" style="position:absolute;inset:0;display:table">aaaaaaaaaaaaaaaaa</div></div>' =>
+        [[50, 0, 163, 22]],
+      '<div style="position:relative;width:100px;height:100px;margin:0 100px;direction:rtl"><div class="m" style="position:absolute;inset:0 20px;display:table">aaaaaaaaaaaa</div></div>' =>
+        [[65, 0, 115, 22]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;margin:auto;place-self:center">a</div></div>' =>
+        [[145, 39, 10, 22]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;margin-left:auto;place-self:start">a</div></div>' =>
+        [[290, 0, 10, 22]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;margin:auto">a</div></div>' =>
+        [[0, 0, 300, 100]],
+      '<div style="position:relative;height:100px;direction:rtl"><div class="m" style="position:absolute;inset:0;width:20px">a</div></div>' =>
+        [[280, 0, 20, 100]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;inset:0;width:20px;direction:rtl">a</div></div>' =>
+        [[0, 0, 20, 100]],
+      '<div style="position:relative;height:100px;direction:rtl"><div class="m" style="position:absolute;inset:0;width:20px;margin:0 5px 0 10px">a</div></div>' =>
+        [[275, 0, 20, 100]],
+      '<div style="position:relative;width:100px;height:100px;margin:0 100px;direction:rtl"><div class="m" style="position:absolute;inset:0;width:140px;margin:auto">a</div></div>' =>
+        [[60, 0, 140, 100]],
+      '<div style="position:relative;height:100px;direction:rtl"><div class="m" style="position:absolute;left:0;width:20px">a</div></div>' =>
+        [[0, 0, 20, 22]]
+    )
+  end
 end

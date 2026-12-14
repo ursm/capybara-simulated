@@ -3947,13 +3947,16 @@ impl<'a> Walk<'a> {
         r.rel_y = 0.0;
         // (…in the containing block's axes, where its own alignment is not `auto`, which is `normal` there: CSS Box Alignment 3
         // §6.1.1, §6.2.1)
+        // (…and `normal` fits a table to its content, §6.1.2 there)
         let reversed = cb.and_then(|cb| self.style(cb).ok()).is_some_and(|cb| starts_at_right(&cb));
-        let (across, down) = (pos.justify_self.0, pos.align_self.0);
-        let inset_self = [
-            safe_code(across, self_code(align_kw(across), false, reversed, starts_at_right(&style))),
-            safe_code(down, self_code(align_kw(down), false, false, false))
-        ];
-        self.inputs[at as usize].inset_self = inset_self;
+        let table = self.inputs[at as usize].display == crate::layout::DISPLAY_TABLE;
+        let code = |flags, reversed, own_reversed| {
+            let kw = align_kw(flags);
+            let own_size = if table && matches!(kw, Kw::Normal | Kw::Auto) { crate::layout::GRID_OWN_SIZE } else { 0 };
+            let run_back = if reversed { crate::layout::GRID_REVERSED } else { 0 };
+            safe_code(flags, self_code(kw, false, reversed, own_reversed)) | own_size | run_back
+        };
+        self.inputs[at as usize].inset_self = [code(pos.justify_self.0, reversed, starts_at_right(&style)), code(pos.align_self.0, false, false)];
         Ok(at)
     }
 
