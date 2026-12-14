@@ -1064,4 +1064,23 @@ RSpec.describe 'native layout grid' do
         [[0, 0, 20, 22]]
     )
   end
+
+  # An item of a preferred aspect ratio whose height is an intrinsic keyword is not stretched, and its ratio makes its width of no
+  # area's height; one whose ratio does make its width is as wide as its content at least (CSS Sizing 4 §5.3).
+  it 'makes no width of a height an item is not stretched to' do
+    expect_boxes(
+      '<div style="display:grid;width:100px;height:100px"><div class="m" style="height:min-content;aspect-ratio:2;overflow:clip"><div>x</div></div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:grid;width:100px;height:100px"><div class="m" style="height:min-content;aspect-ratio:2"><div>x</div></div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:grid;justify-content:start"><table class="m" style="border-spacing:0;height:min-content;aspect-ratio:2"><tr><td style="padding:0;height:50px"></td></tr></table></div>' =>
+        [[0, 0, 0, 50]],
+      '<div style="display:grid;justify-content:start"><div class="m" style="height:min-content;aspect-ratio:2"><div style="height:50px"></div></div></div>' =>
+        [[0, 0, 0, 50]],
+      '<div class="m" style="display:grid;width:10px"><div class="m" style="height:60%;aspect-ratio:1"><div class="m">aaaaaaaaaaa a a a a a a a a</div></div></div>' =>
+        [[0, 0, 10, 106], [0, 0, 106, 63], [0, 0, 106, 66]],
+      '<div class="m" style="display:grid;width:10px"><div class="m" style="display:grid;height:60%;aspect-ratio:1"><div class="m">aaaaaaaaaaa a a a a a a a a</div></div></div>' =>
+        [[0, 0, 10, 106], [0, 0, 106, 63], [0, 0, 106, 66]]
+    )
+  end
 end

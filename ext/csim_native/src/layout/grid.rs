@@ -952,7 +952,7 @@ impl Pass<'_> {
             return ask();
         }
         let item = self.inputs[c].get().with_percent_heights(area_h);
-        let stretched = is_auto(item.height) && matches!(item.grid_self[1], GRID_STRETCH | GRID_BY_RATIO);
+        let stretched = is_auto(item.height) && !item.height_kw && matches!(item.grid_self[1], GRID_STRETCH | GRID_BY_RATIO);
         let mut held = Held::new(self.inputs);
         held.hold(c, if stretched { item.with_imposed_height(stretched_height(&item, area_h)) } else { item });
         ask()
@@ -1322,7 +1322,10 @@ struct LaidItem {
 fn item_width(c: usize, item: &Input, [area_w, area_h]: [f64; 2], pass: Pass, failed: &std::cell::Cell<bool>) -> f64 {
     let Pass { inputs, runs, run_texts, grids, children } = pass;
     let room = (area_w - Input::m(item.ml) - Input::m(item.mr)).max(0.0);
-    let of_content = || pass.in_area(c, area_h, || content_sized_width(c, room, inputs, runs, run_texts, grids, children)).unwrap_or_else(|| {
+    // (…a keyword's, on a box of a preferred aspect ratio whose `normal` alignment is `start` (§6.2), whatever height its
+    // area has: its ratio makes no width of one it isn't stretched to)
+    let seen_h = if item.width_kw != 0 && item.grid_self[1] == GRID_BY_RATIO { f64::NAN } else { area_h };
+    let of_content = || pass.in_area(c, seen_h, || content_sized_width(c, room, inputs, runs, run_texts, grids, children)).unwrap_or_else(|| {
         failed.set(true);
         0.0
     });
@@ -1345,7 +1348,7 @@ fn item_width(c: usize, item: &Input, [area_w, area_h]: [f64; 2], pass: Pass, fa
         // row is 120 wide)
         resolve_width(&item.with_imposed_height(stretched_height(item, area_h)), area_w)
     } else {
-        resolve_width(item, area_w)
+        ratio_floor(c, resolve_width(item, area_w), inputs, runs, run_texts, grids, children)
     }
 }
 
