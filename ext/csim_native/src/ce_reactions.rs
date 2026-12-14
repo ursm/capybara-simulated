@@ -39,7 +39,7 @@ const CONNECTED: usize = 0;
 const DISCONNECTED: usize = 1;
 const CONNECTED_MOVE: usize = 2;
 #[allow(dead_code)]
-const ADOPTED: usize = 3;
+pub(crate) const ADOPTED: usize = 3;
 const ATTRIBUTE_CHANGED: usize = 4;
 const FORM_ASSOCIATED: usize = 5;
 #[allow(dead_code)]
@@ -1042,39 +1042,40 @@ fn ce_enqueue_upgrade(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     rv.set_bool(dom(scope).arena.ce_reactions.enqueue(id, element, upgrade, list));
 }
 
-// __dom.ceSubtreeHook(rootNid, which, args) -> whether the backup element queue's microtask is to be queued: `which`
-// enqueued with `args` for every custom element of the root's shadow-including inclusive descendants whose definition
-// has it, in shadow-including tree order — the connected, disconnected and adopted callbacks a tree change owes. With
+// __dom.ceSubtreeHook(rootNid, which) -> whether the backup element queue's microtask is to be queued: `which` enqueued
+// for every custom element of the root's shadow-including inclusive descendants whose definition
+// has it, in shadow-including tree order — the connected and disconnected callbacks a tree change owes. With
 // `which` CONNECTED_MOVE, an element whose definition has no connectedMoveCallback is owed its disconnected and connected
 // callbacks instead (HTML "Reactions to atomic move are called in order of element").
 fn ce_subtree_hook(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let which = args.get(1).int32_value(scope).unwrap_or(-1).max(0) as usize;
     let cid = realm_id(scope, &args);
-    let elements = realm(scope, cid).custom_elements_in(root);
-    if elements.is_empty() {
-        return rv.set_bool(false);
-    }
-    let list = held_list(scope, args.get(2));
     let mut queue = false;
-    for id in elements {
-        let weak: Vec<*const v8::Weak<v8::Value>> = {
-            let reactions = &dom(scope).arena.ce_reactions;
-            let mv = which == CONNECTED_MOVE && reactions.callback_of(id, CONNECTED_MOVE).is_none();
-            let order: &[usize] = if mv { &[DISCONNECTED, CONNECTED] } else { std::slice::from_ref(&which) };
-            order.iter().filter_map(|&w| reactions.callback_of(id, w)).collect()
-        };
-        let callbacks: Vec<v8::Global<v8::Value>> = weak.into_iter().filter_map(|w| weak_global(scope, Some(w))).collect();
-        if callbacks.is_empty() {
-            continue;
-        }
-        let element = crate::dom::node_value(scope, Some(id));
-        let element = v8::Global::new(scope, element);
-        for callback in callbacks {
-            queue |= dom(scope).arena.ce_reactions.enqueue(id, element.clone(), callback, list.clone());
-        }
+    for id in realm(scope, cid).custom_elements_in(root) {
+        queue |= enqueue_callback(scope, id, which, &[]);
     }
     rv.set_bool(queue);
+}
+// …enqueued for the one element `id`, its arguments `list`.
+pub(crate) fn enqueue_callback(scope: &mut v8::PinScope<'_, '_>, id: NodeId, which: usize, list: &[v8::Global<v8::Value>]) -> bool {
+    let weak: Vec<*const v8::Weak<v8::Value>> = {
+        let reactions = &dom(scope).arena.ce_reactions;
+        let mv = which == CONNECTED_MOVE && reactions.callback_of(id, CONNECTED_MOVE).is_none();
+        let order: &[usize] = if mv { &[DISCONNECTED, CONNECTED] } else { std::slice::from_ref(&which) };
+        order.iter().filter_map(|&w| reactions.callback_of(id, w)).collect()
+    };
+    let callbacks: Vec<v8::Global<v8::Value>> = weak.into_iter().filter_map(|w| weak_global(scope, Some(w))).collect();
+    if callbacks.is_empty() {
+        return false;
+    }
+    let element = crate::dom::node_value(scope, Some(id));
+    let element = v8::Global::new(scope, element);
+    let mut queue = false;
+    for callback in callbacks {
+        queue |= dom(scope).arena.ce_reactions.enqueue(id, element.clone(), callback, list.to_vec());
+    }
+    queue
 }
 
 // __dom.ceAttributeChanged(nid, element, localName, oldValue, value, namespace) -> whether the backup element queue's

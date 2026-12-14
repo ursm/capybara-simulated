@@ -1,49 +1,127 @@
-// DOM "adopt" (§4.5)'s walk: each of a subtree's shadow-including inclusive descendants — a host's shadow tree after the
-// host, before its children; not a template's contents, which go into the new document's inert template document (the
-// bindings') — given its new node document, and its custom element registry association what HTML has it be in it
-// ("adopt" step 3.2 and the registry's adopting steps), and a shadow root's adopted stylesheets dropped across documents
-// (construct-stylesheets: "adopting a shadow host will empty adoptedStyleSheets" — every one of them was constructed in
-// the document it leaves). What a node adopted has to do besides is the bindings': the names of its elements the new
-// realm's named properties answer by and its templates' contents; the walk hands back the nodes that may have something
-// to do.
+// DOM "adopt" (§4.5), from the document it changes: each of a subtree's shadow-including inclusive descendants — a
+// host's shadow tree after the host, before its children — given its new node document, and its custom element registry
+// association what the algorithm has it be in it, a shadow root's adopted stylesheets dropped (construct-stylesheets:
+// "adopting a shadow host will empty adoptedStyleSheets" — every one of them was constructed in the document it
+// leaves), a custom element's adoptedCallback enqueued and a template's adopting steps run (HTML §4.12.3), its contents
+// adopted into the new document's inert template document. What a node adopted has to do besides is the bindings': the
+// names of its elements the new realm's named properties answer by, and the cascade of a shadow root whose sheets went;
+// the op hands back the nodes that have it to do. And "clone a node"'s registries and documents for an imported clone.
 
-use crate::ce_reactions::{FIRST_REGISTRY, NULL, TRACKING, UNSET};
-use crate::dom::{nid_arg, nodes_value, realm, realm_id, NodeId, NodeKind};
+use crate::ce_reactions::{ADOPTED, FIRST_REGISTRY, NULL, TRACKING, UNSET};
+use crate::dom::{nid_arg, nodes_value, realm, realm_id, NodeId, NodeKind, STATE_CUSTOM};
 use crate::node_handle::NodeHandle;
+use std::rc::Rc;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "adoptInto", adopt_into, context_id);
     crate::dom::register(scope, ns, "importInto", import_into, context_id);
 }
 
-// What an adopt is: of a template's contents into another inert template document (`CONTENTS`: node documents alone, the
-// contents' registries as they are), into the same document (`SAME`), another one (`CROSS`), or another whose window
-// registry is another (`CROSS_REGISTRY`).
-const CONTENTS: u32 = 0;
-const SAME: u32 = 1;
-const CROSS: u32 = 2;
-const CROSS_REGISTRY: u32 = 3;
+// What the walk of a tree leaves to do for a node, in shadow-including tree order.
+enum Step {
+    // A custom element's adoptedCallback reaction…
+    Adopted(NodeId),
+    // …a template's contents adopted in their turn.
+    Contents(NodeId),
+}
+// The tree a step is of: the document it is adopted into, and its adoptedCallback's arguments — the old and the new.
+struct Tree<'s> {
+    doc: v8::Local<'s, v8::Object>,
+    documents: Vec<v8::Global<v8::Value>>,
+}
+// What one adopt found: the nodes the bindings have steps for, and whether the backup element queue's microtask is to
+// be queued.
+#[derive(Default)]
+struct Adoption {
+    named: Vec<NodeId>,
+    queue: bool,
+}
 
-// __dom.adoptInto(rootNid, document, kind, windowRegistry) -> the nodes of the walk with steps of the bindings' to run, as
-// `nodes_value` answers: across documents, the elements with an `id` or a `name`, the templates and the shadow roots
-// whose adopted stylesheets it emptied; of
-// template contents, the templates. `document` is the node document each node gets; `kind` what the adopt is (`CROSS`,
-// …); `windowRegistry` the document's window registry's code (0: none).
-fn adopt_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(root) = nid_arg(scope, &args, 0) else { return };
-    let doc = v8::Local::<v8::Object>::try_from(args.get(1)).ok();
-    let kind = args.get(2).uint32_value(scope).unwrap_or(SAME);
-    let cross = kind >= CROSS;
-    let registry_change = kind == CROSS_REGISTRY;
-    let window = args.get(3).uint32_value(scope).unwrap_or(UNSET);
+// __dom.adoptInto(node, document) -> undefined where `node`'s node document is `document` already (the template
+// contents' null registry it may have had no more its: an explicit adopt takes a node out of them), else `[queue, node,
+// …]` — DOM "adopt" past the removal from its parent: whether the backup element queue's microtask is to be queued, and
+// the nodes with steps of the bindings': the elements with an `id` or a `name`, and the shadow roots whose adopted
+// stylesheets it emptied.
+fn adopt_into<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
+    let Ok(doc) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
     let cid = realm_id(scope, &args);
+    let old = crate::editing::document_of(scope, root);
+    if old == Some(doc) {
+        return leave_contents(scope, cid, root);
+    }
+    let mut adoption = Adoption::default();
+    adopt(scope, cid, root, old, doc, &mut adoption);
+    if crate::dom::factory_threw(scope) {
+        return;
+    }
+    let mut out = vec![v8::Boolean::new(scope, adoption.queue).into()];
+    out.extend(adoption.named.iter().map(|&id| crate::dom::node_value(scope, Some(id))));
+    rv.set(v8::Array::new_with_elements(scope, &out).into());
+}
+
+// Each of `root`'s shadow-including inclusive descendants with the template contents' null registry given none set.
+fn leave_contents(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId) {
+    let arena = realm(scope, cid);
+    let mut tracking: Vec<*const NodeHandle> = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop().and_then(|id| arena.get(id)) {
+        tracking.extend(n.link.handle().filter(|h| h.registry() == TRACKING).map(std::ptr::from_ref));
+        stack.extend(n.children.iter().copied().chain(n.shadow_root));
+    }
+    for h in tracking {
+        // SAFETY: the handles of the nodes walked, which the arena holds while they are in its trees.
+        unsafe { &*h }.set_registry(scope, UNSET, None);
+    }
+}
+
+// `root`, out of any parent, adopted from `old` into `doc`, and each template's contents after it from one inert
+// template document into another's, before the nodes after the template — the steps left on a list, the last first, as
+// templates nest deeper than the stack goes.
+fn adopt<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    cid: i32,
+    root: NodeId,
+    old: Option<v8::Local<'s, v8::Object>>,
+    doc: v8::Local<'s, v8::Object>,
+    adoption: &mut Adoption,
+) {
+    let mut left = adopt_tree(scope, cid, root, old, doc, false, adoption);
+    while let Some((step, tree)) = left.pop() {
+        match step {
+            Step::Adopted(id) => adoption.queue |= crate::ce_reactions::enqueue_callback(scope, id, ADOPTED, &tree.documents),
+            Step::Contents(fragment) => {
+                let Some(inert) = inert_template_document(scope, tree.doc) else { return };
+                let old = crate::editing::document_of(scope, fragment);
+                if old != Some(inert) {
+                    left.extend(adopt_tree(scope, cid, fragment, old, inert, true, adoption));
+                }
+            }
+        }
+    }
+}
+// One tree of it — a template's contents (`contents`) keeping their registry associations as they are: its steps, the
+// last first.
+fn adopt_tree<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    cid: i32,
+    root: NodeId,
+    old: Option<v8::Local<'s, v8::Object>>,
+    doc: v8::Local<'s, v8::Object>,
+    contents: bool,
+    adoption: &mut Adoption,
+) -> Vec<(Step, Rc<Tree<'s>>)> {
+    // (…registries are re-pointed where the window registry changes: a frame's boot skeleton and its current document
+    // are of one window)
+    let window = window_registry_of(scope, doc);
+    let registry_change = old.map(|d| window_registry_of(scope, d)) != Some(window);
     let (handles, registries, steps, shadow_roots) = {
         let arena = realm(scope, cid);
         let reactions = &arena.ce_reactions;
         let scoped = |code: u32| code >= FIRST_REGISTRY && !reactions.is_window_registry(code);
         let mut handles: Vec<*const NodeHandle> = Vec::new();
         let mut registries: Vec<(*const NodeHandle, u32)> = Vec::new();
-        let mut steps: Vec<NodeId> = Vec::new();
+        let mut steps: Vec<Step> = Vec::new();
         let mut shadow_roots: Vec<NodeId> = Vec::new();
         // (…in tree order, each node with its parent's association as the walk left it — none for one with no parent or an
         // exclusive fragment's child — which a null element is asked for)
@@ -53,44 +131,45 @@ fn adopt_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             let Some(n) = arena.get(id) else { continue };
             let shadow_root = n.kind == NodeKind::Fragment && n.host.is_some();
             let mut decided = None;
-            if let Some(h) = n.link.handle().filter(|_| kind == CONTENTS) {
-                handles.push(h);
-            } else if let Some(h) = n.link.handle() {
+            if let Some(h) = n.link.handle() {
                 handles.push(h);
                 let code = h.registry();
-                // An explicit adopt takes a node out of template contents, even into the same document.
-                let mut next = if code == TRACKING { UNSET } else { code };
-                if cross {
-                    if next >= FIRST_REGISTRY && !scoped(next) && next != window {
-                        // A window's registry other than the new window's: the document's then.
-                        next = UNSET;
-                    } else if registry_change {
-                        if next >= FIRST_REGISTRY && !scoped(next) {
-                            next = UNSET;
-                        } else if shadow_root {
-                            // A shadow root's null is the document's, unless it keeps it (a declarative one's).
-                            if next == NULL && !h.keep_null() {
-                                next = UNSET;
-                            }
-                        } else if next == NULL {
-                            // A null element's is its parent's effective global registry (DOM "adopt" step 3.3.2) — a
-                            // root's or an exclusive fragment's child's the document's: the window's, which none set
-                            // tracks; none for a null or a scoped one — so one in a tree kept null stays null.
+                let next = if contents {
+                    code
+                } else {
+                    // (…template contents' null registry is none set once the node is out of them)
+                    let next = if code == TRACKING { UNSET } else { code };
+                    if next >= FIRST_REGISTRY && !scoped(next) {
+                        // A window's registry is the new document's, tracked…
+                        if next == window && !registry_change { next } else { UNSET }
+                    } else if next == NULL && registry_change {
+                        if shadow_root {
+                            // …a shadow root's null the document's too, unless it keeps it (a declarative one's)…
+                            if h.keep_null() { NULL } else { UNSET }
+                        } else {
+                            // …and a null element's its parent's effective global registry (step 3.3.2) — a root's or
+                            // an exclusive fragment's child's the document's: the window's, which none set tracks; none
+                            // for a null or a scoped one — so one in a tree kept null stays null.
                             let inherited = parent.unwrap_or(UNSET);
-                            next = if inherited == NULL || scoped(inherited) { NULL } else { UNSET };
+                            if inherited == NULL || scoped(inherited) { NULL } else { UNSET }
                         }
+                    } else {
+                        next
                     }
-                }
+                };
                 if next != code {
                     registries.push((h, next));
                 }
                 decided = Some(next);
             }
-            let template = n.is_html_named("template");
-            if (kind == CONTENTS && template) || (cross && (template || n.plain_attr("id").is_some() || n.plain_attr("name").is_some())) {
-                steps.push(id);
+            if n.state & STATE_CUSTOM != 0 {
+                steps.push(Step::Adopted(id));
             }
-            if cross && shadow_root {
+            steps.extend(n.template_content.map(Step::Contents));
+            if !contents && (n.plain_attr("id").is_some() || n.plain_attr("name").is_some()) {
+                adoption.named.push(id);
+            }
+            if shadow_root {
                 shadow_roots.push(id);
             }
             let own = (!(n.kind == NodeKind::Fragment && n.host.is_none())).then_some(decided.unwrap_or(UNSET));
@@ -100,7 +179,6 @@ fn adopt_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         (handles, registries, steps, shadow_roots)
     };
     // (…a shadow root's adopted list emptied — handed back too where it had sheets, as a change to its cascade)
-    let mut steps = steps;
     for sr in shadow_roots {
         let arena = &mut crate::dom::dom(scope).arena;
         if arena.adopted_sheets.remove(&sr).is_none() {
@@ -110,19 +188,33 @@ fn adopt_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         if let Some(objects) = handle.as_ref().and_then(|h| h.get()).and_then(|h| crate::node_handle::adopted_sheet_objects(scope, h, false)) {
             crate::dom::set_array_length(scope, objects, 0);
         }
-        steps.push(sr);
+        adoption.named.push(sr);
     }
     // (…the references set once the arena is let go of: setting one needs the scope)
     for h in handles {
         // SAFETY: the handles of the nodes walked, which the arena holds while they are in its trees; nothing between the
         // walk and here runs script or a collection.
-        unsafe { &*h }.set_document(scope, doc);
+        unsafe { &*h }.set_document(scope, Some(doc));
     }
     for (h, code) in registries {
         // SAFETY: as above. (…a code the walk gives is none set or the null registry, which holds no object)
         unsafe { &*h }.set_registry(scope, code, None);
     }
-    rv.set(nodes_value(scope, cid, &steps));
+    let documents = old.into_iter().chain([doc]).map(|d| v8::Global::new(scope, v8::Local::<v8::Value>::from(d))).collect();
+    let tree = Rc::new(Tree { doc, documents });
+    steps.into_iter().rev().map(|step| (step, tree.clone())).collect()
+}
+
+// The code of `doc`'s window registry (`UNSET` for a document without a browsing context).
+fn window_registry_of(scope: &mut v8::PinScope<'_, '_>, doc: v8::Local<'_, v8::Object>) -> u32 {
+    // SAFETY: the handle lives while its object, the caller's, does.
+    crate::node_handle::handle_of(scope, doc.into()).map_or(UNSET, |h| unsafe { h.as_ref() }.window_registry())
+}
+// `doc`'s associated inert template document, the bindings' to make: html_parse.rs `template_document`.
+fn inert_template_document<'s>(scope: &mut v8::PinScope<'s, '_>, doc: v8::Local<'_, v8::Object>) -> Option<v8::Local<'s, v8::Object>> {
+    let hook = crate::dom::host_step(scope, "inertTemplateDocument")?;
+    let recv = v8::undefined(scope).into();
+    hook.call(scope, recv, &[doc.into()]).and_then(|d| v8::Local::<v8::Object>::try_from(d).ok())
 }
 
 // __dom.importInto(rootNid, document, sourceInert, fallback, fallbackRegistry) -> the elements with an `id` or a `name` of a
@@ -182,13 +274,9 @@ fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         }
         (handles, contents, mapped, named)
     };
-    // (…in the new document's inert template document, the bindings' to make: html_parse.rs `template_document`)
+    // (…in the new document's inert template document)
     if !contents.is_empty() {
-        let inert = doc.zip(crate::dom::host_step(scope, "inertTemplateDocument")).and_then(|(doc, hook)| {
-            let recv = v8::undefined(scope).into();
-            hook.call(scope, recv, &[doc.into()])
-        });
-        let Some(inert) = inert.and_then(|d| v8::Local::<v8::Object>::try_from(d).ok()) else { return };
+        let Some(inert) = doc.and_then(|doc| inert_template_document(scope, doc)) else { return };
         for h in contents {
             // SAFETY: as below — the hook makes a document, and runs no script of a page's.
             unsafe { &*h }.set_document(scope, Some(inert));
