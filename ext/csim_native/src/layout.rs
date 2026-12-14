@@ -1019,14 +1019,14 @@ impl Input {
         let floored = inline || (self.aspect > 0.0 && is_auto(self.height));
         self.definite_content_h().unwrap_or(if floored { self.content_h_or_floor() } else { f64::NAN })
     }
-    // The content height a flex COLUMN's free space is measured in: the definite content height, else a positive min-height
-    // FLOOR, else NaN (nothing to measure against).
+    // The content height a flex COLUMN's free space is measured in: the definite content height, else a min-height FLOOR — a
+    // positive one, or what its aspect ratio makes of its width, whatever that is — else NaN (nothing to measure against).
     fn content_h_or_floor(&self) -> f64 {
         if let Some(h) = self.definite_content_h() {
             return h;
         }
         let to_border = |v: f64| if is_auto(v) || self.border_box { v } else { v + self.edges_y() };
-        if is_auto(self.min_h) || self.min_h <= 0.0 { f64::NAN } else { (to_border(self.min_h) - self.edges_y()).max(0.0) }
+        if is_auto(self.min_h) || (self.min_h <= 0.0 && !(self.aspect > 0.0)) { f64::NAN } else { (to_border(self.min_h) - self.edges_y()).max(0.0) }
     }
     // This box with its percentage sizes resolved against a containing block of `cb_w` × `cb_h` (NaN = an
     // indefinite height: a percentage height is then `auto`, a percentage min / max-height no clamp).
