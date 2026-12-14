@@ -1936,4 +1936,22 @@ RSpec.describe 'native layout flex' do
         [[0, 0, 10, 62], [0, 0, 10, 31]]
     )
   end
+
+  # An item is as wide as its ratio makes of the height it flexed to, one of a keyword width too — and as it was where it did
+  # not.
+  it 'leaves the width of an item of a ratio that did not flex' do
+    expect_boxes(
+      '<div class="m" style="display:flex;flex-direction:column"><div class="m" style="aspect-ratio:1/2;align-self:start;display:flex"><canvas class="m" width="40" height="20"></canvas></div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 40, 80], [0, 0, 160, 80]],
+      '<div class="m" style="display:flex;flex-direction:column;height:200px"><div class="m" style="width:min-content;aspect-ratio:2;flex:1">a</div></div>' =>
+        [[0, 0, 300, 200], [0, 0, 400, 200]],
+      '<div class="m" style="display:flex;flex-direction:column;flex-wrap:wrap;max-height:100px"><table class="m" style="border-spacing:0"><caption>cp</caption><tr><td style="padding:0"><div style="width:70px;height:30px"></div></table><div class="m" style="height:75px"></div></div>' =>
+        [[0, 0, 300, 75], [0, 0, 185, 52], [185, 0, 115, 75]],
+      # (Chrome has the table 70 tall, its caption in that; Firefox 92 as here)
+      '<div class="m" style="display:flex;flex-direction:column;align-items:start"><table class="m" style="border-spacing:0;aspect-ratio:1;width:max-content"><caption>c</caption><tr><td style="padding:0"><div style="width:70px;height:30px"></div></table></div>' =>
+        [[0, 0, 300, 92], [0, 0, 70, 92]],
+      '<div class="m" style="display:flex;flex-direction:column;align-items:start"><table class="m" style="border-spacing:0;aspect-ratio:2;height:100%"><tr><td style="padding:0"><canvas width="20" height="60" style="display:block"></canvas></table></div>' =>
+        [[0, 0, 300, 60], [0, 0, 120, 60]]
+    )
+  end
 end

@@ -6120,32 +6120,39 @@ fn flex_column_sizes(
             let h = heights[j];
             let (c, k) = (kids[p], inputs[kids[p]].get());
             // An item neither stretched nor of a width of its own is as wide as its ratio makes of the height it flexed to
-            // (Chrome and Firefox: a `flex: 1; align-self: start` 20x10 canvas is 120 wide in a 60px column).
-            let reshaped = !multiline && !k.flex_stretch && is_auto(k.width) && k.width_kw == 0 && h != decl_h[p] && (k.aspect > 0.0 || (k.replaced && k.ratio));
-            if reshaped {
+            // (Chrome and Firefox: a `flex: 1; align-self: start` 20x10 canvas is 120 wide in a 60px column) — and as it is of
+            // itself at the height that makes, or a table of no height of its own at the one its caption and rows do.
+            let reshapes = !multiline && !k.flex_stretch && is_auto(k.width) && h != decl_h[p] && (k.aspect > 0.0 || (k.replaced && k.ratio));
+            let as_is = k.display == DISPLAY_TABLE && !k.height_kw && !k.pct_h_decl && measured[p].is_some_and(|m| m.h == h);
+            let reshaped = reshapes && !as_is && own_height(p, &width)? != h;
+            if reshapes && !reshaped {
+                width[p] = own_width(p, &width)?;
+            } else if reshaped {
                 let mut held = Held::new(inputs);
                 held.hold(c, k.with_imposed_height(h));
                 width[p] = ratio_floor(c, used_width(&inputs[c].get(), width[p]), inputs, runs, run_texts, grids, children);
             }
             // An item that ended up at EXACTLY the height its own measure produced keeps that auto-height layout,
-            // definite column or not — unless that measure is no answer to a definite question (its own min/max-height CLAMPED it, or a percentage height in
-            // it read the indefinite basis as nothing), in a definite column: the height is imposed there and the
-            // content is laid out again against the height it came to — a `height: 50%` inside a `min-height: 60%` item
-            // resolves against the 90 it was floored to (Chrome 45), and a `height: 40%` image in a flexed item against
-            // its flexed height. (A DECLARED height imposes itself only where the base came from it: a `flex-basis:
-            // content` / keyword item's base is its content's, the declaration set aside, and one that comes to exactly
-            // that is laid out at auto like any measured item — Chrome: a `height: 50%` child of a `flex: 1 1 content;
-            // height: 200px` item that flexed to its 50px content is 0 tall, not 25.)
-            // (…and an INLINE size is definite always: the main size of a container whose inline axis runs down, or that of an
-            // item whose own does, csswg-drafts #1679)
+            // definite column or not — unless that measure is no answer to a definite question (its own min/max-height
+            // CLAMPED it, or a percentage height in it read the indefinite basis as nothing), in a definite column: the
+            // height is imposed there and the content is laid out again against the height it came to — a `height: 50%`
+            // inside a `min-height: 60%` item resolves against the 90 it was floored to (Chrome 45), and a `height: 40%`
+            // image in a flexed item against its flexed height. (A DECLARED height imposes itself only where the base came
+            // from it: a `flex-basis: content` / keyword item's base is its content's, the declaration set aside, and one
+            // that comes to exactly that is laid out at auto like any measured item — Chrome: a `height: 50%` child of a
+            // `flex: 1 1 content; height: 200px` item that flexed to its 50px content is 0 tall, not 25.)
+            // (…and an INLINE size is definite always: the main size of a container whose inline axis runs down, or that of
+            // an item whose own does, csswg-drafts #1679)
             let definite = !percentage_h.is_nan() || inline_is_y || k.block_axis_is_x;
             let imposed = restretched[p] || reshaped || (!is_auto(decl_h[p]) && !base_measured[p]) ||
                           measured[p].map_or(true, |m| m.w != width[p] || m.h != h || (definite && m.stale));
+            // (…a table never `AsTall`: that holds the box between bounds, and the bounds of a table are its grid's, its
+            // caption not in them)
             let relaid = if !imposed {
                 (!measured[p].is_some_and(|m| m.stands)).then_some(Relaid::AtAuto)
             } else if !base_measured[p] && h == base[p] {
                 Some(Relaid::AtBase(h))
-            } else if base_measured[p] && !definite {
+            } else if base_measured[p] && !definite && k.display != DISPLAY_TABLE {
                 Some(Relaid::AsTall(h))
             } else {
                 Some(Relaid::Flexed(h))
