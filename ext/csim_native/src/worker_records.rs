@@ -333,22 +333,29 @@ impl WorkerHost {
         drop(records);
         self.stirred.notify_all();
     }
-    // #worker_identity(handle, partition, keeps_site, site_for_cookies, creator_key, cluster_key, group, isolated, secure,
-    // referrer_policy) — what its requests and its realm carry, as it was made (`Identity`): `keeps_site` false for a
-    // worker that keeps no site for cookies of its own (a service worker), `site_for_cookies` nil for an opaque one's; its
-    // agent cluster (HTML "obtain a dedicated/shared worker agent") a dedicated worker's its creator's, `cluster_key`, a
+    // #worker_identity(handle, partition, site_for_cookies, creator_key, cluster_key, group, isolated, secure,
+    // referrer_policy) — what its requests and its realm carry, as it was made (`Identity`): its site for cookies its
+    // creator's document's, `site_for_cookies` (nil for an opaque one's) — a nested worker's its parent's — none where its
+    // creator's origin is opaque (a sandboxed frame's), and none of its own a service worker's; its agent cluster (HTML "obtain a dedicated/shared worker agent") a dedicated worker's its creator's, `cluster_key`, a
     // shared or service worker's one of its own in the browsing context group `group` (its record made first:
     // `#worker_new`); `referrer_policy` its creator's, which a blob: script's worker keeps (its policy container a clone
     // of its creator's) and the response of any other's replaces (`worker_script_policy`).
     #[allow(clippy::too_many_arguments)]
-    fn worker_identity(&self, handle: i64, partition: String, keeps_site: bool, site_for_cookies: Option<String>, creator_key: Option<String>, cluster_key: Option<String>, group: String, isolated: bool, secure: bool, referrer_policy: String) {
+    fn worker_identity(&self, handle: i64, partition: String, site_for_cookies: Option<String>, creator_key: Option<String>, cluster_key: Option<String>, group: String, isolated: bool, secure: bool, referrer_policy: String) {
         let mut records = self.records();
-        let cluster_key = match records.map.get(&handle).map(|r| r.kind) {
+        let (kind, parent) = records.map.get(&handle).map_or((None, None), |r| (Some(r.kind), r.parent));
+        let site_for_cookies = match (kind, parent) {
+            (Some(Kind::Service), _) => None,
+            _ if creator_key.as_deref().is_some_and(crate::realm_location::is_opaque_origin_key) => Some(None),
+            (_, Some(parent)) => Some(records.identities.get(&parent).and_then(|i| i.site_for_cookies.clone().flatten())),
+            _ => Some(site_for_cookies),
+        };
+        let cluster_key = match kind {
             Some(Kind::Shared | Kind::Service) => Some(format!("{group}|worker:{handle}")),
             _ => cluster_key,
         };
         let referrer_policy = crate::url_ops::known_policy(&referrer_policy);
-        let identity = Identity { partition, site_for_cookies: keeps_site.then_some(site_for_cookies), creator_key, cluster_key, isolated, secure, referrer_policy, creator_policy: referrer_policy };
+        let identity = Identity { partition, site_for_cookies, creator_key, cluster_key, isolated, secure, referrer_policy, creator_policy: referrer_policy };
         records.identities.insert(handle, identity);
     }
     // #worker_script_policy(handle, policy) — its script came of a response that sets referrer policy `policy` ('' none):
@@ -998,7 +1005,7 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_unmade", method!(WorkerHost::worker_unmade, 1))?;
     class.define_method("workers_clear", method!(WorkerHost::workers_clear, 0))?;
     class.define_method("worker_kind", method!(WorkerHost::worker_kind, 1))?;
-    class.define_method("worker_identity", method!(WorkerHost::worker_identity, 10))?;
+    class.define_method("worker_identity", method!(WorkerHost::worker_identity, 9))?;
     class.define_method("worker_script_policy", method!(WorkerHost::worker_script_policy, 2))?;
     class.define_method("worker_referrer_policy", method!(WorkerHost::worker_referrer_policy, 1))?;
     class.define_method("worker_module_policy", method!(WorkerHost::worker_module_policy, 1))?;
@@ -1282,12 +1289,20 @@ mod tests {
     #[test]
     fn a_worker_s_identity_outlives_its_record_until_the_reset() {
         let host = host_with("dedicated");
-        host.worker_identity(1, "https://a.test".into(), true, None, Some("https://a.test".into()), None, String::new(), false, true, String::new());
+        host.worker_identity(1, "https://a.test".into(), None, Some("https://a.test".into()), None, String::new(), false, true, String::new());
         host.worker_drop(1);
         assert_eq!(host.worker_partition(1).as_deref(), Some("https://a.test"));
         assert_eq!(host.worker_site_for_cookies(1), Some((None,)));
-        host.worker_identity(2, String::new(), false, Some("x".into()), None, None, String::new(), false, true, String::new());
-        assert_eq!(host.worker_site_for_cookies(2), None);
+        // (…a service worker keeps none; a nested worker its parent's, none of an opaque origin's creator)
+        let identity = |handle, kind: &str, parent, site: Option<&str>, creator_key: &str| {
+            host.worker_new(handle, kind.into(), parent, 0, "u".into(), 0.0, 0.0, 0.0, 0.0, 0.0);
+            host.worker_identity(handle, String::new(), site.map(Into::into), Some(creator_key.into()), None, String::new(), false, true, String::new());
+            host.worker_site_for_cookies(handle)
+        };
+        assert_eq!(identity(2, "service", None, Some("x"), "https://a.test"), None);
+        assert_eq!(identity(3, "dedicated", None, Some("x"), "https://a.test"), Some((Some("x".into()),)));
+        assert_eq!(identity(4, "dedicated", Some(3), None, "https://a.test"), Some((Some("x".into()),)));
+        assert_eq!(identity(5, "dedicated", Some(3), None, &crate::realm_location::opaque_origin_key("t".into())), Some((None,)));
         host.workers_clear();
         assert_eq!(host.worker_partition(1), None);
     }

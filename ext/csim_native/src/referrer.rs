@@ -182,7 +182,6 @@ impl RedirectTaint {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "requestClient", request_client_op, context_id);
     register(scope, ns, "navigationSource", navigation_source_op, context_id);
-    register(scope, ns, "siteForCookies", site_for_cookies_op, context_id);
     register(scope, ns, "documentCookieURL", document_cookie_url_op, context_id);
     register(scope, ns, "ancestorDocuments", ancestor_documents_op, context_id);
 }
@@ -429,7 +428,7 @@ fn chain_site_for_cookies(documents: &[Option<String>]) -> Option<String> {
 }
 // …of realm `r`'s document: each by its origin, an about:blank or srcdoc one's its creator's (an about:blank popup's its
 // opener's) — None where one is gone.
-fn site_for_cookies(arena: &mut RealmArena, r: i32) -> Option<String> {
+pub(crate) fn site_for_cookies(arena: &mut RealmArena, r: i32) -> Option<String> {
     chain_site_for_cookies(&document_chain(arena, r, true, known_document))
 }
 // What `read` says of the documents of realm `r`'s ancestors (`known_document`'s origin, `known_origin_key`'s key), up
@@ -452,13 +451,6 @@ pub(crate) fn ancestors_of_document(arena: &mut RealmArena, r: i32) -> (bool, Op
     let keys = document_chain(arena, r, true, known_origin_key);
     let cross_origin = keys.iter().any(|key| key.is_none() || *key != keys[0]);
     (cross_origin, document_chain(arena, r, false, known_document).pop().flatten())
-}
-// __dom.siteForCookies(realm) -> `site_for_cookies`, undefined for none.
-fn site_for_cookies_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let r = args.get(0).int32_value(scope).unwrap_or(0);
-    if let Some(site) = site_for_cookies(&mut dom(scope).arena, r) {
-        rv.set(v8::String::new(scope, &site).unwrap().into());
-    }
 }
 // __dom.ancestorDocuments(realm, own) -> `document_chain` (null for one not known): what a request its document makes
 // is cross-site for cookies by (fetch_hop.rs `Client::cross_site`), besides its client; by its own too where the client

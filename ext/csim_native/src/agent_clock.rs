@@ -327,7 +327,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register_fast(scope, ns, "dateNow", date_now, DATE_NOW_FAST, context_id);
     register_fast(scope, ns, "perfNow", perf_now_op, PERF_NOW_FAST, context_id);
     register(scope, ns, "realmTime", realm_time, context_id);
-    register(scope, ns, "workerOrigin", worker_origin, context_id);
+    register(scope, ns, "workerOrigin", worker_origin_op, context_id);
     register(scope, ns, "wireNow", wire_now, context_id);
     register(scope, ns, "windowTimeHere", window_time_here, context_id);
     register(scope, ns, "spentSince", spent_since, context_id);
@@ -452,15 +452,13 @@ fn realm_time(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set_double(read.epoch + read.hr_now());
 }
 
-// __dom.workerOrigin(open) -> `[at, date, shift, travel]`: what a worker the calling realm makes now begins its clock
-// with (Browser#worker_spawn, worker_records.rs) — the event loop's virtual time, a window's (null for a worker's realm:
+// What a worker realm `cid` makes now begins its clock with (Browser#worker_spawn, worker_records.rs), `[at, date, shift,
+// travel]` — the event loop's virtual time, a window's (null for a worker's realm:
 // its window's clock, which the host reads), and the realm's time origin's reading of now, before any offset (its
 // `Date`'s, a worker's on its window's clock); how far the agent's `Date` scale stands ahead of it (`agent_shift_of`);
 // and the host's offset its time origin holds (`TimeOrigin::travel`). A read that opens the agent's script turn where
 // `open` — a page's script's, `new Worker()`'s — and none for the host's, a service worker's its job makes between tasks.
-fn worker_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let open = args.get(0).is_true();
-    let cid = realm_id(scope, &args);
+pub(crate) fn worker_origin<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, open: bool) -> v8::Local<'s, v8::Array> {
     let d = dom(scope);
     let virtual_now = d.arena.event_loop.clock;
     let mut read = read(d, cid, open);
@@ -468,7 +466,12 @@ fn worker_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let shift = agent_shift_of(d, cid);
     let at: v8::Local<'_, v8::Value> = if worker { v8::null(scope).into() } else { v8::Number::new(scope, virtual_now).into() };
     let items = [at, v8::Number::new(scope, date).into(), v8::Number::new(scope, shift).into(), v8::Number::new(scope, travel).into()];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    v8::Array::new_with_elements(scope, &items)
+}
+// __dom.workerOrigin() -> the calling realm's, for a worker its host makes.
+fn worker_origin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope, &args);
+    rv.set(worker_origin(scope, cid, false).into());
 }
 
 // Realm `cid`'s own time, no hold of a message's in it (`Read::own`).

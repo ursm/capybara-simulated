@@ -60,4 +60,18 @@ RSpec.describe 'a subresource request\'s referrer' do
     expect(worker).to include(['/sw/t.js', page])
     expect(referers.fetch('/sw/t.js')).to eq(page)
   end
+
+  # (…the script request of a worker it makes too, the client the document that makes it: HTML "run a worker")
+  it "is a srcdoc document's container's URL for the worker it makes" do
+    session = simulated_session(app)
+    session.visit '/host'
+    session.execute_script(<<~JS)
+      const f = document.createElement('iframe');
+      f.srcdoc = '<script>new Worker("/worker.js").onerror = () => { parent.ran = true; };<' + '/script>';
+      document.body.append(f);
+    JS
+    # (the script it is given has no `window` to set: its error is the sign it was fetched and ran)
+    expect(poll_until { session.evaluate_script('window.ran') }).to be(true)
+    expect(referers['/worker.js']).to eq("#{session.evaluate_script('location.origin')}/host")
+  end
 end

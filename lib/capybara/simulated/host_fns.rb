@@ -97,25 +97,26 @@ module Capybara
         'clientId'                     => ->(b, realm) { b.client_id(realm) },
         # (…this window's page set closing by its script, its close a task of its own)
         'windowClose'                  => ->(b) { b.script_close; nil },
-        # A worker made (workers.js `spawnWorker`): its script URL, whether it is a shared one, the origin key of the context
-        # making it, the CREATING realm (the worker dies when it is discarded; -(a worker's handle) for a nested one), that
-        # context's CURRENT controller handle, which a DEDICATED worker inherits rather than scope-matching its own — often
-        # opaque (blob:/data:) — script URL (0 when the creator is uncontrolled), and the rest Browser#worker_spawn's.
+        # A worker made (workers.js `spawnWorker`), as its creator's realm has it (worker_creation.rs).
         'workerSpawn'                  => lambda {|b, r|
           b.worker_spawn(
             r['url'],
-            shared:            r['shared'] == true,
+            shared:            r['shared'],
+            realm_id:          r['realm'],
+            client_url:        r['clientUrl'],
+            client_origin:     r['clientOrigin'],
+            policy:            r['policy'],
             creator_key:       r['creatorKey'],
-            realm_id:          r['realm'].to_i,
-            controller_handle: r['controller'].to_i,
-            script_type:       r['type'],
-            name:              r['name'].to_s,
             cluster_key:       r['cluster'],
-            isolated:          r['isolated'] == true,
-            origin:            r['origin'],
+            site:              r['site'],
+            site_for_cookies:  r['siteForCookies'],
+            controller_handle: r['controller'],
+            script_type:       r['type'],
+            name:              r['name'],
             credentials:       r['credentials'],
-            secure:            r['secure'] == true,
-            site_for_cookies:  r['siteForCookies']
+            isolated:          r['isolated'],
+            secure:            r['secure'],
+            origin:            r['origin']
           )
         },
         # A register(), update() or unregister(), scheduled as a job at its scope (see sw_schedule_job), and the job run, the

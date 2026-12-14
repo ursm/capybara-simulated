@@ -3656,6 +3656,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::sw_request::install(scope, ns, context_id);
     crate::sw_registry::install(scope, ns, context_id);
     crate::sw_objects::install(scope, ns, context_id);
+    crate::worker_creation::install(scope, ns, context_id);
     crate::fetch_rules::install(scope, ns, context_id);
     crate::subresource_plan::install(scope, ns, context_id);
     crate::headers::install(scope, ns, context_id);

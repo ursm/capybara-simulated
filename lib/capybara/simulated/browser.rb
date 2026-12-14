@@ -4870,30 +4870,28 @@ module Capybara
       # worker's `workerPostMessage` host fn closes over its
       # handle and routes outgoing messages onto a shared outbox the
       # main settle drains.
-      # (…`cluster_key` the agent cluster key of the context making it, which a dedicated worker's is: realm_location.rs
-      # `agent_cluster_key`)
-      # (…`isolated` whether the context that creates it is cross-origin isolated, which a dedicated or shared one is too:
-      # its realm's own — a window's of a browsing context group its page left keeping its group's)
+      # (…what it takes of the context that makes it — `realm_id`, `client_url`, `client_origin`, `policy`, `creator_key`,
+      # `cluster_key`, `site`, `site_for_cookies`, `controller_handle`, `isolated`, `secure`, `origin` — that context's to
+      # say: worker_creation.rs. A service worker's are its job's: its registration's site, its job's client's policy, and no
+      # `origin`, the window's time now its own)
       # (…`credentials` the credentials mode its options name: a module worker's script and imports are fetched by it, and
       # a shared one's is the mode another connecting to it must be of; a classic one's script is `same-origin`'s)
-      # (…`secure` whether the context that creates it is a secure context, which a dedicated or shared one is as its owner is
-      # — HTML "is a secure context", of its owner set[0] — and a service worker always)
-      def worker_spawn(url, shared: false, service: false, creator_key: nil, realm_id: 0, controller_handle: 0, sw_scope: nil, sw_registration: 0, script_type: nil, update_via_cache: nil, name: '', cluster_key: nil, credentials: nil,
-                       sw_body: nil, sw_imports: nil, sw_policy: nil, sw_client_policy: nil, site: nil, isolated: false, secure: true, origin: nil, site_for_cookies: nil)
+      def worker_spawn(target, site:, creator_key:, policy:, shared: false, service: false, realm_id: 0, client_url: nil, client_origin: nil, cluster_key: nil, site_for_cookies: nil, controller_handle: 0,
+                       script_type: nil, name: '', credentials: nil, isolated: false, secure: true, origin: nil,
+                       sw_scope: nil, sw_registration: 0, update_via_cache: nil, sw_body: nil, sw_imports: nil, sw_policy: nil)
         # A NEGATIVE realm_id is the worker-parent convention (a NESTED worker — `new
         # Worker` inside a worker isolate tags -(its own handle)): the spawn runs on the
         # PARENT WORKER's thread, so record the creator, route the child's messages back
         # through the parent's isolate, and die with it (worker_terminate cascade).
-        parent_worker = realm_id.to_i.negative? ? -realm_id.to_i : nil
+        parent_worker = realm_id.negative? ? -realm_id : nil
         # The handle counter is bumped from worker threads too (nested spawns) — lock it.
         handle = @worker_init_lock.synchronize { @worker_seq += 1 }
-        target = parent_worker ? url.to_s : resolve_against_current(url.to_s)
         # A worker script from a blob: URL in a DIFFERENT storage partition than this
         # context can't be created (cross-partition-worker-creation): the worker would
         # run in the creating context's partition, not the blob's. Deliver an error so
         # Worker/SharedWorker fires `onerror`, and spawn no thread. The handle is still
         # >0 so the JS registers the worker and the queued __error reaches it.
-        if target.start_with?('blob:') && @driver.respond_to?(:cross_partition_blob?) && @driver.cross_partition_blob?(target, self, realm_id.to_i)
+        if target.start_with?('blob:') && @driver.respond_to?(:cross_partition_blob?) && @driver.cross_partition_blob?(target, self, realm_id)
           return worker_fail(handle, 'Worker creation from a cross-partition blob URL is blocked', parent_worker)
         end
         inbox  = WorkerInbox.new(@worker_host, handle)
@@ -4902,16 +4900,13 @@ module Capybara
         # its script URL, or the creator's controller for an opaque blob:/data: script).
         # Computed once here on the registry-owning thread; run_worker installs it into the
         # isolate and the registry records it below.
-        # (…of its storage key: its owner's top-level site — the creating document's, a nested worker's parent's, a service
-        # worker's its registration's, `site`)
-        site ||= parent_worker ? @worker_host.worker_partition(parent_worker) : blob_partition_site(realm_id.to_i)
         # A SharedWorker connects to the shared worker of its constructor URL and name in its storage key where one runs —
         # HTML "SharedWorker constructor" (worker_host.rs `shared_worker`) — no worker of its own spawned: its realm one
         # more of the worker's owners, its port posted to it as a connection (workers.js). One of another type or credentials
         # mode fails the constructor's worker: an `error` event, no connection (Chrome 156 and Firefox 159 alike); and so
         # does one whose secure context is not as the caller's (HTML, "If workerIsSecureContext is not callerIsSecureContext").
         if shared
-          found = @worker_host.shared_worker(handle, url.to_s, name.to_s, creator_key.to_s, site.to_s, worker_type(script_type), credentials.to_s, secure == true, realm_id.to_i) do |h|
+          found = @worker_host.shared_worker(handle, target, name, creator_key, site, worker_type(script_type), credentials.to_s, secure, realm_id) do |h|
             !@worker_host.worker_alive?(h) || @worker_host.worker_stopping?(h)
           end
           return worker_fail(handle, 'The shared worker is of another type or credentials mode') if found == -1
@@ -4919,7 +4914,7 @@ module Capybara
           return found unless found == handle
         end
         # (…its controller a worker client's: sw_registry.rs `worker_client_controller_for_ruby`)
-        ctrl = service ? 0 : Native.sw_worker_client_controller(@sw_partition, site.to_s, target, shared, controller_handle.to_i).to_i
+        ctrl = service ? 0 : Native.sw_worker_client_controller(@sw_partition, site, target, shared, controller_handle).to_i
         # A module worker's scripts are requested in the credentials mode its options give — its main script and its
         # imports alike — a classic worker's in `same-origin` (HTML "fetch a module worker script graph", "fetch a classic
         # worker script").
@@ -4927,21 +4922,10 @@ module Capybara
         # An HTTP(S) script is fetched on the worker's own thread, as HTML "run a worker" fetches it — in parallel, its creator
         # going on meanwhile — through the service worker whose scope it is in (`worker_script_fetch`): the request its
         # creator's, a same-origin GET of the worker's destination.
-        # (…as its creator's document requests it: its URL the referrer, its origin the request's)
-        # (…its creator's referrer policy — its policy container's, a parent worker's its script's response's — which its
-        # script's request and its module graph are made under, and a blob: script's worker keeps as its own; a service
-        # worker's its job's client's, `sw_client_policy`, its own its script resource's response's, `sw_policy`)
-        policy = if service then sw_client_policy.to_s
-                 elsif parent_worker then @worker_host.worker_referrer_policy(parent_worker)
-                 else client_for(realm_id)[:policy]
-                 end
-        script_fetch = if !service && http_url?(target)
-          {
-            client_url:      parent_worker ? @worker_host.worker_url(parent_worker) : frame_realm_url(realm_id),
-            client_origin:   Native.opaque_origin_key?(creator_key.to_s) ? 'null' : creator_key,
-            referrer_policy: policy
-          }
-        end
+        # (…`policy` its creator's referrer policy, its policy container's, which its script's request and its module graph
+        # are made under, and a blob: script's worker keeps as its own; a service worker's its job's client's, its own its
+        # script resource's response's, `sw_policy`)
+        script_fetch = ({client_url: client_url, client_origin: client_origin, referrer_policy: policy} if !service && http_url?(target))
         # Any other's bytes are at hand: a service worker's the ones its job fetched and byte-checked (`sw_body`:
         # sw_update_fetch) — exactly those, not a re-fetch that could hit the HTTP cache or a newer server response; its
         # import PROBE results ride along as its script resource map (`sw_imports`: importScripts consume them instead of
@@ -4950,7 +4934,7 @@ module Capybara
         body = if service
           sw_body
         elsif !script_fetch
-          local_worker_script(target, parent_worker ? @worker_host.worker_url(parent_worker) : frame_realm_url(realm_id))
+          local_worker_script(target, client_url)
         end
         # A blob: worker script that didn't resolve (revoked / unavailable) fails the
         # same way — fire onerror rather than spawn a worker that runs nothing.
@@ -4979,19 +4963,8 @@ module Capybara
         # browser. And its window's engine host, which its agent record is in, where its thread waits in another window's
         # (`await_worker_reply`), and which its thread's requests ask what they carry (`worker_identity`).
         record = {handle: handle, host: @worker_host, thread: nil, inbox: inbox, rt: nil, rt_lock: Mutex.new}
-        # What its requests and its realm carry, as it was made — the engine's (worker_records.rs `Identity`): its storage
-        # partition its owner document's (a nested worker's its parent's: blob_rules.rs `partition_site`); a dedicated or
-        # shared worker's site for cookies its owner document's — HTML's worker settings, its constructor's to tell,
-        # `site_for_cookies` — which its fetches, on its own thread, are judged by (a nested worker's its parent's, an
-        # opaque origin's none: a sandboxed frame's); its
-        # creator's origin key and agent cluster key; whether it is cross-origin isolated and a secure context.
-        cookie_site =
-          if service || Native.opaque_origin_key?(creator_key.to_s) then nil
-          elsif parent_worker then @worker_host.worker_site_for_cookies(parent_worker)&.first
-          else site_for_cookies
-          end
-        creator_client = parent_worker ? @worker_host.worker_client_id(parent_worker.to_i) : @worker_host.client_id(realm_id.to_i)
-        uvc            = service ? update_via_cache || Native.sw_update_via_cache(@sw_partition, site.to_s, sw_scope.to_s) : nil
+        creator_client = @worker_host.client_id(realm_id)
+        uvc            = service ? update_via_cache || Native.sw_update_via_cache(@sw_partition, site, sw_scope) : nil
         window_now     = @runtime.clock
         # Made at once or not at all: its records, its registry entry and its thread with no interrupt between them
         # (Timeout, Thread#raise), and on a raise among them none of it left — a record with no thread is a worker a window's
@@ -5007,16 +4980,16 @@ module Capybara
             workers_store(handle, record)
             # (…none where the worker making it was dropped meanwhile, on the window's thread: it would be no one's to
             # terminate — and, dropped with it from here on, none of it left, the client it is by then among it)
-            next unless @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, at, window_now, epoch.to_f, shift.to_f, travel.to_f)
+            next unless @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id, target, at, window_now, epoch.to_f, shift.to_f, travel.to_f)
 
-            @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, @browsing_context_group.name, !service && isolated == true, service || secure == true,
-                                         policy.to_s)
+            # (…what its requests and its realm carry, as it was made: worker_records.rs `Identity`)
+            @worker_host.worker_identity(handle, site, site_for_cookies, creator_key, cluster_key, @browsing_context_group.name, isolated, secure, policy)
             # (…a service worker's policy container its script resource's response's, its creator's its job's client's)
             @worker_host.worker_script_policy(handle, sw_policy.to_s) if service
             # …and the registry's worker, its script URL and TYPE what every realm's ServiceWorker of it reflects (an
             # update()/re-register from any realm parse-checks and respawns as its newest worker's type).
             # (…its bytes the first of its script resource map, which an update is byte-checked against: sw_registry.rs)
-            Native.sw_worker_new(@sw_partition, handle, site.to_s, target, worker_type(script_type), body.to_s, sw_registration.to_i, @worker_host) if service
+            Native.sw_worker_new(@sw_partition, handle, site, target, worker_type(script_type), body.to_s, sw_registration.to_i, @worker_host) if service
             # A dedicated / shared worker is a client of its ORIGIN — type 'worker' / 'sharedworker', frameType 'none' —
             # whether or not a service worker's scope covers its script; only the `controlled` flag turns on that scope
             # match, exactly as it does for a browsing context — a client before its thread runs a script that reads its
@@ -5972,7 +5945,7 @@ module Capybara
             sw_body:          fetched['body'],
             sw_imports:       fetched['imports'],
             sw_policy:        fetched['referrer_policy'],
-            sw_client_policy: client_policy
+            policy:           client_policy
           ).to_i
         rescue Exception # rubocop:disable Lint/RescueException
           # (…a spawn that raised made no worker — none of it is left: `worker_spawn` — so the job fails as Run Service

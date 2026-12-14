@@ -393,9 +393,12 @@ impl WorkerHost {
         }
         state.realms.insert(client_id, realm);
     }
-    // #client_id(realm) -> realm `realm`'s client id: the one its document adopted (the page's realm 0 one per document,
+    // #client_id(realm) -> realm `realm`'s client id — a worker's where it is the negative of its handle: the one its document adopted (the page's realm 0 one per document,
     // though the realm is reused across them), else its own.
     fn client_id(&self, realm: i64) -> String {
+        if realm < 0 {
+            return self.worker_client_id(-realm);
+        }
         self.lock().clients.get(&realm).cloned().unwrap_or_else(|| format!("client-{}{realm}", self.space))
     }
     // #worker_client_id(handle) -> worker `handle`'s.

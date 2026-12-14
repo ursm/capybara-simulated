@@ -230,7 +230,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "setWorkerSecure", set_worker_secure, context_id);
     register(scope, ns, "originAgentCluster", origin_agent_cluster, context_id);
     register(scope, ns, "setAgentClusterKey", set_agent_cluster_key, context_id);
-    register(scope, ns, "agentClusterKey", agent_cluster_key_op, context_id);
     register(scope, ns, "setBrowsingContextGroup", set_browsing_context_group, context_id);
     register(scope, ns, "browsingContextGroup", browsing_context_group, context_id);
     register(scope, ns, "effectiveDomain", effective_domain_op, context_id);
@@ -460,22 +459,13 @@ fn origin_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // What an opaque origin's key begins with.
 const OPAQUE_KEY: &str = "opaque:";
 
-// For the host, which hands a worker the origin key its creator's realm gave it: Native.opaque_origin_key?(key) —
-// whether `key` is an opaque origin's. (…a new one's key, unique by `token` — a data: worker's, by its handle:
+// Whether `key` is an opaque origin's. (…a new one's key, unique by `token` — a data: worker's, by its handle:
 // worker_records.rs `worker_origin_key`)
 pub(crate) fn is_opaque_origin_key(key: &str) -> bool {
     key.starts_with(OPAQUE_KEY)
 }
-fn is_opaque_origin_key_for_ruby(key: String) -> bool {
-    is_opaque_origin_key(&key)
-}
 pub(crate) fn opaque_origin_key(token: String) -> String {
     format!("{OPAQUE_KEY}{token}")
-}
-pub(crate) fn define(native: magnus::RModule) -> Result<(), magnus::Error> {
-    use magnus::function;
-    native.define_module_function("opaque_origin_key?", function!(is_opaque_origin_key_for_ruby, 1))?;
-    Ok(())
 }
 
 // The storage key of realm `cid`'s environment (HTML "obtain a storage key", with the partitioning Chrome and Firefox
@@ -692,13 +682,8 @@ fn set_agent_cluster_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     let cid = realm_id(scope, &args);
     realm(scope, cid).location.cluster_key = key;
 }
-// __dom.agentClusterKey() -> the calling realm's agent cluster key: what a dedicated worker it makes is of too.
-fn agent_cluster_key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let key = agent_cluster_key(scope, cid);
-    rv.set(v8::String::new(scope, &key).unwrap().into());
-}
-// …realm `cid`'s, in its window's browsing context group — a worker's the one its host gave it.
+// Realm `cid`'s agent cluster key, in its window's browsing context group — a worker's the one its host gave it — what a
+// dedicated worker it makes is of too.
 pub(crate) fn agent_cluster_key(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> String {
     let arena = realm(scope, cid);
     if let Some(key) = &arena.location.cluster_key {

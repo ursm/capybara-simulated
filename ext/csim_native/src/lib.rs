@@ -135,6 +135,7 @@ mod navigation_fetch;
 mod response_headers;
 mod isomorphic;
 mod worker_script_fetch;
+mod worker_creation;
 mod worker_host;
 mod worker_records;
 mod worker_delivery;
@@ -364,7 +365,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     clock_holds::define(native, ruby)?;
     coop::define(native, ruby)?;
     unload_walks::define(native)?;
-    realm_location::define(native)?;
     agent_clock::define(native, ruby)?;
     window_mail::define(native, ruby)?;
     http_cache::define(native, ruby)?;
