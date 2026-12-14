@@ -1066,6 +1066,16 @@ RSpec.describe 'native layout inline-atomic' do
     )
   end
 
+  # A button is an inline-block whatever inline-level `display` it has (HTML's button layout), an `aspect-ratio` its as any's.
+  it 'gives a button an inline display leaves atomic its aspect ratio' do
+    expect_boxes(
+      '<button class="m" style="display:inline;padding:0;box-sizing:border-box;vertical-align:top;contain:size;aspect-ratio:2;width:40px">abc</button>' =>
+        [[0, 0, 40, 20]],
+      '<button class="m" style="display:inline;padding:0;box-sizing:border-box;vertical-align:top;aspect-ratio:1;width:40px">abc</button>' =>
+        [[0, 0, 40, 40]]
+    )
+  end
+
   # A button holding no line sits on the bottom of its content box, where another inline-block would on its margin edge.
   it 'sits a button with no text on its content box' do
     expect_boxes(

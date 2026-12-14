@@ -2138,7 +2138,7 @@ impl<'a> Walk<'a> {
         // (…none for a box it does not apply to: a non-replaced inline box, an internal table or ruby box — CSS Sizing 4
         // §5.1; Chrome's `aspect-ratio: 2` table cell is as tall as its line)
         let applies = {
-            let d = style.get_box().clone_display();
+            let d = self.laid_display(id, style.get_box());
             !matches!(d.outside(), DisplayOutside::InternalTable | DisplayOutside::InternalRuby)
                 && !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) && !replaced_or_control(self.arena, id, self.node(id)))
                 // (…nor an `<audio>`'s controls, which keep their size: replaced-element-035)
