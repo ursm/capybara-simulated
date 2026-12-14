@@ -185,24 +185,24 @@ impl Answer {
 
 impl Machine {
     // A navigation the host describes — by name: `kind` ('page', 'window', 'frame', 'container'), `url`, `body` and
-    // `content_type` (a POST's), `handling` ('push', 'replace', 'reload', 'traverse'; none a container's), `traversal`
-    // (a top-level traversal's [step, entry]), `replayed` (a reload's or a traversal's entry, which it makes the
-    // document of again), `by_user` (the user's: the driver's own, which no document initiates), `traversable` and
-    // `navigable` (the session history it is of and its navigable — 0 a top-level one), `begun` (its ongoing
-    // navigation's number, where a plan began it), `initiator` (the initiating document as it is now: browser.rb
-    // `navigation_source` — none where it is gone, or none began it — its `referrer` and `policy_container` what its
-    // source snapshot params take where the navigation names none), `referrer` ([referrer source, policy] a plan's
-    // source snapshot params took as it began: else the initiator's), `source_policy` (likewise, else the initiator's
-    // policy container), `activated` (its source snapshot's transient activation), `reload` (a container's reload),
-    // `sw` (none where no registration could answer it, else [partition, whether its navigable may be controlled at an
-    // HTTPS URL, the top-level site a frame's registration is matched in]), `defers` (whether it may be parked where a
-    // worker it waits on can't finish activating — a container's build none: the bindings park it), `client_space` (the
-    // window's prefix of reserved client ids), `client` (the navigable's own document, as `initiator`: a replay's of
-    // no initiator's client), `replaces` ([client id, origin] of the document it replaces), `leaving_origin` / `opened`
-    // (a top-level one's: navigation_commit.rs `Commit::new`), `ancestors` / `dest` (a frame's), `jar` (the cookie
-    // jar), `blob` ([type, bytes] of a `blob:` URL's blob as its navigation began) and `flushes` (whether the page's
-    // tasks run first) and `superseded` (a frame's a form superseded after its fetch began: its request made, its
-    // response discarded).
+    // `content_type` (a POST's) — a replay's its entry's where none is given — `handling` ('push', 'replace', 'reload',
+    // 'traverse'; none a container's), `traversal` (a top-level traversal's [step, entry]), `replayed` (a reload's or a
+    // traversal's entry, which it makes the document of again), `by_user` (the user's: the driver's own, which no
+    // document initiates), `traversable` and `navigable` (the session history it is of and its navigable — 0 a
+    // top-level one), `begun` (its ongoing navigation's number, where a plan began it), `initiator` (the initiating
+    // document as it is now: browser.rb `navigation_source` — none where it is gone, or none began it — its `referrer`
+    // and `policy_container` what its source snapshot params take where the navigation names none), `referrer`
+    // ([referrer source, policy] a plan's source snapshot params took as it began: else the initiator's),
+    // `source_policy` (likewise, else the initiator's policy container), `activated` (its source snapshot's transient
+    // activation), `reload` (a container's reload), `sw` (none where no registration could answer it, else [partition,
+    // whether its navigable may be controlled at an HTTPS URL, the top-level site a frame's registration is matched
+    // in]), `defers` (whether it may be parked where a worker it waits on can't finish activating — a container's build
+    // none: the bindings park it), `client_space` (the window's prefix of reserved client ids), `client` (the
+    // navigable's own document, as `initiator`: a replay's of no initiator's client), `replaces` ([client id, origin]
+    // of the document it replaces), `leaving_origin` / `opened` (a top-level one's: navigation_commit.rs
+    // `Commit::new`), `ancestors` / `dest` (a frame's), `jar` (the cookie jar), `blob` ([type, bytes] of a `blob:`
+    // URL's blob as its navigation began) and `flushes` (whether the page's tasks run first) and `superseded` (a
+    // frame's a form superseded after its fetch began: its request made, its response discarded).
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
         let get = |key: &str| params.aref::<_, Value>(ruby.to_symbol(key));
         let text = |key: &str| -> Result<Option<String>, Error> { Option::<String>::try_convert(get(key)?) };
@@ -220,9 +220,23 @@ impl Machine {
             Some(name) => Some(Handling::named(&name, traversal).ok_or_else(|| Error::new(ruby.exception_arg_error(), format!("no history handling {name}")))?),
             None => None,
         };
-        let body = Option::<RString>::try_convert(get("body")?)?.map(crate::fetch_rules::ruby_bytes);
-        let document = |key: &str| Initiator::from_ruby(ruby, Option::<RHash>::try_convert(get(key)?)?);
+        // (…the entry a replay makes the document of again, a reload's the active one where none is named: at its URL and,
+        // a POST's, that POST again — whatever of them the host names its own)
+        let history = Option::<u64>::try_convert(get("traversable")?)?.and_then(SessionHistory::of);
+        let nav = Option::<u32>::try_convert(get("navigable")?)?.unwrap_or(0);
+        let replayed = replayed.or_else(|| match handling? {
+            Handling::Traverse(_, id) => Some(id),
+            Handling::Reload => history.as_ref()?.active(nav),
+            _ => None,
+        });
+        let (entry_url, entry_post) = match replayed.zip(history.as_ref()).and_then(|(id, history)| history.replayed(id)) {
+            Some((url, data)) => (Some(url), data.post().map(|(body, content_type)| (body.to_vec(), content_type.clone()))),
+            None => (None, None),
+        };
         let content_type = text("content_type")?;
+        let body = Option::<RString>::try_convert(get("body")?)?.map(crate::fetch_rules::ruby_bytes);
+        let post = body.map(|body| (body, content_type)).or(entry_post);
+        let document = |key: &str| Initiator::from_ruby(ruby, Option::<RHash>::try_convert(get(key)?)?);
         let initiator = document("initiator")?;
         // (…what its source snapshot params take of the initiating document where the host names none — the Referer it
         // sends and its policy container, as the document's one read gave them: browser.rb `navigation_source`)
@@ -240,14 +254,14 @@ impl Machine {
         let blob = Option::<(Option<String>, RString)>::try_convert(get("blob")?)?.map(|(t, b)| (t.unwrap_or_default(), crate::fetch_rules::ruby_bytes(b)));
         Ok(Machine {
             kind,
-            url: text("url")?.unwrap_or_default(),
-            content_type: content_type.clone(),
-            post: body.map(|b| (b, content_type.clone())),
+            url: text("url")?.or(entry_url).unwrap_or_default(),
+            content_type: post.as_ref().and_then(|(_, content_type)| content_type.clone()),
+            post,
             handling,
             replayed,
             by_user: get("by_user")?.to_bool(),
-            history: Option::<u64>::try_convert(get("traversable")?)?.and_then(SessionHistory::of),
-            nav: Option::<u32>::try_convert(get("navigable")?)?.unwrap_or(0),
+            history,
+            nav,
             number: None,
             begun: Option::<u64>::try_convert(get("begun")?)?.filter(|n| *n != 0),
             initiator,
@@ -863,9 +877,13 @@ impl Navigation {
             fetch.close();
         }
     }
-    // #target / #request_method / #redirected? / #referrer / #coop_switch? / #deferred? / #superseded?: what the host's
-    // steps read of it — its URL as it stands, the method its last request was made with, whether a redirect made it, the
-    // Referer it sent, whether its responses need a browsing context group switch; whether it is parked or superseded.
+    // #replay? / #target / #request_method / #redirected? / #referrer / #coop_switch? / #deferred? / #superseded?: what the
+    // host's steps read of it — whether it is a reload or a traversal, its URL as it stands, the method its last request
+    // was made with, whether a redirect made it, the Referer it sent, whether its responses need a browsing context group
+    // switch; whether it is parked or superseded.
+    fn replay(&self) -> bool {
+        self.0.borrow().replays()
+    }
     fn target(&self) -> String {
         let m = self.0.borrow();
         m.fetch.as_ref().map_or_else(|| m.url.clone(), NavigationFetch::target)
@@ -900,6 +918,7 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_singleton_method("new", function!(Navigation::new, 1))?;
     class.define_method("next", method!(Navigation::next, 2))?;
     class.define_method("close", method!(Navigation::close, 0))?;
+    class.define_method("replay?", method!(Navigation::replay, 0))?;
     class.define_method("target", method!(Navigation::target, 0))?;
     class.define_method("request_method", method!(Navigation::request_method, 0))?;
     class.define_method("redirected?", method!(Navigation::redirected, 0))?;

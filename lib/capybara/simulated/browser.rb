@@ -2572,26 +2572,25 @@ module Capybara
       # Origin, a page a cross-site link or form led to too; a sandboxed page's `cross-site`; Firefox's `history.back()`
       # `same-origin`. A user's traversal or reload is made by none: Sec-Fetch-Site 'none', a re-post's Origin the one it
       # was first sent with — its request's client the page's document all the same, by whose origin its redirect-taint
-      # is walked (`navigate_top_level`): the same step of HTML's, "as if navigable navigated itself".)
+      # is walked (`navigate`): the same step of HTML's, "as if navigable navigated itself".)
       # (…`step` a traversal's, the step it goes to: the entry's document made again at it)
       def replay_history_entry(id, step: nil, is_reload: false, user_activated: false, by_user: false)
         return unless id
 
-        entry    = @session_history.entry(id)
-        made     = {initiator: (navigation_source(0) unless by_user)}
-        # (…referred as the entry's document's request was, HTML's document state — its request referrer, the one Fetch
-        # determined, "no-referrer" the empty string, under the policy it was first sent under: navigation_commit.rs
-        # `Commit::sent` — a reload's too, HTML "create navigation params by fetching" (Firefox 159; Chrome 157 sends the
-        # page's own URL: the text over it); a `blob:` URL's document of the blob its entry kept, revoked since or not:
-        # navigate.rs `request`, navigation_commit.rs `keep_blob`)
-        # (…an entry reached by a POST keeps its body, which a reload re-posts and a traversal does not:
-        # navigation_commit.rs `posts_none`)
-        handling = {history_handling: is_reload ? 'reload' : 'traverse', traversal: step && [step, id], replayed: id}
-        if entry[:body]
-          navigate_post(entry[:url], entry[:body], entry[:content_type], **handling, user_activated: user_activated, **made)
-        else
-          navigate(entry[:url], **handling, user_activated: user_activated, **made)
-        end
+        # (…at its URL, a POST's that POST again — which a reload re-posts and a traversal does not: navigation_commit.rs
+        # `posts_none` — referred as the entry's document's request was, HTML's document state — its request referrer, the
+        # one Fetch determined, "no-referrer" the empty string, under the policy it was first sent under:
+        # navigation_commit.rs `Commit::sent` — a reload's too, HTML "create navigation params by fetching" (Firefox 159;
+        # Chrome 157 sends the page's own URL: the text over it); a `blob:` URL's document of the blob its entry kept,
+        # revoked since or not: all the engine's, navigate.rs `Machine::new`, `request`, navigation_commit.rs `keep_blob`)
+        navigate(
+          nil,
+          history_handling: is_reload ? 'reload' : 'traverse',
+          traversal:        step && [step, id],
+          replayed:         id,
+          initiator:        (navigation_source(0) unless by_user),
+          user_activated:   user_activated
+        )
       end
       def active_element_handle
         tick_real_time
@@ -3480,7 +3479,7 @@ module Capybara
       # …the app's `sleep` in the middle of a request the driver made of it on this thread (`SleepHook`), as a server takes its
       # time: the page's event loop runs on meanwhile, a timer's `stop()` or its `location` reaching the fetch under way — but
       # no document is made from inside the fetch, what its tasks planned the fetch's caller's to take as it returns (the
-      # navigation under way, ended by one begun since, makes none: `navigate_top_level`) — and no task at all runs under a
+      # navigation under way, ended by one begun since, makes none: `navigate`) — and no task at all runs under a
       # script of the page's, as a fetch it made run-to-completion holds (an inserted script's, a synchronous XHR's: Chrome and
       # Firefox `after` before the timer it set before them).
       # (…its response in at the end of it, ahead of the others that come in at that instant — a script's fetch's landing
@@ -3584,37 +3583,6 @@ module Capybara
           [e['name'].to_s, e['filename'].to_s, e['type'].to_s, e['path']&.to_s&.b, e['bytes']&.to_s&.b]
         }
         Native.form_request(action_url.to_s, spec['method'].to_s, spec['enctype'].to_s, spec['encoding'] || 'UTF-8', list)
-      end
-
-      # A top-level navigation's POST of `body` (`navigate`'s: `navigate_top_level`): its origin the initiating
-      # document's — 'null' where that is opaque — none where the initiator is unknown — or, re-posted from its session
-      # history entry (`replayed`), the one it was first sent with: navigate.rs `request`.
-      def navigate_post(
-        url,
-        body,
-        content_type,
-        initiator:,
-        history_handling: 'push',
-        traversal: nil,
-        replayed: nil,
-        referer: nil,
-        referrer_policy: nil,
-        source_policy: nil,
-        user_activated: false
-      )
-        navigate_top_level(
-          url,
-          body,
-          content_type,
-          referer:          referer,
-          referrer_policy:  referrer_policy,
-          history_handling: history_handling,
-          traversal:        traversal,
-          replayed:         replayed,
-          initiator:        initiator,
-          source_policy:    source_policy,
-          user_activated:   user_activated
-        )
       end
 
       # Spawn a background thread that will call into the host Rack app, registered
@@ -7011,7 +6979,6 @@ module Capybara
         :source,
         :by_user,
         :plan,
-        :replayed,
         :restored,
         :sandbox,
         :download_realm,
@@ -7156,7 +7123,7 @@ module Capybara
         @recent_urls&.clear
         @recent_urls_last_push_at = nil
         @action_url_baseline = nil
-        @navigating = true unless host.replayed
+        @navigating = true unless navigation.replay?
         note_url_changes
       end
       # …the opener policy a document of a local scheme it makes inherits (coop.rs `inherited`): of the document that made
@@ -7185,7 +7152,7 @@ module Capybara
         when :page
           commit_page_navigation(navigation, step, hop, document, blob, made, host.initiator)
         when :window then commit_window_navigation(navigation, host, step, hop, document, blob, made)
-        when :frame then commit_frame_navigation(host.realm, navigation, step, hop, document, host.restored, replay: !host.replayed.nil?)
+        when :frame then commit_frame_navigation(host.realm, navigation, step, hop, document, host.restored)
         when :container then container_response(navigation, host, step, hop, document)
         end
       end
@@ -7904,7 +7871,7 @@ module Capybara
       # (…`traversable` the window's, kept across the switch: its session history and its session storage this one's)
       # (…`made[:content_type]` the type it is made as, which its body may have said: mime.rs `load`; `made[:blob]` the blob a
       # `blob:` URL's document is made of, its type its document's: `boot_blob_document`; an
-      # about:blank one's its initiator's origin and base URL, as the page's takes them: `navigate_top_level`; a replay's
+      # about:blank one's its initiator's origin and base URL, as the page's takes them: `navigate`; a replay's
       # classic history API state the traversable's, as the page's: `boot_response_into_ctx`)
       def adopt_navigation_response(url, response, body, made, traversable: nil)
         if traversable
@@ -8067,7 +8034,7 @@ module Capybara
           # (…one whose URL the source's store resolved to no blob — revoked before it asked — a network error)
           fail_blob_document(url)
         elsif (post = planned[:post])
-          navigate_post(url, *post, **made)
+          navigate(url, post: post, **made)
         else
           visit(url, replace: planned[:replace], **made)
         end
@@ -10532,7 +10499,7 @@ module Capybara
       # realm returned, nil where it made none. (…the response it was made of kept as the window's, `status_code`)
       # (…`post` a form's `[body, content type]`, its document's request a POST)
       # What it does to the window's session history and what it comes to are the engine's, as the page's are
-      # (navigate.rs, navigation_commit.rs: `navigate_top_level`): its entry — or a replay's step — committed
+      # (navigate.rs, navigation_commit.rs: `navigate`): its entry — or a replay's step — committed
       # as it makes a document, of the request its redirects made it, the history left as it is where it makes none; the
       # window's target name; the document it makes — each answer a step this host takes (`commit_window_navigation`).
       def navigate_window_realm(realm_id, kind, plan, by_user: false, post: nil)
@@ -10549,13 +10516,8 @@ module Capybara
           at, id, by_user = plan
           handling = 'traverse'
         end
-        # (…a reload's or a traversal's of the entry it makes the document of again: a traversal's at its URL, a POST's that
-        # POST again)
-        if (replayed = id && history.entry(id))
-          url ||= replayed[:url]
-          post ||= [replayed[:body], replayed[:content_type]] if replayed.key?(:body)
-        end
-        return unless url
+        # (…a replay's of an entry still there, at its URL: one pruned since it was planned makes nothing)
+        return unless url || history.entry(id).key?(:url)
 
         # …made by the document that navigates it — or, that one gone since it began it, by the URL and the policy it
         # referred by then (`source`, `policy`: its source snapshot params); a script's reload or traversal by the window's
@@ -10564,7 +10526,7 @@ module Capybara
         initiator ||= realm_id unless by_user
         navigation = new_navigation({
           kind:           'window',
-          url:            url.to_s,
+          url:            url&.to_s,
           body:           post&.first&.b,
           content_type:   post&.last,
           handling:       handling,
@@ -10584,8 +10546,8 @@ module Capybara
           opened:         @runtime.call('windowHasOpener', realm_id) == true,
           blob:           (blob = host_blob(blob)) && [blob[:type], blob[:bytes].to_s]
         }) { [true, nil, sw_replaced_document(realm_id)] }
-        plan = {kind: kind, referred: replayed&.fetch(:referer, nil)}
-        navigate_with(navigation, NavigationHost.new(kind: :window, realm: realm_id, history: history, initiator: initiator, source: source, by_user: by_user, plan: plan, replayed: id))
+        plan = {kind: kind, referred: (history.text(id, :referer) if id)}
+        navigate_with(navigation, NavigationHost.new(kind: :window, realm: realm_id, history: history, initiator: initiator, source: source, by_user: by_user, plan: plan))
       end
       # …its navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its session history done with as that
       # says): the document it makes replacing the one the window is at — of its last hop `hop`'s response (`document`
@@ -10790,7 +10752,7 @@ module Capybara
           cur = history&.entry(id)
           reload_url = cur[:url] if cur && cur[:url]
           if cur && Native.frame_route(reload_url.to_s, 'GET') == 'fetch' && @runtime.frame_realm_alive?(realm_id)
-            navigate_realm_self(realm_id, reload_url, cur[:body], cur[:content_type], handling: 'reload', replayed: id, initiator: realm_id)
+            navigate_realm_self(realm_id, reload_url, handling: 'reload', replayed: id, initiator: realm_id)
           else
             # (…by the realm whose document holds its container: a nested frame's, its parent frame's)
             frame_realm_host_call(parent, 'reloadFrameByRealm', realm_id, reload_url)
@@ -11083,7 +11045,7 @@ module Capybara
           blob = host_blob(frame_realm_host_call(parent, 'takeFrameNavBlob', realm_id, url, false, false))
           return reload_frame_realm_by_id(realm_id, url, blob ? blob[:bytes] : '', blob ? blob[:type] : 'text/html', **restored, history_state: [entry[:state]])
         end
-        navigate_realm_self(realm_id, url, entry[:body], entry[:content_type], handling: 'traverse', replayed: id, initiator: (realm_id unless by_user), restored: restored)
+        navigate_realm_self(realm_id, url, handling: 'traverse', replayed: id, initiator: (realm_id unless by_user), restored: restored)
       end
       # A form submitted in realm `realm_id`'s document — the page's, an entered frame's, one a frame's script submitted —
       # its request as it was submitted (`spec`, serialized in that realm: its shadow trees' controls left out, its action
@@ -11291,13 +11253,12 @@ module Capybara
           dest:         @runtime.realm_direct_call(0, 'frameDestination', realm_id.to_i),
           superseded:   superseded
         }) { [sw_may_control_frame_navigation?(realm_id), blob_partition_site(realm_id), sw_replaced_document(realm_id)] }
-        navigate_with(navigation, NavigationHost.new(kind: :frame, realm: realm_id, history: history, replayed: replayed, restored: restored))
+        navigate_with(navigation, NavigationHost.new(kind: :frame, realm: realm_id, history: history, restored: restored))
       end
       # The frame realm `realm_id`'s navigation `fetch` ended in `step` (navigation_commit.rs `Step`, its entry done with as
       # that says): the document it makes committed — an error document, a viewer's for inline content (a PDF's:
       # `commit_page_navigation`), its last hop `hop`'s response (`document` its body) — or none, a download saved.
-      # (…`replay` a reload's or a traversal's, of the entry its navigable is at)
-      private def commit_frame_navigation(realm_id, fetch, (step, *), hop, document, restored, replay:)
+      private def commit_frame_navigation(realm_id, fetch, (step, *), hop, document, restored)
         target = fetch.target
         case step
         when 'error'
@@ -11317,7 +11278,7 @@ module Capybara
         # (…what its response makes of it read off its headers once, by the engine: document_init.rs)
         response = {client_id: hop.client_id, referrer: fetch.referrer, headers: hop.headers}
         response.update(restored) unless fetch.redirected?
-        if replay && (history, id = frame_entry(realm_id))
+        if fetch.replay? && (history, id = frame_entry(realm_id))
           response[:history_state] = [history.entry(id)[:state]]
         end
         commit_frame_document(realm_id, target, document, hop.document_type, **response)
@@ -11573,7 +11534,7 @@ module Capybara
       # (…the navigation's initiator, whose site `Sec-Fetch-Site` compares and whose origin a POST's Origin carries, that
       # document's — one of an opaque origin, a sandboxed frame's, cross-site to every URL; the page's, that one gone since:
       # `navigation_initiator`)
-      # (…`ongoing` the number of the navigation it is, where its plan began it: `navigate_top_level` — and `container` the
+      # (…`ongoing` the number of the navigation it is, where its plan began it: `navigate` — and `container` the
       # policy container of its source as the plan snapshotted it, navigation_plan.rs `Location::container`: that
       # document's now otherwise)
       def navigate_top_from(realm, referrer, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil, element_policy: nil)
@@ -11581,11 +11542,7 @@ module Capybara
         initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm, element_policy), source_policy: container}
         from_document(realm) do
           handling = replace ? 'replace' : 'push'
-          if post
-            navigate_post(url, *post, history_handling: handling, user_activated: user_activated, **initiating)
-          else
-            navigate(url, history_handling: handling, blob: blob, user_activated: user_activated, ongoing: ongoing, **initiating)
-          end
+          navigate(url, post: post, history_handling: handling, blob: blob, user_activated: user_activated, ongoing: ongoing, **initiating)
         end
       end
       # The document of realm `realm` (0 the page) as the initiator of a navigation — or its client, the navigable's own of
@@ -11645,40 +11602,10 @@ module Capybara
       # (…`history_handling` how it is of the page's session history: 'push' an entry after the current one, 'replace' one
       # in its place, 'reload' and 'traverse' a replay — `traversal` a traversal's `[step, entry]`, the step it goes to and
       # the entry it makes the document of again: navigation_commit.rs `Handling` — `replayed` the entry a replay makes the
-      # document of again, a reload's the active one by default: its request referred and judged as its document state
-      # keeps, navigate.rs `request`)
-      def navigate(
-        url,
-        initiator:,
-        referer: nil,
-        referrer_policy: nil,
-        history_handling: 'push',
-        traversal: nil,
-        replayed: nil,
-        source_policy: nil,
-        blob: nil,
-        user_activated: false,
-        ongoing: nil
-      )
-        navigate_top_level(
-          url,
-          nil,
-          nil,
-          referer:          referer,
-          referrer_policy:  referrer_policy,
-          history_handling: history_handling,
-          traversal:        traversal,
-          replayed:         replayed,
-          initiator:        initiator,
-          source_policy:    source_policy,
-          blob:             blob,
-          user_activated:   user_activated,
-          ongoing:          ongoing
-        )
-      end
-      # The history handlings that replay the entry the page's session history is at, which makes no entry.
-      REPLAYS = %w[reload traverse].freeze
-      # …the navigation itself, hop by hop (navigation_fetch.rs): its Referer the initiating document's URL — `referer` —
+      # document of again, at its URL — and, a POST's, that POST — where none is given: navigate.rs `Machine::new`)
+      # (…`post` a form's `[body, content type]`: a POST, its origin the initiating document's — 'null' where that is
+      # opaque — or, re-posted from its entry, the one it was first sent with: navigate.rs `request`)
+      # Its request goes hop by hop (navigation_fetch.rs): its Referer the initiating document's URL — `referer` —
       # under that document's referrer policy, the policy its `<meta name="referrer">` sets (the default where none does)
       # read before the page goes, determined anew at each redirect hop as Fetch's main fetch does, a redirect's
       # `Referrer-Policy` the next hop's; a driver's visit sends none on any hop. Sec-Fetch-Site is the initiator's
@@ -11694,30 +11621,25 @@ module Capybara
       # entry — or a replay's step — committed as it makes a document, of the request its redirects made it, the history
       # left as it is where it makes none (a failure of this host's among them); its navigable's target name; the
       # document it makes — each answer a step this host takes (`run_navigation`, `commit_page_navigation`).
-      private def navigate_top_level(
+      def navigate(
         url,
-        body,
-        content_type,
-        referer:,
-        referrer_policy:,
-        history_handling:,
         initiator:,
-        user_activated:,
-        source_policy: nil,
+        post: nil,
+        referer: nil,
+        referrer_policy: nil,
+        history_handling: 'push',
         traversal: nil,
         replayed: nil,
+        source_policy: nil,
         blob: nil,
+        user_activated: false,
         ongoing: nil
       )
-        replay = REPLAYS.include?(history_handling)
-        # (…the entry a replay goes to: a reload's the active one, a traversal's its own)
-        replayed ||= traversal ? traversal[1] : @session_history.active(0) if replay
-        traversed = replay && !initiator
         navigation = new_navigation({
           kind:           'page',
-          url:            url.to_s,
-          body:           body&.b,
-          content_type:   content_type,
+          url:            url&.to_s,
+          body:           post&.first&.b,
+          content_type:   post&.last,
           handling:       history_handling,
           traversal:      traversal,
           replayed:       replayed,
@@ -11729,14 +11651,14 @@ module Capybara
           source_policy:  source_policy,
           activated:      user_activated,
           defers:         true,
-          client:         (navigation_source(0) if traversed),
-          leaving_origin: (leaving_document_origin unless replay),
+          client:         (navigation_source(0) if replayed && !initiator),
+          leaving_origin: (leaving_document_origin unless replayed),
           blob:           blob && [blob[:type], blob[:bytes].to_s],
           flushes:        true
         }) { [true, nil, (sw_replaced_document(0) if window_has_document?)] }
         # (…the URL it referred by: the one given, else its source snapshot's)
         source = referer || initiator&.dig(:referrer, 0)
-        navigate_with(navigation, NavigationHost.new(kind: :page, realm: 0, history: @session_history, initiator: initiator, source: source, replayed: replayed))
+        navigate_with(navigation, NavigationHost.new(kind: :page, realm: 0, history: @session_history, initiator: initiator, source: source))
       end
       # A navigation (`run_navigation`), with what its navigable's kind does around it: the page's — its tasks flushed as it
       # went (`flush_outgoing_page_init`), which still stand where it made no document or parked: HTML "navigate" asks
@@ -11915,8 +11837,7 @@ module Capybara
         @browsing_context_group.leave(isolated)
       end
       # Rebuild the JS Context and load `html` into it. Called from
-      # every code path that handles a full-page Rack response (`navigate`
-      # for GETs, `navigate_post` for POSTs).
+      # every code path that handles a full-page Rack response (`navigate`).
       #
       # The post-nav grace bridges Capybara's outer-synchronize gap when
       # the new page has no scripts of its own to flip `@timers_active`

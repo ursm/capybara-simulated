@@ -157,8 +157,10 @@ impl Data {
             None => self.text("referrer").filter(|_| nested).map(|referrer| (referrer.to_owned(), "unsafe-url".to_owned())),
         }
     }
-    // …the blob its document was made of, and whether its request's cookies were
-    // cross-site.
+    // …the POST that made its document, the blob it was made of, and whether its request's cookies were cross-site.
+    pub(crate) fn post(&self) -> Option<&Post> {
+        self.post.as_ref()
+    }
     pub(crate) fn blob(&self) -> Option<&(Arc<[u8]>, String)> {
         self.blob.as_ref()
     }
