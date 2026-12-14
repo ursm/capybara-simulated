@@ -1,0 +1,141 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
+
+# Size containment (CSS Containment 2 §3.1, CSS Containment 3 §4.1): `contain: size` / `inline-size`, a
+# `container-type` and a skipped `content-visibility: hidden` box take no size of their contents. Every figure is
+# Chrome's and Firefox's of the same markup, to a pixel (`expect_boxes`).
+RSpec.describe 'size containment' do
+  it 'sizes a block as if it were empty, or by its `contain-intrinsic-size`' do
+    expect_boxes(
+      '<div class="m" style="contain:size"><div class="m">a</div></div><div class="m">after</div>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 22], [0, 0, 300, 22]],
+      '<div class="m" style="contain:size;height:40px"><div class="m" style="height:50%">a</div></div>' =>
+        [[0, 0, 300, 40], [0, 0, 300, 20]],
+      '<div class="m" style="contain:size;contain-intrinsic-size:80px 50px"><div class="m" style="height:50%">a</div></div><div class="m">after</div>' =>
+        [[0, 0, 300, 50], [0, 0, 300, 22], [0, 50, 300, 22]],
+      '<div class="m" style="contain:size;contain-intrinsic-size:80px 50px;min-height:70px"><div class="m" style="height:50%">a</div></div>' =>
+        [[0, 0, 300, 70], [0, 0, 300, 22]],
+      '<div class="m" style="container-type:size"><div class="m">a</div></div><div class="m">after</div>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 22], [0, 0, 300, 22]],
+      '<div class="m" style="container-type:inline-size"><p class="m" style="margin:10px 0">a</p></div><div class="m">after</div>' =>
+        [[0, 0, 300, 42], [0, 10, 300, 22], [0, 42, 300, 22]],
+      '<div class="m" style="contain:size;contain-intrinsic-height:auto 40px">a</div>' =>
+        [[0, 0, 300, 40]],
+      '<div class="m" style="contain:size;contain-intrinsic-block-size:40px;box-sizing:border-box;padding:5px;border:1px solid">a</div>' =>
+        [[0, 0, 300, 52]],
+      '<div class="m" style="content-visibility:hidden;contain-intrinsic-size:80px 50px"><div>a</div></div><div class="m">after</div>' =>
+        [[0, 0, 300, 50], [0, 50, 300, 22]],
+      '<div class="m" style="contain:size;aspect-ratio:2;width:100px"><div class="m">a</div></div>' =>
+        [[0, 0, 100, 50], [0, 0, 100, 22]],
+      '<div class="m" style="contain:size;overflow:auto;contain-intrinsic-height:10px"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 300, 22]],
+      '<div class="m" style="contain:inline-size"><p class="m" style="margin:10px 0">a</p></div><div class="m">after</div>' =>
+        [[0, 10, 300, 22], [0, 10, 300, 22], [0, 42, 300, 22]],
+      '<div class="m" style="container-type:size;aspect-ratio:2"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 150], [0, 0, 300, 22]]
+    )
+  end
+
+  it 'contains a flex or grid container, and an item of one' do
+    expect_boxes(
+      '<div style="display:flex"><div class="m" style="container-type:inline-size"><div class="m">a</div></div><div class="m">bbb</div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 0, 22], [0, 0, 29, 22]],
+      '<div style="display:flex"><div class="m" style="container-type:inline-size;flex:1"><div class="m">a</div></div><div class="m">bbb</div></div>' =>
+        [[0, 0, 271, 22], [0, 0, 271, 22], [271, 0, 29, 22]],
+      '<div style="display:flex;flex-direction:column"><div class="m" style="container-type:inline-size"><div class="m">a</div></div><div class="m">bbb</div></div>' =>
+        [[0, 0, 300, 22], [0, 0, 300, 22], [0, 22, 300, 22]],
+      '<div style="display:flex;flex-direction:column"><div class="m" style="container-type:size"><div class="m">a</div></div><div class="m">bbb</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 300, 22], [0, 0, 300, 22]],
+      '<div style="display:grid;grid-template-columns:auto auto"><div class="m" style="container-type:inline-size"><div class="m">a</div></div><div class="m">bbb</div></div>' =>
+        [[0, 0, 136, 22], [0, 0, 136, 22], [136, 0, 164, 22]],
+      '<div style="display:grid;grid-template-columns:auto 1fr"><div class="m" style="container-type:inline-size"><div class="m">a</div></div><div class="m">bbb</div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 0, 22], [0, 0, 300, 22]],
+      '<div class="m" style="display:flex;container-type:size;align-items:center"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 0], [0, -11, 10, 22]],
+      '<div class="m" style="display:flex;container-type:size;contain-intrinsic-height:60px;align-items:center"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 60], [0, 19, 10, 22]],
+      '<div class="m" style="display:grid;container-type:size;contain-intrinsic-height:60px;align-items:center"><div class="m">a</div></div>' =>
+        [[0, 0, 300, 60], [0, 19, 300, 22]],
+      '<div class="m" style="display:grid;contain:size;contain-intrinsic-height:60px;grid-template-rows:1fr auto"><div class="m">a</div><div class="m">b</div></div>' =>
+        [[0, 0, 300, 60], [0, 0, 300, 38], [0, 38, 300, 22]],
+      '<div class="m" style="display:flex;contain:size;contain-intrinsic-size:80px 60px"><div class="m" style="height:50%;width:20px"></div></div>' =>
+        [[0, 0, 300, 60], [0, 0, 20, 0]],
+      '<div class="m" style="display:grid;contain:size;contain-intrinsic-size:80px 60px"><div class="m" style="height:50%;width:20px"></div></div>' =>
+        [[0, 0, 300, 60], [0, 0, 20, 30]],
+      '<div style="display:grid"><div class="m" style="container-type:inline-size">abc</div></div>' =>
+        [[0, 0, 300, 22]],
+      '<div style="display:grid;grid-template-columns:auto 1fr"><div class="m" style="container-type:inline-size">abc</div><div class="m">d</div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 300, 22]]
+    )
+  end
+
+  it 'shrinks a contained box to fit nothing' do
+    expect_boxes(
+      '<div class="m" style="contain:size;contain-intrinsic-size:80px 50px;float:left"><div class="m">a</div></div>' =>
+        [[0, 0, 80, 50], [0, 0, 80, 22]],
+      '<div class="m" style="contain:size;float:left"><div class="m">a</div></div>' =>
+        [[0, 0, 0, 0], [0, 0, 0, 22]],
+      '<div class="m" style="contain:inline-size;float:left"><div class="m">a</div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 0, 22]],
+      '<div class="m" style="contain:inline-size;float:left;contain-intrinsic-width:50px;padding:3px"><div class="m">a b c d e f g h</div></div>' =>
+        [[0, 0, 56, 72], [3, 3, 50, 66]],
+      '<div class="m" style="container-type:inline-size;float:left"><div class="m">a</div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 0, 22]],
+      '<div class="m" style="container-type:size;float:left;contain-intrinsic-size:30px 20px"><div class="m">a</div></div>' =>
+        [[0, 0, 30, 20], [0, 0, 30, 22]],
+      '<div class="m" style="display:inline-block;contain:size;contain-intrinsic-size:30px 20px">a</div>x' =>
+        [[0, 0, 30, 20]],
+      '<div class="m" style="display:inline-block;container-type:inline-size">a</div>x' =>
+        [[0, 0, 0, 22]],
+      '<div class="m" style="display:inline-flex;container-type:inline-size"><div class="m">a</div></div>x' =>
+        [[0, 0, 0, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:50px"><div class="m" style="position:absolute;container-type:inline-size">abc</div></div>' =>
+        [[0, 0, 0, 22]],
+      '<div style="position:relative;height:50px"><div class="m" style="position:absolute;container-type:size;contain-intrinsic-size:20px 10px">abc</div></div>' =>
+        [[0, 0, 20, 10]],
+      '<div class="m" style="display:inline-block;container-type:inline-size">abc</div>x' =>
+        [[0, 0, 0, 22]],
+      '<div class="m" style="display:inline-block;container-type:inline-size;width:100%">abc</div>x' =>
+        [[0, 0, 300, 22]],
+      '<div style="position:relative"><div class="m" style="position:absolute;container-type:inline-size">abc</div></div>' =>
+        [[0, 0, 0, 22]]
+    )
+  end
+
+  it 'leaves an inline box and a table the size of their contents, and contains a box in a cell' do
+    expect_boxes(
+      '<span class="m" style="contain:size">a</span>x' =>
+        [[0, 0, 10, 22]],
+      '<table class="m" style="contain:size"><tr><td class="m">a</table>' =>
+        [[0, 0, 16, 28], [2, 2, 12, 24]],
+      '<span class="m" style="container-type:inline-size">abc</span>' =>
+        [[0, 0, 29, 22]],
+      '<table class="m" style="container-type:inline-size"><tr><td class="m">abc</table>' =>
+        [[0, 0, 35, 28], [2, 2, 31, 24]],
+      '<table><tr><td class="m" style="container-type:inline-size">abc</table>' =>
+        [[2, 2, 31, 24]],
+      '<table><tr><td class="m"><div class="m" style="container-type:inline-size">abc</div></table>' =>
+        [[2, 2, 2, 24], [3, 3, 0, 22]]
+    )
+  end
+
+  it 'leaves a control its own size, and gives a replaced element none of its own' do
+    expect_boxes(
+      '<canvas class="m" width=40 height=20 style="contain:inline-size"></canvas>' =>
+        [[0, 17, 0, 0]],
+      '<canvas class="m" width=40 height=20 style="container-type:inline-size"></canvas>' =>
+        [[0, 17, 0, 0]],
+      '<canvas class="m" width=40 height=20 style="container-type:size"></canvas>' =>
+        [[0, 17, 0, 0]],
+      '<canvas class="m" width=40 height=20 style="contain:inline-size;width:80px"></canvas>' =>
+        [[0, 0, 80, 40]],
+      '<canvas class="m" width=40 height=20 style="contain:inline-size;contain-intrinsic-size:30px 7px"></canvas>' =>
+        [[0, 2, 30, 15]],
+      '<img class="m" style="contain:size" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">' =>
+        [[0, 17, 0, 0]]
+    )
+  end
+end

@@ -1200,7 +1200,7 @@ pub(super) fn measure_grid(
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
 ) -> MInfo {
-    let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
+    let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w).with_contained_height();
     let margins = |n: &Input| {
         // A grid establishes an independent formatting context: its margins do not collapse with its items'.
         let top = CMargin::of(Input::m(n.mt));

@@ -2824,22 +2824,26 @@ pub(crate) fn element_styles(arena: &RealmArena, id: NodeId) -> Option<ElementDa
 pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     element_styles(arena, id)?.styles.get_primary().cloned()
 }
-// …and the style it gave `id`'s EAGER pseudo-element `pseudo` (`::before`, `::after`, …), where it made one.
 // Whether a box of `style` skips its contents: `content-visibility: hidden` (a `hidden=until-found`'s, in the UA sheet) on
-// a box that can take size containment, which is what `content-visibility` applies to (CSS Contain 2 §3.1) — not one
-// with no principal box, a non-atomic inline (a `ruby` container among them), a table, or an internal table or ruby box:
-// a hidden `<span>`, `<tr>`, `<td>` or `<rt>` skips nothing, as Firefox shows.
+// a box that can take size containment, which is what `content-visibility` applies to (CSS Contain 2 §3.1).
 pub(crate) fn skips_contents(style: &ComputedValues) -> bool {
     use style::computed_values::content_visibility::T as ContentVisibility;
+    style.get_box().content_visibility == ContentVisibility::Hidden && takes_size_containment(&style.get_box().clone_display())
+}
+
+// Whether a (non-replaced) box of display `d` can take size containment: not one with no principal box, a non-atomic inline (a
+// `ruby` container among them), a table, or an internal table or ruby box — a hidden `<span>`, `<tr>`, `<td>` or `<rt>`
+// skips nothing, as Firefox shows.
+pub(crate) fn takes_size_containment(d: &style::values::specified::Display) -> bool {
     use style::values::specified::box_::{DisplayInside, DisplayOutside};
-    let d = style.get_box().clone_display();
-    style.get_box().content_visibility == ContentVisibility::Hidden
+    !d.is_none()
         && !d.is_contents()
         && !matches!(d.outside(), DisplayOutside::InternalTable | DisplayOutside::InternalRuby)
         && !matches!(d.inside(), DisplayInside::Table)
         && !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow | DisplayInside::Ruby))
 }
 
+// …and the style it gave `id`'s EAGER pseudo-element `pseudo` (`::before`, `::after`, …), where it made one.
 pub(crate) fn eager_pseudo(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement) -> Option<Arc<ComputedValues>> {
     eager_style(&*element_styles(arena, id)?, pseudo)
 }

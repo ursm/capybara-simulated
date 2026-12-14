@@ -2129,6 +2129,9 @@ impl<'a> Walk<'a> {
             rec.aspect_content = auto;
             rec.stretch_x = self.grid_stretched_x(id, &style);
         }
+        if intrinsic.is_none() && crate::style::takes_size_containment(&style.get_box().clone_display()) {
+            rec.contain_size = contained_size(&style);
+        }
         rec.legacy_align = self.legacy_align(id);
         rec.legend_align = self.legend_align(id, &style);
         // `position: relative` is a shift applied after the flow (§9.4.3) — not the pass root's, which is folded into
@@ -2539,23 +2542,21 @@ impl<'a> Walk<'a> {
     }
     // …what its content gives it, before its `aspect-ratio` — none of it under size containment (CSS Contain 2 §3.2.1: a
     // replaced element's natural size its `contain-intrinsic-size`, 0 where it names none, and no natural ratio — the UA
-    // sheet's for an `<img sizes=auto>`, 300x150; a form control's likewise), `content-visibility: hidden`'s included, but
-    // for a control, whose contents Chrome and Firefox both keep.
+    // sheet's for an `<img sizes=auto>`, 300x150), and only its height through its ratio under the inline axis's alone
+    // (Chrome and Firefox: a 40x20 canvas of `contain-intrinsic-width: 30px` is 30x15). A control's size is none of its
+    // contents': Chrome and Firefox keep it (a text field is 185 wide in the one, 180 in the other, contained or not).
     fn natural_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let Some(content) = self.content_intrinsic(id)? else { return Ok(None) };
-        use style::computed_values::content_visibility::T as ContentVisibility;
-        use style::values::computed::Contain;
-        use style::values::generics::box_::ContainIntrinsicSize as Cis;
-        let Some(style) = crate::style::primary_style(self.arena, id).filter(|s| {
-            let b = s.get_box();
-            b.contain.contains(Contain::SIZE) || (b.content_visibility == ContentVisibility::Hidden && !widget_tag(self.node(id).rendering_tag()))
-        }) else { return Ok(Some(content)) };
-        let px = |c: &style::values::computed::ContainIntrinsicSize| match c {
-            Cis::Length(l) | Cis::AutoLength(l) => f64::from(l.px()),
-            Cis::None | Cis::AutoNone => 0.0,
+        let Some(style) = crate::style::primary_style(self.arena, id).filter(|_| !widget_tag(self.node(id).rendering_tag())) else {
+            return Ok(Some(content));
         };
-        let p = style.get_position();
-        Ok(Some(Intrinsic { w: px(&p.contain_intrinsic_width), h: px(&p.contain_intrinsic_height), ratio: false, ratio_only: false }))
+        let [w, h] = contained_size(&style);
+        Ok(Some(match [w.is_nan(), h.is_nan()] {
+            [true, true] => content,
+            [false, false] => Intrinsic { w, h, ratio: false, ratio_only: false },
+            [false, true] => Intrinsic { w, h: if content.ratio && content.w > 0.0 { w * content.h / content.w } else { content.h }, ..content },
+            [true, false] => Intrinsic { w: if content.ratio && content.h > 0.0 { h * content.w / content.h } else { content.w }, h, ..content },
+        }))
     }
     fn content_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
@@ -4735,8 +4736,9 @@ impl<'a> Walk<'a> {
         if self.item_container(id).is_some() {
             return true;
         }
-        use style::values::computed::Contain;
-        if b.contain.intersects(Contain::LAYOUT | Contain::PAINT) {
+        use style::values::computed::{Contain, ContainerType};
+        // (…a query container's an INDEPENDENT one too: CSS Conditional 5 §4.1)
+        if b.contain.intersects(Contain::LAYOUT | Contain::PAINT) || b.container_type.intersects(ContainerType::SIZE | ContainerType::INLINE_SIZE) {
             return true;
         }
         // (…and a block whose `content-visibility` is not `visible`, which turns layout and paint containment on: CSS
@@ -4929,6 +4931,7 @@ pub(crate) fn fresh_record() -> Input {
         height_is_floor: false,
         aspect: 0.0,
         aspect_content: false,
+        contain_size: [nan; 2],
         stretch_x: false,
         grid_self: [0, 0],
         inset_self: [0, 0],
@@ -5180,6 +5183,31 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     }
     use style::values::specified::box_::WillChangeBits;
     b.will_change.bits.intersects(WillChangeBits::FIXPOS_CB_NON_SVG | WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
+}
+
+// The content size SIZE CONTAINMENT gives a box of `style` that takes it, `[width, height]`, NaN in an axis its contents
+// size (`Input::contain_size`): in both under `contain: size`, `container-type: size` and `content-visibility: hidden`,
+// in its inline one under `inline-size` (CSS Contain 2 §3.2, 3 §3.2, CSS Conditional 5 §4.1).
+pub(crate) fn contained_size(style: &ComputedValues) -> [f64; 2] {
+    use style::computed_values::content_visibility::T as ContentVisibility;
+    use style::values::computed::{Contain, ContainerType};
+    use style::values::generics::box_::ContainIntrinsicSize as Cis;
+    let b = style.get_box();
+    let both = b.contain.contains(Contain::SIZE) || b.container_type.intersects(ContainerType::SIZE) || b.content_visibility == ContentVisibility::Hidden;
+    let inline = both || b.contain.contains(Contain::INLINE_SIZE) || b.container_type.intersects(ContainerType::INLINE_SIZE);
+    if !inline {
+        return [f64::NAN; 2];
+    }
+    let px = |c: &style::values::computed::ContainIntrinsicSize| match c {
+        Cis::Length(l) | Cis::AutoLength(l) => f64::from(l.px()),
+        Cis::None | Cis::AutoNone => 0.0,
+    };
+    let p = style.get_position();
+    let horizontal = style.writing_mode.is_horizontal();
+    [
+        if both || horizontal { px(&p.contain_intrinsic_width) } else { f64::NAN },
+        if both || !horizontal { px(&p.contain_intrinsic_height) } else { f64::NAN },
+    ]
 }
 
 // The PREFERRED ASPECT RATIO a box's `aspect-ratio` gives it (CSS Sizing 4 §5.1), width over height, and whether it is

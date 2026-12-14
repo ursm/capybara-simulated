@@ -409,6 +409,9 @@ pub(crate) struct Input {
     // height goes through it from its width (`with_ratio_height`); a replaced box's is in its intrinsic size.
     pub(crate) aspect: f64,
     pub(crate) aspect_content: bool,
+    // The CONTENT size SIZE CONTAINMENT gives the box in place of its contents' (CSS Contain 2 §3.2, 3 §3.2), `[width,
+    // height]`: its `contain-intrinsic-size`, 0 where that names none, and NaN in an axis its contents size.
+    pub(crate) contain_size: [f64; 2],
     // …and whether a GRID ITEM is STRETCHED in its inline axis explicitly (`justify-self: stretch`, or `auto` under the
     // container's `justify-items: stretch`), which wins over its ratio there, where `normal` lets the ratio size it.
     pub(crate) stretch_x: bool,
@@ -595,7 +598,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -704,6 +707,7 @@ impl Input {
             && height_is_floor.bit_eq(&o.height_is_floor)
             && aspect.bit_eq(&o.aspect)
             && aspect_content.bit_eq(&o.aspect_content)
+            && contain_size.bit_eq(&o.contain_size)
             && stretch_x.bit_eq(&o.stretch_x)
             && grid_self.bit_eq(&o.grid_self)
             && inset_self.bit_eq(&o.inset_self)
@@ -915,6 +919,19 @@ impl Input {
         // (…the automatic minimum only where `min-height` is `auto`: a `min-height: 0` box keeps its ratio)
         n.height_is_floor = n.clip == 0 && is_auto(n.min_h);
         n
+    }
+    // The border-box height its contents' flow came to, or the one size containment gives it in its place.
+    fn flow_height(&self, flowed: f64) -> f64 {
+        if is_auto(self.contain_size[1]) { flowed } else { self.contain_size[1] + self.edges_y() }
+    }
+    // This record with the height size containment gives an automatic one: what a flex or a grid container lays its items
+    // out in.
+    fn with_contained_height(self) -> Input {
+        let h = self.contain_size[1];
+        if is_auto(h) || !is_auto(self.height) {
+            return self;
+        }
+        Input { height: if self.border_box { h + self.edges_y() } else { h }, item_auto_height: false, ..self }
     }
     // Sum of the horizontal / vertical non-content edges (padding + border), used to convert between
     // content-box and border-box widths/heights.
@@ -4798,7 +4815,7 @@ fn measure_uncached(
         };
         // What the lines alone came to — the auto height, and a table cell's `natural_h` (whose declared height
         // is a FLOOR the content grows past, §17.5.3).
-        let flow_h = content_top_rel + content_h + n.pb + n.bb;
+        let flow_h = n.flow_height(content_top_rel + content_h + n.pb + n.bb);
         let box_h = if is_auto(n.height) {
             flow_h
         } else if n.height_is_floor {
@@ -5275,7 +5292,7 @@ fn measure_uncached(
         // The CONTENT height is what floors at zero — a net-negative run of collapse-through children can
         // leave the flow ABOVE the content top, and the block is then zero-content-tall, not zero-tall: its
         // own padding and borders still take their room.
-        content_top_rel + (flow_bottom.max(floats_to) - content_top_rel).max(0.0) + n.pb + n.bb
+        n.flow_height(content_top_rel + (flow_bottom.max(floats_to) - content_top_rel).max(0.0) + n.pb + n.bb)
     } else {
         f64::NAN
     };
@@ -5857,7 +5874,7 @@ fn measure_flex(
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
 ) -> MInfo {
-    let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
+    let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w).with_contained_height();
     let content_w = n.content_w(w);
     let content_left_rel = n.bl + n.pl;
     let content_top_rel = n.bt + n.pt;
@@ -7471,6 +7488,10 @@ fn compressed_width(n: &Input, own: f64) -> f64 {
 // ends it). No declared width, no edges, no clamp: those are `intrinsic_widths`' business.
 fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
     let n = inputs[i].get();
+    // (…no size of its contents' under size containment)
+    if !is_auto(n.contain_size[0]) {
+        return Some((n.contain_size[0], n.contain_size[0]));
+    }
     // (…a percentage height in it of a definite one resolved, as its layout will resolve it — the one percentage an
     // intrinsic width reads, through a ratio: Chrome's `height: 100%` logo of 100x50 is 80 wide in a 40px-tall float, and so
     // is the float)
@@ -8955,6 +8976,7 @@ mod tests {
             height_is_floor: false,
             aspect: 0.0,
             aspect_content: false,
+            contain_size: [f64::NAN; 2],
             stretch_x: false,
             grid_self: [0, 0],
             inset_self: [0, 0],

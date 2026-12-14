@@ -98,9 +98,8 @@ RSpec.describe 'floats' do
   # and `display: flow-root` establish a formatting context as surely as `overflow: hidden` does
   # (css-contain-2 §2.1, css-multicol-1 §2). This engine answered only the margin half for the first two, so
   # their floats escaped — and an escaped float then ate the clearance margin of the box below (Chrome puts
-  # it at 80, this answered 50). Chrome 153-measured in the 300px block. (`contain: strict` and
-  # `contain: size` are left to the box-model spec's size-containment tripwire: size containment is not
-  # modelled here, and it moves both figures.)
+  # it at 80, this answered 50). Chrome 153-measured in the 300px block. (`contain: strict` and `contain: size` are the
+  # box-model spec's: size containment moves both figures.)
   it 'contains its floats and takes the band for every kind of formatting context' do
     ['overflow:hidden', 'display:flow-root', 'contain:layout', 'contain:paint', 'contain:content'].each do |style|
       boxes, = floated(<<~HTML, ['#w', '#n'])
