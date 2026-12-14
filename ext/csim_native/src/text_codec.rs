@@ -73,7 +73,7 @@ fn bytes_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) 
         (None, None)
     };
     let Some(len) = len else {
-        throw_type_error(scope, "The provided value is not an ArrayBuffer or ArrayBufferView, or is a resizable one.");
+        crate::clone::throw_type_error(scope, "The provided value is not an ArrayBuffer or ArrayBufferView, or is a resizable one.");
         return None;
     };
     let mut out = vec![0u8; len];
@@ -82,13 +82,6 @@ fn bytes_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) 
         out.copy_from_slice(unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, len) });
     }
     Some(out)
-}
-
-fn throw_type_error(scope: &mut v8::PinScope<'_, '_>, message: &str) {
-    if let Some(message) = v8::String::new(scope, message) {
-        let error = v8::Exception::type_error(scope, message);
-        scope.throw_exception(error);
-    }
 }
 
 fn utf16_string<'s>(scope: &mut v8::PinScope<'s, '_>, units: &[u16]) -> v8::Local<'s, v8::Value> {
@@ -309,7 +302,7 @@ fn utf8_encode_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     // (…a Uint8Array of any realm, and on a shared buffer — `[AllowShared] Uint8Array` — but not a resizable one)
     let destination = match v8::Local::<v8::Uint8Array>::try_from(args.get(1)) {
         Ok(destination) if !resizable_view(destination.into()) => destination,
-        _ => return throw_type_error(scope, "The provided value is not a Uint8Array, or is a resizable one."),
+        _ => return crate::clone::throw_type_error(scope, "The provided value is not a Uint8Array, or is a resizable one."),
     };
     let capacity = destination.byte_length();
     let mut read = 0u32;

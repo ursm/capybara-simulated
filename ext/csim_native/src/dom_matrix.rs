@@ -401,13 +401,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "matrixIsIdentity", matrix_is_identity, context_id);
 }
 
-fn throw_type_error(scope: &mut v8::PinScope<'_, '_>, message: &str) {
-    if let Some(message) = v8::String::new(scope, message) {
-        let error = v8::Exception::type_error(scope, message);
-        scope.throw_exception(error);
-    }
-}
-
 fn matrix_arg(val: v8::Local<'_, v8::Value>) -> Option<M> {
     crate::dom::f64_arg(val).get(..16)?.try_into().ok()
 }
@@ -457,7 +450,7 @@ fn matrix_point(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 fn matrix_from_sequence(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     match from_sequence(&crate::dom::f64_arg(args.get(0))) {
         Some(done) => answer(scope, &mut rv, done),
-        None => throw_type_error(scope, "DOMMatrix: a sequence must have 6 or 16 elements"),
+        None => crate::clone::throw_type_error(scope, "DOMMatrix: a sequence must have 6 or 16 elements"),
     }
 }
 
@@ -475,8 +468,8 @@ fn matrix_fix_up(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let is_2d = member(22).map(|v| v.is_true());
     match fix_up(&entries, &aliases, is_2d) {
         Ok(done) => answer(scope, &mut rv, done),
-        Err(FixUp::Disagree(k)) => throw_type_error(scope, &format!("DOMMatrix: {} and {} disagree", ALIAS_NAMES[k], ENTRY_NAMES[k])),
-        Err(FixUp::Not2D) => throw_type_error(scope, "DOMMatrix: is2D is true but a 3D entry is set"),
+        Err(FixUp::Disagree(k)) => crate::clone::throw_type_error(scope, &format!("DOMMatrix: {} and {} disagree", ALIAS_NAMES[k], ENTRY_NAMES[k])),
+        Err(FixUp::Not2D) => crate::clone::throw_type_error(scope, "DOMMatrix: is2D is true but a 3D entry is set"),
     }
 }
 

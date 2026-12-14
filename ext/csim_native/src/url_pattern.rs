@@ -43,13 +43,6 @@ unsafe impl GarbageCollected for PatternHandle {
     }
 }
 
-fn throw_type_error(scope: &mut v8::PinScope<'_, '_>, message: &str) {
-    if let Some(message) = v8::String::new(scope, message) {
-        let error = v8::Exception::type_error(scope, message);
-        scope.throw_exception(error);
-    }
-}
-
 // A URLPatternInput the bindings converted — a USVString, or a URLPatternInit dictionary, its members those given — as
 // rust-urlpattern takes it.
 pub(crate) fn pattern_input(scope: &mut v8::PinScope<'_, '_>, input: v8::Local<'_, v8::Value>) -> StringOrInit<'static> {
@@ -160,7 +153,7 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let ignore_case = args.get(2).boolean_value(scope);
     let handle = match create(scope, input, base.as_deref(), ignore_case) {
         Ok(pattern) => PatternHandle { pattern },
-        Err(message) => return throw_type_error(scope, &format!("Failed to construct 'URLPattern': {message}")),
+        Err(message) => return crate::clone::throw_type_error(scope, &format!("Failed to construct 'URLPattern': {message}")),
     };
     let obj = args.this();
     let brand = v8::External::new(scope, std::ptr::addr_of!(BRAND) as *mut std::ffi::c_void);
@@ -273,7 +266,7 @@ fn match_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         Ok(matched) => matched,
         Err(message) => {
             let verb = if test { "test" } else { "exec" };
-            return throw_type_error(scope, &format!("Failed to execute '{verb}' on 'URLPattern': {message}"));
+            return crate::clone::throw_type_error(scope, &format!("Failed to execute '{verb}' on 'URLPattern': {message}"));
         }
     };
     if test {

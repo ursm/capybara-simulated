@@ -5531,7 +5531,7 @@ fn node_path_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 }
 
 // __dom.xpathPrefixes(expression) -> the namespace prefixes its name tests name (for the caller to resolve before
-// evaluating), or a string — the SyntaxError's message.
+// evaluating); a SyntaxError thrown for one that is no XPath expression.
 fn xpath_prefixes(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments<'_>,
@@ -5545,32 +5545,41 @@ fn xpath_prefixes(
             rv.set(v8::Array::new_with_elements(scope, &values).into());
         }
         Err(message) => {
-            let v = v8::String::new(scope, &message).map_or_else(|| v8::undefined(scope).into(), Into::into);
-            rv.set(v);
+            let message = format!("The string '{}' is not a valid XPath expression: {message}", String::from_utf16_lossy(&text));
+            crate::clone::throw_named(scope, "SyntaxError", &message);
         }
     }
 }
 
-// __dom.xpathEvaluate(expression, contextNid, attrKey, docNid, namespaces, resultType) -> a number, string or boolean,
-// or for a node-set [keys, nodes] in document order (the nodes as `nodes_value` answers them; each key an attribute's
-// store key, null for the node itself). The context is the node
-// `contextNid`, or its attribute stored under `attrKey` (a string); `namespaces` a flat [prefix, uri, …] array.
-// Throws a TypeError for a value of the wrong type; `undefined` for a context the arena does not hold.
+// __dom.xpathEvaluate(expression, contextNid, attrKey, namespaces, resultType) -> [type, value, keys]: the value as
+// `resultType` asks for it and the type of XPathResult it makes — a number, a string, a boolean, or a node-set, its nodes in
+// document order (as `nodes_value` answers them) and beside each the store key of an attribute of it, null for the node
+// itself. The context is the node `contextNid` (none, for an attribute of no element or a node whose realm is gone), or its attribute stored under
+// `attrKey` (a string); `namespaces` a flat [prefix, uri, …] array. Throws a NotSupportedError for a context node DOM XPath
+// doesn't take — a DocumentType, a DocumentFragment (a shadow root too), an attribute of no element — and a TypeError for
+// a type it can't make.
 fn xpath_evaluate(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments<'_>,
     mut rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let Some(id) = nid_arg(scope, &args, 1) else {
-        return;
+    let Some(id) = nid_arg(scope, &args, 1).filter(|&id| dom(scope).arena.get(id).is_some()) else {
+        return crate::clone::throw_named(scope, "NotSupportedError", "The context node is an attribute of no element, or in a tree that is gone.");
     };
+    if let Some(n) = dom(scope).arena.get(id).map(NodeData::node_type).filter(|n| matches!(*n, DOCUMENT_FRAGMENT_NODE | DOCUMENT_TYPE_NODE)) {
+        let message = format!("A node of type {n} is not a valid XPath context node.");
+        return crate::clone::throw_named(scope, "NotSupportedError", &message);
+    }
     let text = utf16_arg(scope, args.get(0));
     let attr_key = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
-    // (…in the context node's document, arg 3 its nid: an HTML document's name tests fold case — none for no document)
-    let doc = nid_arg(scope, &args, 3);
+    // (…in the context node's document: an HTML document's name tests fold case)
+    let doc = match dom(scope).arena.get(id) {
+        Some(n) if n.kind == NodeKind::Document => Some(id),
+        _ => crate::editing::document_of(scope, id).and_then(|doc| crate::node_handle::nid_of(scope, doc.into())),
+    };
     let html = doc.is_some() && dom(scope).arena.document_mode(doc).1;
     let mut namespaces = std::collections::HashMap::new();
-    if let Ok(flat) = v8::Local::<v8::Array>::try_from(args.get(4)) {
+    if let Ok(flat) = v8::Local::<v8::Array>::try_from(args.get(3)) {
         let mut i = 0;
         while i + 1 < flat.length() {
             let prefix = flat.get_index(scope, i).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
@@ -5579,12 +5588,12 @@ fn xpath_evaluate(
             i += 2;
         }
     }
-    let result_type = args.get(5).uint32_value(scope).unwrap_or(0) as u8;
+    let result_type = args.get(4).uint32_value(scope).unwrap_or(0);
+    if result_type > crate::xpath::FIRST_ORDERED_NODE_TYPE {
+        return crate::clone::throw_type_error(scope, &format!("Unknown XPathResult type {result_type}."));
+    }
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
-    if arena.get(id).is_none() {
-        return;
-    }
     let context = match &attr_key {
         Some(key) => match crate::xpath::attribute_node(arena, id, key) {
             Some(x) => x,
@@ -5607,15 +5616,8 @@ fn xpath_evaluate(
         }
         other => Ok(other),
     });
-    match answer {
-        Err(e) => {
-            let message = match e {
-                crate::xpath::XError::Syntax(m) | crate::xpath::XError::Type(m) | crate::xpath::XError::Namespace(m) => m,
-            };
-            let message = v8::String::new(scope, &message).unwrap_or_else(|| v8::String::empty(scope));
-            let error = v8::Exception::type_error(scope, message);
-            scope.throw_exception(error);
-        }
+    let (made, value, keys): (_, v8::Local<v8::Value>, v8::Local<v8::Value>) = match answer {
+        Err(crate::xpath::XError::Syntax(m) | crate::xpath::XError::Type(m) | crate::xpath::XError::Namespace(m)) => return crate::clone::throw_type_error(scope, &m),
         Ok(Err(pairs)) => {
             let ids: Vec<NodeId> = pairs.iter().map(|&(n, _)| n).collect();
             let keys: Vec<v8::Local<v8::Value>> = pairs
@@ -5626,17 +5628,16 @@ fn xpath_evaluate(
                 })
                 .collect();
             let keys = v8::Array::new_with_elements(scope, &keys).into();
-            let nodes = nodes_value(scope, cid, &ids);
-            rv.set(v8::Array::new_with_elements(scope, &[keys, nodes]).into());
+            (crate::xpath::UNORDERED_NODE_ITERATOR_TYPE, nodes_value(scope, cid, &ids), keys)
         }
-        Ok(Ok(crate::xpath::Answer::Number(n))) => rv.set_double(n),
-        Ok(Ok(crate::xpath::Answer::Bool(b))) => rv.set_bool(b),
-        Ok(Ok(crate::xpath::Answer::Str(s))) => {
-            let v = utf16_value(scope, &s);
-            rv.set(v);
-        }
+        Ok(Ok(crate::xpath::Answer::Number(n))) => (crate::xpath::NUMBER_TYPE, v8::Number::new(scope, n).into(), v8::undefined(scope).into()),
+        Ok(Ok(crate::xpath::Answer::Bool(b))) => (crate::xpath::BOOLEAN_TYPE, v8::Boolean::new(scope, b).into(), v8::undefined(scope).into()),
+        Ok(Ok(crate::xpath::Answer::Str(s))) => (crate::xpath::STRING_TYPE, utf16_value(scope, &s), v8::undefined(scope).into()),
         Ok(Ok(crate::xpath::Answer::Nodes(_))) => unreachable!(),
-    }
+    };
+    let made = if result_type == crate::xpath::ANY_TYPE { made } else { result_type };
+    let made = v8::Integer::new_from_unsigned(scope, made).into();
+    rv.set(v8::Array::new_with_elements(scope, &[made, value, keys]).into());
 }
 
 // A JS array of `urls`.

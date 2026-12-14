@@ -717,8 +717,8 @@ fn tx_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     }
     rv.set_uint32(was);
 }
-// What a method checks before it runs (`idbCheck`): its transaction an upgrade transaction, its store — its index and its
-// store — not deleted, the transaction active, not finished, neither committing nor finished, not read-only.
+// What a method checks before it runs (`idbCheck`): its transaction an upgrade transaction, its store — its index and
+// its store — not deleted, the transaction active, not finished, neither committing nor finished, not read-only.
 #[derive(Clone, Copy, PartialEq)]
 enum Check {
     Upgrade,
@@ -819,7 +819,7 @@ fn check_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         checks_of(method).iter().copied().find(|check| !check.holds(&reg, tx, mode, store, index))
     };
     if let Some(failed) = failed {
-        crate::idb::throw(scope, failed.error(), &refusal_words(method, failed, index != 0));
+        crate::clone::throw_named(scope, failed.error(), &refusal_words(method, failed, index != 0));
     }
 }
 // __dom.idbTxEnter(tx): active while a request's event's listeners run, where it was inactive.

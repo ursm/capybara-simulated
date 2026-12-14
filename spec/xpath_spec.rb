@@ -183,4 +183,37 @@ RSpec.describe 'XPath' do
     JS
     expect(got).to eq([false, 'x', [], 'TypeError', 'DataCloneError'])
   end
+
+  it 'refuses what is no expression, an unbound prefix, a node that is no context and a type there is none of' do
+    s = session_with('<p>a</p>')
+    got = s.evaluate_script(<<~'JS')
+      (() => {
+        const name = (...args) => { try { return document.evaluate(...args).resultType; } catch (e) { return [e.constructor.name, e.name, e.message]; } };
+        return [
+          name('//p[', document), name('x:p', document), name('.', document.createDocumentFragment()), name('.', document.doctype),
+          name('.', document.createAttribute('a')), name('.', document, null, 10), name('1', document, null, 6),
+          name('//p', document), name('1', document), name('"a"', document), name('true()', document), name('//p', document, null, 8)
+        ];
+      })()
+    JS
+    expect(got.map { _1.is_a?(Array) ? _1.first(2) : _1 }).to eq([
+      %w[DOMException SyntaxError], %w[DOMException NamespaceError], %w[DOMException NotSupportedError], %w[DOMException NotSupportedError],
+      %w[DOMException NotSupportedError], %w[TypeError TypeError], %w[TypeError TypeError], 4, 1, 2, 3, 8
+    ])
+    expect(got.first.last).to start_with("The string '//p[' is not a valid XPath expression: ")
+  end
+
+  it "throws in the caller's realm for a context node of another's" do
+    s = session_with('')
+    expect(s.evaluate_script(<<~JS)).to eq([true, true, true])
+      (() => {
+        const other = document.body.appendChild(document.createElement('iframe')).contentDocument;
+        const thrown = (expression, context, type) => { try { document.evaluate(expression, context, null, type); } catch (e) { return e; } };
+        return [
+          thrown('.', other.createDocumentFragment(), 0) instanceof DOMException, thrown('//p[', other, 0) instanceof DOMException,
+          document.evaluate('//body', other, null, 9).singleNodeValue === other.body
+        ];
+      })()
+    JS
+  end
 end

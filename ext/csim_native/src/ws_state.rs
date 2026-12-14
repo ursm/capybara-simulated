@@ -53,12 +53,6 @@ unsafe impl GarbageCollected for SocketHandle {
     }
 }
 
-fn throw(scope: &mut v8::PinScope<'_, '_>, message: &str, name: &str) {
-    if let Some(message) = v8::String::new(scope, message) {
-        crate::clone::throw_dom_exception(scope, message, name);
-    }
-}
-
 // The constructor steps: `url` parsed against the API base URL `base` (no encoding-parse: WebSockets §3.1) — a failure a
 // SyntaxError — an http(s) scheme made ws(s), any other but ws(s) refused, a fragment refused; each subprotocol a token,
 // none twice — ASCII case-insensitively (websockets/Create-protocols-repeated-case-insensitive; Chrome takes `['a',
@@ -126,7 +120,7 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let base = (!args.get(2).is_null_or_undefined()).then(|| args.get(2).to_rust_string_lossy(scope));
     let socket = match opened(&url, protocols, base.as_deref()) {
         Ok(socket) => socket,
-        Err(message) => return throw(scope, &format!("{CONSTRUCT}{message}"), "SyntaxError"),
+        Err(message) => return crate::clone::throw_named(scope, "SyntaxError", &format!("{CONSTRUCT}{message}")),
     };
     let obj = args.this();
     let brand = v8::External::new(scope, std::ptr::addr_of!(BRAND) as *mut std::ffi::c_void);
@@ -311,7 +305,7 @@ fn send_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let mut s = socket.borrow_mut();
     if s.ready_state == CONNECTING {
         drop(s);
-        return throw(scope, "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.", "InvalidStateError");
+        return crate::clone::throw_named(scope, "InvalidStateError", "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.");
     }
     if s.ready_state != OPEN {
         // (…its size asked for first, where the bindings had not measured it: -1)
@@ -353,10 +347,10 @@ fn close_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         let message = format!(
             "Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. {code} is neither."
         );
-        return throw(scope, &message, "InvalidAccessError");
+        return crate::clone::throw_named(scope, "InvalidAccessError", &message);
     }
     if reason_bytes.is_some_and(|n| n > 123.0) {
-        return throw(scope, "Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes.", "SyntaxError");
+        return crate::clone::throw_named(scope, "SyntaxError", "Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes.");
     }
     let mut s = socket.borrow_mut();
     if s.ready_state == CLOSING || s.ready_state == CLOSED {

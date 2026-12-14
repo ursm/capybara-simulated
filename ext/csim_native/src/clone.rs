@@ -542,6 +542,19 @@ pub(crate) fn throw_dom_exception(scope: &mut v8::PinScope<'_, '_>, message: v8:
     };
     scope.throw_exception(exception);
 }
+// …one in `words`.
+pub(crate) fn throw_named(scope: &mut v8::PinScope<'_, '_>, name: &str, words: &str) {
+    if let Some(message) = v8::String::new(scope, words) {
+        throw_dom_exception(scope, message, name);
+    }
+}
+// A TypeError of this realm's in `words`, thrown.
+pub(crate) fn throw_type_error(scope: &mut v8::PinScope<'_, '_>, words: &str) {
+    if let Some(message) = v8::String::new(scope, words) {
+        let error = v8::Exception::type_error(scope, message);
+        scope.throw_exception(error);
+    }
+}
 // …a DataCloneError in `words`: one the clone throws of its own, which the bindings tell from one a page's getter threw
 // (structured-clone.js `dataCloneError`).
 fn throw_data_clone_error(scope: &mut v8::PinScope<'_, '_>, words: &str) {

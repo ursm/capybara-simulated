@@ -1756,11 +1756,17 @@ pub(crate) enum Answer {
     Bool(bool),
 }
 
-// XPathResult's type codes (DOM XPath): ANY_TYPE, then NUMBER / STRING / BOOLEAN; every other one wants a node-set.
-const ANY_TYPE: u8 = 0; // IDL: XPathResult
-const NUMBER_TYPE: u8 = 1; // IDL: XPathResult
-const STRING_TYPE: u8 = 2; // IDL: XPathResult
-const BOOLEAN_TYPE: u8 = 3; // IDL: XPathResult
+// XPathResult's type codes: every one past BOOLEAN_TYPE wants a node-set.
+pub(crate) const ANY_TYPE: u32 = 0; // IDL: XPathResult
+pub(crate) const NUMBER_TYPE: u32 = 1; // IDL: XPathResult
+pub(crate) const STRING_TYPE: u32 = 2; // IDL: XPathResult
+pub(crate) const BOOLEAN_TYPE: u32 = 3; // IDL: XPathResult
+pub(crate) const UNORDERED_NODE_ITERATOR_TYPE: u32 = 4; // IDL: XPathResult
+pub(crate) const ORDERED_NODE_ITERATOR_TYPE: u32 = 5; // IDL: XPathResult
+pub(crate) const UNORDERED_NODE_SNAPSHOT_TYPE: u32 = 6; // IDL: XPathResult
+pub(crate) const ORDERED_NODE_SNAPSHOT_TYPE: u32 = 7; // IDL: XPathResult
+pub(crate) const ANY_UNORDERED_NODE_TYPE: u32 = 8; // IDL: XPathResult
+pub(crate) const FIRST_ORDERED_NODE_TYPE: u32 = 9; // IDL: XPathResult
 
 // Evaluate `text` with `context` as the context node, in an HTML document or not, the prefixes it names resolved in
 // `namespaces`; the value as `result_type` asks for it — a TypeError where a node-set is asked of another value.
@@ -1770,7 +1776,7 @@ pub(crate) fn evaluate(
     context: XNode,
     html: bool,
     namespaces: &HashMap<String, String>,
-    result_type: u8,
+    result_type: u32,
 ) -> Result<Answer, XError> {
     let entry = parsed(text);
     let (expr, _) = match &*entry {

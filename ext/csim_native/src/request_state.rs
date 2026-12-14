@@ -94,19 +94,11 @@ unsafe impl GarbageCollected for RequestHandle {
     }
 }
 
-fn throw_type_error(scope: &mut v8::PinScope<'_, '_>, message: &str) {
-    if let Some(message) = v8::String::new(scope, message) {
-        let error = v8::Exception::type_error(scope, message);
-        scope.throw_exception(error);
-    }
-}
-
 // The member `key` of the converted RequestInit `init`, None where it is not given (a dictionary member left out).
 fn member<'s>(scope: &mut v8::PinScope<'s, '_>, init: v8::Local<'_, v8::Object>, key: &str) -> Option<v8::Local<'s, v8::Value>> {
     let k = v8::String::new(scope, key)?;
     init.get(scope, k.into()).filter(|v| !v.is_undefined())
 }
-
 
 // Fetch's Request-constructor referrer processing: the empty string is no referrer; any other value is parsed against
 // the API base URL — a failure a TypeError — and one that is `about:client`, or of another origin than the document's
@@ -245,7 +237,7 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         Ok(request) => request,
         Err(message) => {
             let prefix = args.get(5).to_rust_string_lossy(scope);
-            return throw_type_error(scope, &format!("{prefix}{message}"));
+            return crate::clone::throw_type_error(scope, &format!("{prefix}{message}"));
         }
     };
     let obj = args.this();
