@@ -1729,6 +1729,22 @@ RSpec.describe 'native layout flex' do
     )
   end
 
+  # A percentage `min-height` that finds no height to be of is no minimum at all (CSS 2.2 §10.7), the automatic one
+  # included: the item, or the box a ratio makes a height for, is as short as its size says, its content overflowing it.
+  # Chrome's and Firefox's figures.
+  it 'gives a percentage min-height of no definite height no automatic minimum' do
+    expect_boxes(
+      '<div class="m" style="display:flex;flex-direction:column"><div class="m" style="flex:2 1 20px;min-height:50%">a<br>b</div></div>' =>
+        [[0, 0, 300, 20], [0, 0, 300, 20]],
+      '<div class="m" style="display:flex;flex-direction:column;max-height:30px"><div class="m" style="min-height:calc(50% + 5px)">a<br>b</div></div>' =>
+        [[0, 0, 300, 30], [0, 0, 300, 30]],
+      '<div class="m" style="aspect-ratio:2;width:20px;min-height:50%">a<br>b</div>' =>
+        [[0, 0, 20, 10]],
+      '<div class="m" style="display:flex;flex-direction:column;aspect-ratio:2;width:20px;min-height:50%"><div>a<br>b</div></div>' =>
+        [[0, 0, 20, 10]]
+    )
+  end
+
   # A stretched item of a column is as wide as it (CSS Flexbox §9.4), whatever its ratio makes of a height it declares.
   # Chrome's and Firefox's figures.
   it 'stretches an item of an aspect ratio and a height to its column' do

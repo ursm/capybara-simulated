@@ -900,6 +900,11 @@ impl Input {
     fn pct_size(&self, k: usize) -> bool {
         !self.pct_sizes[k].is_nan() || self.pct_math[k] != NO_MATH
     }
+    // Whether a flex COLUMN's item, or a box as tall as its ratio makes it, is no shorter than its content: its `min-height`
+    // is `auto` — which a percentage that finds no height to be of is not, but no minimum at all (CSS 2.2 §10.7).
+    fn has_automatic_min_h(&self) -> bool {
+        is_auto(self.min_h) && !self.pct_size(4)
+    }
     // This record with its automatic height through its preferred aspect ratio from the border-box width `w` it is laid
     // out at (CSS Sizing 4 §5.2) — a non-replaced box's: a replaced one's is its intrinsic size's — the box-sizing box's
     // ratio or the content box's, and a FLOOR its content grows past where it shows its overflow (the automatic minimum
@@ -918,13 +923,13 @@ impl Input {
         // laid out as one, so it flexes its items into its content, not into the ratio: Chrome's `aspect-ratio: 2`
         // column of a 300px item is 300 tall — where a wrapping one breaks its lines at the ratio's, a definite main
         // size, flex-aspect-ratio-008)
-        if n.display == DISPLAY_FLEX && !n.flex_main_is_x && !n.flex_wrap && n.clip == 0 && is_auto(n.min_h) {
+        if n.display == DISPLAY_FLEX && !n.flex_main_is_x && !n.flex_wrap && n.clip == 0 && n.has_automatic_min_h() {
             n.min_h = h;
             return n;
         }
         n.height = h;
         // (…the automatic minimum only where `min-height` is `auto`: a `min-height: 0` box keeps its ratio)
-        n.height_is_floor = n.clip == 0 && is_auto(n.min_h);
+        n.height_is_floor = n.clip == 0 && n.has_automatic_min_h();
         n
     }
     // The border-box height its contents' flow came to, or the one size containment gives it in its place.
@@ -5926,7 +5931,7 @@ fn flex_column_sizes(
     // declared height binds on any line. Only a declared-height item at or above its declaration is measured
     // lazily, where a line SHRINKS it, so a column of fixed-height rows costs one layout per item.
     for &p in flow {
-        if is_auto(inputs[kids[p]].get().min_h) {
+        if inputs[kids[p]].get().has_automatic_min_h() {
             let known = if base_measured[p] { measured[p].map(|m| m.0) } else if is_auto(decl_h[p]) { None } else { Some(decl_h[p]) };
             if known.map_or(true, |kn| base[p] < kn) {
                 auto_min_of(p, &width, &mut measured, &mut auto_min, boxes);
@@ -5936,7 +5941,7 @@ fn flex_column_sizes(
     let clamp_with = |floors: &Vec<Option<f64>>, measured: &Vec<Option<(f64, bool, bool)>>, p: usize, size: f64| -> f64 {
         let k = inputs[kids[p]].get();
         let mut out = size;
-        if is_auto(k.min_h) {
+        if k.has_automatic_min_h() {
             let known = if base_measured[p] { measured[p].map(|m| m.0) } else if is_auto(decl_h[p]) { None } else { Some(decl_h[p]) };
             if known.map_or(true, |kn| size < kn) {
                 out = out.max(floors[p].unwrap_or(0.0));
@@ -6029,7 +6034,7 @@ fn flex_column_sizes(
         let mut floors = auto_min.clone();
         if shrinks {
             for &p in line {
-                if is_auto(inputs[kids[p]].get().min_h) && floors[p].is_none() {
+                if inputs[kids[p]].get().has_automatic_min_h() && floors[p].is_none() {
                     floors[p] = Some(auto_min_of(p, &width, &mut measured, &mut auto_min, boxes));
                 }
             }
