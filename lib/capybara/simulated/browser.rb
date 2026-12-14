@@ -1208,9 +1208,8 @@ module Capybara
         return 0 if window_busy? || @ticking
 
         taking_window_tasks do
-          delivered = deliver_worker_messages
-          @runtime.run_loop_step(0)
-          delivered + deliver_worker_messages
+          # (…the host's tasks run among them: one may have told the asking window's realms something, a task of its own now)
+          deliver_worker_messages + @runtime.run_loop_step(0)['fired'].to_i + deliver_worker_messages
         end
       end
 
@@ -5274,7 +5273,7 @@ module Capybara
       # event loop of the service workers' host (`sw_host`) going on meanwhile, which the activating worker's clock
       # follows: this one blocked, no worker the window's steps wait on (worker_records.rs `blocked`, as for a service
       # worker's answer: `await_worker_reply`), until the step that makes it activated lets it go on (`activation_out`,
-      # `apply_sw_phases`) — and holds that window for it, its script fetched and run at the time the activation came, as
+      # `sw_worker_activated`) — and holds that window for it, its script fetched and run at the time the activation came, as
       # a browser's would be, before the window's timers past it. For as long as SW_ACTIVATION_HANG_GUARD of wall time,
       # while it is not asked to stop — no virtual-time or stall exit as a navigation's wait has (`sw_activation_awaited`),
       # which steps the host's loop itself and so knows when it cannot move: this thread steps nothing — then the next
@@ -5583,7 +5582,7 @@ module Capybara
         # waitUntil hasn't settled PARKS on the record (fetch-waits-for-activate; a client
         # can be controlled that early via clients.claim()). NOT counted pending yet: the
         # clock hold a pending fetch engages would starve the client timers the activation
-        # itself is waiting on. Flushed — with the count — by the activated marker
+        # itself is waiting on. Flushed — with the count — as it is activated
         # (flush_sw_deferred_fetches), or as a network fallthrough if the worker dies.
         # The engine's (worker_records.rs `fetch_parked`), under its lock: this runs on the calling client's thread (main
         # for a page, a worker thread for a controlled worker) and races the main thread's flush.
@@ -5620,7 +5619,7 @@ module Capybara
       end
       # Handle Fetch: "If activeWorker's state is activating, wait for activeWorker's state to become activated" — waited
       # for in place here, where the caller's script waits too: until the worker has run its `activate` event out (its
-      # 'activated' phase posted, worker_records.rs `activate_done` — the registry's state follows at the window's next step, which no task
+      # 'activate' phase posted, worker_records.rs `activate_done` — the registry's state follows at the window's next step, which no task
       # of a script on the stack may wait for), as long as it is at work. A client its `clients.claim()` controls is
       # controlled while it is activating, and the claim and the phase reach the window in separate drains where the
       # worker's thread is slow — a step between them, and a sync XHR of the page's went to the network, its worker
@@ -6079,11 +6078,11 @@ module Capybara
       # host is to do for it, in order (`sw_run`): tell the realms, end an isolate, have a worker fire
       # its activate event, queue the next step as a task of the platform's on the window's event
       # loop (sw-client.js swQueueStep, which calls sw_step back), so an observer sees every
-      # state between. A step waiting on the worker's own phase or on Try Activate resumes at once
-      # when that arrives (sw_resume_step).
+      # state between. A step waiting on the worker's own phase is queued as that ends (sw_phase_ended); one
+      # waiting at Try Activate is taken at once as that is tried again.
 
-      # The worker `handle`'s lifecycle resumed where it waits for `what`.
-      private def sw_resume_step(handle, what) = sw_run(Native.sw_resume(@sw_partition, handle.to_i, what))
+      # The worker `handle`'s lifecycle gone on with where it waits at Try Activate.
+      private def sw_try_activate_worker(handle) = sw_run(Native.sw_try_activate(@sw_partition, handle.to_i))
 
       # …and its queued step taken.
       def sw_step(handle) = sw_run(Native.sw_step(@sw_partition, handle.to_i))
@@ -6105,6 +6104,7 @@ module Capybara
           when 'continue'      then sw_run(Native.sw_continue(@sw_partition, n))
           when 'try_clear'     then try_clear_uninstalls
           when 'try_activate'  then sw_try_activate
+          when 'activated'     then sw_worker_activated(n)
           when 'retry_navs'
             sw_tell_realms('swRetryDeferredNavs')
             sw_with_realms { sw_browsers.each(&:sw_navigations_due!) }
@@ -6120,7 +6120,7 @@ module Capybara
 
       # The still-activating worker whose registration — the one matched: a longer, already-active scope covering `url`
       # dispatches at once — covers `url`, which it handles fetches for, so a request to it waits for its activation; nil
-      # for none, for one whose activated marker is processed already, and for a dead one, which can't answer (the
+      # for none, for one activated already, and for a dead one, which can't answer (the
       # engine's: sw_registry.rs `match_worker_for_ruby`, "activating").
       private def sw_activating_controller_for(url, site) = Native.sw_match_worker(@sw_partition, site.to_s, url.to_s, 'activating')&.first
 
@@ -6377,7 +6377,13 @@ module Capybara
         sw_tell_workers(fn, *args)
         sw_tell_realms(fn, *args)
       end
-      private def sw_tell_realms(fn, *args) = sw_with_realms { sw_browsers.each {|b| b.broadcast_to_realms(fn, *args) } }
+      # (…another window's, a task of that window's event loop, behind what it was told before — a claim's `controllerchange`
+      # among it; this one's at once, the step that tells it a task of its own already: sw-client.js `swToldLater`)
+      private def sw_tell_realms(fn, *args)
+        sw_with_realms do
+          sw_browsers.each {|b| b.equal?(self) ? b.broadcast_to_realms(fn, *args) : b.broadcast_to_realms('swToldLater', fn, *args) }
+        end
+      end
       # …whatever tells a realm of them: at once, or, its window waiting in place, none of whose tasks can run, a script perhaps
       # on its stack, as that wait ends.
       private def sw_with_realms(&told)
@@ -6721,7 +6727,7 @@ module Capybara
       # Try Activate again for every worker standing at it — cheap when none does, as on the ordinary client-churn
       # path (rule 3).
       private def sw_try_activate
-        Native.sw_waiting(@sw_partition, 'try_activate').each {|h| sw_resume_step(h, 'try_activate') }
+        Native.sw_try_activate_waiting(@sw_partition).each {|h| sw_try_activate_worker(h) }
       end
 
       # Handle Service Worker Client Unload for the outgoing document and its frames, as a navigation replaces them:
@@ -6855,7 +6861,7 @@ module Capybara
       # secure context (`secure_ancestors`, the JS caller's chain), matched in the frame's container's top-level site. A
       # request into the scope of a worker still activating waits for it — but a caller in a script (`defer_ok`: the
       # iframe build) can't block for it, the settling message perhaps this very page's script's to send:
-      # `{'deferred' => true}`, the caller parking its build until the activated marker makes it again
+      # `{'deferred' => true}`, the caller parking its build until its activation makes it again
       # (swRetryDeferredNavs). Returns rackFetch's response wire shape (the JS frame builder reads body / headers / url /
       # redirected / charset), `{'error' => true, 'url'}` for a failed navigation (respondWith network error / redirect
       # loop / a blocked opener policy), its URL the hop it failed at — or `{'no_document' => true}` for one that made
@@ -7547,7 +7553,7 @@ module Capybara
           # port or client message below waits on.
           when :hold
             held_before = controller_changes_held?
-            apply_sw_phases(@worker_host.changes_hold(e, first))
+            sw_phases_ended(@worker_host.changes_hold(e, first))
           # A reaped SERVICE worker (posted by reap_worker, possibly from a worker thread): the activation-parking state it
           # can no longer satisfy, and the jobs waiting on it (sw_registry.rs `job_worker_gone_for_ruby`).
           when :sw_reaped
@@ -7557,7 +7563,7 @@ module Capybara
             sw_run(Native.sw_job_worker_gone(@sw_partition, h))
           # `skipWaiting()` — Try Activate again for the worker (the flag is host state, recorded before this marker was
           # even queued — sw_registry.rs `may_activate` reads it).
-          when :sw_skip_waiting then sw_resume_step(e[:handle].to_i, 'try_activate')
+          when :sw_skip_waiting then sw_try_activate_worker(e[:handle])
           # A worker's extended-lifetime work drained to 0 — a successor parked in `waiting` may now activate (the
           # waitUntil half of Try Activate; the controllee half fires from unregister_client) — and a deferred
           # unregister's clear, which it may have held, tried first, as at a client's unload (unregister_client).
@@ -7618,7 +7624,7 @@ module Capybara
       end
 
       # Window-first: what a service worker changes of its clients' control — its `clients.claim()`, a lifecycle phase (the
-      # 'activated' one makes it the worker serving its scope) — is applied at a step boundary of the window's event loop
+      # 'activate' one makes it the worker serving its scope) — is applied at a step boundary of the window's event loop
       # (V8Runtime#run_loop_step: `apply_controller_changes`), never by a read or a command of the host's that merely
       # drained the outbox. A worker runs on its own thread, so when its claim reaches the outbox is a matter of real time,
       # not of the window's: were a command's drain to apply it, a script that command runs at the same virtual time — one
@@ -7643,7 +7649,7 @@ module Capybara
 
         held.each do |claims, phases|
           apply_sw_claims(claims)
-          apply_sw_phases(phases)
+          sw_phases_ended(phases)
         end
         # A client a claim took was its old registration's controllee no more — which may let a worker waiting there
         # activate, or an unregistered registration clear, as a client's unload does (`unregister_client`): its
@@ -7691,29 +7697,20 @@ module Capybara
         end
       end
 
-      # A worker finished a lifecycle phase — its lifecycle parks its observable states on
-      # these: 'installed' on the install marker (whose `ok:false` — a rejected install
-      # waitUntil — fails the version to redundant instead), and 'activated' on the activated
-      # marker (the claims held with it applied first, so they are in place before the state is
-      # observable). The activated
-      # marker also releases the functional events Handle Fetch parked while the worker was
-      # 'activating' (fetch-waits-for-activate): the record flag flips FIRST (new dispatches
-      # stop deferring), then the resumed step makes it the worker serving its scope, then the
-      # parked fetches/navigations replay against the now-complete state.
-      # (…`sw_phases` each `[worker, phase, ok]`)
-      private def apply_sw_phases(sw_phases)
-        sw_phases.each do |h, phase, ok|
-          Native.sw_note_phase(@sw_partition, h, phase, ok)
-          sw_resume_step(h, phase == 'install' ? 'install' : 'activation')
-        end
-        sw_phases.each do |h, phase, _ok|
-          next unless phase == 'activated'
-
-          # (…a worker's script waiting on it let go on — whichever window's worker it is: `worker_hop_controller`)
-          sw_browsers.each {|b| b.worker_activation_out(h) }
-          flush_sw_deferred_fetches(h)
-          retry_deferred_navigations
-        end
+      # Workers finished a lifecycle phase (`phases` each `[worker, phase, ok]`), which their lifecycles wait for: 'install'
+      # — its `ok` false, a rejected `waitUntil`, failing the version to redundant — and 'activate' (the claims held with it
+      # applied first, so they are in place before the state is observable). The step that goes on from there is queued as
+      # every step is: behind the `controllerchange` a claim queued in its clients, which a page hears before 'activated'.
+      private def sw_phases_ended(phases)
+        phases.each {|phase| sw_run(Native.sw_phase_ended(@sw_partition, *phase)) }
+      end
+      # …and one is activated, as the registry has it by now — new requests no longer park, its scope is served by it: what
+      # waited for that goes on. The functional events Handle Fetch parked (fetch-waits-for-activate), the navigations
+      # deferred, and a worker's script waiting on it, whichever window's worker it is (`worker_hop_controller`).
+      private def sw_worker_activated(handle)
+        sw_browsers.each {|b| b.worker_activation_out(handle) }
+        flush_sw_deferred_fetches(handle)
+        retry_deferred_navigations
       end
 
       def worker_timers_pending? = @worker_host.worker_timers_pending?
@@ -9459,7 +9456,7 @@ module Capybara
         # (extendable-event-waituntil's SYN/ACK, fetch-waits-for-activate's 'ACTIVATE') settles from a later inbox dispatch:
         #   {phase:'install', ok:} — ok:false (a rejected waitUntil) fails the version: the
         #     client marks it redundant and never activates it (Install "installFailed").
-        #   {phase:'activated'} — a rejected activate waitUntil still activates (the spec ignores activate failure for
+        #   {phase:'activate'} — a rejected activate waitUntil still activates (the spec ignores activate failure for
         #     state).
         if service
           # Publish the fetch-handler snapshot (the spec records fetch-handler presence after the script's initial run) on
@@ -9796,14 +9793,14 @@ module Capybara
       end
 
       # A service worker's own lifecycle marker (sw_registry.rs `Own`), `[phase, ok]` — none for none — posted for the host's
-      # step that waits on it; an 'activated' one its events `settled` its activation done at its time, which a sync request
+      # step that waits on it; an 'activate' one its events `settled` its activation done at its time, which a sync request
       # waiting in place for it reads (`sw_activated_in_place`) — not one its thread's end abandoned, which answers nothing.
       private def sw_post_own_marker(handle, marker, outbox, settled: false)
         return unless marker
 
         phase, ok = marker
         outbox << {handle: handle, kind: 'sw_phase', phase: phase, ok: ok}
-        @worker_host.worker_activate_done(handle) if settled && phase == 'activated'
+        @worker_host.worker_activate_done(handle) if settled && phase == 'activate'
       end
 
       # Bundlers that ship a worker inline as a Blob (Tesseract,

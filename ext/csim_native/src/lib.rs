@@ -468,7 +468,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_queued_jobs", magnus::function!(sw_registry::queued_jobs_for_ruby, 1))?;
     native.define_module_function("sw_registrations_of_origin", magnus::function!(sw_registry::registrations_of_origin_for_ruby, 3))?;
     native.define_module_function("sw_match_registration", magnus::function!(sw_registry::match_registration_for_ruby, 4))?;
-    native.define_module_function("sw_note_phase", magnus::function!(sw_registry::note_phase_for_ruby, 4))?;
+    native.define_module_function("sw_phase_ended", magnus::function!(sw_registry::phase_ended_for_ruby, 4))?;
     native.define_module_function("sw_hold", magnus::function!(sw_registry::hold_for_ruby, 4))?;
     native.define_module_function("sw_worker_unmade", magnus::function!(sw_registry::worker_unmade_for_ruby, 3))?;
     native.define_module_function("sw_claim_order", magnus::function!(sw_registry::claim_order_for_ruby, 2))?;
@@ -478,8 +478,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_own_abandoned", magnus::function!(sw_registry::own_abandoned_for_ruby, 2))?;
     native.define_module_function("sw_step", magnus::function!(sw_registry::step_for_ruby, 2))?;
     native.define_module_function("sw_continue", magnus::function!(sw_registry::continue_for_ruby, 2))?;
-    native.define_module_function("sw_resume", magnus::function!(sw_registry::resume_for_ruby, 3))?;
-    native.define_module_function("sw_waiting", magnus::function!(sw_registry::waiting_for_ruby, 2))?;
+    native.define_module_function("sw_try_activate", magnus::function!(sw_registry::try_activate_for_ruby, 2))?;
+    native.define_module_function("sw_try_activate_waiting", magnus::function!(sw_registry::try_activate_waiting_for_ruby, 1))?;
     native.define_module_function("sw_queued_steps", magnus::function!(sw_registry::queued_steps_for_ruby, 1))?;
     native.define_module_function("sw_try_clear", magnus::function!(sw_registry::try_clear_for_ruby, 1))?;
     native.define_module_function("sw_defer_navigation", magnus::function!(sw_registry::defer_navigation_for_ruby, 1))?;

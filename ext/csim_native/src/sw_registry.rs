@@ -155,12 +155,24 @@ impl Worker {
 // A version's way from installing to activated (Service Workers §8 Install, Try Activate, Activate), one step at a
 // time — each a task of its own, so an observer sees every state between. The worker's isolate runs its install and
 // activate events (run_worker): a step that waits on one waits for its marker — whether every install `waitUntil`
-// fulfilled, and that activation completed.
+// fulfilled (`installed`), and that every activate one settled (`activate_settled`), which the step after it makes the
+// worker `activated` by.
 #[derive(Default)]
 struct Lifecycle {
     step: Step,
     installed: Option<bool>,
+    activate_settled: bool,
     activated: bool,
+}
+impl Lifecycle {
+    // The phase of the worker's own its next step waits for, none where that ended — or no step waits for one.
+    fn awaits(&self) -> Option<&'static str> {
+        match self.step {
+            Step::Installed if self.installed.is_none() => Some("install"),
+            Step::Activated if !self.activate_settled => Some("activate"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default, PartialEq)]
@@ -510,7 +522,7 @@ pub(crate) fn fetch_event_for_ruby(partition: u64, handle: u32, realm: i64, fetc
 pub(crate) fn may_claim_for_ruby(partition: u64, handle: u32) -> bool {
     lock().existing(partition).and_then(|p| p.workers.get(&handle)).is_some_and(|w| matches!(w.state.as_str(), "activating" | "activated"))
 }
-// …whether its own activation finished (`note_phase` "activated").
+// …whether its own activation finished (its step "activated").
 pub(crate) fn worker_activated_for_ruby(partition: u64, handle: u32) -> bool {
     lock().existing(partition).and_then(|p| p.workers.get(&handle)).is_some_and(|w| w.lifecycle.activated)
 }
@@ -1163,15 +1175,22 @@ fn of_key<'a>(p: &'a Partition, site: &'a str, origin: &'a str) -> impl Iterator
 }
 
 // The worker `handle` finished a phase of its own: its install ('install', `ok` whether every `waitUntil` fulfilled) or
-// its activation ('activated').
-pub(crate) fn note_phase_for_ruby(partition: u64, handle: u32, phase: String, ok: bool) {
-    if let Some(w) = lock().existing(partition).and_then(|p| p.workers.get_mut(&handle)) {
-        match phase.as_str() {
-            "install" => w.lifecycle.installed = Some(ok),
-            "activated" => w.lifecycle.activated = true,
-            _ => {}
-        }
+// its activation ('activate'). The step that waits for it is queued, a task as every step is: what the worker did to its
+// clients before — a claim's `controllerchange` — is a task of theirs queued ahead of it.
+pub(crate) fn phase_ended_for_ruby(partition: u64, handle: u32, phase: String, ok: bool) -> Vec<Cmd> {
+    let mut out = Vec::new();
+    let mut reg = lock();
+    let Some(p) = reg.existing(partition) else { return out };
+    let Some(w) = p.workers.get_mut(&handle) else { return out };
+    match phase.as_str() {
+        "install" => w.lifecycle.installed = Some(ok),
+        "activate" => w.lifecycle.activate_settled = true,
+        _ => return out,
     }
+    if w.waits == Some(phase.as_str()) {
+        p.queue_step(handle, &mut out);
+    }
+    out
 }
 // The claims `clients.claim()` made (each its worker), in the order they are applied — each with the scope of the
 // registration its worker serves or activates for, one whose registration left the map since claiming nothing — the
@@ -1219,7 +1238,7 @@ pub(crate) fn own_fire_for_ruby(partition: u64, handle: u32, event: String) -> b
     })
 }
 // Its event's lifetime promises all settled, `ok` none rejected: the marker the host's step waits on, `[phase, ok]` —
-// "install" (`ok` whether the version installed), "activated" — none where no event of its was pending.
+// "install" (`ok` whether the version installed), "activate" — none where no event of its was pending.
 pub(crate) fn own_settled_for_ruby(partition: u64, handle: u32, ok: bool) -> Option<(&'static str, bool)> {
     own(partition, handle, None, |w| match w.own {
         Own::Install => {
@@ -1228,7 +1247,7 @@ pub(crate) fn own_settled_for_ruby(partition: u64, handle: u32, ok: bool) -> Opt
         }
         Own::Activate => {
             w.own = Own::Done;
-            Some(("activated", true))
+            Some(("activate", true))
         }
         _ => None,
     })
@@ -1240,7 +1259,7 @@ pub(crate) fn own_abandoned_for_ruby(partition: u64, handle: u32) -> Option<(&'s
     own(partition, handle, None, |w| {
         let marker = match w.own {
             Own::Installation | Own::Install => ("install", false),
-            Own::Activation | Own::Activate => ("activated", true),
+            Own::Activation | Own::Activate => ("activate", true),
             Own::Evaluating | Own::Done => return None,
         };
         w.own = Own::Done;
@@ -1256,7 +1275,7 @@ fn own<R>(partition: u64, handle: u32, none: R, f: impl FnOnce(&mut Worker) -> R
 
 impl Partition {
     // The worker `handle`'s next lifecycle step, taken: "updatefound", "installed", "install_failed", "activating" —
-    // where Try Activate lets it (`may_activate`) — or "activated"; else what it waits for: "install" or "activation"
+    // where Try Activate lets it (`may_activate`) — or "activated"; else what it waits for: "install" or "activate"
     // (its own phase), "try_activate" (the verdict), or "done" (no step left — finished, failed, redundant, or none).
     fn advance(&mut self, handle: u32) -> &'static str {
         let may_activate = may_activate(self, handle);
@@ -1266,18 +1285,20 @@ impl Partition {
             return "done";
         }
         let lc = &mut w.lifecycle;
+        if let Some(phase) = lc.awaits() {
+            return phase;
+        }
         let (next, taken) = match lc.step {
             Step::Idle => return "done",
             Step::UpdateFound => (Step::Installed, "updatefound"),
-            Step::Installed => match lc.installed {
-                None => return "install",
-                Some(true) => (Step::Activating, "installed"),
-                Some(false) => (Step::Idle, "install_failed"),
-            },
+            Step::Installed if lc.installed == Some(true) => (Step::Activating, "installed"),
+            Step::Installed => (Step::Idle, "install_failed"),
             Step::Activating if !may_activate => return "try_activate",
             Step::Activating => (Step::Activated, "activating"),
-            Step::Activated if !lc.activated => return "activation",
-            Step::Activated => (Step::Idle, "activated"),
+            Step::Activated => {
+                lc.activated = true;
+                (Step::Idle, "activated")
+            }
         };
         lc.step = next;
         taken
@@ -1476,6 +1497,8 @@ pub(crate) enum Cmd {
     TryClear,
     // Try Activate taken again for every worker waiting at it, once that was.
     TryActivate,
+    // What waited for the worker's activation let go on.
+    Activated(u32),
     // The frame navigations parked on an activating registration replayed.
     RetryNavs,
     // The job's run queued as a task of the window's.
@@ -1499,6 +1522,7 @@ impl IntoValue for Cmd {
             Cmd::Continue(handle) => ("continue", handle).into_value_with(ruby),
             Cmd::TryClear => ("try_clear",).into_value_with(ruby),
             Cmd::TryActivate => ("try_activate",).into_value_with(ruby),
+            Cmd::Activated(handle) => ("activated", handle).into_value_with(ruby),
             Cmd::RetryNavs => ("retry_navs",).into_value_with(ruby),
             Cmd::QueueJob(id) => ("queue_job", id).into_value_with(ruby),
             Cmd::Fetch(id) => ("fetch", id).into_value_with(ruby),
@@ -1541,6 +1565,14 @@ impl Partition {
             out.push(Cmd::QueueStep(handle));
         }
     }
+    // …where no phase of its own is to end first, begun by the step just taken: that queues it (`phase_ended_for_ruby`).
+    fn queue_step_after_phase(&mut self, handle: u32, out: &mut Vec<Cmd>) {
+        let Some(w) = self.workers.get_mut(&handle) else { return };
+        w.waits = w.lifecycle.awaits();
+        if w.waits.is_none() {
+            self.queue_step(handle, out);
+        }
+    }
     // Install: the job's worker `handle` evaluated, the registration `id`'s installing worker now — superseding one
     // still installing there (an update supersedes a pending worker, NOT the active one, and a WAITING worker keeps
     // waiting until the newer one is installed: skip-waiting.https) — its lifecycle begun.
@@ -1556,19 +1588,20 @@ impl Partition {
         Self::tell_state(handle, "installing", out);
         self.queue_step(handle, out);
     }
-    // The worker `handle`'s next step taken — the task queued for it, or a wait resumed — or, where it waits, what for.
+    // The worker `handle`'s next step taken — the task queued for it, or Try Activate's wait resumed — or, where it
+    // waits, what for.
     fn step(&mut self, handle: u32, out: &mut Vec<Cmd>) {
         let Some(w) = self.workers.get_mut(&handle) else { return };
         w.step_queued = false;
         let id = w.registration;
         let taken = self.advance(handle);
         if let Some(w) = self.workers.get_mut(&handle) {
-            w.waits = matches!(taken, "install" | "activation" | "try_activate").then_some(taken);
+            w.waits = matches!(taken, "install" | "activate" | "try_activate").then_some(taken);
         }
         match taken {
             "updatefound" => {
                 out.push(Cmd::UpdateFound(id, handle));
-                self.queue_step(handle, out);
+                self.queue_step_after_phase(handle, out);
             }
             "installed" => self.installed(id, handle, out),
             "install_failed" => self.install_failed(id, handle, out),
@@ -1647,7 +1680,7 @@ impl Partition {
             r.activating = Some(handle);
         }
         self.controllers_replaced(id, handle, out);
-        self.queue_step(handle, out);
+        self.queue_step_after_phase(handle, out);
     }
     // Activate's "for each client using registration": each one an earlier version of the registration `id` controls, not
     // one merely in its scope, controlled by the worker `handle` now.
@@ -1665,8 +1698,9 @@ impl Partition {
     }
     // …→ activated, once its activation completed: the worker serving its scope — before the state flips, a synchronous
     // `statechange` listener reading `navigator.serviceWorker.controller` already seeing the claim its activate handler
-    // made — while it is still its registration's active worker and the map still holds that; and a registration
-    // unregistered meanwhile cleared, where nothing else holds it.
+    // made — while it is still its registration's active worker and the map still holds that; a registration
+    // unregistered meanwhile cleared, where nothing else holds it; and what waited for the activation let go on, the
+    // registry complete.
     fn activated(&mut self, id: u32, handle: u32, out: &mut Vec<Cmd>) {
         if self.registrations.iter().any(|r| r.id == id && r.mapped && r.active == Some(handle)) {
             let r = self.register(id);
@@ -1678,6 +1712,7 @@ impl Partition {
         // (…a successor Try Activate held while this one was still activating tried again: the extend lifetime promises
         // of the active worker settled, as Install's note has it — the worker's state read as the command before set it)
         out.push(Cmd::TryActivate);
+        out.push(Cmd::Activated(handle));
     }
 }
 
@@ -1700,20 +1735,20 @@ pub(crate) fn continue_for_ruby(partition: u64, handle: u32) -> Vec<Cmd> {
     }
     out
 }
-// …a step that waits for `what` resumed, where the worker waits for it — its install or activation phase arrived
-// ("install", "activation"), or Try Activate's holds let go ("try_activate").
-pub(crate) fn resume_for_ruby(partition: u64, handle: u32, what: String) -> Vec<Cmd> {
+// …a step that waits at Try Activate taken again, its holds perhaps let go.
+pub(crate) fn try_activate_for_ruby(partition: u64, handle: u32) -> Vec<Cmd> {
     let mut out = Vec::new();
-    if let Some(p) = lock().existing(partition).filter(|p| p.workers.get(&handle).is_some_and(|w| w.waits == Some(what.as_str()))) {
+    if let Some(p) = lock().existing(partition).filter(|p| p.workers.get(&handle).is_some_and(|w| w.waits == Some("try_activate"))) {
         p.step(handle, &mut out);
     }
     out
 }
-// The workers waiting for `what` — each resumed in turn by the host, its effects carried out before the next is asked.
-pub(crate) fn waiting_for_ruby(partition: u64, what: String) -> Vec<u32> {
+// The workers waiting at Try Activate — each taken again in turn by the host, its effects carried out before the next is
+// asked.
+pub(crate) fn try_activate_waiting_for_ruby(partition: u64) -> Vec<u32> {
     let mut reg = lock();
     let Some(p) = reg.existing(partition) else { return Vec::new() };
-    let mut waiting: Vec<u32> = p.workers.iter().filter(|(_, w)| w.waits == Some(what.as_str())).map(|(&h, _)| h).collect();
+    let mut waiting: Vec<u32> = p.workers.iter().filter(|(_, w)| w.waits == Some("try_activate")).map(|(&h, _)| h).collect();
     waiting.sort_unstable();
     waiting
 }
@@ -1891,18 +1926,18 @@ mod tests {
         worker_new(p, 1, String::new(), "https://a.test/sw.js".into(), "classic".into(), Vec::new(), 0);
         assert_eq!(install(p, id, 1), [Cmd::State(1, "installing"), Cmd::QueueStep(1)]);
         // (…one step a task: updatefound, then the install phase waited for, then installed and Try Activate)
-        assert_eq!(step_for_ruby(p, 1), [Cmd::UpdateFound(id, 1), Cmd::QueueStep(1)]);
+        assert_eq!(step_for_ruby(p, 1), [Cmd::UpdateFound(id, 1)]);
         assert!(step_for_ruby(p, 1).is_empty());
-        assert!(resume_for_ruby(p, 1, "activation".into()).is_empty());
-        note_phase_for_ruby(p, 1, "install".into(), true);
-        assert_eq!(resume_for_ruby(p, 1, "install".into()), [Cmd::State(1, "installed"), Cmd::TryClear, Cmd::QueueStep(1)]);
-        assert_eq!(
-            step_for_ruby(p, 1),
-            [Cmd::Activate(1), Cmd::QueueStep(1)]
-        );
+        assert!(try_activate_for_ruby(p, 1).is_empty());
+        assert_eq!(phase_ended_for_ruby(p, 1, "install".into(), true), [Cmd::QueueStep(1)]);
+        assert_eq!(step_for_ruby(p, 1), [Cmd::State(1, "installed"), Cmd::TryClear, Cmd::QueueStep(1)]);
+        assert_eq!(step_for_ruby(p, 1), [Cmd::Activate(1)]);
         assert!(step_for_ruby(p, 1).is_empty());
-        note_phase_for_ruby(p, 1, "activated".into(), true);
-        assert_eq!(resume_for_ruby(p, 1, "activation".into()), [Cmd::State(1, "activated"), Cmd::TryClear, Cmd::TryActivate]);
+        // (…its activation's end a step as well, which the worker is not activated before)
+        assert_eq!(phase_ended_for_ruby(p, 1, "activate".into(), true), [Cmd::QueueStep(1)]);
+        assert!(!worker_activated_for_ruby(p, 1));
+        assert_eq!(step_for_ruby(p, 1), [Cmd::State(1, "activated"), Cmd::TryClear, Cmd::TryActivate, Cmd::Activated(1)]);
+        assert!(worker_activated_for_ruby(p, 1));
         assert_eq!(match_worker_for_ruby(p, String::new(), "https://a.test/x".into(), "navigation".into()).map(|m| m.0), Some(1));
         // (…an update replacing it: the outgoing worker retired before the versions move, the rest continued after, the client
         // the outgoing one controls the new one's, one merely in scope none)
@@ -1914,16 +1949,18 @@ mod tests {
         worker_new(p, 2, String::new(), "https://a.test/sw.js".into(), "classic".into(), Vec::new(), 0);
         install(p, id, 2);
         step_for_ruby(p, 2);
-        note_phase_for_ruby(p, 2, "install".into(), true);
+        phase_ended_for_ruby(p, 2, "install".into(), true);
         hold_for_ruby(p, 2, "skip_waiting".into(), true);
         step_for_ruby(p, 2);
         assert_eq!(step_for_ruby(p, 2), [Cmd::State(1, "redundant"), Cmd::Terminate(1), Cmd::Continue(2)]);
         assert_eq!(versions_for_ruby(p, id), (None, Some(2), Some(1)));
         assert_eq!(
             continue_for_ruby(p, 2),
-            [Cmd::Activate(2), Cmd::Controller(5), Cmd::QueueStep(2)]
+            [Cmd::Activate(2), Cmd::Controller(5)]
         );
         assert_eq!(versions_for_ruby(p, id), (None, None, Some(2)));
+        assert!(queued_steps_for_ruby(p).is_empty());
+        assert_eq!(phase_ended_for_ruby(p, 2, "activate".into(), true), [Cmd::QueueStep(2)]);
         assert_eq!(queued_steps_for_ruby(p), [2]);
         // (…a refresh carrying none keeps it, one carrying 0 makes it none)
         note("using", 5, None);
@@ -2112,7 +2149,7 @@ mod tests {
         assert_eq!(own_settled_for_ruby(p, 1, true), None);
         assert!(own_fire_for_ruby(p, 1, "activate".into()));
         // (…a thread gone mid-activation activates all the same)
-        assert_eq!(own_abandoned_for_ruby(p, 1), Some(("activated", true)));
+        assert_eq!(own_abandoned_for_ruby(p, 1), Some(("activate", true)));
         assert_eq!(own_abandoned_for_ruby(p, 1), None);
         // (…an install that rejected, or a thread gone before it settled, fails the version: no activate after)
         worker_new(p, 2, String::new(), "https://a.test/sw.js".into(), "classic".into(), Vec::new(), 0);
@@ -2152,7 +2189,7 @@ mod tests {
         assert_eq!(m("https://a.test/app/x", "navigation"), Some((1, "https://a.test/".into())));
         assert_eq!(m("https://a.test/app/x", "activating"), Some((2, "https://a.test/app/".into())));
         // (…its activation finished: it serves, and none is waited for)
-        note_phase_for_ruby(p, 2, "activated".into(), true);
+        part(p, |q| q.workers.get_mut(&2).expect("a worker made").lifecycle.activated = true);
         assert_eq!(m("https://a.test/app/x", "navigation"), Some((2, "https://a.test/app/".into())));
         assert_eq!(m("https://a.test/app/x", "activating"), None);
         // (…an update activating at the same scope wins the tie over the outgoing one; a dead one routes nothing)
@@ -2239,10 +2276,9 @@ mod tests {
         let (a2, cmds) = schedule("register", "s/", "s/a.js", 0, 0).expect("scheduled");
         assert_ne!(a2, a);
         assert!(cmds.is_empty());
-        assert_eq!(step_for_ruby(p, 4), [Cmd::UpdateFound(id, 4), Cmd::QueueStep(4)]);
-        assert!(step_for_ruby(p, 4).is_empty());
-        note_phase_for_ruby(p, 4, "install".into(), true);
-        assert_eq!(resume_for_ruby(p, 4, "install".into()), [Cmd::State(4, "installed"), Cmd::QueueJob(b), Cmd::TryClear, Cmd::QueueStep(4)]);
+        assert_eq!(step_for_ruby(p, 4), [Cmd::UpdateFound(id, 4)]);
+        assert_eq!(phase_ended_for_ruby(p, 4, "install".into(), true), [Cmd::QueueStep(4)]);
+        assert_eq!(step_for_ruby(p, 4), [Cmd::State(4, "installed"), Cmd::QueueJob(b), Cmd::TryClear, Cmd::QueueStep(4)]);
         // (…another script is fetched to run: its worker gone before it evaluated, it rejects)
         assert_eq!(run_job_for_ruby(p, b), [Cmd::Fetch(b)]);
         job_spawned_for_ruby(p, b, Some(5));
@@ -2300,7 +2336,7 @@ mod tests {
         begin_lifecycle(p, 3);
         assert_eq!(advance(p, 3), "updatefound");
         assert_eq!(advance(p, 3), "install");
-        note_phase_for_ruby(p, 3, "install".into(), true);
+        phase_ended_for_ruby(p, 3, "install".into(), true);
         assert_eq!(advance(p, 3), "installed");
         assert!(awaits_activation(p, 3));
         // (…held at Try Activate while the active worker it replaces controls a client, let go once that one goes)
@@ -2312,15 +2348,15 @@ mod tests {
         assert_eq!(advance(p, 3), "try_activate");
         forget_client_for_ruby(p, "c".into());
         assert_eq!(advance(p, 3), "activating");
-        assert_eq!(advance(p, 3), "activation");
-        note_phase_for_ruby(p, 3, "activated".into(), true);
+        assert_eq!(advance(p, 3), "activate");
+        phase_ended_for_ruby(p, 3, "activate".into(), true);
         assert_eq!(advance(p, 3), "activated");
         assert_eq!(advance(p, 3), "done");
         // A failed install ends it; a redundant worker takes no step.
         worker_new(p, 4, String::new(), "a/sw.js".into(), "classic".into(), Vec::new(), 0);
         begin_lifecycle(p, 4);
         assert_eq!(advance(p, 4), "updatefound");
-        note_phase_for_ruby(p, 4, "install".into(), false);
+        phase_ended_for_ruby(p, 4, "install".into(), false);
         assert_eq!(advance(p, 4), "install_failed");
         assert_eq!(advance(p, 4), "done");
         worker_new(p, 5, String::new(), "a/sw.js".into(), "classic".into(), Vec::new(), 0);

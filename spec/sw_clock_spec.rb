@@ -306,6 +306,64 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
     expect(log).to eq(%w[activating T190 T240 sw T280])
   end
 
+  # …and a page hears that a claim of the worker's `activate` handler made it its controller before it hears that the worker
+  # is activated, which waits for that claim: the end of the activation is a step as any is, a task behind the one the
+  # claim queued. It was told as the worker posted it, ahead of that task. Chrome 159 and Firefox 162: the same.
+  {'at once' => 0, 'after a timer' => 50}.each do |how, ms|
+    it "tells a page its controller changed before its worker is activated: claimed #{how}" do
+      sw = <<~JS
+        oninstall = () => skipWaiting();
+        onactivate = (e) => e.waitUntil((#{ms} ? new Promise((r) => setTimeout(r, #{ms})) : Promise.resolve()).then(() => clients.claim()));
+      JS
+      s = simulated_session(lambda {|env|
+        next [200, {'content-type' => 'text/javascript'}, [sw]] if env['PATH_INFO'] == '/sw.js'
+
+        [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
+      })
+      s.visit '/'
+      s.execute_script(<<~JS)
+        window.log = [];
+        const frame = document.createElement('iframe');
+        frame.src = '/frame';
+        frame.onload = async () => {
+          navigator.serviceWorker.oncontrollerchange = () => log.push('page');
+          frame.contentWindow.navigator.serviceWorker.oncontrollerchange = () => log.push('frame');
+          const worker = (await navigator.serviceWorker.register('/sw.js')).installing;
+          worker.onstatechange = () => log.push(worker.state);
+        };
+        document.body.append(frame);
+      JS
+      log = poll_until(timeout: 20) { l = s.evaluate_script('log'); l.size == 5 && l }
+      expect(log.values_at(0, 1, 4)).to eq(%w[installed activating activated])
+      expect(log[2, 2]).to contain_exactly('page', 'frame')
+    end
+  end
+
+  # …in another window than the one that hosts the service workers too, on an event loop of its own.
+  it 'tells a second window its controller changed before its worker is activated' do
+    sw = <<~JS
+      oninstall = () => skipWaiting();
+      onactivate = (e) => e.waitUntil(clients.claim().then(() => new Promise((r) => setTimeout(r, 40))));
+    JS
+    s = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/javascript'}, [sw]] if env['PATH_INFO'] == '/sw.js'
+
+      [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
+    })
+    s.visit '/'
+    s.within_window(s.open_new_window) do
+      s.visit '/second'
+      s.execute_script(<<~JS)
+        window.log = [];
+        setInterval(() => {}, 3);
+        navigator.serviceWorker.oncontrollerchange = () => log.push('controller');
+        navigator.serviceWorker.register('/sw.js').then(({installing}) => { installing.onstatechange = () => log.push(installing.state); });
+      JS
+      log = s.evaluate_async_script('setTimeout(() => arguments[0](log), 1000)')
+      expect(log).to eq(%w[installed activating controller activated])
+    end
+  end
+
   # A stream's chunks are of no time of their own, each in its turn after the head: one that waits behind a later message
   # of its frame's holds up none of the page's own worker's, which come at their times among the page's timers. Chrome 159
   # and Firefox 162: `m20 m60 m120 T200`, the chunks between them.
