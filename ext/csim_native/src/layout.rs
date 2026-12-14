@@ -1136,6 +1136,11 @@ impl Input {
             bounded(self.flex_basis_frac * main + self.flex_basis_cb, self.flex_basis_math, main)
         }
     }
+    // The least and the most its border box may be across (NaN = no bound).
+    fn width_bounds(&self) -> (f64, f64) {
+        let to_border = |v: f64| if is_auto(v) || self.border_box { v } else { v + self.edges_x() };
+        (to_border(self.min_w), to_border(self.max_w))
+    }
     fn edges_y(&self) -> f64 {
         self.pt + self.pb + self.bt + self.bb
     }
@@ -7237,8 +7242,9 @@ fn measure_table(
     // out whatever it was given (so `grid_w` carries it back), while an empty one keeps the width it resolved —
     // its declaration, or the box it was handed — floored by its caption.
     let table_w = if c_count == 0 { border_w.max(cap_floor) } else { (grid_w + n.edges_x()).max(cap_floor) };
-    // (…and its ratio makes its height of that one)
-    let n = declared.with_ratio_height(table_w);
+    // (…and its ratio makes its height of that one, its content past its `max-width` aside)
+    let (least, most) = n.width_bounds();
+    let n = declared.with_ratio_height(clamp_min_max(table_w, least, most));
     // A CELL's percentage edges resolve against THAT box's content — the cell's containing block, after the columns
     // have grown the table past a declared width they overflow — so they are resolved here, before any cell is laid
     // out. (Its column contribution is read off the
@@ -7795,9 +7801,15 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         // here). Its ratio makes its width of a height it declares, or of its `min-height`, as another box's does, and
         // its `max-width` holds that one.
         let (min, max) = table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?;
-        let transferred = ratio_width(&n).or_else(|| min_height_width(&n)).unwrap_or(0.0);
-        let transferred = if is_auto(n.decl_max_w) { transferred } else { transferred.min(n.decl_max_w + if n.decl_border_box { 0.0 } else { extra }) };
-        return Some((min.max(transferred), max.max(transferred)));
+        let widest = if is_auto(n.decl_max_w) { f64::INFINITY } else { n.decl_max_w + if n.decl_border_box { 0.0 } else { extra } };
+        return Some(match ratio_width(&n) {
+            Some(w) => (min.max(w.min(widest)), min.max(w.min(widest))),
+            None => {
+                let least = height_bound_width(&n, n.min_h).map_or(0.0, |w| w.min(widest));
+                let most = height_bound_width(&n, n.max_h).unwrap_or(f64::INFINITY).max(min);
+                (min.max(least), max.min(most).max(least))
+            }
+        });
     } else {
         content_intrinsic(i, inputs, runs, run_texts, grids, children)?
     };
@@ -7810,11 +7822,13 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
             let transferred = (border_w - n.edges_x()).max(floor);
             (transferred, transferred)
         }
-        // (…and a `min-height` of one whose height is its own is a minimum across too, CSS Sizing 4 §5.2: an empty `min-height:
-        // 20px; aspect-ratio: 1` float is 20 x 20)
+        // (…and the `min-height` and `max-height` of one whose height is its own are bounds across too, CSS Sizing 4 §5.2: an
+        // empty `min-height: 20px; aspect-ratio: 1` float is 20 x 20, one of a `max-height: 50px` no wider than 50 whatever
+        // is in it)
         None => {
-            let floor = min_height_width(&n).map_or(0.0, |w| w - n.edges_x());
-            (inner_min.max(floor), inner_max.max(floor))
+            let bound = |h: f64| height_bound_width(&n, h).map(|w| w - n.edges_x());
+            let (least, most) = (bound(n.min_h).unwrap_or(0.0), bound(n.max_h).unwrap_or(f64::INFINITY));
+            (inner_min.min(most).max(least), inner_max.min(most).max(least))
         }
     };
     let inner_min = if n.compressible { compressed_width(&n, inner_min) } else { inner_min };
@@ -9189,7 +9203,7 @@ fn ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts
         return w;
     }
     let content = content_min_width(c, &n, inputs, runs, run_texts, grids, children);
-    let max = if is_auto(n.max_w) || n.border_box { n.max_w } else { n.max_w + n.edges_x() };
+    let (_, max) = n.width_bounds();
     content.map_or(w, |content| w.max(if is_auto(max) { content } else { content.min(max) }))
 }
 // What a box sized from its OWN CONTENT comes to in `room` of inline space: an intrinsic-size KEYWORD asks for its
@@ -9245,10 +9259,10 @@ fn ratio_width(n: &Input) -> Option<f64> {
         border_h * n.aspect
     })
 }
-// …the least one, from the `min-height` of a box whose height is its own.
-fn min_height_width(n: &Input) -> Option<f64> {
-    let asks = n.min_h > 0.0 && !n.replaced && is_auto(n.height) && is_auto(n.decl_w);
-    asks.then(|| ratio_width(&Input { height: n.min_h, item_auto_height: false, ..*n })).flatten()
+// …and the one it makes of a bound on the height of a box whose height is its own, its `min-height` or `max-height` `h`.
+fn height_bound_width(n: &Input, h: f64) -> Option<f64> {
+    let asks = h >= 0.0 && !n.replaced && is_auto(n.height) && is_auto(n.decl_w);
+    asks.then(|| ratio_width(&Input { height: h, item_auto_height: false, ..*n })).flatten()
 }
 fn used_width(n: &Input, auto_w: f64) -> f64 {
     if n.replaced {
@@ -9261,9 +9275,8 @@ fn used_width(n: &Input, auto_w: f64) -> f64 {
     } else {
         n.width + n.edges_x()
     };
-    // min/max-width are content-box in CSS unless border-box; convert to border-box for the clamp.
-    let to_border = |v: f64| if is_auto(v) || n.border_box { v } else { v + n.edges_x() };
-    let w = clamp_min_max(border_w, to_border(n.min_w), to_border(n.max_w));
+    let (least, most) = n.width_bounds();
+    let w = clamp_min_max(border_w, least, most);
     // A BORDER box is never smaller than the border and padding inside it — the content box floors at zero, it
     // does not go negative. The floor comes LAST, AFTER the clamp: a
     // `max-width` below the box's own edges clamps the width under them and the floor lifts it back

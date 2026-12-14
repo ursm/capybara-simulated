@@ -1655,4 +1655,45 @@ x</div>))
         [[0, 0, 200, 100], [-25, 0, 250, 20]]
     )
   end
+
+  # The `max-height` of a box of a preferred aspect ratio bounds its intrinsic widths, as its `min-height` does (CSS Sizing 4
+  # §5.2), whatever is in it.
+  it 'bounds a width its content makes by the `max-height`, through the ratio' do
+    expect_boxes(
+      '<div class="m" style="display:grid"><div class="m" style="aspect-ratio:2;max-height:50px;width:max-content">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 100, 50]],
+      '<div class="m" style="display:grid"><div class="m" style="aspect-ratio:2;max-height:50px;width:fit-content">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 100, 50]],
+      '<div class="m" style="position:relative;height:100px"><table class="m" style="border-spacing:0;position:absolute;top:0;bottom:0;aspect-ratio:1;min-height:60px;max-width:60px;padding:15px"><tr><td style="padding:0"><canvas width="40" height="20"></canvas></table></div>' =>
+        [[0, 0, 300, 100], [0, 0, 70, 60]],
+      '<div class="m" style="position:relative;height:100px"><table class="m" style="border-spacing:0;position:absolute;top:0;bottom:0;aspect-ratio:2;max-height:50px"><tr><td style="padding:0">aaaa bbbb cccc dddd</table></div>' =>
+        [[0, 0, 300, 100], [0, 0, 100, 50]],
+      '<div class="m"><div class="m" style="aspect-ratio:1;max-height:50px;width:max-content">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 50, 50]],
+      '<div class="m"><div class="m" style="aspect-ratio:1;max-height:50px;width:max-content"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 50, 50]],
+      '<div class="m"><div class="m" style="aspect-ratio:1;max-height:50px;width:fit-content"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 50, 50]],
+      '<div class="m"><div class="m" style="aspect-ratio:1;max-height:50px;float:left"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 50, 50]],
+      '<div class="m" style="overflow:hidden"><div class="m" style="aspect-ratio:1;max-height:50px;float:left">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 50, 50]],
+      '<div class="m"><div class="m" style="aspect-ratio:1;max-height:50px;display:inline-block">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 50, 50]],
+      '<div class="m" style="display:flex"><div class="m" style="aspect-ratio:1;max-height:50px">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 50, 50]],
+      '<div class="m" style="display:flex;align-items:start"><div class="m" style="aspect-ratio:1;max-height:50px">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 50, 50]],
+      '<div class="m" style="position:relative"><div class="m" style="position:absolute;aspect-ratio:1;max-height:50px">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 50, 50]],
+      '<div class="m" style="display:inline-block"><div class="m" style="aspect-ratio:1;max-height:50px">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 50, 50], [0, 0, 50, 50]],
+      '<div class="m"><div class="m" style="aspect-ratio:1;max-height:50px;min-height:70px;width:max-content">aaaa bbbb cccc</div></div>' =>
+        [[0, 0, 300, 70], [0, 0, 70, 70]],
+      '<div class="m"><div class="m" style="aspect-ratio:1;max-height:50px;width:max-content;overflow:hidden"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 50, 50]],
+      '<div class="m"><table class="m" style="border-spacing:0;aspect-ratio:1;max-width:50px;min-width:80px"><tr><td style="padding:0">a</table></div>' =>
+        [[0, 0, 300, 80], [0, 0, 80, 80]]
+    )
+  end
 end
