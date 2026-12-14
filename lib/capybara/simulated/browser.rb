@@ -6006,10 +6006,12 @@ module Capybara
         sw_soft_update_later(handle) if handle
       end
       # …a little after it, the page that navigation made under way, as SW's "the user agent may call this as often as it
-      # likes" leaves open: a timer of the worker's own (workers.js `swSoftUpdateLater`), on the clock of a window that
-      # may have gone on to another page by then.
+      # likes" leaves open: a timer of its registration's active worker (workers.js `swSoftUpdateLater`), on the clock of a
+      # window that may have gone on to another page by then — and of the worker that replaces that one before it is due.
       def sw_soft_update_later(handle)
-        @workers[handle.to_i]&.dig(:inbox)&.push({kind: 'sw_told', fn: 'swSoftUpdateLater', args: []})
+        timer = Native.sw_soft_update_later(@sw_partition, handle.to_i) or return
+
+        @workers[timer]&.dig(:inbox)&.push({kind: 'sw_told', fn: 'swSoftUpdateLater', args: []})
       end
       # …a subresource request's, where the registration of the worker that answers it is stale.
       private def sw_soft_update_if_stale(handle)
@@ -6099,6 +6101,7 @@ module Capybara
             @workers[args[0]]&.dig(:inbox)&.push({kind: 'sw_install'})
             sw_tell_realms('swRegistrationUpdateFound', n)
           when 'activate'      then sw_update_worker_state(n, 'activating') { @workers[n]&.dig(:inbox)&.push({kind: 'sw_activate'}) }
+          when 'soft_update'   then sw_soft_update_later(n)
           when 'controller'    then sw_controller_told(n, *args)
           when 'queue_step'    then @runtime.call('swQueueStep', n)
           when 'continue'      then sw_run(Native.sw_continue(@sw_partition, n))

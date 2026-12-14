@@ -426,6 +426,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_registrations", magnus::function!(sw_registry::registrations_for_ruby, 1))?;
     native.define_module_function("sw_versions", magnus::function!(sw_registry::versions_for_ruby, 2))?;
     native.define_module_function("sw_claim", magnus::function!(sw_registry::claim_for_ruby, 3))?;
+    native.define_module_function("sw_soft_update_later", magnus::function!(sw_registry::soft_update_later_for_ruby, 2))?;
     native.define_module_function("sw_soft_update", magnus::function!(sw_registry::soft_update_for_ruby, 2))?;
     native.define_module_function("sw_soft_update_if_stale", magnus::function!(sw_registry::soft_update_if_stale_for_ruby, 3))?;
     native.define_module_function("sw_answer_wait", magnus::function!(service_worker::answer_wait_for_ruby, 5))?;

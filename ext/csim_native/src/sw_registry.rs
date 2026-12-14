@@ -43,6 +43,8 @@ pub(crate) struct Registration {
     settings: Settings,
     // Its last update check time (ms), none before the first: a day past it, it is stale.
     last_update_check: Option<f64>,
+    // Whether a Soft Update of it is coming, which a worker of its times (`soft_update_later`).
+    soft_update_coming: bool,
 }
 
 // What a registration's objects read of it whether the map holds it or not: its updateViaCache mode, none before a job
@@ -1054,6 +1056,16 @@ pub(crate) fn schedule_job_for_ruby(
     }
     Some((id, out))
 }
+// A Soft Update of the registration of the worker `handle` coming, the registration's: the worker that times it — its active
+// one, which a worker activated before it is due takes over from (`continue_activating`).
+pub(crate) fn soft_update_later_for_ruby(partition: u64, handle: u32) -> Option<u32> {
+    let mut reg = lock();
+    let p = reg.existing(partition)?;
+    let id = p.workers.get(&handle)?.registration;
+    let r = p.by_id(id)?;
+    r.soft_update_coming = true;
+    r.active.or(Some(handle))
+}
 // Soft Update (Service Workers §8), which Handle Fetch runs for a non-subresource request: an Update job for the registration of
 // the worker `handle`, of its newest worker's script — none for a registration with no worker, or out of the map — asked by
 // no client, an equivalent one joined: what the host does.
@@ -1062,6 +1074,9 @@ pub(crate) fn soft_update_for_ruby(partition: u64, handle: u32) -> Vec<Cmd> {
         let mut reg = lock();
         let Some(p) = reg.existing(partition) else { return Vec::new() };
         let Some(id) = p.workers.get(&handle).map(|w| w.registration) else { return Vec::new() };
+        if let Some(r) = p.by_id(id) {
+            r.soft_update_coming = false;
+        }
         let Some((site, scope)) = p.mapped_scope(id) else { return Vec::new() };
         let origin = ada_url::Url::parse(&scope, None).map_or_else(|_| String::new(), |u| u.origin().to_owned());
         (id, site, scope, origin)
@@ -1491,6 +1506,8 @@ pub(crate) enum Cmd {
     Controller(i64),
     // The worker's next step queued as a task of the window's.
     QueueStep(u32),
+    // A Soft Update of its registration coming, the worker's to time.
+    SoftUpdateLater(u32),
     // The rest of the worker's step taken, once what came before it was done.
     Continue(u32),
     // The registrations unregistered tried to clear, once that was.
@@ -1519,6 +1536,7 @@ impl IntoValue for Cmd {
             Cmd::Activate(handle) => ("activate", handle).into_value_with(ruby),
             Cmd::Controller(owner) => ("controller", owner).into_value_with(ruby),
             Cmd::QueueStep(handle) => ("queue_step", handle).into_value_with(ruby),
+            Cmd::SoftUpdateLater(handle) => ("soft_update", handle).into_value_with(ruby),
             Cmd::Continue(handle) => ("continue", handle).into_value_with(ruby),
             Cmd::TryClear => ("try_clear",).into_value_with(ruby),
             Cmd::TryActivate => ("try_activate",).into_value_with(ruby),
@@ -1676,6 +1694,10 @@ impl Partition {
             self.set_version(id, "waiting", None);
         }
         out.push(Cmd::Activate(handle));
+        // (…a Soft Update the worker it replaces was timing, its time gone with it)
+        if self.by_id(id).is_some_and(|r| r.soft_update_coming) {
+            out.push(Cmd::SoftUpdateLater(handle));
+        }
         if let Some(r) = self.registrations.iter_mut().find(|r| r.id == id && r.mapped) {
             r.activating = Some(handle);
         }
@@ -2012,6 +2034,14 @@ mod tests {
         let [Cmd::QueueJob(job)] = cmds[..] else { panic!("{cmds:?}") };
         assert_eq!(job_for_ruby(p, job).map(|j| (j.1, j.2, j.4)), Some(("https://a.test/sw.js".to_owned(), None, "https://a.test".to_owned())));
         assert!(soft_update_for_ruby(p, 1).is_empty());
+        // (…one coming is the registration's: timed by its worker, and by the one that replaces it before it is due)
+        set_version(p, id, "active".into(), Some(1));
+        assert_eq!(soft_update_later_for_ruby(p, 1), Some(1));
+        worker_new(p, 2, String::new(), "https://a.test/sw.js".into(), "classic".into(), Vec::new(), id);
+        let replaced = |p| part(p, |q| { let mut out = Vec::new(); q.continue_activating(id, 2, &mut out); out });
+        assert!(replaced(p).contains(&Cmd::SoftUpdateLater(2)));
+        soft_update_for_ruby(p, 2);
+        assert!(!replaced(p).contains(&Cmd::SoftUpdateLater(2)));
         // (…its client announced to no one: there is none)
         assert_eq!(run_job_for_ruby(p, job), [Cmd::Fetch(job)]);
         assert_eq!(job_fetched_for_ruby(p, job, None, true, Some(1000.0)).1, []);

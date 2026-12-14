@@ -83,6 +83,26 @@ RSpec.describe 'a service worker update', :every_host_local do
       expect(session.evaluate_script('reg.active.scriptURL.endsWith("/sw.js") && (reg.installing || reg.waiting || reg.active.state) !== null')).to be(true)
     end
 
+    # (…the update is the registration's, whichever worker of it is active as it comes due)
+    it 'checks it where another version took over within that second' do
+      script('/sw.js', '// one')
+      register
+      asked = requests['/sw.js'].size
+      script('/page', '<!doctype html>page', type: 'text/html')
+      script('/sw.js', "self.addEventListener('install', () => self.skipWaiting()); // two")
+      session.evaluate_async_script(<<~JS)
+        const done = arguments[0], f = document.createElement('iframe'), old = reg.active;
+        f.src = '/page';
+        f.onload = async () => {
+          old.onstatechange = () => setTimeout(() => done(true), 1200);
+          await reg.update();
+        };
+        document.body.append(f);
+      JS
+      expect(session.evaluate_script('reg.active.state')).to eq('activated')
+      expect(requests['/sw.js'].size).to eq(asked + 2)
+    end
+
     it 'checks it for a subresource only where the registration is stale' do
       script('/sw.js', "self.addEventListener('install', () => self.skipWaiting()); self.addEventListener('activate', e => e.waitUntil(self.clients.claim())); self.addEventListener('fetch', () => {});")
       register
