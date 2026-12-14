@@ -39,6 +39,21 @@ RSpec.describe 'focus' do
     expect(got).to eq([false, true, false, false, true, false, false, false, false, false, false, false, -1])
   end
 
+  # The fallback content of a canvas being rendered takes focus, but for what is `display: none` there (Chrome and Firefox).
+  it 'takes focus to the fallback content of a canvas, where it is not `display: none`' do
+    s = session_with(<<~HTML)
+      <canvas>
+        <div id=a tabindex=1>a</div>
+        <div id=b tabindex=1 style="display:none">b</div>
+        <div style="display:none"><div id=c tabindex=1>c</div></div>
+      </canvas>
+    HTML
+    focused = s.evaluate_script(<<~JS)
+      ['a', 'b', 'c'].filter((id) => { const el = document.getElementById(id); el.focus(); return document.activeElement === el; })
+    JS
+    expect(focused).to eq(%w[a])
+  end
+
   # An element made in a frame's document and adopted into this one is focused in this one, and a host adopted so keeps
   # delegating focus: Tab goes on into its shadow tree.
   it 'focuses an element adopted from a frame where it is now' do

@@ -39,7 +39,13 @@ pub(crate) fn focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId
     if n.is_html_named("area") {
         return area_image(arena, id).is_some_and(|img| rendered(engine, img) && !arena.is_inert(img));
     }
-    rendered(engine, id) || element_ancestors(arena, id).find(|&p| arena.get(p).is_some_and(|p| p.is_html_named("canvas"))).is_some_and(|c| rendered(engine, c))
+    if rendered(engine, id) {
+        return true;
+    }
+    // (…a canvas's fallback content as long as none of it up to there is `display: none`, which leaves what is under it
+    // unstyled: Chrome and Firefox)
+    let shown = crate::style::primary_style(arena, id).is_some_and(|s| !s.get_box().clone_display().is_none());
+    shown && element_ancestors(arena, id).find(|&p| arena.get(p).is_some_and(|p| p.is_html_named("canvas"))).is_some_and(|c| rendered(engine, c))
 }
 // The `<img>` the image map an `<area>` is in is associated with — the first of its tree whose `usemap` is a hash-name
 // reference to its nearest `<map>` ancestor (by the map's `name`, else its `id`) — whose being rendered makes the area's
