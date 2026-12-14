@@ -1817,24 +1817,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "cryptoUnwrapBytes", unwrap_op, context_id);
     crate::dom::register(scope, ns, "cryptoRandomFill", random_fill_op, context_id);
     crate::dom::register(scope, ns, "cryptoRandomUUID", random_uuid_op, context_id);
-    crate::dom::register(scope, ns, "base64UrlEncode", base64url_encode_op, context_id);
-    crate::dom::register(scope, ns, "base64UrlDecode", base64url_decode_op, context_id);
-}
-// __dom.base64UrlEncode(source) -> a BufferSource's bytes as unpadded base64url — WebAuthn's wire form and a JSON
-// serialization's.
-fn base64url_encode_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let bytes = buffer_bytes(args.get(0)).unwrap_or_default();
-    let out = string(scope, &base64url_encode(&bytes));
-    rv.set(out);
-}
-// __dom.base64UrlDecode(text) -> its bytes in a fresh ArrayBuffer, or null for text that is no unpadded base64url
-// (`base64url_decode`).
-fn base64url_decode_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let text = args.get(0).to_rust_string_lossy(scope);
-    match base64url_decode(&text) {
-        Some(bytes) => rv.set(array_buffer(scope, bytes)),
-        None => rv.set_null(),
-    }
 }
 
 // A member of a dictionary the bindings made — its own, never one a page's `Object.prototype` holds (an

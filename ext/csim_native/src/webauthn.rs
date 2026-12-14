@@ -777,6 +777,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "webauthnSignalCurrentUserDetails", signal_current_user_details_op, context_id);
     register(scope, ns, "webauthnPlatformAuthenticatorAvailable", platform_authenticator_available_op, context_id);
     register(scope, ns, "webauthnClientCapabilities", client_capabilities_op, context_id);
+    register(scope, ns, "webauthnResponseJSON", response_json_op, context_id);
+    register(scope, ns, "webauthnOptionsFromJSON", options_from_json_op, context_id);
 }
 
 fn partition_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> u64 {
@@ -1057,6 +1059,100 @@ fn common_members(scope: &mut v8::PinScope<'_, '_>, out: v8::Local<'_, v8::Objec
 fn cancel_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let number = args.get(0).number_value(scope).unwrap_or(0.0);
     take_active(scope, &args, number);
+}
+
+// ── JSON (§5.1, §5.1.8, §5.1.9) ─────────────────────────────────────────────────────────────────────────────────────
+// __dom.webauthnResponseJSON(response) -> the `response` of PublicKeyCredential's toJSON(): an
+// AuthenticatorAttestationResponseJSON or AuthenticatorAssertionResponseJSON of the response whose slots `response` is,
+// its members in the dictionary's (lexicographical) order and its buffers base64url — one it has none of (`userHandle`,
+// a public key) missing.
+fn response_json_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(response) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
+    let members: &[&str] = if get(scope, response, "attestationObject").is_some() {
+        &["attestationObject", "authenticatorData", "clientDataJSON", "publicKey", "publicKeyAlgorithm", "transports"]
+    } else {
+        &["authenticatorData", "clientDataJSON", "signature", "userHandle"]
+    };
+    let json = v8::Object::new(scope);
+    for member in members {
+        let Some(value) = get(scope, response, member).filter(|v| !v.is_null()) else { continue };
+        let value = match buffer_bytes(value) {
+            Some(bytes) => text_value(scope, &base64url_encode(&bytes)),
+            // (…the transports a new list each time)
+            None => copied(scope, value, &mut Vec::new()).unwrap_or(value),
+        };
+        set(scope, json, member, value);
+    }
+    rv.set(json.into());
+}
+// Whether the member at `path` (an array's items `*`) of the options a server sends as JSON is a Base64URLString, where
+// the options themselves have a buffer source — a client extension's inputs too.
+fn is_base64url_member(path: &[String]) -> bool {
+    let path: Vec<&str> = path.iter().map(String::as_str).collect();
+    matches!(
+        path[..],
+        ["challenge"]
+            | ["user", "id"]
+            | ["excludeCredentials" | "allowCredentials", "*", "id"]
+            | ["extensions", "prf", "eval", "first" | "second"]
+            | ["extensions", "prf", "evalByCredential", _, "first" | "second"]
+            | ["extensions", "largeBlob", "write"]
+    )
+}
+// `value`, the member at `path` of options the bindings converted, as an object of the page's, its Base64URLStrings
+// decoded: an EncodingError thrown, and none, for one that is no base64url.
+fn copied<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>, path: &mut Vec<String>) -> Option<v8::Local<'s, v8::Value>> {
+    if is_base64url_member(path) {
+        let Some(bytes) = base64url_decode(&value.to_rust_string_lossy(scope)) else {
+            let message = format!("'{}' is not valid base64url.", path.join("."));
+            return fail_with(scope, "EncodingError", message);
+        };
+        return Some(array_buffer(scope, bytes));
+    }
+    if let Ok(list) = v8::Local::<v8::Array>::try_from(value) {
+        if path.iter().eq(["extensions", "prf", "evalByCredential"]) {
+            return copied_record(scope, list, path);
+        }
+        path.push("*".to_owned());
+        let items = (0..list.length()).map(|i| list.get_index(scope, i).and_then(|item| copied(scope, item, path))).collect::<Option<Vec<_>>>()?;
+        path.pop();
+        return Some(v8::Array::new_with_elements(scope, &items).into());
+    }
+    let Ok(members) = v8::Local::<v8::Object>::try_from(value) else { return Some(value) };
+    let copy = v8::Object::new(scope);
+    let names = members.get_own_property_names(scope, Default::default())?;
+    for i in 0..names.length() {
+        let name = names.get_index(scope, i)?;
+        let member = members.get(scope, name)?;
+        path.push(name.to_rust_string_lossy(scope));
+        let member = copied(scope, member, path)?;
+        path.pop();
+        let name = v8::Local::<v8::Name>::try_from(name).or_else(|_| name.to_string(scope).map(Into::into).ok_or(())).ok()?;
+        copy.create_data_property(scope, name, member);
+    }
+    Some(copy.into())
+}
+// …a record's, the `[key, value]` pairs the bindings converted it to.
+fn copied_record<'s>(scope: &mut v8::PinScope<'s, '_>, pairs: v8::Local<'s, v8::Array>, path: &mut Vec<String>) -> Option<v8::Local<'s, v8::Value>> {
+    let copy = v8::Object::new(scope);
+    for i in 0..pairs.length() {
+        let pair = v8::Local::<v8::Object>::try_from(pairs.get_index(scope, i)?).ok()?;
+        let name = pair.get_index(scope, 0)?.to_string(scope)?;
+        let value = pair.get_index(scope, 1)?;
+        path.push(name.to_rust_string_lossy(scope));
+        let value = copied(scope, value, path)?;
+        path.pop();
+        copy.create_data_property(scope, name.into(), value);
+    }
+    Some(copy.into())
+}
+// __dom.webauthnOptionsFromJSON(options) -> `parseCreationOptionsFromJSON()`'s and `parseRequestOptionsFromJSON()`'s
+// answer: an object structured as `options`, the dictionary the bindings converted, its Base64URLStrings ArrayBuffers
+// (`copied`).
+fn options_from_json_op<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    if let Some(options) = copied(scope, args.get(0), &mut Vec::new()) {
+        rv.set(options);
+    }
 }
 
 // A signal's id or user id (§5.1.10): an error in decoding it a TypeError, before anything else of it is looked at.

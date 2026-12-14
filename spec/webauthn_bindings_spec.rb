@@ -61,16 +61,18 @@ RSpec.describe 'WebAuthn bindings', :app_answers_every_host do
         rp: {name: 'x'}, user: {id: 'AQID', name: 'u', displayName: 'U'}, challenge: 'BAUG',
         pubKeyCredParams: [{type: 'public-key', alg: -7}], excludeCredentials: [{type: 'public-key', id: 'Bw'}]
       });
-      const r = PublicKeyCredential.parseRequestOptionsFromJSON({challenge: '_-8', extensions: {prf: {eval: {first: 'AQ'}}, largeBlob: {write: 'Ag'}, appid: 'x'}});
+      const r = PublicKeyCredential.parseRequestOptionsFromJSON({challenge: '_-8', extensions: {prf: {eval: {first: 'AQ'}, evalByCredential: {AQ: {first: 'Aw'}}}, largeBlob: {write: 'Ag'}, appid: 'x'}});
       let bad;
       try { PublicKeyCredential.parseRequestOptionsFromJSON({challenge: 'a+b'}); } catch (e) { bad = e.name; }
       return [
         [...new Uint8Array(o.user.id)], [...new Uint8Array(o.challenge)], [...new Uint8Array(o.excludeCredentials[0].id)],
         [...new Uint8Array(r.challenge)], r.allowCredentials, bad, [...new Uint8Array(r.extensions.prf.eval.first)],
-        [...new Uint8Array(r.extensions.largeBlob.write)], r.extensions.appid
+        Object.entries(r.extensions.prf.evalByCredential).map(([id, values]) => [id, ...new Uint8Array(values.first)]),
+        [...new Uint8Array(r.extensions.largeBlob.write)], r.extensions.appid,
+        [o, o.rp, o.user, o.pubKeyCredParams[0], r.extensions.prf].every((x) => Object.getPrototypeOf(x) === Object.prototype)
       ];
     JS
-    expect(out).to eq([[1, 2, 3], [4, 5, 6], [7], [255, 239], [], 'EncodingError', [1], [2], 'x'])
+    expect(out).to eq([[1, 2, 3], [4, 5, 6], [7], [255, 239], [], 'EncodingError', [1], [['AQ', 3]], [2], 'x', true])
   end
 
   it 'registers and asserts through the virtual authenticator' do
