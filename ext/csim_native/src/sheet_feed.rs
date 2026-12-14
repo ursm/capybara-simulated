@@ -441,6 +441,16 @@ pub(crate) fn styled(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), T
     crate::timers::wake_for_rendering(scope, cid);
     Ok(())
 }
+// …realm `cid`'s, whichever realm's code reads it: the current one's here, another's by its own bindings, whose steps fetch
+// its sheets and take its frame viewport (native-query-shadow.js `styleFlushOf`).
+pub(crate) fn styled_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    if crate::dom::current_realm(scope) == Some(cid) {
+        return styled(scope, cid);
+    }
+    let Some(doc) = realm(scope, cid).realm_document(cid) else { return Ok(()) };
+    let doc = crate::dom::node_value(scope, Some(doc));
+    crate::dom::call_host_step(scope, "styleFlushOf", &[doc]).map(|_| ()).ok_or(Terminated)
+}
 
 // __dom.cascadeStale(what): the realm's cascade stale (`STALE`) and its rule set moved (`VERSION`) — either or both — where
 // a binding changed what it is made of: a CSSOM edit (both: a shadow root's sheet as much as the document's), a face

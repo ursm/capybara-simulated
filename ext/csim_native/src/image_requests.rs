@@ -251,7 +251,10 @@ impl RealmArena {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "imageUpdate", update_op, context_id);
     crate::dom::register(scope, ns, "imageFetchesStop", fetches_stop, context_id);
-    crate::dom::register(scope, ns, "imageInfo", info, context_id);
+    crate::dom::register(scope, ns, "imageSize", size_op, context_id);
+    crate::dom::register(scope, ns, "imageNaturalSize", natural_size_op, context_id);
+    crate::dom::register(scope, ns, "imageComplete", complete_op, context_id);
+    crate::dom::register(scope, ns, "imageDecodes", decodes_op, context_id);
     crate::dom::register(scope, ns, "imageUrl", url, context_id);
     crate::dom::register(scope, ns, "imageLazyPending", lazy_pending, context_id);
     crate::dom::register(scope, ns, "imageFetchRealm", fetch_realm, context_id);
@@ -843,40 +846,76 @@ fn fetches_stop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     }
 }
 
-// __dom.imageInfo(img) -> [complete, broken, width, height, tainted, orientation, density, requested]: the current request,
-// as the element's members and a canvas read it — its decoded bitmap's size, and its source's pixel density, which the natural
-// size is that size divided by. `complete` HTML's: no `src` and no `srcset`, or no `srcset` and an empty `src`, or the
-// current request completely available or broken with none pending — and no instance of "update the image data" awaiting
-// its stable state, which makes the request that is pending: false at once after an `src` is set (WPT
-// the-img-element/img.complete "async pending request test"; Chrome and Firefox, csim-bench img13 `i3`).
-fn info(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+impl crate::dom::RealmArena {
+    // HTML's `complete` of the image element `id`: no `src` and no `srcset`, or no `srcset` and an empty `src`, or the current
+    // request completely available or broken with none pending — and no instance of "update the image data" awaiting its
+    // stable state, which makes the request that is pending: false at once after an `src` is set (WPT
+    // the-img-element/img.complete "async pending request test"; Chrome and Firefox, csim-bench img13 `i3`).
+    fn image_complete(&self, id: NodeId) -> bool {
+        let sourceless = self.get(id).is_some_and(|n| n.plain_attr("srcset").is_none() && n.plain_attr("src").is_none_or(str::is_empty));
+        sourceless || self.image(id).is_some_and(|r| !r.updating() && r.current.state != State::Unavailable)
+    }
+}
+// __dom.imageComplete(img) -> `image_complete`.
+fn complete_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let complete = element(scope, args.get(0)).is_some_and(|id| crate::dom::dom(scope).arena.image_complete(id));
+    rv.set_bool(complete);
+}
+// __dom.imageNaturalSize(img, vertical) -> its `naturalWidth`, `naturalHeight` (`image_natural_size`).
+fn natural_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let axis = usize::from(args.get(1).is_true());
+    let size = element(scope, args.get(0)).map_or([0, 0], |id| crate::dom::dom(scope).arena.image_natural_size(id));
+    rv.set_uint32(size[axis]);
+}
+// __dom.imageSize(img, vertical) -> the `width` / `height` member of an `<img>`, an `<input type=image>` (HTML §4.8.4.4; 0 for
+// an input of another type, which has no image): an image being rendered its content box's, else the attribute's where it
+// has one, else the image's. Chrome: `<img width=100 style="width:30px; padding:5px">` reads 30, the same one under `display:
+// none` 100. (…not rendered, its bitmap's: Chrome and Firefox read a `2x` image's 100 there, its `naturalWidth` 50)
+fn size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_uint32(0);
     let Some(id) = element(scope, args.get(0)) else { return };
+    let axis = usize::from(args.get(1).is_true());
     let arena = &crate::dom::dom(scope).arena;
-    let sourceless = arena.get(id).is_some_and(|n| n.plain_attr("srcset").is_none() && n.plain_attr("src").is_none_or(str::is_empty));
-    let (settled, broken, data) = match arena.image(id) {
-        // (…a request whose response came to no image broken as that is known, ahead of the task that says so: a
-        // `decode()` rejected before its `error`, `i7`)
-        Some(r) => (
-            !r.updating() && r.current.state != State::Unavailable,
-            r.current.state == State::Broken || matches!(r.current.landed, Some(Landed::Broken)),
-            r.current.data.clone(),
-        ),
-        None => (false, false, None),
-    };
-    let density = arena.image_density(id);
-    let requested = arena.image(id).is_some_and(|r| r.update > 0);
-    let (size, tainted, orientation) = data.map_or(([0, 0], false, 0), |d| (d.size, d.tainted, d.orientation));
-    let items = [
-        v8::Boolean::new(scope, sourceless || settled).into(),
-        v8::Boolean::new(scope, broken).into(),
-        v8::Integer::new_from_unsigned(scope, size[0]).into(),
-        v8::Integer::new_from_unsigned(scope, size[1]).into(),
-        v8::Boolean::new(scope, tainted).into(),
-        v8::Integer::new_from_unsigned(scope, u32::from(orientation)).into(),
-        v8::Number::new(scope, density).into(),
-        v8::Boolean::new(scope, requested).into(),
-    ];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    let Some(n) = arena.get(id).filter(|n| !n.is_html_named("input") || n.input_type() == "image") else { return };
+    let cid = n.realm;
+    // (…whether it is rendered read of its document styled as it stands: a sheet written since is fed first)
+    if crate::sheet_feed::styled_realm(scope, cid).is_err() {
+        return;
+    }
+    if crate::rendered::rendered_in(scope, cid, id, true, false) == Some(true) {
+        if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+            return;
+        }
+        if let Some(size) = crate::geometry::content_size(crate::dom::realm(scope, cid), id) {
+            return rv.set_double((size[axis] + 0.5).floor());
+        }
+    }
+    let arena = &crate::dom::dom(scope).arena;
+    let attribute = arena.get(id).and_then(|n| n.plain_attr(["width", "height"][axis]));
+    rv.set_double(match attribute {
+        Some(written) => crate::reflect::reflected(Some(written), crate::reflect::UNSIGNED, 0.0, 0.0, 0.0),
+        None => arena.image(id).and_then(|r| r.current.data.as_ref()).map_or(0.0, |data| f64::from(data.size[axis])),
+    });
+}
+// __dom.imageDecodes(img) -> what HTML's `decode()` finds as its checks come: false, to reject, where the document is not
+// fully active, or the current request is broken, or none was ever made (Chrome and Firefox: an `Image` with no source,
+// csim-bench img13 `i7`); true, to resolve, where it is completely available, none pending; null where it is to land. (…a
+// request whose response came to no image broken as that is known, ahead of the task that says so: rejected before its
+// `error`, `i7`)
+fn decodes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(false);
+    let Some(id) = element(scope, args.get(0)) else { return };
+    let Some(doc) = crate::dom::node_document(scope, id) else { return };
+    let arena = &crate::dom::dom(scope).arena;
+    let Some(request) = arena.image(id).filter(|r| r.update > 0 && arena.document_fully_active(doc)) else { return };
+    if request.current.state == State::Broken || matches!(request.current.landed, Some(Landed::Broken)) {
+        return;
+    }
+    if arena.image_complete(id) {
+        rv.set_bool(true);
+    } else {
+        rv.set_null();
+    }
 }
 // What a draw or a pattern reads of an image element's decoded bitmap: its pixels, its Display P3 ones, whether the first
 // are Display P3 values.
