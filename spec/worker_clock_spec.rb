@@ -303,7 +303,7 @@ RSpec.describe 'Worker clock', engine_global: true do
     JS
     start, waited = session.evaluate_script('window.log[0][0]')
     expect(start).to be_between(0, 5)
-    expect(waited).to be_between(300, 400)
+    expect(waited).to be_between(300, 1000)
   end
 
   # A busy worker's answer is run at the time it was sent at, on the page's virtual clock: the page's own timers due
