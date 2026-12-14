@@ -5040,7 +5040,10 @@ module Capybara
             # (…the host's record before the engine's: a window's step, which ticks by its inbox what the engine counts due —
             # `run_workers_due` — may come between them, a nested worker made on its parent's thread)
             workers_store(handle, record)
-            @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, at, window_now, epoch.to_f, shift.to_f, travel.to_f)
+            # (…none where the worker making it was dropped meanwhile, on the window's thread: it would be no one's to
+            # terminate — and, dropped with it from here on, none of it left, the client it is by then among it)
+            next unless @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, at, window_now, epoch.to_f, shift.to_f, travel.to_f)
+
             @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, @browsing_context_group.name, !service && isolated == true, service || secure == true,
                                          policy.to_s)
             # (…a service worker's policy container its script resource's response's, its creator's its job's client's)
@@ -5054,6 +5057,8 @@ module Capybara
             # match, exactly as it does for a browsing context — a client before its thread runs a script that reads its
             # controller. A service worker is not itself a client of anything.
             sw_note_worker_client(handle, target, shared, ctrl) unless service
+            next if @worker_host.worker_stopping?(handle)
+
             record[:thread] = Thread.new do
               Thread.current.report_on_exception = false
               @worker_host.worker_thread_started(handle)
@@ -5115,15 +5120,15 @@ module Capybara
       private def workers_store(handle, record) = @worker_init_lock.synchronize { @workers = @workers.merge(handle => record) }
       # …and one taken out, its agent record with it — what its thread reads after as asked to stop — the plain messages
       # posted to it it never answered and the requests parked on its activation kept on the host's record for its reap,
-      # with what it was (`:owed_posts`, `:parked_fetches`, `:kind`).
+      # with what it was (`:owed_posts`, `:parked_fetches`, `:kind`), and the workers it made, which go with it (`:made`).
       private def workers_drop(handle)
         w = @worker_init_lock.synchronize do
           @workers[handle].tap {|r| @workers = @workers.except(handle) if r }
         end
         return nil unless w
 
-        kind, posts, parked = @worker_host.worker_drop(handle)
-        w.merge!(kind: kind, owed_posts: posts, parked_fetches: parked)
+        kind, posts, parked, made = @worker_host.worker_drop(handle)
+        w.merge!(kind: kind, owed_posts: posts, parked_fetches: parked, made: Array(made))
       end
 
       # A worker's type, as its options give it: 'classic' where they give none.
@@ -6476,11 +6481,12 @@ module Capybara
       # …whether worker `handle` is a service worker.
       private def service_worker?(handle) = @worker_host.worker_kind(handle) == 'service'
 
-      # (…`doomed` the engine's: those whose owners are gone and, transitively, their NESTED workers — worker_host.rs
-      # `workers_doomed`)
+      # (…`doomed` the engine's: those whose owners are gone — worker_host.rs `workers_doomed` — and their NESTED workers
+      # with them)
       private def discard_workers(doomed)
-        doomed = doomed.filter_map {|h| (w = @workers[h]) && [h, w] }
-        doomed.each do |handle, w|
+        doomed.each do |handle|
+          w = workers_drop(handle) or next
+          discard_workers(w[:made])
           # Everything `worker_terminate` does EXCEPT waiting for the thread. That wait is two
           # blocking joins with a `Thread#kill` between them, and this runs on the frame-disposal
           # path — which a frame-heavy app takes on every navigation, so a join here is a
@@ -6489,7 +6495,6 @@ module Capybara
           # The reap must still happen, and happen HERE: it releases the reply-pending counters the
           # worker still holds and resets them once the last worker is gone, without which
           # `polling?` stays true for the rest of the session.
-          workers_drop(handle)
           detach_worker(handle, w)
           # …and stop the JS half, which `detach_worker`'s inbox message cannot: a worker inside a
           # call reads no messages. This does NOT block — a mutex and one `terminate` — so it does
@@ -7314,11 +7319,10 @@ module Capybara
       def worker_terminate(handle)
         # A parent worker takes its NESTED workers with it (their Worker objects lived in
         # its isolate — no one can reach them once it's gone).
-        children = @worker_host.worker_children(handle.to_i)
         w = workers_drop(handle.to_i)
         return unless w
 
-        children.each {|child| worker_terminate(child) }
+        w[:made].each {|nested| worker_terminate(nested) }
         detach_worker(handle.to_i, w)
         # Most clean shutdowns are <10 ms; the kill is the fallback
         # for blocked workers. Join again AFTER the kill so the thread is actually

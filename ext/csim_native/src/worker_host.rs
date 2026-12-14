@@ -234,34 +234,21 @@ impl WorkerHost {
     }
     // #workers_doomed(realms, kept) -> the workers to terminate as realms go — those `realms` names (`kept` false), or every
     // realm but those (`kept` true): HTML's worker whose owner set is emptied — a dedicated worker's its creator, a shared
-    // worker's every realm connected to it, its set let go of those gone — and, transitively, the workers they made, whose
-    // Worker objects live in their dying makers' isolates. Only a service worker outlives its clients.
+    // worker's every realm connected to it, its set let go of those gone. Only a service worker outlives its clients; a
+    // nested worker's realm is none of a window's, its maker's going taking it (worker_records.rs `worker_drop`).
     fn workers_doomed(&self, realms: Vec<i64>, kept: bool) -> Vec<i64> {
         let gone = |realm: &i64| realms.contains(realm) != kept;
-        let workers = self.owner_facts();
-        let mut doomed: Vec<i64> = Vec::new();
-        for &(handle, kind, realm, parent) in &workers {
-            let owned = match kind {
-                "service" => true,
-                "shared" => {
-                    let mut state = self.lock();
-                    let owners = state.shared.iter().find(|(h, _)| *h == handle).map_or_else(Vec::new, |(_, w)| w.owners.clone());
-                    state.drop_owners(handle, &owners.into_iter().filter(gone).collect::<Vec<_>>())
-                }
-                // (…a nested worker's realm none of a window's: its maker's going takes it, below)
-                _ => parent.is_some() || !gone(&realm),
-            };
-            if !owned {
-                doomed.push(handle);
+        let mut doomed = self.owner_facts();
+        doomed.retain(|&(handle, kind, realm, nested)| match kind {
+            "service" => false,
+            "shared" => {
+                let mut state = self.lock();
+                let owners = state.shared.iter().find(|(h, _)| *h == handle).map_or_else(Vec::new, |(_, w)| w.owners.clone());
+                !state.drop_owners(handle, &owners.into_iter().filter(gone).collect::<Vec<_>>())
             }
-        }
-        loop {
-            let more: Vec<i64> = workers.iter().filter(|(h, _, _, parent)| parent.is_some_and(|p| doomed.contains(&p)) && !doomed.contains(h)).map(|w| w.0).collect();
-            if more.is_empty() {
-                return doomed;
-            }
-            doomed.extend(more);
-        }
+            _ => !nested && gone(&realm),
+        });
+        doomed.into_iter().map(|w| w.0).collect()
     }
 
     // ── Streamed responses ──

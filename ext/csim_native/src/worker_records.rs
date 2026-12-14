@@ -252,9 +252,10 @@ impl WorkerHost {
     // "shared" or "service", its parent worker (nil for none) and making realm, its URL, the window's time it was made at
     // (its clock starts there, and it is due then: a booting worker runs its script before the window steps past it) and
     // the window's clock as the host read it (which `at`, a nested worker's maker's read of it on another thread, may be
-    // ahead of: no going back), and its time origin's epoch, shift and travel.
+    // ahead of: no going back), and its time origin's epoch, shift and travel — or false, none made, where its parent worker
+    // is gone: one made on its parent's thread as another drops that (`worker_drop`) would be no one's to terminate.
     #[allow(clippy::too_many_arguments)]
-    fn worker_new(&self, handle: i64, kind: String, parent: Option<i64>, realm: i64, url: String, at: f64, window: f64, epoch: f64, shift: f64, travel: f64) {
+    fn worker_new(&self, handle: i64, kind: String, parent: Option<i64>, realm: i64, url: String, at: f64, window: f64, epoch: f64, shift: f64, travel: f64) -> bool {
         let record = Record {
             kind: Kind::parse(&kind),
             parent,
@@ -291,19 +292,27 @@ impl WorkerHost {
             in_flight: 0,
             channels: HashMap::new(),
         };
-        self.records().map.insert(handle, record);
+        let mut records = self.records();
+        let owned = parent.is_none_or(|p| records.map.contains_key(&p));
+        if owned {
+            records.map.insert(handle, record);
+        }
+        owned
     }
-    // #worker_drop(handle) -> `[kind, posts, parked]`: what it was, the plain messages posted to it it never answered,
-    // which the host lets go of, and the requests parked on its activation, which the network answers now — its record
-    // gone; nil for none.
+    // #worker_drop(handle) -> `[kind, posts, parked, made]`: what it was, the plain messages posted to it it never answered,
+    // which the host lets go of, the requests parked on its activation, which the network answers now, and the workers it
+    // made, to terminate with it: their Worker objects live in its isolate — its record gone; nil for none.
     #[allow(clippy::type_complexity)]
-    fn worker_drop(&self, handle: i64) -> Option<(&'static str, usize, Vec<ParkedFetch>)> {
-        let gone = self.records().map.remove(&handle);
+    fn worker_drop(&self, handle: i64) -> Option<(&'static str, usize, Vec<ParkedFetch>, Vec<i64>)> {
+        let mut records = self.records();
+        let gone = records.map.remove(&handle);
+        let made = records.map.iter().filter(|(_, r)| r.parent == Some(handle)).map(|(h, _)| *h).collect();
+        drop(records);
         if let Some(r) = &gone {
             r.life.end();
         }
         self.stirred.notify_all();
-        gone.map(|r| (r.kind.name(), r.in_flight, r.parked))
+        gone.map(|r| (r.kind.name(), r.in_flight, r.parked, made))
     }
     // #worker_unmade(handle) — a worker whose making failed before its thread ran: its record and its identity gone, as if
     // never made.
@@ -440,14 +449,10 @@ impl WorkerHost {
     pub(crate) fn worker_parent(&self, handle: i64) -> Option<i64> {
         self.with(handle, None, |r| r.parent)
     }
-    // Each worker's handle, whether it is a service worker or a shared one, its realm and the worker that made it: what
+    // Each worker's handle, whether it is a service worker or a shared one, its realm and whether a worker made it: what
     // its owners are (worker_host.rs `workers_doomed`).
-    pub(crate) fn owner_facts(&self) -> Vec<(i64, &'static str, i64, Option<i64>)> {
-        self.records().map.iter().map(|(&h, r)| (h, r.kind.name(), r.realm, r.parent)).collect()
-    }
-    // #worker_children(handle) -> the workers it made.
-    fn worker_children(&self, handle: i64) -> Vec<i64> {
-        self.records().map.iter().filter(|(_, r)| r.parent == Some(handle)).map(|(h, _)| *h).collect()
+    pub(crate) fn owner_facts(&self) -> Vec<(i64, &'static str, i64, bool)> {
+        self.records().map.iter().map(|(&h, r)| (h, r.kind.name(), r.realm, r.parent.is_some())).collect()
     }
     // #worker_url(handle) / #worker_url_set(handle, url) — its URL: its script's, after the redirects its fetch followed.
     fn worker_url(&self, handle: i64) -> Option<String> {
@@ -1001,7 +1006,6 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_isolated?", method!(WorkerHost::worker_isolated, 1))?;
     class.define_method("worker_secure?", method!(WorkerHost::worker_secure, 1))?;
     class.define_method("worker_parent", method!(WorkerHost::worker_parent, 1))?;
-    class.define_method("worker_children", method!(WorkerHost::worker_children, 1))?;
     class.define_method("worker_url", method!(WorkerHost::worker_url, 1))?;
     class.define_method("worker_url_set", method!(WorkerHost::worker_url_set, 2))?;
     class.define_method("worker_epoch", method!(WorkerHost::worker_epoch, 1))?;
@@ -1206,10 +1210,21 @@ mod tests {
         assert!(host.fetch_parked(1, u64::MAX, "{}".into(), 4, 7));
         assert!(host.parked_fetch_aborted(1, 4, 7, "why".into()));
         assert!(!host.parked_fetch_aborted(1, 5, 0, "why".into()));
-        assert_eq!(host.worker_drop(1), Some(("dedicated", 1, vec![("{}".to_owned(), 4, 0, None), ("{}".to_owned(), 4, 7, Some("why".to_owned()))])));
+        assert_eq!(host.worker_drop(1), Some(("dedicated", 1, vec![("{}".to_owned(), 4, 0, None), ("{}".to_owned(), 4, 7, Some("why".to_owned()))], vec![])));
         assert!(host.worker_stopping(1));
         assert_eq!(host.worker_drop(1), None);
         assert!(!host.fetch_parked(1, u64::MAX, "{}".into(), 5, 0));
+    }
+
+    #[test]
+    fn a_dropped_worker_hands_back_the_workers_it_made_and_makes_no_more() {
+        let host = host_with("dedicated");
+        let nested = |handle, parent| host.worker_new(handle, "dedicated".into(), Some(parent), 0, "u".into(), 0.0, 0.0, 0.0, 0.0, 0.0);
+        assert!(nested(2, 1) && nested(3, 2));
+        assert_eq!(host.worker_drop(1).map(|gone| gone.3), Some(vec![2]));
+        assert!(!nested(4, 1));
+        assert_eq!(host.worker_drop(4), None);
+        assert_eq!(host.worker_drop(2).map(|gone| gone.3), Some(vec![3]));
     }
 
     #[test]
@@ -1279,7 +1294,6 @@ mod tests {
         host.worker_timers_left(2, 10.0, 0);
         assert_eq!(host.worker_next_timer(), 10.0);
         assert_eq!(host.sw_next_timer_at(), Some(120.0));
-        assert_eq!(host.worker_children(1), vec![2]);
         host.worker_stop(2);
         assert_eq!(host.worker_next_timer(), 20.0);
         host.worker_ended(1);
