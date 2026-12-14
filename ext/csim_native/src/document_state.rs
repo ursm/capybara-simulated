@@ -58,8 +58,8 @@ const FLAGS: u32 = 2;
 const INSERTIONS: u32 = 3;
 // (…and the number of the document its load lifecycle is of: `Lifecycle::generation`)
 const GENERATION: u32 = 5;
-// …and the flags (`FLAGS`) that say a document has no browsing context, that a scoped registry initialized it, that it is
-// an XMLDocument (the interface's brand, which is no content type's XML-ness: dom.rs `STATE_XML_DOCUMENT`), that it
+// …and the flags (`FLAGS`) that say a document has no browsing context, that a scoped registry initialized it, that it
+// is an XMLDocument (the interface's brand, which is no content type's XML-ness: dom.rs `STATE_XML_DOCUMENT`), that it
 // allows declarative shadow roots (DOM §4.5), and that it is an inert template document (documents.rs).
 pub(crate) const NO_BROWSING_CONTEXT: u32 = 1;
 const CE_INITIALIZED: u32 = 2;
@@ -164,8 +164,6 @@ impl DocumentStates {
     pub(crate) fn has_browsing_context(&self, doc: NodeId) -> bool {
         self.0.get(&doc).is_none_or(|s| s.flags & NO_BROWSING_CONTEXT == 0)
     }
-    // …and a scoped custom element registry's initialize() of it marked: what an element created in it is associated
-    // with from then on (dom-nodes.js `ceInitializedOf`).
     // Whether `doc` has the flag `flag`…
     pub(crate) fn flag(&self, doc: NodeId, flag: u32) -> bool {
         self.0.get(&doc).is_some_and(|s| s.flags & flag != 0)
@@ -175,6 +173,8 @@ impl DocumentStates {
         let state = self.0.entry(doc).or_default();
         state.flags = if on { state.flags | flags } else { state.flags & !flags };
     }
+    // …and a scoped custom element registry's initialize() of it marked: what an element created in it is associated
+    // with from then on (dom-nodes.js `ceInitializedOf`).
     pub(crate) fn mark_ce_initialized(&mut self, doc: NodeId) {
         self.0.entry(doc).or_default().flags |= CE_INITIALIZED;
     }
@@ -456,6 +456,10 @@ impl RealmArena {
         }
         href
     }
+    // Its encoding's label, which a special URL's query is encoded in.
+    pub(crate) fn document_encoding(&self, doc: NodeId) -> &str {
+        self.document_states.encoding(doc)
+    }
     // HTML "encoding-parse a URL" relative to `doc`: `value` parsed against its base URL, a special URL's query in its
     // encoding — None where that is no URL.
     pub(crate) fn parse_document_url(&mut self, doc: NodeId, value: &str) -> Option<ada_url::Url> {
@@ -475,17 +479,14 @@ fn doc_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     rv.set(v8::String::new(scope, &url).unwrap().into());
 }
 
-// __dom.docParseUrl(docNid, value, parts) -> `value` parsed relative to the document (`parse_document_url`), serialized
-// — or with `parts` its components (url_ops.rs `parts`) — or null where it is no URL.
+// __dom.docParseUrl(docNid, value) -> `value` parsed relative to the document (`parse_document_url`), serialized, or
+// null where it is no URL.
 fn doc_parse_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let value = crate::url_ops::usv(scope, args.get(1));
     let Some(url) = crate::dom::dom(scope).arena.parse_document_url(doc, &value) else { return };
-    if args.get(2).is_true() {
-        let parts = crate::url_ops::parts(scope, &url);
-        rv.set(parts.into());
-    } else if let Some(href) = v8::String::new(scope, url.href()) {
+    if let Some(href) = v8::String::new(scope, url.href()) {
         rv.set(href.into());
     }
 }

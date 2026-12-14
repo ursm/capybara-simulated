@@ -362,8 +362,8 @@ fn request_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 }
 
 // The frozen base URL of the document's first `<base>` with an `href` (element_state.rs `base_element`) — its `href`
-// encoding-parsed against the `fallback` base URL in the document's `encoding`, the fallback itself where it parses to no
-// URL or to a `data:` or `javascript:` one — None for a document with no such element.
+// encoding-parsed against the `fallback` base URL in the document's `encoding`, the fallback itself where it parses to
+// no URL or to a `data:` or `javascript:` one — None for a document with no such element.
 pub(crate) fn base_element_url(arena: &crate::dom::RealmArena, doc: crate::dom::NodeId, fallback: &str, encoding: Option<&str>) -> Option<String> {
     let href = arena.base_element(doc).and_then(|b| arena.get(b)).and_then(|b| b.plain_attr("href"))?;
     let url = encoding_parse(href, Some(fallback), encoding).filter(|url| !matches!(url.protocol(), "data:" | "javascript:"));
@@ -443,8 +443,12 @@ fn encode(encoding: &'static encoding_rs::Encoding, text: &str) -> Vec<u8> {
 
 // Whether a URL has an opaque path (URL Standard): one with no host whose path is no list — a pathname not starting
 // with "/" (`mailto:x`, `foo:`), where `foo://` has an empty host and `foo:/x` a list.
-fn has_opaque_path(url: &Url) -> bool {
+pub(crate) fn has_opaque_path(url: &Url) -> bool {
     !url.has_hostname() && !url.pathname().starts_with('/')
+}
+// …and whether it can have a username, a password or a port: one of a host, not the empty one, and no `file:`.
+pub(crate) fn can_have_credentials(url: &Url) -> bool {
+    url.has_hostname() && !url.hostname().is_empty() && url.protocol() != "file:"
 }
 
 // A URL serialized with its fragment excluded (the URL Standard's "exclude fragments") — its text up to a `#` where it is
@@ -519,7 +523,7 @@ pub(crate) fn location_set(current: &str, part: &str, value: &str, label: Option
             }
         }
         "host" | "hostname" | "pathname" if has_opaque_path(&url) => return Ok(None),
-        "port" if !url.has_hostname() || url.hostname().is_empty() || url.protocol() == "file:" => return Ok(None),
+        "port" if !can_have_credentials(&url) => return Ok(None),
         "host" => drop(url.set_host(Some(value))),
         "hostname" => drop(url.set_hostname(Some(value))),
         "port" => drop(url.set_port(Some(value))),
@@ -617,31 +621,39 @@ fn url_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let part = args.get(1).to_rust_string_lossy(scope);
     let raw = args.get(2);
     let value = usv(scope, raw);
-    let value = Some(value.as_str());
-    match part.as_str() {
-        "href" => {
-            if url.set_href(value.unwrap_or_default()).is_err() {
-                return rv.set_null();
-            }
-        }
-        "protocol" => drop(url.set_protocol(value.unwrap_or_default())),
-        "username" => drop(url.set_username(value)),
-        "password" => drop(url.set_password(value)),
-        "host" => drop(url.set_host(value)),
-        "hostname" => drop(url.set_hostname(value)),
-        "port" => drop(url.set_port(value)),
-        "pathname" => drop(url.set_pathname(value)),
-        "search" => url.set_search(value),
-        "hash" => url.set_hash(value),
-        "query" => {
-            // (…prefixed with the `?` the setter takes off, so a query that starts with one keeps it)
-            let query = (!raw.is_null_or_undefined()).then(|| format!("?{}", value.unwrap_or_default()));
-            url.set_search(query.as_deref());
-        }
-        _ => {}
+    if part == "query" {
+        // (…prefixed with the `?` the setter takes off, so a query that starts with one keeps it)
+        let query = (!raw.is_null_or_undefined()).then(|| format!("?{value}"));
+        url.set_search(query.as_deref());
+    } else if !set_part(&mut url, &part, &value) && part == "href" {
+        return rv.set_null();
     }
     let parts = parts(scope, &url);
     rv.set(parts.into());
+}
+// `url`'s component `part` set to `value`, as the URL interface's setter sets it — whether it took it: one it refuses
+// leaves the URL as it was.
+pub(crate) fn set_part(url: &mut Url, part: &str, value: &str) -> bool {
+    let given = Some(value);
+    match part {
+        "href" => url.set_href(value).is_ok(),
+        "protocol" => url.set_protocol(value).is_ok(),
+        "username" => url.set_username(given).is_ok(),
+        "password" => url.set_password(given).is_ok(),
+        "host" => url.set_host(given).is_ok(),
+        "hostname" => url.set_hostname(given).is_ok(),
+        "port" => url.set_port(given).is_ok(),
+        "pathname" => url.set_pathname(given).is_ok(),
+        "search" => {
+            url.set_search(given);
+            true
+        }
+        "hash" => {
+            url.set_hash(given);
+            true
+        }
+        _ => false,
+    }
 }
 
 // __dom.urlencodedParse(input) -> [[name, value], …]: the application/x-www-form-urlencoded parser's tuples (URL

@@ -103,6 +103,7 @@ mod intersection;
 mod intersection_observers;
 mod observations;
 mod html_parse;
+mod hyperlinks;
 mod data_url;
 mod declarative_refresh;
 mod event_stream;
