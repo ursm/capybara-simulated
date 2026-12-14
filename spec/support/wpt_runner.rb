@@ -512,7 +512,7 @@ module WptRunner
       # (…escaped as the pipeline's escape type asks, `substitution_escape`: a quote in an attribute value the template
       # puts it in stays in it, meta refresh parsing.html's `content="{{GET[input]}}"`, where an es-module.sub.js
       # `import` keeps its URL's `&`)
-      when /\AGET\[(\w+)\]\z/          then escape.(query[Regexp.last_match(1)].to_s)
+      when /\AGET\[([^\]]+)\]\z/        then escape.(query[Regexp.last_match(1)].to_s)
       # …`{{headers[name]}}` the request's own header (empty for none) and `{{uuid()}}` a fresh UUID each time it is
       # written, as wptserve's are (fetch/metadata keys each subtest's recorded headers by one)
       when /\Aheaders\[([^\]]+)\]\z/    then escape.(headers["HTTP_#{Regexp.last_match(1).upcase.tr('-', '_')}"].to_s)
