@@ -15,6 +15,7 @@ use selectors::sink::Push;
 use selectors::OpaqueElement;
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::bloom::each_relevant_element_hash;
+use style::computed_value_flags::ComputedValueFlags;
 use style::context::{
     QuirksMode, RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext, StyleContext,
     CascadeInputs, ThreadLocalStyleContext, TreeCountingCaches, UpdateAnimationsTasks,
@@ -273,6 +274,9 @@ pub(crate) struct StyleEngine {
     // The elements the traversal found rendered that were `display: none`: their pseudo-elements' styles before it are no
     // before-change styles, there having been none to see.
     redisplayed: RefCell<std::collections::HashSet<NodeId>>,
+    // Whether a traversal left the root another font or line height since the keyframes in `rem` and `rlh` were last
+    // computed (`compute_effects`).
+    root_font_moved: Cell<bool>,
     // A change hook panicked (a bug): what the engine holds may be half-updated, so the next style op throws it and
     // everything it styled away (`poisoned`).
     poisoned: bool,
@@ -631,6 +635,7 @@ impl StyleEngine {
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             redisplayed: Default::default(),
+            root_font_moved: Cell::new(false),
         };
         engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
         engine.set_quirks(quirks);
@@ -1571,6 +1576,12 @@ impl StyleEngine {
         }
         self.update_animations(arena);
         self.compute_effects(arena);
+        // (…which moved the root's font, and a container condition is in `rem`: `traverse_animated`)
+        if self.styled.is_none() {
+            self.ensure_styled(arena);
+            self.update_animations(arena);
+            self.compute_effects(arena);
+        }
     }
 
     // The containers `moved` are another size than their contents were styled with: those are styled again.
@@ -1978,7 +1989,9 @@ impl StyleEngine {
         let (computed, contextual) = in_arena(arena, self, || {
             let guard = self.lock.read();
             let device = self.stylist.device();
-            let builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
+            let mut builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
+            // (…a `rem` of the root's own is of the font it has unanimated, as a `font-size` in one is of the initial one)
+            builder.is_root_element = target.pseudo.is_none() && selectors::Element::is_root(&StyleNode::new(arena, target.node));
             let mut conditions = RuleCacheConditions::default();
             let mut counting = TreeCountingCaches::default();
             let mut context = Context::new_for_animation(
@@ -2048,6 +2061,17 @@ impl StyleEngine {
     // computed now its target is styled, and its target's animated values composed again.
     // (…and every one whose animations changed otherwise, as an op or a style made them.)
     fn compute_effects(&mut self, arena: &RealmArena) {
+        self.compute_stale_effects(arena);
+        // (…whose values may move the root's font, which the keyframes in `rem` are then computed from)
+        if self.root_font_moved.get() {
+            self.compute_stale_effects(arena);
+        }
+    }
+
+    fn compute_stale_effects(&mut self, arena: &RealmArena) {
+        if self.root_font_moved.take() {
+            self.web_animations.context_moved();
+        }
         let stale: Vec<waapi::EffectId> = self
             .web_animations
             .effects
@@ -2073,15 +2097,44 @@ impl StyleEngine {
             effect.restyled = false;
         }
         let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return };
+        self.traverse_animated(arena, doc, &restyle);
+    }
+
+    // The elements of `restyle` take the values their animations have now, and what inherits them does: an animation-only
+    // traversal. It tells no further than the root's children that the root's font moved, so what is in `rem` or `rlh` below a
+    // font of its own, or in a shadow tree, is told here, and takes its values in another — and what a container condition in
+    // those units holds, which no animation-only traversal matches, is left to `ensure_styled`.
+    fn traverse_animated(&mut self, arena: &RealmArena, doc: NodeId, restyle: &[NodeId]) {
+        let _layout = LayoutThreadState::enter();
+        let moved_before = self.root_font_moved.take();
         in_arena(arena, self, || {
-            for &node in &restyle {
-                if arena.existing_style_slot(node).is_some() {
-                    hint_animated_values(StyleNode::new(arena, node));
-                }
+            for &node in restyle.iter().filter(|&&node| arena.existing_style_slot(node).is_some()) {
+                let animated = RestyleHint::RESTYLE_CSS_ANIMATIONS | RestyleHint::RESTYLE_CSS_TRANSITIONS;
+                hint_animated_values(StyleNode::new(arena, node), animated);
             }
         });
-        let _layout = LayoutThreadState::enter();
         self.traverse(arena, doc, false, TraversalFlags::AnimationOnly);
+        if self.root_font_moved.get() {
+            in_arena(arena, self, || {
+                for id in arena.element_ids() {
+                    if uses(arena, id, ComputedValueFlags::USES_FONT_RELATIVE_UNITS) || self.lazy_styles.contains_key(&id) {
+                        hint_animated_values(StyleNode::new(arena, id), RestyleHint::RECASCADE_SELF);
+                    }
+                }
+            });
+            self.traverse(arena, doc, false, TraversalFlags::AnimationOnly);
+            let conditional = |&id: &NodeId| uses(arena, id, ComputedValueFlags::USES_FONT_RELATIVE_UNITS_ON_CONTAINER_QUERIES);
+            let conditional: Vec<NodeId> = arena.element_ids().filter(conditional).collect();
+            if !conditional.is_empty() {
+                in_arena(arena, self, || {
+                    for &id in &conditional {
+                        hint_element(StyleNode::new(arena, id), RestyleHint::RESTYLE_SELF);
+                    }
+                });
+                self.styled = None;
+            }
+        }
+        self.root_font_moved.set(moved_before || self.root_font_moved.get());
         self.style_lazy_pseudos(arena, true);
     }
 
@@ -2346,16 +2399,7 @@ impl StyleEngine {
         self.web_animations.set_timeline_time(now_ms);
         let restyle = self.web_animations.take_targets_to_restyle();
         let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return };
-        in_arena(arena, self, || {
-            for &node in &restyle {
-                if arena.existing_style_slot(node).is_some() {
-                    hint_animated_values(StyleNode::new(arena, node));
-                }
-            }
-        });
-        let _layout = LayoutThreadState::enter();
-        self.traverse(arena, doc, false, TraversalFlags::AnimationOnly);
-        self.style_lazy_pseudos(arena, true);
+        self.traverse_animated(arena, doc, &restyle);
     }
 
     // `id`'s pseudo-element `pseudo`: its style as `getComputedStyle(el, "::before")` reads it — whether or not it generates
@@ -2432,7 +2476,6 @@ impl StyleEngine {
     // what their CSS animations and transitions are to do (`StyleNode::update_animations`); this leaves the lazy ones' — but
     // for a traversal of animated values alone (`values`).
     fn style_lazy_pseudos(&mut self, arena: &RealmArena, values: bool) {
-        use style::computed_value_flags::ComputedValueFlags;
         let visited = std::mem::take(&mut *self.lazy_visited.borrow_mut());
         // (…one whose element is no longer rendered is gone, and begins again where it is)
         self.lazy_styles.retain(|&node, _| primary_style(arena, node).is_some());
@@ -3048,12 +3091,10 @@ fn hint_element(el: StyleNode, hint: RestyleHint) {
     mark_ancestors_dirty(el);
 }
 
-// `el`'s animated values (and its pseudo-elements') are to move in the next animation-only restyle.
-fn hint_animated_values(el: StyleNode) {
+// `el`'s values (and its pseudo-elements') are to move in the next animation-only restyle, as `hint` says.
+fn hint_animated_values(el: StyleNode, hint: RestyleHint) {
     match el.mutate_data() {
-        Some(mut data) if data.has_styles() => {
-            data.hint.insert(RestyleHint::RESTYLE_CSS_ANIMATIONS | RestyleHint::RESTYLE_CSS_TRANSITIONS)
-        },
+        Some(mut data) if data.has_styles() => data.hint.insert(hint),
         _ => return,
     }
     let mut cur = TElement::traversal_parent(&el);
@@ -3064,6 +3105,16 @@ fn hint_animated_values(el: StyleNode) {
         unsafe { p.set_animation_only_dirty_descendants() };
         cur = TElement::traversal_parent(&p);
     }
+}
+
+// Whether `id`'s style, or an eager pseudo-element's of it, has `flag`.
+fn uses(arena: &RealmArena, id: NodeId, flag: ComputedValueFlags) -> bool {
+    let Some(slot) = arena.existing_style_slot(id) else { return false };
+    // SAFETY: no traversal runs while a style is read.
+    let Some(data) = unsafe { &*slot.data.get() }.as_ref() else { return false };
+    let data = data.borrow();
+    let pseudos = data.styles.pseudos.as_array().iter().flatten();
+    data.styles.get_primary().into_iter().chain(pseudos).any(|style| style.flags.contains(flag))
 }
 
 // Every flat-tree ancestor of `el` has a dirty descendant, up to the first that already knew.
@@ -3277,7 +3328,6 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
             }
             recalc_style_at(self, traversal_data, context, el, &mut data, note_child);
             if root {
-                use style::computed_value_flags::ComputedValueFlags;
                 let primary = data.styles.get_primary();
                 let read = primary.into_iter().chain(data.styles.pseudos.as_array().iter().flatten()).any(|s| {
                     s.flags.intersects(ComputedValueFlags::DEPENDS_ON_SELF_FONT_METRICS | ComputedValueFlags::DEPENDS_ON_INHERITED_FONT_METRICS)
@@ -3287,6 +3337,11 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
             }
             let after = styles_of(&data);
             let engine = el.engine();
+            if let (true, Some(was), Some(is)) = (root, &before[0], &after[0]) {
+                if was.get_font() != is.get_font() {
+                    engine.root_font_moved.set(true);
+                }
+            }
             engine.containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
             for (pseudo, (o, n)) in PSEUDOS_GENERATED.iter().zip(before.iter().zip(&after).skip(1)) {
                 if o.is_none() && n.is_some() {

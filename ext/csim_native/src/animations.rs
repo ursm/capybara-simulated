@@ -532,6 +532,13 @@ impl Animations {
         }
     }
 
+    // Something other than their targets' styles that keyframes are computed from moved: those that were are computed again.
+    pub(crate) fn context_moved(&mut self) {
+        for effect in self.effects.values_mut().filter(|e| e.computed_from.as_ref().is_some_and(|inputs| inputs.contextual)) {
+            effect.restyled = true;
+        }
+    }
+
     // What an effect animates changed (its keyframes, its composite): computed anew, and its target restyled.
     pub(crate) fn keyframes_changed(&mut self, effect: EffectId) {
         let Some(e) = self.effects.get_mut(&effect) else { return };

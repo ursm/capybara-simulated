@@ -265,4 +265,83 @@ RSpec.describe 'font-relative units' do
       expect(late).to eq('60px')
     end
   end
+  # An animation of the root's font reaches every `rem`, as Chrome has it too, figure by figure.
+  describe 'in an animation of the root font' do
+    def rem_session(body, css = '')
+      page = <<~HTML
+        <!DOCTYPE html><html><head><meta charset="utf-8"><style>html { font-size: 16px } i { display: block; width: 2rem } #{css}</style></head><body style="font-size: 10px">#{body}<script>
+          const byId = (id) => document.getElementById(id);
+          const width = (e) => getComputedStyle(e).width;
+          const animate = (from, to) => {
+            const animation = document.documentElement.animate({ fontSize: [from, to] }, 1000);
+            animation.pause();
+            animation.currentTime = 500;
+            return animation;
+          };
+        </script></body></html>
+      HTML
+      simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] }).tap {|s| s.visit '/' }
+    end
+
+    it 'moves the values in rem below a font of their own, in a shadow tree and on a pseudo-element' do
+      s = rem_session('<i id="i"></i><div id="host"></div><p id="p"></p><li id="li">x</li>', <<~CSS)
+        #p::before { content: ""; display: block; width: 2rem }
+        #li::marker { font-size: 2rem }
+      CSS
+      s.execute_script(<<~JS)
+        const shadow = byId('host').attachShadow({ mode: 'open' });
+        shadow.innerHTML = '<style>i { display: block; width: 2rem }</style><i></i>';
+        window.read = () => [
+          width(byId('i')), width(shadow.querySelector('i')),
+          getComputedStyle(byId('p'), '::before').width, getComputedStyle(byId('li'), '::marker').fontSize
+        ];
+      JS
+      expect(s.evaluate_script('read()')).to eq(%w[32px] * 4)
+      s.execute_script("window.animation = animate('20px', '60px')")
+      expect(s.evaluate_script('read()')).to eq(%w[80px] * 4)
+      expect(s.evaluate_script('byId("i").offsetWidth')).to eq(80)
+      expect(s.evaluate_script('(animation.currentTime = 750, read())')).to eq(%w[100px] * 4)
+      expect(s.evaluate_script('(animation.cancel(), read())')).to eq(%w[32px] * 4)
+    end
+
+    it 'moves them in a transition' do
+      s = rem_session('<i id="i"></i>', 'html { transition: font-size 1s linear } html.x { font-size: 48px }')
+      expect(s.evaluate_script("(width(byId('i')), document.documentElement.className = 'x', width(byId('i')))")).to eq('32px')
+      s.execute_script('const [t] = document.getAnimations(); t.pause(); t.currentTime = 500')
+      expect(s.evaluate_script("width(byId('i'))")).to eq('64px')
+    end
+
+    # (…from the first read of both animations. Firefox keeps the keyframes a script wrote, and those below a font, as they were)
+    it 'moves keyframes in rem' do
+      s = rem_session('<b id="css" style="display: block"></b><b id="script" style="display: block"></b>', <<~CSS)
+        @keyframes k { from { width: 1rem } to { width: 3rem } }
+        #css { animation: k 1s linear -.5s paused }
+      CSS
+      s.execute_script(<<~JS)
+        const other = byId('script').animate({ width: ['1rem', '3rem'] }, 1000);
+        other.pause();
+        other.currentTime = 500;
+        window.read = () => [width(byId('css')), width(byId('script'))];
+        window.animation = animate('40px', '40px');
+      JS
+      expect(s.evaluate_script('read()')).to eq(%w[80px 80px])
+      expect(s.evaluate_script('(animation.cancel(), read())')).to eq(%w[32px 32px])
+    end
+
+    it 'holds the container conditions in rem by it' do
+      s = rem_session('<div style="container-type: inline-size; width: 300px"><i id="i"></i></div>', '@container (width >= 10rem) { #i { width: 7px } }')
+      expect(s.evaluate_script("width(byId('i'))")).to eq('7px')
+      expect(s.evaluate_script("(window.animation = animate('40px', '40px'), width(byId('i')))")).to eq('80px')
+      expect(s.evaluate_script("(animation.cancel(), width(byId('i')))")).to eq('7px')
+    end
+
+    # (Chrome's `width` is 64px, of the animated font; 32 is Firefox's)
+    it "reads the root's own rem by the font it has unanimated, whatever its animation makes of it" do
+      s = rem_session('')
+      s.execute_script("document.documentElement.animate({ width: ['2rem', '2rem'], fontSize: ['2rem', '2rem'] }, 1000)")
+      read = '[getComputedStyle(document.documentElement).width, getComputedStyle(document.documentElement).fontSize]'
+      expect(s.evaluate_script(read)).to eq(%w[32px 32px])
+      expect(s.evaluate_async_script("const done = arguments[0]; requestAnimationFrame(() => requestAnimationFrame(() => done(#{read})))")).to eq(%w[32px 32px])
+    end
+  end
 end
