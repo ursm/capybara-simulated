@@ -1564,4 +1564,23 @@ x</div>))
     heights = session.evaluate_script("[...document.querySelectorAll('li')].map((li) => li.getBoundingClientRect().height)")
     expect(items.keys.zip(heights).to_h).to eq(items)
   end
+
+  # What a box gives its container to fit its content is the width its ratio makes of the height it declares, be it a scroll
+  # container or a table (CSS Sizing 4 §5.2) — a table no narrower than its columns. Chrome's and Firefox's figures.
+  it 'gives a container the width a ratio makes of a declared height' do
+    expect_boxes(
+      '<div class="m" style="width:min-content"><div class="m" style="height:100px;aspect-ratio:2;overflow:auto"></div></div>' =>
+        [[0, 0, 200, 100], [0, 0, 200, 100]],
+      '<div style="display:grid"><div class="m"><div class="m" style="aspect-ratio:4;height:120px;overflow:auto">a</div></div></div>' =>
+        [[0, 0, 480, 120], [0, 0, 480, 120]],
+      '<div class="m" style="display:grid;width:min-content"><div class="m" style="height:100px;aspect-ratio:2;overflow:auto">aaaa bb</div></div>' =>
+        [[0, 0, 0, 100], [0, 0, 200, 100]],
+      '<div class="m" style="width:min-content"><div class="m" style="display:table;height:80px;aspect-ratio:1">aaaa bb</div></div>' =>
+        [[0, 0, 80, 80], [0, 0, 80, 80]],
+      '<div class="m" style="display:inline-flex"><div class="m" style="display:table;height:120px;aspect-ratio:2">b<br>c</div></div>' =>
+        [[0, 0, 240, 120], [0, 0, 240, 120]],
+      '<div class="m" style="float:left"><div class="m" style="display:table;height:20px;aspect-ratio:1">aaaa</div></div>' =>
+        [[0, 0, 38, 22], [0, 0, 38, 22]]
+    )
+  end
 end

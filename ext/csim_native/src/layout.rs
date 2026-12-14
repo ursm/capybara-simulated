@@ -7705,8 +7705,10 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         // it is — no edges, no min/max-width clamp. KNOWN GAP: returning here also skips the keyword PIN below,
         // so a `width: min-content` TABLE contributes its range where Chrome contributes the one figure
         // (`<div style="width:min-content"><table style="width:max-content">aa bb cc` is 52.41 in Chrome, 16
-        // here).
-        return table_intrinsic_widths(i, inputs, runs, run_texts, grids, children);
+        // here). Its ratio makes its width of a height it declares, as another box's does.
+        let (min, max) = table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?;
+        let transferred = ratio_width(&n).unwrap_or(0.0);
+        return Some((min.max(transferred), max.max(transferred)));
     } else {
         content_intrinsic(i, inputs, runs, run_texts, grids, children)?
     };
@@ -7714,13 +7716,10 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     // — floored at its content's min-content where its `min-width` is `auto` and it shows its overflow, the automatic
     // minimum (CSS Sizing 4 §5.3): Chrome's `height: 100px; aspect-ratio: 1/2; min-width: 0` flex item is 50 wide.
     let (inner_min, inner_max) = match ratio_width(&n).filter(|_| !n.replaced && is_auto(n.decl_w)) {
-        // (…its min-content one its content's where it is a scroll container, which no ratio makes larger: Firefox's
-        // grid-aspect-ratio-027, a `min-content` grid of such items as narrow as their own min-widths)
         Some(border_w) => {
-            let transferred = (border_w - n.edges_x()).max(0.0);
             let floor = if is_auto(n.min_w) && n.clip == 0 { inner_min } else { 0.0 };
-            let min = if n.clip != 0 { inner_min } else { transferred.max(floor) };
-            (min, transferred.max(floor))
+            let transferred = (border_w - n.edges_x()).max(floor);
+            (transferred, transferred)
         }
         // (…and a `min-height` of one whose height is its own is a minimum across too, CSS Sizing 4 §5.2: an empty `min-height:
         // 20px; aspect-ratio: 1` float is 20 x 20)
