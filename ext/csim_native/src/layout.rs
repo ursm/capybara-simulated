@@ -4373,7 +4373,8 @@ impl MeasureState {
             if if k == 0 { a.w != b.w || a.h != b.h } else { a != b } {
                 return Some(format!("record +{k} box {a:?}, laid out {b:?}"));
             }
-            if !self.inputs[k].same(&o.inputs[k]) {
+            // (…but for the basis its parent hands it anew each time it is laid out, `group_pct_h`)
+            if !self.inputs[k].same(&Input { group_pct_h: self.inputs[k].group_pct_h, ..o.inputs[k] }) {
                 return Some(format!("record +{k} written differently"));
             }
             if self.frags[k] != o.frags[k] {
