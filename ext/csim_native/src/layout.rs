@@ -6174,10 +6174,7 @@ fn measure_flex(
                 }
                 let room = line_lc[li] - Input::m(cn.mt) - Input::m(cn.mb);
                 if boxes[c].h != room || read_indefinite[p] {
-                    // The stretch is the WRAPPER's height, not a declared one: a table stretched to its line holds
-                    // its caption inside that (`height_from_outside`), where a main-axis size stacks it on top.
-                    inputs[c].set(Input { height_from_outside: true, ..cn });
-                    measure(c, boxes[c].w, room, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+                    measure_stretched(c, boxes[c].w, room, inputs, runs, run_texts, grids, children, boxes, failed);
                     co[p] = boxes[c].h + Input::m(cn.mt) + Input::m(cn.mb);
                 }
             }
@@ -6314,6 +6311,15 @@ fn measure_flex(
     boxes[i].clamped_h = clamped;
     let top = CMargin::of(Input::m(n.mt));
     MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
+}
+
+// An item laid out as tall as its line or its area stretches it: that is the WRAPPER's height, not a declared one — a table
+// holds its caption inside it, where a main-axis size stacks that on top.
+#[allow(clippy::too_many_arguments)]
+fn measure_stretched(c: usize, w: f64, h: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>], boxes: &mut [Box], failed: &Cell<bool>) {
+    inputs[c].set(Input { height_from_outside: true, ..inputs[c].get() });
+    measure(c, w, h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+    inputs[c].set(Input { height_from_outside: false, ..inputs[c].get() });
 }
 
 // How the LINES of a wrap container sit in its cross size (§9.6): (lead, between, grow). `stretch` (the

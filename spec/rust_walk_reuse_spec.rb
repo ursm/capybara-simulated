@@ -43,6 +43,17 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     expect(got[0]).to be >= 55
   end
 
+  # …and what is put back is what laying it out again comes to, a stretched item's records included: the stretch is the
+  # layout's own, not left in them (`height_from_outside`).
+  it 'puts back a stretched item of a grid as it was' do
+    ENV['CSIM_NL_REUSE_VERIFY'] = '1'
+    s = session(<<~HTML)
+      <style>div { min-height: 3px }</style>
+      <div><div><div id="f"></div></div></div><div><div style="display:grid"><div style="display:flex">text</div></div></div>
+    HTML
+    expect(s.evaluate_script("(document.body.offsetHeight, f.style.float = 'left', document.body.offsetHeight)")).to eq(s.evaluate_script('document.body.offsetHeight'))
+  end
+
   # …and not WALKED again either: a row whose flat subtree nothing changed in since the last pass (its stamp), whose
   # walk reads nothing outside it that moved, is spliced back from that pass — each of the rows but the edited one, two
   # records apiece.

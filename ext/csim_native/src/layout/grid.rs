@@ -1288,9 +1288,11 @@ pub(super) fn measure_grid(
             boxes[c].h = clamp_min_max(room, to_border(item.min_h), to_border(item.max_h)).max(0.0);
             boxes[c].clamped_h = false;
         } else if !(as_was && (!stretched || boxes[c].h == room)) {
-            // (…an area's height is the WRAPPER's of a table, whose caption is inside it: `height_from_outside`)
-            inputs[c].set(Input { height_from_outside: stretched, ..item });
-            measure(c, item_w, if stretched { room } else { f64::NAN }, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            if stretched {
+                measure_stretched(c, item_w, room, inputs, runs, run_texts, grids, children, boxes, failed);
+            } else {
+                measure(c, item_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            }
         }
         let auto = item.auto_margins;
         // (…its area counted from the right where the inline axis runs from there)
