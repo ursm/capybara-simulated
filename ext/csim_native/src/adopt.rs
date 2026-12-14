@@ -210,21 +210,22 @@ fn window_registry_of(scope: &mut v8::PinScope<'_, '_>, doc: v8::Local<'_, v8::O
     // SAFETY: the handle lives while its object, the caller's, does.
     crate::node_handle::handle_of(scope, doc.into()).map_or(UNSET, |h| unsafe { h.as_ref() }.window_registry())
 }
-// __dom.importInto(rootNid, document, sourceInert, fallback, fallbackRegistry) -> the elements with an `id` or a `name` of a
-// clone `Document.importNode` made, as `nodes_value` answers: each of its shadow-including inclusive descendants given
-// `document` as its node document, and the registry association HTML "clone a node" gives it with a fallback registry —
-// `fallback` (a code; `fallbackRegistry` its registry where it is one), the option's where it gives another than the
-// document's window registry, else none set: an element with the null registry or the template contents' null, or none
-// set from a document without a browsing context (`sourceInert`), takes the fallback; one with a window's registry
-// tracks the document; a scoped one keeps it. A shadow root maps as an element does, and one with the null registry keeps
-// it and shields its tree from the fallback ("preserve null-ness"). A template's contents are in the document's inert
-// template document, their associations as the clone made them.
+// __dom.importInto(rootNid, document, registryCode, registry) -> the elements with an `id` or a `name` of a clone
+// `Document.importNode` made, its node document the source's yet, as `nodes_value` answers: each of its
+// shadow-including inclusive descendants given `document` as its node document, and the registry association DOM "clone
+// a single node" gives it with a fallback registry — the option's (`registryCode`, `registry`), else the document's,
+// which an association of none set tracks: an element with the null registry or the template contents' null, or none
+// set in a source document without a window's, takes the fallback; one with a window's registry tracks the document; a
+// scoped one keeps it. A shadow root maps as an element does, and one with the null registry keeps it and shields its
+// tree from the fallback ("preserve null-ness"). A template's contents are in the document's inert template document,
+// their associations as the clone made them.
 fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
     let doc = v8::Local::<v8::Object>::try_from(args.get(1)).ok();
-    let source_inert = args.get(2).is_true();
-    let fallback = args.get(3).uint32_value(scope).unwrap_or(UNSET);
-    let fallback_registry = v8::Local::<v8::Object>::try_from(args.get(4)).ok().filter(|_| fallback >= FIRST_REGISTRY);
+    let source_inert = crate::editing::document_of(scope, root).is_none_or(|source| window_registry_of(scope, source) == UNSET);
+    let window_registry = doc.map_or(UNSET, |doc| window_registry_of(scope, doc));
+    let fallback = args.get(2).uint32_value(scope).filter(|&code| code != window_registry).unwrap_or(UNSET);
+    let fallback_registry = v8::Local::<v8::Object>::try_from(args.get(3)).ok().filter(|_| fallback >= FIRST_REGISTRY);
     let cid = realm_id(scope, &args);
     let (handles, contents, mapped, named) = {
         let arena = realm(scope, cid);

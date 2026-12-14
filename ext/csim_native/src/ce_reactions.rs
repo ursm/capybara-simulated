@@ -506,8 +506,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "ceMakeRegistry", ce_make_registry, context_id);
     register(scope, ns, "ceNamed", ce_named, context_id);
     register(scope, ns, "ceLookUp", ce_look_up, context_id);
-    register(scope, ns, "ceSetWindowRegistry", ce_set_window_registry, context_id);
-    register(scope, ns, "ceWindowRegistry", ce_window_registry, context_id);
+    register(scope, ns, "ceRegistryForeign", ce_registry_foreign, context_id);
     register(scope, ns, "ceRegistryFor", ce_registry_for, context_id);
     register(scope, ns, "ceDefinitionFor", ce_definition_for, context_id);
     register(scope, ns, "ceRegistryOf", ce_registry_of, context_id);
@@ -1195,22 +1194,13 @@ pub(crate) fn registry_for(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8
     dom(scope).arena.ce_reactions.window_registries.get(&cid).copied()
 }
 
-// __dom.ceSetWindowRegistry(document, code, registry) — the document's window registry: `code` (`registry`'s) for one
-// with a browsing context, `UNSET` for one without.
-fn ce_set_window_registry(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(handle) = crate::node_handle::handle_of(scope, args.get(0)) else { return };
+// __dom.ceRegistryForeign(document, code) -> whether `code`, a registry a page asks a node of `document` to have, is one DOM
+// refuses it: a global custom element registry that is not the document's.
+fn ce_registry_foreign(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let code = args.get(1).uint32_value(scope).unwrap_or(UNSET);
-    let object = v8::Local::<v8::Object>::try_from(args.get(2)).ok().filter(|_| code >= FIRST_REGISTRY);
     // SAFETY: the handle lives while its object, an argument, does.
-    unsafe { handle.as_ref() }.set_window_registry(scope, code, object);
-}
-
-// __dom.ceWindowRegistry(document) -> the document's window registry, null for a document without a browsing context.
-fn ce_window_registry(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(handle) = crate::node_handle::handle_of(scope, args.get(0)) else { return rv.set_null() };
-    // SAFETY: as above.
-    let code = unsafe { handle.as_ref() }.window_registry();
-    rv.set(registry_value(scope, code));
+    let own = crate::node_handle::handle_of(scope, args.get(0)).map_or(UNSET, |h| unsafe { h.as_ref() }.window_registry());
+    rv.set_bool(code != own && dom(scope).arena.ce_reactions.is_window_registry(code));
 }
 
 // __dom.ceRegistryFor(node) -> the node's registry, as `registry_for` resolves it: null for the null registry.

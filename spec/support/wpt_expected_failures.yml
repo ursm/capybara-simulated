@@ -2133,11 +2133,6 @@ custom-elements/reactions/Document.html:
 custom-elements/registries/Element-innerHTML.html:
 - createContextualFragment on a range inside a template should use null registry even
   when the template has a scoped registry
-custom-elements/registries/global.window.js:
-- attachShadow() should throw with global registry from another document
-- createElement() should throw with global registry from another document
-- createElementNS() should throw with global registry from another document
-- importNode() should throw with global registry from another document
 custom-elements/registries/initial-about-blank.window.js:
 - Each navigable document has its own registry
 dom/events/EventListener-invoke-legacy.html:
