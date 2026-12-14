@@ -4381,7 +4381,9 @@ impl MeasureState {
                 return Some(format!("record +{k} fragments {:?}, laid out {:?}", self.frags[k], o.frags[k]));
             }
         }
-        (self.indef != o.indef).then(|| format!("indefinite percentage reads {} against {}", self.indef, o.indef))
+        // (…WHETHER one was read, which is all the layout around it asks: a grid counts what its items' first measures read
+        // once)
+        ((self.indef > 0) != (o.indef > 0)).then(|| format!("indefinite percentage reads {} against {}", self.indef, o.indef))
     }
 }
 fn frags_of(i: usize) -> Vec<FragRow> {
@@ -4573,10 +4575,9 @@ fn measure_uncached(
     // become one here. `measure_table` marks the second pass by IMPOSING that row height: nothing else ever
     // imposes one on a cell, so the argument is the whole test and no field is needed for it.
     let cell_first_pass = n.cell_pct_h_child && is_auto(imposed_h);
-    // (…and none to a GRID's items, whose containing block is their area: `grid.rs` hands them its)
     let pct_h_basis = if n.anon_group {
         n.group_pct_h
-    } else if cell_first_pass || n.display == DISPLAY_GRID {
+    } else if cell_first_pass {
         f64::NAN
     } else if n.display == DISPLAY_FLEX && !n.flex_main_is_x {
         n.content_h_or_floor()
@@ -4585,13 +4586,14 @@ fn measure_uncached(
     };
     for &c in &children[i] {
         let k = inputs[c].get();
-        if k.pct_h_decl && pct_h_basis.is_nan() && k.out_of_flow == 0 && n.display != DISPLAY_GRID {
+        if k.pct_h_decl && pct_h_basis.is_nan() && k.out_of_flow == 0 {
             INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
         }
         if k.anon_group {
             inputs[c].set(Input { group_pct_h: pct_h_basis, ..k });
         } else if k.out_of_flow == 0 {
-            inputs[c].set(k.on_basis(content_w, pct_h_basis));
+            // (…a GRID's item's is its area's height, which `grid.rs` hands it)
+            inputs[c].set(k.on_basis(content_w, if n.display == DISPLAY_GRID { f64::NAN } else { pct_h_basis }));
         }
     }
 

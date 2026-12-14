@@ -74,6 +74,15 @@ RSpec.describe 'grid rows' do
     )
   end
 
+  it 'lays an item of a percentage height out again in a row that has one once the grid is stretched' do
+    expect_boxes(
+      '<div style="display:flex"><div style="display:grid;width:20px;grid-template-rows:50% 50%"><canvas class="m" width="20" height="10" style="height:100%"></canvas><div class="m" style="height:120px">b</div></div></div>' =>
+        [[0, 0, 130, 65], [0, 65, 130, 120]],
+      '<div style="display:grid;grid-template-columns:20px 1fr"><div style="display:grid;grid-template-rows:50% 50%"><canvas class="m" width="20" height="10" style="height:100%"></canvas><div class="m">b</div></div></div>' =>
+        [[0, 0, 32, 16], [0, 16, 32, 16]]
+    )
+  end
+
   it 'sizes the rows of a template and the implicit ones' do
     expect_boxes(
       '<div style="display:grid;grid-template-rows:30px 50px"><div class="m">a</div><div class="m">b</div><div class="m">c</div></div>' =>
