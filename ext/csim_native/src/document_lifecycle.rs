@@ -232,11 +232,12 @@ fn renew_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // of a reused document would throw), the scroll offset its root kept (a full document load resets it, as a new tab is),
 // its hovered element (a stale one would keep matching `:hover` against detached nodes), what its style engine was handed
 // (sheet_owners.rs `forget_cascade_key`), the sheets it fetched and their loads (sheet_fetch.rs `forget`) — its rule set's
-// generation moved past theirs — and its font downloads under way (font_files.rs `drop_flights`) — and what it begins
+// generation moved past theirs — its inert template document, and its font downloads under way (font_files.rs `drop_flights`) — and what it begins
 // with taken (`pend_document`), none where none was told: no part of it a previous document's.
 fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let cid = realm_id(scope, &args);
+    crate::documents::forget_template_document(scope, doc);
     let arena = crate::dom::realm(scope, cid);
     let pending = match arena.realm_state_mut(cid) {
         Some(state) => {

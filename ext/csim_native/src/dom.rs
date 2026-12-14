@@ -3414,6 +3414,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::document_state::install(scope, ns, context_id);
     crate::document_lifecycle::install(scope, ns, context_id);
     crate::document_members::install(scope, ns, context_id);
+    crate::documents::install(scope, ns, context_id);
     crate::toggle_tasks::install(scope, ns, context_id);
     crate::selected_coordinates::install(scope, ns, context_id);
     crate::realm_location::install(scope, ns, context_id);

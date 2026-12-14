@@ -60,6 +60,7 @@ mod document_init;
 mod document_lifecycle;
 mod document_members;
 mod document_state;
+mod documents;
 mod dom;
 mod dom_matrix;
 mod downloads;

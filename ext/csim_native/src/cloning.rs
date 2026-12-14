@@ -21,28 +21,42 @@ pub(crate) fn bindings_steps(name: &str, media: bool) -> bool {
     matches!(name, "open" | "id" | "name") || name.starts_with("on") || (media && name == "src")
 }
 
-// __dom.cloneTree(node, deep) -> [copy, source, copy, names, …], or undefined where the engine declines: DOM "clone a node"
-// (§4.5) of `node` (the object) — with its descendants, `deep` — the engine's whole: every copy made in the engine, of
-// its source's kind, name, data, attributes and cloned state (`copy_of`), in its source's node document, its
-// descendants appended in order; each one's object made only when the page is handed it (node_handle.rs `object_of`).
-// After the copy, the elements whose cloning steps are the bindings' too — their attributes' (`bindings_steps`), an
-// image's, a select's, a namespaced attribute's names — each with its source and the names of those attributes
-// (undefined for none), in tree order. Declined, for the bindings to clone, where the
-// node is no element, character data or fragment (a shadow root none) — a document, a doctype.
+// __dom.cloneTree(node, deep, document) -> [copy, source, copy, names, …], or undefined where the engine declines: DOM
+// "clone a node" (§4.5) of `node` (the object) — with its descendants, `deep` — the engine's whole: every copy made in
+// the engine, of its source's kind, name, data, attributes and cloned state (`copy_of`), in its source's node document,
+// its descendants appended in order; each one's object made only when the page is handed it (node_handle.rs
+// `object_of`). After the copy, the elements whose cloning steps are the bindings' too — their attributes'
+// (`bindings_steps`), an image's, a select's, a namespaced attribute's names — each with its source and the names of
+// those attributes (undefined for none), in tree order. A document's copy is `document`, one the bindings made of the
+// source's interface, its children's copies in it. Declined, for the bindings to clone, for a node in no tree of the
+// engine's — an attribute.
 fn clone_tree_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let node = args.get(0);
     let Some(src) = crate::node_handle::nid_of(scope, node) else { return };
     begin_clone(scope);
     let deep = args.get(1).is_true();
-    let arena = &crate::dom::dom(scope).arena;
-    let Some(cid) = arena.get(src).map(|n| n.realm) else { return };
-    if !clonable(arena, src) {
-        return;
-    }
-    let doc = crate::editing::document_of(scope, src);
+    let Some(cid) = crate::dom::dom(scope).arena.get(src).map(|n| n.realm) else { return };
     let (mut held, mut steps) = (Vec::new(), Vec::new());
     let maker = crate::dom::realm_id(scope, &args);
-    let Some(copy) = clone_into(scope, cid, maker, src, None, deep, doc, &mut held, &mut steps) else { return };
+    let document = v8::Local::<v8::Object>::try_from(args.get(2)).ok();
+    let copy = if let Some(object) = document {
+        let Some(copy) = crate::node_handle::nid_of(scope, args.get(2)) else { return };
+        crate::documents::copy(scope, node, src, object, copy);
+        let children = crate::dom::dom(scope).arena.get(src).filter(|_| deep).map_or_else(Vec::new, |n| n.children.to_vec());
+        for c in children {
+            if clone_into(scope, cid, maker, c, Some(copy), true, Some(object), &mut held, &mut steps).is_none() {
+                return;
+            }
+        }
+        copy
+    } else {
+        if !clonable(&crate::dom::dom(scope).arena, src) {
+            return;
+        }
+        let doc = crate::editing::document_of(scope, src);
+        let Some(copy) = clone_into(scope, cid, maker, src, None, deep, doc, &mut held, &mut steps) else { return };
+        copy
+    };
     let mut out = vec![crate::dom::node_value(scope, Some(copy))];
     if crate::dom::factory_threw(scope) {
         return;
@@ -83,12 +97,13 @@ pub(crate) fn names_value<'s>(scope: &mut v8::PinScope<'s, '_>, names: &[String]
 }
 
 
-// Whether the engine clones `src`: an element, character data, a processing instruction or a fragment that is no shadow
-// root — a document, a doctype and an attribute are the bindings', and are no descendant of one of those.
+// Whether the engine clones `src` as it is asked to: an element, character data, a processing instruction, a doctype or a
+// fragment that is no shadow root.
 pub(crate) fn clonable(arena: &RealmArena, src: NodeId) -> bool {
     arena.get(src).is_some_and(|n| match n.kind {
         NodeKind::Element | NodeKind::Text | NodeKind::Comment | NodeKind::ProcessingInstruction => true,
         NodeKind::Fragment => n.host.is_none(),
+        NodeKind::Other => n.doctype_ids.is_some(),
         _ => false,
     })
 }
@@ -259,6 +274,7 @@ fn copy_of(n: &NodeData) -> (NodeData, u32, Option<Box<[u16]>>, bool) {
         prefix: n.prefix.clone(),
         name_u16: n.name_u16.clone(),
         cdata: n.cdata,
+        doctype_ids: n.doctype_ids.clone(),
         is_value: n.is_value.clone(),
         script_flags: n.script_flags & crate::script::SCRIPT_ALREADY_STARTED,
         ..NodeData::of_kind(n.kind, n.data.clone())

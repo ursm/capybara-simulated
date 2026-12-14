@@ -1150,7 +1150,8 @@ fn ce_set_registry(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // null registry or the tracking null; none set stays none.
 pub(crate) fn copy_registry(scope: &mut v8::PinScope<'_, '_>, from: &crate::node_handle::NodeHandle, to: &crate::node_handle::NodeHandle) {
     let code = from.registry();
-    if code == UNSET {
+    // (…a window's the copy's document's, which none set tracks: DOM "clone a single node" step 2.3)
+    if code == UNSET || dom(scope).arena.ce_reactions.is_window_registry(code) {
         return;
     }
     let object = (code >= FIRST_REGISTRY).then(|| registry_value(scope, code)).and_then(|v| v8::Local::<v8::Object>::try_from(v).ok());

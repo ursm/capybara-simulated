@@ -20,6 +20,7 @@ use html5ever::tokenizer::{BufferQueue, Tag, TagKind, Token, TokenSink, TokenSin
 use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts};
 use html5ever::{Attribute, LocalName, Namespace, QualName, TokenizerResult};
 
+use crate::document_state::ALLOWS_DECLARATIVE;
 use crate::dom::register;
 
 // The steps, as the page side reads them: an op code and its operands (handles, numbers, strings), flattened.
@@ -649,40 +650,37 @@ fn guarded<R>(scope: &mut v8::PinScope<'_, '_>, id: Option<u32>, op: impl FnOnce
     None
 }
 
-// __dom.htmlParse(html, wellFormed, scripting, declarative, docNid, text) -> [id]: a live document's parse, its active
-// parser from now on, whose batches `htmlRunBuilt` builds — an iframe srcdoc document's, at a URL that matches
-// about:srcdoc, one no missing or legacy doctype puts in quirks mode; with `declarative`, one that attaches declarative
-// shadow roots; with `text`, a text document's (`ParseStart::plaintext`).
+// __dom.htmlParse(html, wellFormed, docNid, text) -> [id]: a live document's parse, its active parser from now on,
+// whose batches `htmlRunBuilt` builds — an iframe srcdoc document's, at a URL that matches about:srcdoc, one no missing
+// or legacy doctype puts in quirks mode; with `text`, a text document's (`ParseStart::plaintext`).
 fn html_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     // (…a parse that panicked starting is parse 0, which there is none of)
     parser_op(scope, None, &mut rv, &[0], |scope, rv| {
-        let Some(doc) = crate::dom::nid_arg(scope, &args, 4) else { return };
+        let Some(doc) = crate::dom::nid_arg(scope, &args, 2) else { return };
         let mut standins = StandIns::default();
         let well_formed = args.get(1).boolean_value(scope);
         let html = parser_text(scope, args.get(0), well_formed, &mut standins);
         let cid = crate::dom::realm_id(scope, &args);
         let start = ParseStart {
-            scripting: args.get(2).boolean_value(scope),
+            scripting: true,
             iframe_srcdoc: crate::url_ops::url_matches_about_srcdoc(&crate::dom::realm(scope, cid).document_url(doc, false)),
-            declarative: args.get(3).boolean_value(scope),
             script_created: false,
             streaming: true,
-            plaintext: args.get(5).boolean_value(scope),
+            plaintext: args.get(3).boolean_value(scope),
         };
         let id = begin_parse(scope, cid, doc, html, standins, start);
         rv.set(v8::Array::new_with_elements(scope, &[v8::Integer::new_from_unsigned(scope, id).into()]).into());
     });
 }
-// How a parse begins: with its scripting flag, as an iframe srcdoc document's, attaching declarative shadow roots, as a
-// script-created parser's, under the bindings' stream hooks, and as a text document's: HTML "load a text document" steps
-// 2-4 — the parser cannot change the document's mode, no-quirks (html5ever's `iframe_srcdoc` is that flag), and the
-// tokenizer acts as if it had emitted a `pre` start tag and a U+000A LF, then goes on in the PLAINTEXT state: the text
-// is the `<pre>`'s, every character of it — a `<` or `&` no markup, a U+0000 a U+FFFD, a leading newline kept (the LF
-// after `<pre>` is the one the tree builder drops).
+// How a parse begins: with its scripting flag, as an iframe srcdoc document's, as a script-created parser's, under the
+// bindings' stream hooks, and as a text document's: HTML "load a text document" steps 2-4 — the parser cannot change
+// the document's mode, no-quirks (html5ever's `iframe_srcdoc` is that flag), and the tokenizer acts as if it had
+// emitted a `pre` start tag and a U+000A LF, then goes on in the PLAINTEXT state: the text is the `<pre>`'s, every
+// character of it — a `<` or `&` no markup, a U+0000 a U+FFFD, a leading newline kept (the LF after `<pre>` is the one
+// the tree builder drops).
 struct ParseStart {
     scripting: bool,
     iframe_srcdoc: bool,
-    declarative: bool,
     script_created: bool,
     streaming: bool,
     plaintext: bool,
@@ -693,8 +691,9 @@ fn begin_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::Node
     // `<noscript>`'s content is then parsed as markup for)
     let scripting = start.scripting && !crate::dom::realm(scope, cid).scripts_sandboxed(cid);
     let opts = TreeBuilderOpts { scripting_enabled: scripting, iframe_srcdoc: start.iframe_srcdoc || start.plaintext, ..Default::default() };
+    let declarative = crate::dom::dom(scope).arena.document_states.flag(doc, ALLOWS_DECLARATIVE);
     // (…the text is decoded already, its byte order mark gone with the decoding: a U+FEFF left is text)
-    let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, start.declarative, true), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
+    let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, declarative, true), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
     if start.plaintext {
         let preamble = BufferQueue::default();
         preamble.push_back(StrTendril::from("<pre>\n"));
@@ -734,17 +733,16 @@ fn register_parse(scope: &mut v8::PinScope<'_, '_>, doc: crate::dom::NodeId, par
 // point at the end of its input stream, which `document.write` feeds and only `document.close` ends. The parser it had
 // is done with: an earlier script-created one dropped (`begin_parse`); a page load's — which `open()` from no script of
 // its own leaves on the stack (a custom element's callback, a frame's load as the parse built the frame) — aborted, as
-// "stop loading" aborts it, its run building nothing more into the document written. With `streaming` (a document with a
-// browsing context, the realm's own) its scripts run at their end tags, as a page load's do, and its declarative
-// shadow roots attach; without, neither. An iframe srcdoc document's, which no doctype written puts in quirks mode
-// (Chrome; Firefox departs from it).
-// Its number — 0 where the parser panicked making it (`guarded`), and none was made.
+// "stop loading" aborts it, its run building nothing more into the document written. With `streaming` (a document with
+// a browsing context, the realm's own) its scripts run at their end tags, as a page load's do; without, none does. An
+// iframe srcdoc document's, which no doctype written puts in quirks mode (Chrome; Firefox departs from it). Its number
+// — 0 where the parser panicked making it (`guarded`), and none was made.
 pub(crate) fn begin_script_created(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::NodeId, streaming: bool, iframe_srcdoc: bool) -> u32 {
     let old = crate::dom::dom(scope).arena.document_states.parser(doc);
     if let Some(p) = parses(scope).active_mut(doc, old).filter(|p| !p.script_created) {
         p.abort();
     }
-    let start = ParseStart { scripting: streaming, iframe_srcdoc, declarative: streaming, script_created: true, streaming, plaintext: false };
+    let start = ParseStart { scripting: streaming, iframe_srcdoc, script_created: true, streaming, plaintext: false };
     guarded(scope, None, |scope| begin_parse(scope, cid, doc, String::new(), StandIns::default(), start)).unwrap_or(0)
 }
 // The parses of realm `realm` gone with it (its context reset for the next page, or dropped): a script-created one never
@@ -886,15 +884,14 @@ fn insertion_parent(ops: &[Operand], handle: i32) -> Option<(i32, Option<i32>)> 
     None
 }
 
-// __dom.htmlRunBuilt(id, flags, document, html, head, body) -> [status, quirks, sheets, connect,
-// images, reused, count, nodes…, element, names, flags, …]: the parse run on to where it stops — a script to run first
-// (its handle), or the input run out (-1) — and the batch built as the page's own insertions are (`Build`'s live mode),
-// its nodes in `document`, the first `<html>`, `<head>` and `<body>` it
-// parses the document's own (`html`, `head`, `body`): the document's mode it set (`quirks`, -1 none), whether a style
-// sheet's element came in (`sheets`), and the elements the bindings act on — `connect` with a connection step, `images`
-// that may fetch one, `reused` skeleton elements, and the node a build that paused at a select's node paused at (the
-// last of `nodes`) — then the elements the bindings have steps for (`Build::answer`). [-1] alone for a parse a panic
-// wound down.
+// __dom.htmlRunBuilt(id, flags, document, html, head, body) -> [status, sheets, connect, images, reused, count, nodes…,
+// element, names, flags, …]: the parse run on to where it stops — a script to run first (its handle), or the input run
+// out (-1) — and the batch built as the page's own insertions are (`Build`'s live mode), its nodes in `document`, the
+// first `<html>`, `<head>` and `<body>` it parses the document's own (`html`, `head`, `body`): whether a style sheet's
+// element came in (`sheets`), and the elements the bindings act on — `connect` with a connection step, `images` that
+// may fetch one, `reused` skeleton elements, and the node a build that paused at a select's node paused at (the last of
+// `nodes`) — then the elements the bindings have steps for (`Build::answer`). [-1] alone for a parse a panic wound
+// down.
 fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = parse_id(scope, &args);
     parser_op(scope, Some(id), &mut rv, &[-1], |scope, rv| {
@@ -962,8 +959,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.sheet_owners = sheet_owners;
         }
-        let quirks = build.quirks.unwrap_or(-1);
-        let counts = [status, quirks, i32::from(sheets), connect.len() as i32, images.len() as i32, live.reused.len() as i32];
+        let counts = [status, i32::from(sheets), connect.len() as i32, images.len() as i32, live.reused.len() as i32];
         let tops: Vec<crate::dom::NodeId> = connect.into_iter().chain(images).chain(live.reused).chain(stepped).collect();
         let Some(answer) = build.answer(scope, &tops) else { return };
         let mut out: Vec<v8::Local<'_, v8::Value>> = counts.iter().map(|&n| v8::Integer::new(scope, n).into()).collect();
@@ -1271,8 +1267,6 @@ pub(crate) struct Build<'s> {
     // …the declarative shadow roots it attached, whose slots no insertion into them assigned (one out of a live document)
     shadows: Vec<crate::dom::NodeId>,
     steps: Vec<(crate::dom::NodeId, Vec<String>, u32)>,
-    // A document's mode, as `htmlParse` numbers it, where the parse set one.
-    quirks: Option<i32>,
     // The flag a script in template contents takes: none, a fragment's "already started" — the fragment parser marks every
     // script it makes.
     pub(crate) contents_script: u8,
@@ -1730,12 +1724,10 @@ impl<'s> Build<'s> {
         self.is_value(scope, el);
     }
     // The inert document its template contents are in: its document's "appropriate template contents owner document" (HTML),
-    // the bindings' to make (dom-nodes.js `inertTemplateDocFor`), once a template of the build has contents.
+    // asked for once a template of the build has contents.
     fn template_document(&mut self, scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Object>> {
         if self.template_doc.is_none() {
-            let recv = v8::undefined(scope).into();
-            let made = self.doc.zip(crate::dom::host_step(scope, "inertTemplateDocument")).and_then(|(doc, hook)| hook.call(scope, recv, &[doc.into()]));
-            self.template_doc = made.and_then(|d| v8::Local::<v8::Object>::try_from(d).ok()).or(self.doc);
+            self.template_doc = self.doc.and_then(|doc| crate::documents::inert_template_document(scope, doc)).or(self.doc);
         }
         self.template_doc
     }
@@ -1948,7 +1940,12 @@ impl<'s> Build<'s> {
                     let dt = self.make(scope, crate::dom::NodeData { doctype_ids: ids, ..crate::dom::NodeData::of_kind(crate::dom::NodeKind::Other, self.standins.units(&name)) });
                     self.insert(scope, doc, dt, None);
                 }
-                OP_QUIRKS => self.quirks = Some(int(ops.next())?),
+                OP_QUIRKS => {
+                    let mode = int(ops.next())?.unsigned_abs();
+                    if let Some(doc) = self.doc.and_then(|d| crate::node_handle::nid_of(scope, d.into())) {
+                        crate::dom::dom(scope).arena.document_states.set_mode(doc, mode);
+                    }
+                }
                 // (…a declarative shadow root attached to its host — the template not inserted, the root what its
                 // contents go into — or, where the host takes none, the template inserted, its contents theirs)
                 OP_SHADOW_ROOT => {
@@ -2037,11 +2034,10 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     });
 }
 
-// __dom.htmlParseDocument(html, wellFormed, document, declarative) -> [quirks, element, names, flags,
-// …] ([-2] for a parse a panic wound down): HTML's parse of a whole document no script runs in
-// (DOMParser's, scripting off), built by the engine into `document` (empty) as a fragment parse is (`htmlParseFragment`)
-// — its doctype too, and with `declarative` (parseHTMLUnsafe's) its declarative shadow roots — answered as the mode it
-// set (`htmlParse`'s numbers, -1 for none) and the elements the bindings have steps for.
+// __dom.htmlParseDocument(html, wellFormed, document) -> [0, element, names, flags, …] ([-2] for a parse a panic wound
+// down): HTML's parse of a whole document no script runs in (DOMParser's, scripting off), built by the engine into
+// `document` (empty) as a fragment parse is (`htmlParseFragment`) — its doctype and its mode too, and where it allows
+// them its declarative shadow roots — answered as the elements the bindings have steps for.
 fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     parser_op(scope, None, &mut rv, &[-2], |scope, rv| {
         let mut standins = StandIns::default();
@@ -2049,7 +2045,7 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let html = parser_text(scope, args.get(0), well_formed, &mut standins);
         let Some(document) = crate::node_handle::nid_of(scope, args.get(2)) else { return };
         let opts = TreeBuilderOpts { scripting_enabled: false, ..Default::default() };
-        let declarative = args.get(3).boolean_value(scope);
+        let declarative = crate::dom::dom(scope).arena.document_states.flag(document, ALLOWS_DECLARATIVE);
         let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, declarative, false), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
         let cid = crate::dom::realm_id(scope, &args);
         let doc = v8::Local::<v8::Object>::try_from(args.get(2)).ok().map(|d| v8::Local::new(scope, d));
@@ -2060,9 +2056,7 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
             return;
         }
         build.finish(scope, Some(document));
-        let quirks = build.quirks.unwrap_or(-1);
-        if let Some(mut out) = build.answer(scope, &[]) {
-            out[0] = v8::Integer::new(scope, quirks).into();
+        if let Some(out) = build.answer(scope, &[]) {
             rv.set(v8::Array::new_with_elements(scope, &out).into());
         }
     });
@@ -2098,7 +2092,6 @@ impl<'s> Build<'s> {
             contents: Vec::new(),
             shadows: Vec::new(),
             steps: Vec::new(),
-            quirks: None,
             contents_script: 0,
             live: None,
             registry: None,

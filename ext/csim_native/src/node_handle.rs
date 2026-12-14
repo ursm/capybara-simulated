@@ -627,7 +627,7 @@ fn rare_data(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         rv.set(record.into());
     }
 }
-fn rare_record<'s>(scope: &mut v8::PinScope<'s, '_>, handle: &NodeHandle, make: bool) -> Option<v8::Local<'s, v8::Object>> {
+pub(crate) fn rare_record<'s>(scope: &mut v8::PinScope<'s, '_>, handle: &NodeHandle, make: bool) -> Option<v8::Local<'s, v8::Object>> {
     let slot = handle.rare.get();
     // SAFETY: the main thread writes the reference, as TracedReference allows between marking steps.
     if let Some(record) = unsafe { (*slot).get(scope) } {

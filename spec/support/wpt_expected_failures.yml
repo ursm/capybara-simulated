@@ -2303,8 +2303,6 @@ dom/idlharness.window.js:
 - 'XSLTProcessor interface: operation transformToDocument(Node)'
 - 'XSLTProcessor interface: operation transformToFragment(Node, Document)'
 - XSLTProcessor must be primary interface of new XSLTProcessor()
-dom/nodes/Node-cloneNode-document-allow-declarative-shadow-roots.window.js:
-- cloneNode() and document's allow declarative shadow roots
 dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.js:
 - 'Insertion steps: load event fires synchronously *after* iframe DOM insertion, as
   part of the iframe element''s insertion steps'

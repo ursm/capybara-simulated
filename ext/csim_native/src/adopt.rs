@@ -91,7 +91,7 @@ fn adopt<'s>(
         match step {
             Step::Adopted(id) => adoption.queue |= crate::ce_reactions::enqueue_callback(scope, id, ADOPTED, &tree.documents),
             Step::Contents(fragment) => {
-                let Some(inert) = inert_template_document(scope, tree.doc) else { return };
+                let Some(inert) = crate::documents::inert_template_document(scope, tree.doc) else { return };
                 let old = crate::editing::document_of(scope, fragment);
                 if old != Some(inert) {
                     left.extend(adopt_tree(scope, cid, fragment, old, inert, true, adoption));
@@ -210,13 +210,6 @@ fn window_registry_of(scope: &mut v8::PinScope<'_, '_>, doc: v8::Local<'_, v8::O
     // SAFETY: the handle lives while its object, the caller's, does.
     crate::node_handle::handle_of(scope, doc.into()).map_or(UNSET, |h| unsafe { h.as_ref() }.window_registry())
 }
-// `doc`'s associated inert template document, the bindings' to make: html_parse.rs `template_document`.
-fn inert_template_document<'s>(scope: &mut v8::PinScope<'s, '_>, doc: v8::Local<'_, v8::Object>) -> Option<v8::Local<'s, v8::Object>> {
-    let hook = crate::dom::host_step(scope, "inertTemplateDocument")?;
-    let recv = v8::undefined(scope).into();
-    hook.call(scope, recv, &[doc.into()]).and_then(|d| v8::Local::<v8::Object>::try_from(d).ok())
-}
-
 // __dom.importInto(rootNid, document, sourceInert, fallback, fallbackRegistry) -> the elements with an `id` or a `name` of a
 // clone `Document.importNode` made, as `nodes_value` answers: each of its shadow-including inclusive descendants given
 // `document` as its node document, and the registry association HTML "clone a node" gives it with a fallback registry —
@@ -276,7 +269,7 @@ fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     };
     // (…in the new document's inert template document)
     if !contents.is_empty() {
-        let Some(inert) = doc.and_then(|doc| inert_template_document(scope, doc)) else { return };
+        let Some(inert) = doc.and_then(|doc| crate::documents::inert_template_document(scope, doc)) else { return };
         for h in contents {
             // SAFETY: as below — the hook makes a document, and runs no script of a page's.
             unsafe { &*h }.set_document(scope, Some(inert));

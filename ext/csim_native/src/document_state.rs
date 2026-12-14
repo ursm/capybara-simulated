@@ -58,13 +58,14 @@ const FLAGS: u32 = 2;
 const INSERTIONS: u32 = 3;
 // (…and the number of the document its load lifecycle is of: `Lifecycle::generation`)
 const GENERATION: u32 = 5;
-// …and the flags that say a document has no browsing context, and that a scoped registry initialized it (`FLAGS`'s
-// first two) — and the XMLDocument interface's brand, which is no content type's XML-ness (dom.rs `STATE_XML_DOCUMENT`):
-// the bindings' alone.
-const NO_BROWSING_CONTEXT: u32 = 1;
+// …and the flags (`FLAGS`) that say a document has no browsing context, that a scoped registry initialized it, that it is
+// an XMLDocument (the interface's brand, which is no content type's XML-ness: dom.rs `STATE_XML_DOCUMENT`), that it
+// allows declarative shadow roots (DOM §4.5), and that it is an inert template document (documents.rs).
+pub(crate) const NO_BROWSING_CONTEXT: u32 = 1;
 const CE_INITIALIZED: u32 = 2;
-#[allow(dead_code)]
-const XML_DOCUMENT_BRAND: u32 = 4;
+pub(crate) const XML_DOCUMENT_BRAND: u32 = 4;
+pub(crate) const ALLOWS_DECLARATIVE: u32 = 8;
+pub(crate) const TEMPLATE_CONTENTS: u32 = 16;
 
 // …its texts, as the bindings number them (`DOC_TEXT_*`): none until set — a document's URL then its realm's, its
 // encoding UTF-8, its content type text/html, its referrer (HTML §3.1.2: the URL of the document that navigated to it,
@@ -81,13 +82,14 @@ struct DocumentTexts {
     // computed against — none once a text is set.
     base_url: Option<(u64, String, String)>,
 }
-const TEXTS: usize = 5;
+const TEXTS: usize = 6;
 pub(crate) const TEXT_URL: usize = 0;
-const TEXT_ENCODING: usize = 1;
-#[allow(dead_code)]
-const TEXT_CONTENT_TYPE: usize = 2;
+pub(crate) const TEXT_ENCODING: usize = 1;
+pub(crate) const TEXT_CONTENT_TYPE: usize = 2;
 pub(crate) const TEXT_ABOUT_BASE: usize = 3;
 pub(crate) const TEXT_REFERRER: usize = 4;
+// (…and the base URL that overrides its fallback one: DOM "base URL override", a clone's)
+pub(crate) const TEXT_BASE_OVERRIDE: usize = 5;
 
 // …its active parser, its throw-on-dynamic-markup-insertion and ignore-destructive-writes counters, and whether its
 // active parser was aborted.
@@ -164,6 +166,15 @@ impl DocumentStates {
     }
     // …and a scoped custom element registry's initialize() of it marked: what an element created in it is associated
     // with from then on (dom-nodes.js `ceInitializedOf`).
+    // Whether `doc` has the flag `flag`…
+    pub(crate) fn flag(&self, doc: NodeId, flag: u32) -> bool {
+        self.0.get(&doc).is_some_and(|s| s.flags & flag != 0)
+    }
+    // …and its `flags` set or cleared.
+    pub(crate) fn set_flags(&mut self, doc: NodeId, flags: u32, on: bool) {
+        let state = self.0.entry(doc).or_default();
+        state.flags = if on { state.flags | flags } else { state.flags & !flags };
+    }
     pub(crate) fn mark_ce_initialized(&mut self, doc: NodeId) {
         self.0.entry(doc).or_default().flags |= CE_INITIALIZED;
     }
@@ -281,7 +292,6 @@ fn set_doc_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     match field {
         MODE => state.mode = value.min(2),
         READY => state.lifecycle.ready = value.min(2),
-        FLAGS => state.flags = value,
         INSERTIONS => state.insertions = value,
         _ => {}
     }
@@ -348,7 +358,7 @@ impl DocumentStates {
         let texts = self.1.entry(doc).or_default();
         texts.texts[field] = text;
         // (…its URL, encoding or inherited base each one the base URL is computed from)
-        if matches!(field, TEXT_URL | TEXT_ENCODING | TEXT_ABOUT_BASE) {
+        if matches!(field, TEXT_URL | TEXT_ENCODING | TEXT_ABOUT_BASE | TEXT_BASE_OVERRIDE) {
             texts.base_url = None;
         }
     }
@@ -424,10 +434,11 @@ impl RealmArena {
             _ => url.to_owned(),
         }
     }
-    // HTML "document base URL" (url_ops.rs `document_base_url`): against its fallback base URL, in its encoding. Kept
-    // against the base epoch, which moves with a `<base>` linked, unlinked or freed or its `href` written — the parser's
-    // included — and with no other write a page makes; and against the fallback, which a navigation can change with
-    // the epoch where it was (the live document is reused across visits).
+    // HTML "document base URL": its first `<base>`'s frozen one (url_ops.rs `base_element_url`) against its fallback
+    // base URL in its encoding, else its override, else the fallback. Kept against the base epoch, which moves with a
+    // `<base>` linked, unlinked or freed or its `href` written — the parser's included — and with no other write a page
+    // makes; and against the fallback, which a navigation can change with the epoch where it was (the live document is
+    // reused across visits).
     pub(crate) fn document_base_url(&mut self, doc: NodeId) -> String {
         let fallback = self.document_url(doc, true);
         let epoch = self.base_epoch;
@@ -436,7 +447,9 @@ impl RealmArena {
             return href.clone();
         }
         let encoding = self.document_states.encoding(doc);
-        let href = crate::url_ops::document_base_url(self, doc, &fallback, Some(encoding));
+        let href = crate::url_ops::base_element_url(self, doc, &fallback, Some(encoding))
+            .or_else(|| self.document_states.text(doc, TEXT_BASE_OVERRIDE).map(str::to_owned))
+            .unwrap_or_else(|| fallback.clone());
         // (…none kept for a document freed, which a page can still hold: nothing would let go of it)
         if self.get(doc).is_some() {
             self.document_states.1.entry(doc).or_default().base_url = Some((epoch, fallback, href.clone()));
