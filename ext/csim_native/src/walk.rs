@@ -1569,10 +1569,17 @@ const SELECT_ARROW: f64 = 20.0;
 // large as any).
 fn sized_by_content(node: &crate::dom::NodeData) -> bool {
     match node.rendering_tag() {
-        "textarea" | "meter" | "progress" => false,
-        "input" => node.get_attr("type").is_some_and(|t| ["submit", "reset", "button", "image", "file"].iter().any(|of_content| t.eq_ignore_ascii_case(of_content))),
+        "textarea" => false,
+        "input" => is_input(node, &["submit", "reset", "button", "image", "file"]),
         _ => true,
     }
+}
+// …or no natural size at all but the one the UA style declares for it (HTML §15.5; Chrome and Firefox).
+fn sized_by_style(node: &crate::dom::NodeData) -> bool {
+    matches!(node.rendering_tag(), "progress" | "meter") || is_input(node, &["color"])
+}
+fn is_input(node: &crate::dom::NodeData, types: &[&str]) -> bool {
+    node.rendering_tag() == "input" && node.get_attr("type").is_some_and(|t| types.iter().any(|of| t.eq_ignore_ascii_case(of)))
 }
 // What an `<img>` that does not represent an image renders instead (HTML §15.4.4 "Images"): with alt text, a
 // NON-REPLACED phrasing element whose content is that text — its dimension attributes and `width` ignored as an inline's
@@ -1811,13 +1818,10 @@ impl<'a> Walk<'a> {
         use style::values::specified::align::AlignFlags;
         let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [crate::layout::GRID_STRETCH; 2] };
         // (…a REPLACED element's, not a form control's, which stretches as any box does — Chrome's list box fills its row
-        // — but for a `<progress>`, a `<meter>` and a colour well, which the UA style sizes as a replaced one is sized,
-        // and an image button showing its image: Chrome's keeps its 50x30 at the start of a 200px area)
+        // — but for one the UA style sizes, and an image button showing its image: Chrome's keeps its 50x30 at the start
+        // of a 200px area)
         let node = self.node(id);
-        let tag = node.rendering_tag();
-        let typed = |t: &str| tag == "input" && node.get_attr("type").is_some_and(|v| v.eq_ignore_ascii_case(t));
-        let sized_control = matches!(tag, "progress" | "meter") || typed("color") || typed("image");
-        let replaced = replaced_or_control(self.arena, id, node) && (!widget_tag(tag) || sized_control);
+        let replaced = replaced_or_control(self.arena, id, node) && (!widget_tag(node.rendering_tag()) || sized_by_style(node) || is_input(node, &["image"]));
         let ratio = preferred_ratio(style).is_some();
         let (pos, ppos) = (style.get_position(), ps.get_position());
         // (…at its start beside an `auto` margin, which takes the room itself, CSS Grid 2 §10.2 — none for an out-of-flow
@@ -2563,13 +2567,18 @@ impl<'a> Walk<'a> {
     // canvas, whose size attributes are its `aspect-ratio`.
     fn natural_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let Some(content) = self.content_intrinsic(id)? else { return Ok(None) };
-        let empty = if self.node(id).rendering_tag() == "select" { self.empty_select(id) } else { [0.0; 2] };
+        let empty = match self.node(id).rendering_tag() {
+            "select" => self.empty_select(id),
+            _ if sized_by_content(self.node(id)) => [0.0; 2],
+            _ => [content.w, content.h],
+        };
         let contained = contained_size(&*self.style(id)?, empty);
-        if contained.iter().all(|v| v.is_nan()) || !sized_by_content(self.node(id)) {
+        if contained.iter().all(|v| v.is_nan()) || sized_by_style(self.node(id)) {
             return Ok(Some(content));
         }
-        // (…a view box alone gives the axis left no size: the default object size's)
-        let natural = if content.ratio_only { [300.0, 150.0] } else { [content.w, content.h] };
+        // (…an axis an image or an `<svg>` gives no size has the default object size's, its view box giving it none)
+        let natural = if self.node(id).rendering_tag() == "svg" { Some(self.svg_natural(id)?) } else { self.node(id).natural_size };
+        let natural: [f64; 2] = natural.map_or((content.w, content.h), |n| NaturalSize { view_box: None, ..n }.concrete()).into();
         let [w, h] = [0, 1].map(|axis| if contained[axis].is_nan() { natural[axis] } else { contained[axis] });
         Ok(Some(Intrinsic { w, h, ratio: false, ratio_only: false }))
     }
@@ -2626,7 +2635,7 @@ impl<'a> Walk<'a> {
             }
             "svg" => {
                 self.svg_text_faces(id);
-                self.svg_intrinsic(id)?
+                Intrinsic::of(self.svg_natural(id)?)
             }
             "select" => {
                 // (…a drop-down is its widest option and an arrow, in whole px; a LIST BOX has no arrow and no rounding,
@@ -2726,14 +2735,14 @@ impl<'a> Walk<'a> {
             }
         }
     }
-    // An `<svg>`'s intrinsic size from its `width` / `height` attributes and its `viewBox` ratio (`svgIntrinsic`).
-    fn svg_intrinsic(&self, id: NodeId) -> Result<Intrinsic, &'static str> {
+    // An `<svg>`'s natural size from its `width` / `height` attributes and its `viewBox` ratio (`svgIntrinsic`).
+    fn svg_natural(&self, id: NodeId) -> Result<NaturalSize, &'static str> {
         let node = self.node(id);
         let em = font_size(&*self.style(id)?);
         let root = self.root_font_size()?;
         // (…a negative length is an error: the attribute is as good as missing)
         let length = |name: &str| node.get_attr(name).and_then(|v| svg_length(v, em, root)).filter(|v| *v >= 0.0);
-        Ok(Intrinsic::of(NaturalSize { width: length("width"), height: length("height"), view_box: node.get_attr("viewBox").and_then(view_box) }))
+        Ok(NaturalSize { width: length("width"), height: length("height"), view_box: node.get_attr("viewBox").and_then(view_box) })
     }
     // The root element's font size, which an `rem` resolves against.
     fn root_font_size(&self) -> Result<f64, &'static str> {

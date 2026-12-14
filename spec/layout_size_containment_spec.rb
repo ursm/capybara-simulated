@@ -162,4 +162,33 @@ RSpec.describe 'size containment' do
         [[0, 0, 16, 36]]
     )
   end
+
+  # An axis a picture's ratio would have sized has the default object size's.
+  it 'gives a picture no ratio' do
+    expect_boxes(
+      '<svg class="m" width="40" viewBox="0 0 20 10" style="contain:inline-size"></svg>' =>
+        [[0, 0, 40, 150]],
+      '<svg class="m" height="40" viewBox="0 0 20 10" style="contain:inline-size"></svg>' =>
+        [[0, 0, 0, 40]]
+    )
+  end
+
+  # A `contain-intrinsic-size` is any contained control's size — Firefox leaves these their own — but one the UA style
+  # gives a width and a height: a colour well, a progress bar.
+  it 'sizes a control by its `contain-intrinsic-size`' do
+    expect_boxes(
+      '<input class="m" style="contain:size;contain-intrinsic-size:30px 12px">' =>
+        [[0, 4, 38, 18]],
+      '<input class="m" style="contain:inline-size;contain-intrinsic-width:30px">' =>
+        [[0, 2, 38, 21]],
+      '<textarea class="m" style="contain:size;contain-intrinsic-size:30px 12px"></textarea>' =>
+        [[0, 0, 36, 18]],
+      '<input type="checkbox" class="m" style="contain:size;contain-intrinsic-size:30px 12px">' =>
+        [[4, 5, 30, 12]],
+      '<input type="color" class="m" style="contain:size;contain-intrinsic-size:30px 12px">' =>
+        [[0, 0, 50, 27]],
+      '<progress class="m" style="vertical-align:top;contain:size;contain-intrinsic-size:30px 12px"></progress>' =>
+        [[0, 0, 160, 16]]
+    )
+  end
 end
