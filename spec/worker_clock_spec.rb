@@ -416,4 +416,34 @@ RSpec.describe 'Worker clock', engine_global: true do
     expect((worker[0] - page[0]).abs).to be < 1000
     expect((worker[1] - page[1]).abs).to be < 1000
   end
+
+  # A clock a message brought on runs on from there with the script that takes it, as Chrome's and Firefox's does, rather
+  # than stand still until real time has passed as long as it was brought on by: a worker spinning 100 ms for a page that
+  # had spun 400 took 500 ms of real time for it. (Work that reads no clock, whose time it has to show: a read on either
+  # side of it.)
+  {
+    "a worker's under the message of a page that ran on" => [
+      'onmessage = () => postMessage(work());',
+      'const go = () => { spin(400); w.postMessage(1); };'
+    ],
+    "a worker's that ran on in the message before" => [
+      'let n = 0; onmessage = () => { if (n++) postMessage(work()); else spin(400); };',
+      'const go = () => { w.postMessage(1); w.postMessage(1); };'
+    ],
+    "the page's under the message of a worker that ran on" => [
+      'onmessage = () => { spin(400); postMessage(1); };',
+      'const go = () => { w.onmessage = () => log.push([work()]); w.postMessage(1); };'
+    ]
+  }.each do |whose, (worker_js, script)|
+    it "moves with the script, where it was brought on: #{whose}" do
+      lib = <<~JS
+        const spin = (ms) => { const t = performance.now(); while (performance.now() - t < ms); };
+        const work = () => { const t = performance.now(); let x = 0; for (let i = 0; i < 2e6; i++) x += Math.sin(i); return x && performance.now() - t; };
+      JS
+      session = visit_page("#{lib} postMessage('ready'); #{worker_js}", "#{lib} #{script}")
+      session.execute_script('go()')
+      poll_until(timeout: 10) { session.evaluate_script('log.length') >= 2 }
+      expect(session.evaluate_script('log[1][0]')).to be > 1
+    end
+  end
 end

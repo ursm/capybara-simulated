@@ -125,15 +125,39 @@ unsafe extern "C" {
     fn csim_watch_checkpoints(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context);
 }
 
+// A time a clock reads no earlier than from when it was brought on to it, at the script time `ran` then: it runs on from
+// there with the agent's scripts, as a clock does under a script — one spinning until its clock has gone on by 100 ms
+// takes 100 ms — and stands still under the virtual clock, whose moves take up the lead. (It stood still under the scripts
+// too, until they had passed it: a worker whose page had spun 400 ms before its message spun 500 ms for its 100, and one
+// busy in turn after turn as much longer each time.)
+#[derive(Clone, Copy, Default)]
+struct Floor {
+    at: f64,
+    ran: f64,
+}
+impl Floor {
+    fn now(&self, ran: f64) -> f64 {
+        self.at + (ran - self.ran)
+    }
+    // Brought on to `at`, where it stands before it.
+    fn raise(&mut self, at: f64, ran: f64) {
+        if at > self.now(ran) {
+            *self = Floor { at, ran };
+        }
+    }
+}
+
 // What a realm's clock reads beside its agent's (`RealmState::clock`): where it is held, and a worker's catching up with
 // its window.
 #[derive(Default)]
 pub(crate) struct RealmClock {
-    // The high resolution time last read, which no read goes back from — across a time origin backdated too.
+    // The high resolution time last read, which no read goes back from — across a time origin backdated too — and the
+    // script time, which the floors run on with: what a wait's end takes out of the agent's (`agentWait`) not out of theirs.
     last_hr: f64,
+    ran: f64,
     // The time another agent's message, or a timer, brought the realm's clock on to (`clockAtLeast`): its high resolution
     // time reads no earlier until its own passes it.
-    held_until: f64,
+    held: Floor,
     // Whether the realm is a worker's (`clockWorkerRealm`), and the worker's catching up with its window.
     worker: bool,
     window: WorkerClock,
@@ -145,7 +169,7 @@ pub(crate) struct RealmClock {
 // then on top: that the window's clock went on through as well, as the host stepped it — a worker spinning 20 ms of
 // every 50 read its page's `Date` 1.2 s ahead after 6 s, and one whose start took 25 ms of real time read that far ahead
 // for good. Never back: where the worker's own time since ran ahead of the window's (its scripts longer than the
-// window's step), it holds there until the window's passes it. The window's own time, that is, its virtual clock's and
+// window's step), it runs on from there (`Floor`) until the window's passes it. The window's own time, that is, its virtual clock's and
 // its scripts': where the window's clock is held the worker's is held with it, `held`, its own time beneath running on
 // with the window's virtual clock as the window's does — a worker caught up with a held window's time ran on from there
 // by every step of the window's virtual clock beneath it, its `Date` 30 ms ahead of the page's after a busy answer.
@@ -154,8 +178,8 @@ struct WorkerClock {
     // The window's `Date` it last caught up with, and its own high resolution time and virtual clock then (`caughtUp`).
     caught_up: Option<(f64, f64, f64)>,
     // The time it has read beneath the window's hold, never back; and where the window's clock is held.
-    last: f64,
-    held: f64,
+    last: Floor,
+    held: Floor,
     // How far the agent's `Date` scale — the time every message's wire carries (`agent_shift_of`) — stood ahead of its
     // maker's document's `Date` as it began (`clockEpochSet`): the worker's `Date` stands that far behind it, whatever
     // documents come after. A next page's `Date` begins again at the wall clock; on the agent's scale, a service worker's
@@ -167,24 +191,23 @@ struct WorkerClock {
 impl WorkerClock {
     // Its own time beneath the window's hold: the window's time it caught up with and its own high resolution time `hr`
     // since — or, before it first caught up, its `Date` from its time origin `epoch` on.
-    fn own(&mut self, epoch: f64, hr: f64) -> f64 {
+    fn own(&mut self, epoch: f64, hr: f64, ran: f64) -> f64 {
         let raw = match self.caught_up {
             None => epoch + hr,
             Some((date, at_hr, _)) => date + (hr - at_hr),
         };
-        if raw > self.last {
-            self.last = raw;
-        }
-        self.last
+        self.last.raise(raw, ran);
+        self.last.now(ran)
     }
 }
 
-// A read of a realm's clock: its time origin's `Date`, its high resolution time on its agent's clock, never back, and its
-// clock's state.
+// A read of a realm's clock: its time origin's `Date`, its high resolution time on its agent's clock, never back, the
+// script time its floors run on with, and its clock's state.
 struct Read<'a> {
     epoch: f64,
     travel: f64,
     hr: f64,
+    ran: f64,
     clock: &'a mut RealmClock,
 }
 
@@ -195,13 +218,12 @@ impl Read<'_> {
         if !self.clock.worker {
             return self.epoch + self.hr;
         }
-        let own = self.clock.window.own(self.epoch, self.hr);
-        if own > self.clock.window.held { own } else { self.clock.window.held }
+        let window = &mut self.clock.window;
+        window.own(self.epoch, self.hr, self.ran).max(window.held.now(self.ran))
     }
     // …and held where a message or a timer brought it on (`clockAtLeast`): its high resolution time.
     fn hr_now(&mut self) -> f64 {
-        let own = self.own();
-        (if own > self.clock.held_until { own } else { self.clock.held_until }) - self.epoch
+        self.own().max(self.clock.held.now(self.ran)) - self.epoch
     }
     // How far the time another agent's message brought the realm to stands ahead of its own (a worker's, where it brought
     // its window's: `WorkerClock::held`) — which a timer set now falls due that much later on the virtual clock (timers.rs
@@ -213,10 +235,11 @@ impl Read<'_> {
     // by however fast the machine ran (a service worker's 100 ms timer fell due at 152 against 112); those run lifted.
     fn lead(&mut self) -> f64 {
         let (own, held) = if self.clock.worker {
-            (self.clock.window.own(self.epoch, self.hr), self.clock.window.held)
+            (self.clock.window.own(self.epoch, self.hr, self.ran), self.clock.window.held)
         } else {
-            (self.epoch + self.hr, self.clock.held_until)
+            (self.epoch + self.hr, self.clock.held)
         };
+        let held = held.now(self.ran);
         if held > own { (held - own).floor() } else { 0.0 }
     }
 }
@@ -235,11 +258,11 @@ fn read(d: &mut Dom, cid: i32, open: bool) -> Read<'_> {
     let origin = state.time_origin.expect("state_of takes one");
     let t = origin.hr(clock, script);
     let realm = &mut state.clock;
-    let hr = if t > realm.last_hr { t } else { realm.last_hr };
+    let (hr, ran) = (t.max(realm.last_hr), script.max(realm.ran));
     if open {
-        realm.last_hr = hr;
+        (realm.last_hr, realm.ran) = (hr, ran);
     }
-    Read { epoch: origin.epoch, travel: origin.travel, hr, clock: realm }
+    Read { epoch: origin.epoch, travel: origin.travel, hr, ran, clock: realm }
 }
 
 // Realm `cid`'s state, its time origin taken where it has none: a realm of a window the host booted has its own
@@ -462,8 +485,8 @@ fn spent_since(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let base = args.get(0).number_value(scope).unwrap_or(0.0);
     let cid = realm_id(scope, &args);
     let read = read(dom(scope), cid, true);
-    let own = read.clock.window.own(read.epoch, read.hr);
-    rv.set_double((if own > read.clock.held_until { own } else { read.clock.held_until }) - base);
+    let own = read.clock.window.own(read.epoch, read.hr, read.ran);
+    rv.set_double(own.max(read.clock.held.now(read.ran)) - base);
 }
 
 // __dom.timeOrigin() -> the calling realm's time origin, in milliseconds since the epoch, with its host's offset: what
@@ -478,7 +501,7 @@ fn time_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // __dom.clockAtLeast(ms) — the calling realm's clock on to `ms` at least, where it stands before it — the time a message
 // from another agent was sent at, which it arrives no earlier than; the time a timer was set at and its timeout, which it
-// runs no earlier than — HELD there, its virtual clock and its timers as they stand, until its own time passes it: the
+// runs no earlier than — held there (`Floor`), its virtual clock and its timers as they stand, until its own time passes it: the
 // virtual clock's moves take up the lead, which is no lasting offset of its `Date` — the time a busy worker's answer
 // brought was not then added to every later timer's reading.
 fn clock_at_least(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -489,9 +512,7 @@ fn clock_at_least(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 pub(crate) fn hold(d: &mut Dom, cid: i32, ms: f64) {
     let script = d.agent_time.now(Instant::now());
     let clock = &mut state_of(&mut d.arena, cid, script).clock;
-    if ms > clock.held_until {
-        clock.held_until = ms;
-    }
+    clock.held.raise(ms, script.max(clock.ran));
 }
 
 // A timer of `timeout` ms set now in realm `cid` (timers.rs `timerAdd`): the time on the realm's clock it runs no earlier
@@ -517,15 +538,15 @@ fn caught_up(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let cid = realm_id(scope, &args);
     let d = dom(scope);
     let script = d.agent_time.now(Instant::now());
-    let window = &mut state_of(&mut d.arena, cid, script).clock.window;
-    if held > 0.0 && held - window.anchor_shift > window.held {
-        window.held = held - window.anchor_shift;
+    let clock = &mut state_of(&mut d.arena, cid, script).clock;
+    if held > 0.0 {
+        clock.window.held.raise(held - clock.window.anchor_shift, script.max(clock.ran));
     }
     let virtual_now = d.arena.event_loop.clock;
     if date > 0.0 {
         let read = read(d, cid, true);
         let window = &mut read.clock.window;
-        window.own(read.epoch, read.hr);
+        window.own(read.epoch, read.hr, read.ran);
         window.caught_up = Some((date - window.anchor_shift, read.hr + ahead, virtual_now + ahead));
     }
     if idle && ahead > 0.0 {
@@ -540,9 +561,9 @@ fn caught_up(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 pub(crate) fn step_date(d: &mut Dom, cid: i32) -> (f64, f64) {
     let read = read(d, cid, false);
     let own = read.epoch + read.hr;
-    let held_until = read.clock.held_until;
+    let held = read.clock.held.now(read.ran);
     let shift = agent_shift_of(d, cid);
-    (own + shift, if held_until > own { held_until + shift } else { 0.0 })
+    (own + shift, if held > own { held + shift } else { 0.0 })
 }
 // __dom.clockEpochSet(ms, since, shift, travel) — the calling realm's time origin, which its `Date` reads as `ms`, was
 // `since` ms of real time ago: a window's as the host boots its document (now), a worker's at the time it was made, its
