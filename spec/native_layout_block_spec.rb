@@ -1583,4 +1583,30 @@ x</div>))
         [[0, 0, 38, 22], [0, 0, 38, 22]]
     )
   end
+
+  # The width a preferred aspect ratio makes of a height, the `min-height` too, is no more than the `max-width` — a percentage
+  # one included — which holds the automatic minimum too (CSS Sizing 4 §5.3), a table's as another box's; and a table its
+  # content makes wider is as tall as its ratio makes of that.
+  it 'bounds the width a ratio makes of a height' do
+    expect_boxes(
+      '<div style="display:grid;justify-items:start"><table class="m" style="border-spacing:0;height:80px;max-width:50px;aspect-ratio:1"><tr><td style="padding:0">b</td></tr></table></div>' =>
+        [[0, 0, 50, 80]],
+      '<div style="display:grid;justify-items:start"><table class="m" style="border-spacing:0;height:80px;max-width:20%;aspect-ratio:1"><tr><td style="padding:0">b</td></tr></table></div>' =>
+        [[0, 0, 60, 80]],
+      '<div style="display:grid;justify-items:start"><div class="m" style="height:80px;max-width:20%;aspect-ratio:1">b</div></div>' =>
+        [[0, 0, 60, 80]],
+      '<div class="m" style="height:80px;max-width:20%;aspect-ratio:1">b</div>' =>
+        [[0, 0, 60, 80]],
+      '<div class="m" style="height:80px;max-width:20%;aspect-ratio:1"><div style="width:70px;height:3px"></div></div>' =>
+        [[0, 0, 60, 80]],
+      '<div style="position:relative;height:100px"><table class="m" style="position:absolute;top:0;bottom:0;border-spacing:0;min-height:100px;aspect-ratio:1"><tr><td style="padding:0">b</td></tr></table></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="position:relative;height:100px"><table class="m" style="position:absolute;border-spacing:0;min-height:100px;aspect-ratio:1"><tr><td style="padding:0">b</td></tr></table></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="position:relative;height:100px"><table class="m" style="position:absolute;border-spacing:0;height:80px;max-width:50px;aspect-ratio:1"><tr><td style="padding:0">b</td></tr></table></div>' =>
+        [[0, 0, 50, 80]],
+      '<div style="width:0"><table class="m" style="border-spacing:0;aspect-ratio:1/2"><tr><td style="padding:0"><div style="width:70px;height:30px"></div></td></tr></table></div>' =>
+        [[0, 0, 70, 140]]
+    )
+  end
 end

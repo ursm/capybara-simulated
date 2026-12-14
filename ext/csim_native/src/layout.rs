@@ -7082,7 +7082,8 @@ fn measure_table(
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
 ) -> MInfo {
-    let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
+    let declared = inputs[i].get().with_imposed_height(imposed_h);
+    let n = declared.with_ratio_height(w);
     let (sx, sy) = (n.sp_x, n.sp_y);
     let bail = |failed: &std::cell::Cell<bool>| {
         failed.set(true);
@@ -7154,6 +7155,8 @@ fn measure_table(
     // out whatever it was given (so `grid_w` carries it back), while an empty one keeps the width it resolved —
     // its declaration, or the box it was handed — floored by its caption.
     let table_w = if c_count == 0 { border_w.max(cap_floor) } else { (grid_w + n.edges_x()).max(cap_floor) };
+    // (…and its ratio makes its height of that one)
+    let n = declared.with_ratio_height(table_w);
     // A CELL's percentage edges resolve against THAT box's content — the cell's containing block, after the columns
     // have grown the table past a declared width they overflow — so they are resolved here, before any cell is laid
     // out. (Its column contribution is read off the
@@ -7707,9 +7710,11 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         // it is — no edges, no min/max-width clamp. KNOWN GAP: returning here also skips the keyword PIN below,
         // so a `width: min-content` TABLE contributes its range where Chrome contributes the one figure
         // (`<div style="width:min-content"><table style="width:max-content">aa bb cc` is 52.41 in Chrome, 16
-        // here). Its ratio makes its width of a height it declares, as another box's does.
+        // here). Its ratio makes its width of a height it declares, or of its `min-height`, as another box's does, and
+        // its `max-width` holds that one.
         let (min, max) = table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?;
-        let transferred = ratio_width(&n).unwrap_or(0.0);
+        let transferred = ratio_width(&n).or_else(|| min_height_width(&n)).unwrap_or(0.0);
+        let transferred = if is_auto(n.decl_max_w) { transferred } else { transferred.min(n.decl_max_w + if n.decl_border_box { 0.0 } else { extra }) };
         return Some((min.max(transferred), max.max(transferred)));
     } else {
         content_intrinsic(i, inputs, runs, run_texts, grids, children)?
@@ -7725,13 +7730,10 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         }
         // (…and a `min-height` of one whose height is its own is a minimum across too, CSS Sizing 4 §5.2: an empty `min-height:
         // 20px; aspect-ratio: 1` float is 20 x 20)
-        None => match Some(n.min_h).filter(|&h| h > 0.0 && n.aspect > 0.0 && !n.replaced && is_auto(n.height) && is_auto(n.decl_w)) {
-            Some(min_h) => {
-                let floor = ratio_width(&Input { height: min_h, item_auto_height: false, ..n }).map_or(0.0, |w| w - n.edges_x());
-                (inner_min.max(floor), inner_max.max(floor))
-            }
-            None => (inner_min, inner_max),
-        },
+        None => {
+            let floor = min_height_width(&n).map_or(0.0, |w| w - n.edges_x());
+            (inner_min.max(floor), inner_max.max(floor))
+        }
     };
     let inner_min = if n.compressible { compressed_width(&n, inner_min) } else { inner_min };
     // `width: min-content` / `max-content` PIN the box to that one figure (CSS Sizing 3 §5) — the box asks for
@@ -7863,6 +7865,16 @@ fn runs_intrinsic(n: &Input, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[
     Some((min.max(0.0), max.max(0.0)))
 }
 
+// The border-box width box `i`'s content squeezes to, whatever it declares. Its own edges RESOLVED: this is a floor on a
+// used size, not an intrinsic contribution, so a percentage padding counts here as it does in the box (Chrome floors a
+// `padding: 0 10%` item in a 100px row at 52 — its text plus the 20 the padding comes to).
+fn content_min_width(i: usize, n: &Input, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
+    // A TABLE answers for itself, and its figure is already a BORDER box, its frame included.
+    if n.display == DISPLAY_TABLE {
+        return Some(table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?.0 + n.pct_edges_x());
+    }
+    Some(content_intrinsic(i, inputs, runs, run_texts, grids, children)?.0 + n.edges_x())
+}
 // A box's min-content WIDTH as a flex item's automatic minimum (§4.5): the content's min-content plus the box's
 // RESOLVED edges (this is a floor on a used size, not an intrinsic contribution — see the body), capped by the width it
 // declares (border-box per `box-sizing`).
@@ -7876,15 +7888,10 @@ fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     if let Some(w) = Some(&n).filter(|n| n.replaced && !n.lays_out_children).and_then(|n| replaced_own_width(n, None)) {
         return Some(suggested(w));
     }
-    // A TABLE answers for itself, and its figure is already a BORDER box (the frame included), so no edges go on
-    // top of it.
+    let content = content_min_width(i, &n, inputs, runs, run_texts, grids, children)?;
     if n.display == DISPLAY_TABLE {
-        return Some(suggested(table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?.0));
+        return Some(suggested(content));
     }
-    // The box's own edges RESOLVED: this is a floor on a used size, not an intrinsic contribution, so a
-    // percentage padding counts here as it does in the box (Chrome floors a `padding: 0 10%` item in a 100px row
-    // at 52 — its text plus the 20 the padding comes to).
-    let content = content_intrinsic(i, inputs, runs, run_texts, grids, children)?.0 + n.edges_x();
     // (…a box whose preferred aspect ratio transfers a definite height across — its content size suggestion that width,
     // Flexbox §4.5: Chrome and Firefox keep a `height: 50px; aspect-ratio: 2` item 100 wide in a full row)
     if let Some(transferred) = ratio_width(&n).filter(|_| is_auto(n.width)) {
@@ -9077,15 +9084,18 @@ fn block_child_width(
         }
     }
 }
-// A width a box's preferred aspect ratio gave it (`ratio_width`) floored at its min-content where its `min-width` is
-// `auto` and it shows its overflow — the automatic minimum size (CSS Sizing 4 §5.3): Chrome's `height: 100px;
-// aspect-ratio: 1/2` box around a 100px-wide child is 100 wide, not 50. Any other width as it is.
+// A width a box's preferred aspect ratio gave it (`ratio_width`) floored at its content's min-content where its
+// `min-width` is `auto` and it shows its overflow — the automatic minimum size (CSS Sizing 4 §5.3), no more than its
+// `max-width`: Chrome's `height: 100px; aspect-ratio: 1/2` box around a 100px-wide child is 100 wide, not 50. Any other
+// width as it is.
 fn ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> f64 {
     let n = inputs[c].get();
     if !is_auto(n.width) || n.replaced || ratio_width(&n).is_none() || !is_auto(n.min_w) || n.clip != 0 {
         return w;
     }
-    intrinsic_widths(c, inputs, runs, run_texts, grids, children).map_or(w, |(min, _)| w.max(min + n.pct_edges_x()))
+    let content = content_min_width(c, &n, inputs, runs, run_texts, grids, children);
+    let max = if is_auto(n.max_w) || n.border_box { n.max_w } else { n.max_w + n.edges_x() };
+    content.map_or(w, |content| w.max(if is_auto(max) { content } else { content.min(max) }))
 }
 // What a box sized from its OWN CONTENT comes to in `room` of inline space: an intrinsic-size KEYWORD asks for its
 // min-content, its max-content, or — `fit-content` — the room clamped between the two; no keyword is the shrink-to-fit rule, which is `fit-content` by another name
@@ -9139,6 +9149,11 @@ fn ratio_width(n: &Input) -> Option<f64> {
     } else {
         border_h * n.aspect
     })
+}
+// …the least one, from the `min-height` of a box whose height is its own.
+fn min_height_width(n: &Input) -> Option<f64> {
+    let asks = n.min_h > 0.0 && !n.replaced && is_auto(n.height) && is_auto(n.decl_w);
+    asks.then(|| ratio_width(&Input { height: n.min_h, item_auto_height: false, ..*n })).flatten()
 }
 fn used_width(n: &Input, auto_w: f64) -> f64 {
     if n.replaced {
