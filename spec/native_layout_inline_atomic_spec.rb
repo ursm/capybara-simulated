@@ -955,6 +955,15 @@ RSpec.describe 'native layout inline-atomic' do
     )
   end
 
+  it 'places by its baseline an item whose margin takes it above its line' do
+    expect_boxes(
+      '<div class="m" style="display:flex;align-items:baseline"><div class="m" style="margin-top:-30px">a</div></div>' =>
+        [[0, 0, 300, 0], [0, -30, 10, 22]],
+      '<div class="m" style="display:flex;align-items:last baseline"><div class="m" style="margin-top:-30px">a</div><div class="m" style="margin-top:-35px">b</div></div>' =>
+        [[0, 0, 300, 0], [0, -22, 10, 22], [10, -22, 10, 22]]
+    )
+  end
+
   # …and a grid's by those on its first row (CSS Grid 2 §10.6).
   it 'gives a grid container the baseline its first row shares' do
     expect_boxes(
