@@ -44,6 +44,8 @@ impl RealmArena {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "validCustomElementName", valid_custom_element_name, context_id);
     crate::dom::register(scope, ns, "customElementsIn", custom_elements_in, context_id);
+    crate::dom::register(scope, ns, "checkConstructed", check_constructed, context_id);
+    crate::dom::register(scope, ns, "checkAttachInternals", check_attach_internals, context_id);
     crate::dom::register(scope, ns, "attachShadowPlan", attach_shadow_plan, context_id);
     crate::dom::register(scope, ns, "declarativeShadowFlags", declarative_shadow_flags, context_id);
 }
@@ -70,25 +72,17 @@ pub(crate) fn shadow_host_kind(node: &crate::dom::NodeData) -> u32 {
         0
     }
 }
-// DOM "attach a shadow root" of an element, as `attachShadowPlan` answers it: refused — not a valid shadow host (step 2),
-// or its definition, a custom element name's or an is value's, disables shadow roots (step 3): "does not support" — or,
-// the element a shadow host already (step 4), refused unless its root is declarative and of the mode asked — "already
-// hosts" — and else that root reused, its children replaced with none and its declarative flag cleared by the bindings
-// (its other members kept as they were: whatwg/dom#1246); else a new root (steps 5-…), its flags the ones asked with
-// "available to element internals" where the element is custom or precustomized — packed `flags << ATTACH_SHIFT |
-// ATTACH_NEW`, what it comes to the bits under `ATTACH_HOW`.
-const ATTACH_UNSUPPORTED: u32 = 0;
-const ATTACH_HOSTS: u32 = 1;
-const ATTACH_REUSE: u32 = 2;
-const ATTACH_NEW: u32 = 3;
-#[allow(dead_code)]
-const ATTACH_HOW: u32 = 3;
-const ATTACH_SHIFT: u32 = 2;
-// __dom.attachShadowPlan(host, flags) -> what attaching a shadow root of the SHADOW_* `flags` (dom.rs) to the element
-// `host` (its object) comes to.
+// DOM "attach a shadow root" of an element, as `attachShadowPlan` answers it: refused, by an exception thrown — not a
+// valid shadow host (step 2), or its definition, a custom element name's or an is value's, disables shadow roots (step
+// 3), or a shadow host already (step 4) whose root is not declarative, or not of the mode asked — or that root reused
+// (`ATTACH_REUSE`), its children replaced with none and its declarative flag cleared by the bindings (its other members
+// kept as they were: whatwg/dom#1246) — else a new root (steps 5-…), its flags the ones asked with "available to
+// element internals" where the element is custom or precustomized.
+const ATTACH_REUSE: i32 = -1;
+// __dom.attachShadowPlan(host, flags) -> the SHADOW_* flags (dom.rs) of the root to attach to the element `host` (its
+// object) for one of `flags`, or `ATTACH_REUSE`.
 fn attach_shadow_plan(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     use crate::dom::{SHADOW_CLOSED, SHADOW_DECLARATIVE, SHADOW_INTERNALS, STATE_PRECUSTOMIZED};
-    rv.set_uint32(ATTACH_UNSUPPORTED);
     let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let flags = args.get(1).uint32_value(scope).unwrap_or(0) as u8;
     let cid = realm_id(scope, &args);
@@ -96,17 +90,73 @@ fn attach_shadow_plan(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let kind = shadow_host_kind(n);
     let defined = kind == HOST_CUSTOM || n.is_value.is_some();
     if kind == 0 || (defined && crate::ce_reactions::shadow_disabled(scope, cid, args.get(0))) {
-        return;
+        return crate::clone::throw_named(scope, "NotSupportedError", "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow");
     }
     let arena = &crate::dom::dom(scope).arena;
     let Some(n) = arena.get(id) else { return };
     if let Some(root) = n.shadow_root.and_then(|r| arena.get(r)) {
-        let reused = root.shadow_init & SHADOW_DECLARATIVE != 0 && root.shadow_init & SHADOW_CLOSED == flags & SHADOW_CLOSED;
-        return rv.set_uint32(if reused { ATTACH_REUSE } else { ATTACH_HOSTS });
+        if root.shadow_init & SHADOW_DECLARATIVE != 0 && root.shadow_init & SHADOW_CLOSED == flags & SHADOW_CLOSED {
+            return rv.set_int32(ATTACH_REUSE);
+        }
+        return crate::clone::throw_named(scope, "NotSupportedError", "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.");
     }
     let internals = if n.state & (STATE_CUSTOM | STATE_PRECUSTOMIZED) != 0 { SHADOW_INTERNALS } else { 0 };
-    rv.set_uint32(u32::from(flags | internals) << ATTACH_SHIFT | ATTACH_NEW);
+    rv.set_int32(i32::from(flags | internals));
 }
+
+// __dom.checkConstructed(result, document, localName): DOM "create an element"'s checks of what a custom element's
+// constructor returned (its node, undefined where it is none), as it is called for `document`'s `localName` — its
+// refusal thrown: a TypeError where it is no HTMLElement (the constructor's callback conversion), else a
+// NotSupportedError where the constructor gave it an attribute, a child, a parent, another document or another local
+// name. (An element made so has no node document until the creation gives it one.)
+fn check_constructed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let (result, document) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1));
+    let local_name = args.get(2).to_rust_string_lossy(scope);
+    let Some(result) = result.filter(|&r| crate::dom::dom(scope).arena.get(r).is_some_and(NodeData::is_html)) else {
+        return crate::clone::throw_type_error(scope, "The result of a custom element's constructor must implement the HTMLElement interface");
+    };
+    let made_in = crate::dom::node_document(scope, result);
+    let Some(n) = crate::dom::dom(scope).arena.get(result) else { return };
+    let what = if !n.attributes.is_empty() {
+        "must not have attributes"
+    } else if !n.children.is_empty() {
+        "must not have children"
+    } else if n.parent.is_some() {
+        "must not have a parent"
+    } else if made_in.is_some() && made_in != document {
+        "must be in the same document"
+    } else if *n.local_name != *local_name {
+        "must have the same local name"
+    } else {
+        return;
+    };
+    crate::clone::throw_named(scope, "NotSupportedError", &format!("The result of a custom element's constructor {what}"));
+}
+
+// __dom.checkAttachInternals(element, attached): HTML `attachInternals()`'s checks of the element, its object —
+// `attached` whether it has an ElementInternals already — its refusal thrown: a customized built-in (its is value), one
+// with no definition, or whose definition disables internals, or neither being upgraded nor custom (made before its
+// definition and never upgraded, or failed).
+fn check_attach_internals(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    use crate::ce_reactions::Internals;
+    let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
+    let cid = realm_id(scope, &args);
+    let definition = crate::ce_reactions::internals_of(scope, cid, args.get(0));
+    let Some(n) = crate::dom::dom(scope).arena.get(id) else { return };
+    let why = if n.is_value.is_some() || definition == Internals::Undefined {
+        "Unable to attach ElementInternals to non-custom elements."
+    } else if definition == Internals::Disabled {
+        "ElementInternals is disabled by disabledFeatures static field."
+    } else if args.get(1).is_true() {
+        "ElementInternals for the specified element was already attached."
+    } else if n.state & (STATE_CUSTOM | crate::dom::STATE_PRECUSTOMIZED) == 0 {
+        "The element is not a custom element, nor being upgraded to one."
+    } else {
+        return;
+    };
+    crate::clone::throw_named(scope, "NotSupportedError", &format!("Failed to execute 'attachInternals' on 'HTMLElement': {why}"));
+}
+
 // The shadow root a `<template shadowrootmode>` asks of its parser (HTML "insert a template start tag" steps): declarative
 // and available to element internals, its mode `shadowrootmode`'s (`closed` in any case, else open), its delegatesFocus,
 // clonable and serializable set by the `shadowrootdelegatesfocus` / `shadowrootclonable` / `shadowrootserializable`

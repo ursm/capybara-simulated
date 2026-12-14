@@ -64,7 +64,7 @@ struct Definition {
     autonomous: bool,
     callbacks: Vec<Option<v8::Weak<v8::Value>>>,
     observed: HashSet<Vec<u16>>,
-    // (…whether it is form-associated, and whether it disables a shadow root: `DEFINE_*`)
+    // (…whether it is form-associated, and whether it disables a shadow root or internals: `DEFINE_*`)
     flags: u32,
     // Its construction stack (HTML): the elements its upgrades are constructing, the last its constructor's `super()`
     // returns — `None` the "already constructed" marker that call leaves in its place.
@@ -82,6 +82,7 @@ struct Active {
 // What a definition is, beside its callbacks (custom-elements.js `define`): form-associated, its shadow root disabled.
 const DEFINE_FORM_ASSOCIATED: u32 = 1;
 const DEFINE_DISABLE_SHADOW: u32 = 2;
+const DEFINE_DISABLE_INTERNALS: u32 = 4;
 
 // The codes of a node's registry association.
 pub(crate) const UNSET: u32 = 0;
@@ -1232,11 +1233,28 @@ fn definition_for(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'
     let is = n.is_value.as_deref().map(name_key);
     d.arena.ce_reactions.look_up(code, &exact_local_name(n), is.as_deref())
 }
-// Whether the definition the element `value` (its object) looks up disables a shadow root (`disabledFeatures`' "shadow",
-// as define() read it).
+// The `DEFINE_*` flags of the definition the element `value` (its object) looks up — None where it finds none.
+fn definition_flags(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'_, v8::Value>) -> Option<u32> {
+    let def = definition_for(scope, cid, value)?;
+    dom(scope).arena.ce_reactions.definitions.get(def as usize)?.as_ref().map(|d| d.flags)
+}
+// Whether it disables a shadow root (`disabledFeatures`' "shadow", as define() read it).
 pub(crate) fn shadow_disabled(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'_, v8::Value>) -> bool {
-    let Some(def) = definition_for(scope, cid, value) else { return false };
-    dom(scope).arena.ce_reactions.definitions.get(def as usize).and_then(Option::as_ref).is_some_and(|d| d.flags & DEFINE_DISABLE_SHADOW != 0)
+    definition_flags(scope, cid, value).is_some_and(|flags| flags & DEFINE_DISABLE_SHADOW != 0)
+}
+// …and what it says of internals: disabled (its "internals"), allowed, or no definition to say it.
+#[derive(PartialEq)]
+pub(crate) enum Internals {
+    Undefined,
+    Disabled,
+    Allowed,
+}
+pub(crate) fn internals_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'_, v8::Value>) -> Internals {
+    match definition_flags(scope, cid, value) {
+        None => Internals::Undefined,
+        Some(flags) if flags & DEFINE_DISABLE_INTERNALS != 0 => Internals::Disabled,
+        Some(_) => Internals::Allowed,
+    }
 }
 
 // The registry objects the handles `registry_insertion_steps` took a registry away from held no longer — a node pinned to

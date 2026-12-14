@@ -102,6 +102,18 @@ RSpec.describe 'a custom element state' do
     expect(s.evaluate_script('log')).to eq(['ctor 0 false', 'attr 1', 'connected'])
   end
 
+  # (…a `Proxy` of the element is no platform object: the HTMLElement conversion refuses it, and the creation reports that)
+  it 'makes an HTMLUnknownElement where the constructor returns a proxy of the element' do
+    expect(session.evaluate_script(<<~JS)).to eq(['HTMLUnknownElement', 'TypeError'])
+      (() => {
+        let reported;
+        addEventListener('error', (e) => { reported = e.error.name; e.preventDefault(); }, {once: true});
+        customElements.define('x-proxied', class extends HTMLElement { constructor() { super(); return new Proxy(this, {}); } });
+        return [document.createElement('x-proxied').constructor.name, reported];
+      })()
+    JS
+  end
+
   # HTML's HTML element constructor finds its NewTarget's definition in the registry its construction is of (the active
   # custom element constructor map's — an upgrade's, "create an element"'s — else the window's), not the latest
   # definition of the constructor anywhere: a class a scoped registry also defines, autonomously, still constructs the
@@ -216,6 +228,32 @@ RSpec.describe 'a custom element state' do
         });
         window.removeEventListener('error', onerror);
         return [thrown, made, host.firstChild.matches(':defined')];
+      })()
+    JS
+  end
+
+  # DOM "create an element" constructs the element synchronously and takes only an HTMLElement the constructor left as a
+  # new one — else the exception, reported, and an HTMLUnknownElement.
+  it 'refuses what a constructor may not return' do
+    expect(session.evaluate_script(<<~JS)).to eq([%w[TypeError] * 3, %w[NotSupportedError] * 5, true])
+      (() => {
+        const names = [];
+        addEventListener('error', (e) => { names.push(e.error.name); e.preventDefault(); });
+        let n = 0, unknown = true;
+        const create = (made) => {
+          const name = `x-made-${n++}`;
+          customElements.define(name, class extends HTMLElement { constructor() { super(); return made(this) ?? this; } });
+          unknown &&= document.createElement(name) instanceof HTMLUnknownElement;
+        };
+        create(() => document.createElementNS('http://www.w3.org/2000/svg', 'g'));
+        create(() => document.createTextNode('a'));
+        create(() => ({}));
+        create(() => document.createElement('p'));
+        create((el) => { el.id = 'x'; });
+        create((el) => { el.append('x'); });
+        create((el) => { host.append(el); });
+        create((el) => { document.implementation.createHTMLDocument('').adoptNode(el); });
+        return [names.slice(0, 3), names.slice(3), unknown];
       })()
     JS
   end
