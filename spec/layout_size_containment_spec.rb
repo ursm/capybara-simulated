@@ -72,6 +72,34 @@ RSpec.describe 'size containment' do
     )
   end
 
+  # The height containment gives a flex container is the room its lines share, and no definite one: a percentage, a flexed
+  # item's contents and the width a ratio makes of a stretched item's height find none in it.
+  it 'gives a flex container no definite height by it' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;contain:size"><div class="m" style="display:flex"><div style="width:70px;height:70px"></div><canvas class="m" width="20" height="60"></canvas></div></div>' =>
+        [[0, 0, 300, 70], [70, 0, 20, 70]],
+      '<div style="display:flex;flex-direction:column;contain:size;align-items:start"><div class="m" style="display:flex"><div class="m" style="height:60px;width:20px"></div><div class="m" style="aspect-ratio:1">x</div></div></div>' =>
+        [[0, 0, 30, 60], [0, 0, 20, 60], [20, 0, 10, 60]],
+      '<div style="display:flex;flex-direction:column;container-type:size"><div class="m" style="display:flex;flex-direction:column;row-gap:20%"><b class="m">a</b><b class="m">b</b></div></div>' =>
+        [[0, 0, 300, 44], [0, 0, 300, 22], [0, 22, 300, 22]],
+      '<div style="display:flex;flex-direction:column;container-type:size"><div class="m" style="display:flex;flex:1"><div class="m" style="height:50%">x</div></div></div>' =>
+        [[0, 0, 300, 22], [0, 0, 10, 22]],
+      '<div style="display:flex;flex-direction:column;contain:size;contain-intrinsic-height:90px"><div class="m" style="flex:0 0 50%;width:9px">x</div></div>' =>
+        [[0, 0, 9, 22]],
+      '<div style="display:flex;contain:size;contain-intrinsic-height:90px"><canvas class="m" width="20" height="60"></canvas></div>' =>
+        [[0, 0, 20, 90]],
+      '<div style="display:flex;flex-wrap:wrap;row-gap:10%;contain:size;contain-intrinsic-height:90px;width:30px"><div class="m" style="width:30px">x</div><div class="m" style="width:30px">x</div></div>' =>
+        [[0, 0, 30, 45], [0, 45, 30, 45]],
+      # (…where the one it declares is, and one that is its inline size)
+      '<div style="display:flex;flex-direction:column;contain:size;height:30px"><div class="m" style="display:flex"><div style="width:70px;height:70px"></div><canvas class="m" width="20" height="60"></canvas></div></div>' =>
+        [[0, 0, 300, 70], [70, 0, 23, 70]],
+      '<div class="m" style="writing-mode:vertical-lr;display:flex;flex-direction:column;contain:size;contain-intrinsic-size:60px 70px"><canvas class="m" width="20" height="40"></canvas></div>' =>
+        [[0, 0, 60, 70], [0, 0, 35, 70]],
+      '<div class="m" style="writing-mode:vertical-lr;display:flex;contain:size;contain-intrinsic-size:60px 70px"><div class="m" style="flex:0 0 50%">z</div></div>' =>
+        [[0, 0, 60, 70], [0, 0, 60, 35]]
+    )
+  end
+
   it 'shrinks a contained box to fit nothing' do
     expect_boxes(
       '<div class="m" style="contain:size;contain-intrinsic-size:80px 50px;float:left"><div class="m">a</div></div>' =>

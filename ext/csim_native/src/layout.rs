@@ -6224,7 +6224,11 @@ fn measure_flex(
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
 ) -> MInfo {
-    let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w).with_contained_height();
+    let sized = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
+    let n = sized.with_contained_height();
+    // (…the height size containment gives is one its lines are laid out in, and definite only where it is the INLINE size: a
+    // percentage, a ratio and a flexed item's contents read `own`)
+    let own = if n.block_axis_is_x { n } else { sized };
     let content_w = n.content_w(w);
     let content_left_rel = n.bl + n.pl;
     let content_top_rel = n.bt + n.pt;
@@ -6232,7 +6236,7 @@ fn measure_flex(
     let main_is_x = n.flex_main_is_x; // row: main = X/width; column: main = Y/height
     // The gaps' percentage parts resolve here: the MAIN gap against a row's content width or a column's main size
     // (nothing where that is indefinite), the CROSS gap against a row's definite content height or a column's width.
-    let main_basis = if main_is_x { content_w } else { n.percentage_h() };
+    let main_basis = if main_is_x { content_w } else { own.percentage_h() };
     // (…never below zero: a gap is non-negative, and a math function that comes out negative is clamped to it, as
     // Chrome does.)
     let gap = bounded(
@@ -6243,7 +6247,7 @@ fn measure_flex(
     .max(0.0);
     // (…a percentage of its height that finds none is one read, as a child's is, and so is the width a ratio makes of an
     // item stretched to its one line: the box is laid out again where it is given the height it came to)
-    let finds_none = n.percentage_h().is_nan() && if !main_is_x {
+    let finds_none = own.percentage_h().is_nan() && if !main_is_x {
         n.flex_main_gap_frac != 0.0 || n.flex_main_gap_math != NO_MATH || children[i].iter().any(|&c| !inputs[c].get().flex_basis_frac.is_nan())
     } else if n.flex_wrap {
         n.flex_cross_gap_frac != 0.0 || n.flex_cross_gap_math != NO_MATH
@@ -6253,7 +6257,7 @@ fn measure_flex(
     if finds_none {
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
     }
-    let cross_basis = if main_is_x { n.definite_content_h().unwrap_or(0.0) } else { content_w };
+    let cross_basis = if main_is_x { own.definite_content_h().unwrap_or(0.0) } else { content_w };
     let cross_gap = bounded(n.flex_cross_gap + n.flex_cross_gap_frac * cross_basis, n.flex_cross_gap_math, cross_basis).max(0.0);
     let cnt = children[i].len();
 
@@ -6314,7 +6318,7 @@ fn measure_flex(
         }
     } else {
         // (…held for the sizing alone, the line each is then in stretching it)
-        let held = Held::cross(&n, &kids, inputs);
+        let held = Held::cross(&own, &kids, inputs);
         let widths = flex_row_sizes(&kids, &flow, &mut lines, content_w, gap, n.flex_wrap, inputs, runs, run_texts, grids, children);
         drop(held);
         let widths = match widths {
