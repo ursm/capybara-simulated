@@ -6276,6 +6276,7 @@ module Capybara
       # here, at real dispatch — a parked fetch must not engage the main thread's clock
       # hold (hold_for_sw_fetch), whose wait would starve the very client timers the
       # activation is parked on.
+      # (…the worker due now, as by any request: `service_worker_controller_fetch`)
       # (…`record` a reaped worker's, which holds what was parked on it as it left the registry: `workers_drop`)
       private def flush_sw_deferred_fetches(handle, record: nil, fallthrough: false)
         w    = record || @workers[handle.to_i]
@@ -6288,6 +6289,7 @@ module Capybara
           if alive && w
             w[:inbox] << {kind: 'fetch', req:, fetch_id:, realm_id:}
             w[:inbox] << {kind: 'fetch_abort', fetch_id:, realm_id:, data: aborted} if aborted
+            @worker_host.worker_asked(handle.to_i)
           else
             Native.structured_drop(@session_partition, aborted) if aborted
             sw_deliver_fetch_response(handle.to_i, fetch_id, WorkerHost::FALLTHROUGH, @worker_host, realm_id)
@@ -7680,8 +7682,13 @@ module Capybara
           Native.sw_claim(@sw_partition, handle, scope).each {|key| sw_controller_told(key) }
         end
         # (…and each claim's promise resolved in its worker — every client's active worker set first, as §4.3.4 has it — one
-        # that claimed nothing as well)
-        claims.each {|handle| @workers[handle.to_i]&.dig(:inbox)&.push({kind: 'sw_told', fn: 'swClaimed', args: []}) }
+        # that claimed nothing as well — due now, at the time its clients changed hands: a timer it sets then counts from
+        # there, not from wherever the window's clock has got to as its thread takes it)
+        claims.each do |handle|
+          w = @workers[handle.to_i] or next
+          w[:inbox] << {kind: 'sw_told', fn: 'swClaimed', args: []}
+          @worker_host.worker_asked(handle.to_i)
+        end
       end
 
       # A worker finished a lifecycle phase — its lifecycle parks its observable states on

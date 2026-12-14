@@ -270,6 +270,40 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
     expect(log).to eq(%w[sw f150 T500])
   end
 
+  # A request made while the worker activates waits that out (Handle Fetch), and is the worker's at that time: one it answers
+  # 50 ms after its 200 ms `activate` event comes at 250, inside a timeout of 290 (Firefox 162: 270; Chrome 159 sends
+  # it to the worker activating still, at 50). It was sent as the page's clock next came round to the worker, at 300.
+  it 'sends a request that waited for the activation as the worker is activated' do
+    sw = <<~JS
+      oninstall = () => skipWaiting();
+      onactivate = (e) => e.waitUntil((async () => { await clients.claim(); await new Promise((r) => setTimeout(r, 200)); })());
+      onfetch = (e) => e.respondWith(new Promise((r) => setTimeout(() => r(new Response('sw')), 50)));
+    JS
+    s = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [sw]]
+      else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
+      end
+    })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.log = [];
+      navigator.serviceWorker.oncontrollerchange = () => {
+        log.push(navigator.serviceWorker.controller.state);
+        const x = new XMLHttpRequest();
+        x.open('GET', '/d.txt');
+        x.timeout = 290;
+        x.onload = () => log.push(x.responseText);
+        x.ontimeout = () => log.push('timeout');
+        x.send();
+        for (const t of [190, 240, 280]) setTimeout(() => log.push('T' + t), t);
+      };
+      navigator.serviceWorker.register('/sw.js');
+    JS
+    log = poll_until(timeout: 20) { l = s.evaluate_script('log'); l.size == 5 && l }
+    expect(log).to eq(%w[activating T190 T240 sw T280])
+  end
+
   # A stream's chunks are of no time of their own, each in its turn after the head: one that waits behind a later message
   # of its frame's holds up none of the page's own worker's, which come at their times among the page's timers. Chrome 159
   # and Firefox 162: `m20 m60 m120 T200`, the chunks between them.
