@@ -123,8 +123,8 @@ fn adopt_tree<'s>(
         let mut registries: Vec<(*const NodeHandle, u32)> = Vec::new();
         let mut steps: Vec<Step> = Vec::new();
         let mut shadow_roots: Vec<NodeId> = Vec::new();
-        // (…in tree order, each node with its parent's association as the walk left it — none for one with no parent or an
-        // exclusive fragment's child — which a null element is asked for)
+        // (…in tree order, each node with its parent's association as the walk left it — none for one with no parent or
+        // an exclusive fragment's child — which a null element is asked for)
         let association = |p: NodeId| arena.get(p).filter(|pn| !(pn.kind == NodeKind::Fragment && pn.host.is_none())).and_then(|pn| pn.link.handle()).map(|h| h.registry());
         let mut stack = vec![(root, arena.parent_of(root).and_then(association))];
         while let Some((id, parent)) = stack.pop() {
@@ -192,8 +192,8 @@ fn adopt_tree<'s>(
     }
     // (…the references set once the arena is let go of: setting one needs the scope)
     for h in handles {
-        // SAFETY: the handles of the nodes walked, which the arena holds while they are in its trees; nothing between the
-        // walk and here runs script or a collection.
+        // SAFETY: the handles of the nodes walked, which the arena holds while they are in its trees; nothing between
+        // the walk and here runs script or a collection.
         unsafe { &*h }.set_document(scope, Some(doc));
     }
     for (h, code) in registries {
@@ -213,12 +213,11 @@ fn window_registry_of(scope: &mut v8::PinScope<'_, '_>, doc: v8::Local<'_, v8::O
 // __dom.importInto(rootNid, document, registryCode, registry) -> the elements with an `id` or a `name` of a clone
 // `Document.importNode` made, its node document the source's yet, as `nodes_value` answers: each of its
 // shadow-including inclusive descendants given `document` as its node document, and the registry association DOM "clone
-// a single node" gives it with a fallback registry — the option's (`registryCode`, `registry`), else the document's,
-// which an association of none set tracks: an element with the null registry or the template contents' null, or none
-// set in a source document without a window's, takes the fallback; one with a window's registry tracks the document; a
-// scoped one keeps it. A shadow root maps as an element does, and one with the null registry keeps it and shields its
-// tree from the fallback ("preserve null-ness"). A template's contents are in the document's inert template document,
-// their associations as the clone made them.
+// a node" gives it with a fallback registry — the option's (`registryCode`, `registry`), else the document's, which an
+// association of none set tracks: an element without a registry — the null one, the template contents' null, or none
+// set in a source document without a window's — takes the fallback; one with a window's registry tracks the document; a
+// scoped one keeps it. A shadow root and the nodes in its tree take no fallback: without a registry, they have the null
+// one. A template's contents are in the document's inert template document, their associations as the clone made them.
 fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
     let doc = v8::Local::<v8::Object>::try_from(args.get(1)).ok();
@@ -235,18 +234,15 @@ fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         let mut mapped: Vec<(*const NodeHandle, u32)> = Vec::new();
         let mut named: Vec<NodeId> = Vec::new();
         let mut stack = vec![(root, false)];
-        while let Some((id, shielded)) = stack.pop() {
+        while let Some((id, shadowed)) = stack.pop() {
             let Some(n) = arena.get(id) else { continue };
             let shadow_root = n.kind == NodeKind::Fragment && n.host.is_some();
-            let mut shields = shielded;
             if let Some(h) = n.link.handle() {
                 handles.push(h);
                 let code = h.registry();
-                if shadow_root && code == NULL {
-                    shields = true;
-                } else if !shielded && (n.kind == NodeKind::Element || shadow_root) {
+                if n.kind == NodeKind::Element || shadow_root {
                     if code == NULL || code == TRACKING || (code == UNSET && source_inert) {
-                        mapped.push((h, fallback));
+                        mapped.push((h, if shadowed { NULL } else { fallback }));
                     } else if reactions.is_window_registry(code) {
                         mapped.push((h, UNSET));
                     }
@@ -255,9 +251,9 @@ fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
             if n.kind == NodeKind::Element && (n.plain_attr("id").is_some() || n.plain_attr("name").is_some()) {
                 named.push(id);
             }
-            stack.extend(n.children.iter().rev().map(|&c| (c, shields && shadow_root || shielded)));
+            stack.extend(n.children.iter().rev().map(|&c| (c, shadowed || shadow_root)));
             if let Some(sr) = n.shadow_root {
-                stack.push((sr, shielded));
+                stack.push((sr, true));
             }
             // (…a template's contents, and those of the templates in them)
             let mut inner: Vec<NodeId> = n.template_content.into_iter().collect();
@@ -277,7 +273,8 @@ fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         }
     }
     for h in handles {
-        // SAFETY: the clone's handles, which the arena holds while they are in its tree; nothing in between runs script.
+        // SAFETY: the clone's handles, which the arena holds while they are in its tree; nothing in between runs
+        // script.
         unsafe { &*h }.set_document(scope, doc);
     }
     for (h, code) in mapped {

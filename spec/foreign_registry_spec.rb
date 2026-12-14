@@ -69,4 +69,18 @@ RSpec.describe 'a custom element registry given to a node' do
       ];
     JS
   end
+
+  # (…DOM "clone a node" passes no fallback registry into a shadow tree, and attaches the root with the registry its
+  # source has)
+  it 'imports a shadow tree without a registry as it is' do
+    expect(read(<<~JS)).to eq([true, true, true, true, true, true])
+      const host = inert.createElementNS('http://www.w3.org/1999/xhtml', 'div');
+      host.attachShadow({mode: 'open', clonable: true}).innerHTML = '<a-b></a-b>';
+      const registries = (el) => [el, el.shadowRoot, el.shadowRoot.firstChild].map((node) => node.customElementRegistry);
+      const [own, root, inside] = registries(document.importNode(host, true));
+      const copy = document.importNode(host, {customElementRegistry: scoped});
+      const [given, kept] = registries(copy);
+      return [own === customElements, root === null, inside === null, given === scoped, kept === null, registries(document.adoptNode(host)).every((r) => r === customElements)];
+    JS
+  end
 end
