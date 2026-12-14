@@ -5037,6 +5037,9 @@ module Capybara
             # Pending until the worker's initial script has run (see `WorkerHost::BOOTING`).
             @worker_host.owe(WorkerHost::BOOTING, 1)
             owed = true
+            # (…the host's record before the engine's: a window's step, which ticks by its inbox what the engine counts due —
+            # `run_workers_due` — may come between them, a nested worker made on its parent's thread)
+            workers_store(handle, record)
             @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id.to_i, target, at, window_now, epoch.to_f, shift.to_f, travel.to_f)
             @worker_host.worker_identity(handle, site.to_s, !service, cookie_site, creator_key&.to_s, cluster_key&.to_s, @browsing_context_group.name, !service && isolated == true, service || secure == true,
                                          policy.to_s)
@@ -5046,7 +5049,6 @@ module Capybara
             # update()/re-register from any realm parse-checks and respawns as its newest worker's type).
             # (…its bytes the first of its script resource map, which an update is byte-checked against: sw_registry.rs)
             Native.sw_worker_new(@sw_partition, handle, site.to_s, target, worker_type(script_type), body.to_s, sw_registration.to_i, @worker_host) if service
-            workers_store(handle, record)
             # A dedicated / shared worker is a client of its ORIGIN — type 'worker' / 'sharedworker', frameType 'none' —
             # whether or not a service worker's scope covers its script; only the `controlled` flag turns on that scope
             # match, exactly as it does for a browsing context — a client before its thread runs a script that reads its
@@ -6192,9 +6194,9 @@ module Capybara
       # waited for, a bounded wait (WORKER_ROUND_TRIP_BUDGET), then what they posted delivered.
       # A worker inside a long call is waited for — its own `Date.now()` advances, so a spin ends — a round-trip budget
       # at most: one that leaves a tick unanswered that long (an endless loop) runs on its own from then, catching up to
-      # the window's clock as it polls — the one way a worker loses the lockstep — until it answers a tick again
-      # (worker_records.rs `lagging`). An answer that comes after the window stopped waiting is no answer to the next tick: let go
-      # of before it is sent.
+      # the window's clock as it polls — the one way a worker loses the lockstep — until it has answered every tick it was sent
+      # (worker_records.rs `lagging`). An answer that comes after the window stopped waiting is none to the next tick: each
+      # counted (`ticks`).
       # What it returns is the real time the wait took of workers RUNNING their scripts — the step's round-trip budget
       # (`worker_due_within`'s `waited`) — a booting worker's none of it.
       # (…`start` when the wait began: a pass of several runs one wait — `worker_due_within`)
@@ -6204,10 +6206,13 @@ module Capybara
       def spin_serve_workers = run_workers_due
       def run_workers_due(start = Process.clock_gettime(Process::CLOCK_MONOTONIC))
         now = @runtime.clock
-        due = @worker_host.lockstep_due(now)
+        # (…each counted and sent with no interrupt between — Timeout, Thread#raise: one counted and never sent, its worker
+        # never answers)
+        due = Thread.handle_interrupt(Object => :never) {
+          @worker_host.lockstep_due(now).each {|h| @workers[h]&.dig(:inbox)&.push({kind: 'tick', to: now}) }
+        }
         return 0.0 if due.empty? && !@worker_host.resuming?
 
-        due.each {|h| @workers[h]&.dig(:inbox)&.push({kind: 'tick', to: now}) }
         began   = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         booting = due.reject {|h| @worker_host.worker_ran_for(h) }
         # (…each answer waited for — one blocked meanwhile on another worker's answer, which the window's steps let it make,
@@ -9470,7 +9475,7 @@ module Capybara
         release_init.call
         # A worker that called `self.close()` in its top-level script stops here —
         # the script ran (and may have posted), but no further messages are pulled.
-        ticked = false
+        ticks = 0
         unless rt.call('workerClosedRead')
           loop do
             # (…waiting on its inbox, no worker a window's step waits for to go on; a window waiting inside its script for an
@@ -9508,7 +9513,7 @@ module Capybara
             # (…a tick the window asked of it, its timers due at the window's time now run just above: `run_workers_due`)
             if msg.is_a?(Hash) && msg[:kind] == 'tick'
               msg    = nil
-              ticked = true
+              ticks += 1
             # A main-side BroadcastChannel post to this worker arrives as a {kind:'broadcast'} hash;
             # deliver it to the worker's channels (the receiver's own origin gate drops cross-origin).
             # A plain string is a postMessage to the worker.
@@ -9699,8 +9704,8 @@ module Capybara
             # (`worker_next_timer`).
             # (…and when, on the window's clock, which the worker's follows: what a wait on it steps the window to; and a tick the
             # window asked for answered as its timers' state is: `run_workers_due` waits on it — worker_records.rs)
-            @worker_host.worker_timers_left(handle, stopping.call ? -1.0 : rt.call('nextTimerDelay').to_f, ticked)
-            ticked = false
+            @worker_host.worker_timers_left(handle, stopping.call ? -1.0 : rt.call('nextTimerDelay').to_f, ticks)
+            ticks = 0
             # (…a service worker that can do nothing more — no message waiting, no timer, nothing in flight — while a
             # navigation's fetch event it holds waits on a `clients.get` of that navigation's own reserved client: a
             # deadlock, answered from the network: workers.js `swBreakSelfWait`)

@@ -112,7 +112,8 @@ pub(crate) struct Record {
     // ── The lockstep ──
     asked: bool,
     lagging: bool,
-    ticked: bool,
+    // (…the ticks it was sent and has not answered)
+    ticks: u64,
     blocked: u32,
     resuming: bool,
     awaiting: Option<i64>,
@@ -148,7 +149,7 @@ impl Record {
         if !self.alive() || self.blocked > 0 {
             return false;
         }
-        if self.lagging && self.ticked {
+        if self.lagging && self.ticks == 0 {
             self.lagging = false;
         }
         !self.lagging
@@ -267,7 +268,7 @@ impl WorkerHost {
             next_timer_at: Some(at),
             asked: false,
             lagging: false,
-            ticked: false,
+            ticks: 0,
             blocked: 0,
             resuming: false,
             awaiting: None,
@@ -530,15 +531,13 @@ impl WorkerHost {
     fn worker_now(&self, handle: i64) -> Option<f64> {
         self.with(handle, None, |r| Some(r.now))
     }
-    // #worker_timers_left(handle, next_timer, ticked) — its loop came round: the ms to its next timer (negative for none),
-    // and whether the tick it just ran answers the window's — which a step waits on.
-    fn worker_timers_left(&self, handle: i64, next_timer: f64, ticked: bool) {
+    // #worker_timers_left(handle, next_timer, ticks) — its loop came round: the ms to its next timer (negative for none),
+    // and the ticks of the window's it ran, answered by it — which a step waits on.
+    fn worker_timers_left(&self, handle: i64, next_timer: f64, ticks: u64) {
         self.stir(handle, (), |r| {
             r.next_timer = Some(next_timer);
             r.next_timer_at = (next_timer >= 0.0).then(|| r.now + next_timer);
-            if ticked {
-                r.ticked = true;
-            }
+            r.ticks = r.ticks.saturating_sub(ticks);
         });
     }
     // #worker_at_inbox(handle) -> the real seconds it waits on its inbox for: none at all while a window waits inside its
@@ -611,7 +610,7 @@ impl WorkerHost {
         let mut due = Vec::new();
         for (handle, r) in &mut records.map {
             if r.due_at(now).is_some_and(|at| at <= now) {
-                r.ticked = false;
+                r.ticks += 1;
                 r.asked = false;
                 due.push(*handle);
             }
@@ -684,8 +683,7 @@ impl WorkerHost {
                     if r.blocked > 0 {
                         break true;
                     }
-                    if r.ticked {
-                        r.ticked = false;
+                    if r.ticks == 0 {
                         break true;
                     }
                     let left = r.deadline(start).saturating_duration_since(Instant::now());
@@ -1082,7 +1080,7 @@ mod tests {
         let host = host_with("dedicated");
         // (…booting, due at the time it was made)
         assert_eq!(host.lockstep_next_at(100.0), Some(100.0));
-        host.worker_timers_left(1, 30.0, false);
+        host.worker_timers_left(1, 30.0, 0);
         assert_eq!(host.lockstep_next_at(100.0), Some(130.0));
         assert!(host.lockstep_due(120.0).is_empty());
         host.worker_asked(1);
@@ -1090,17 +1088,22 @@ mod tests {
         assert_eq!(host.lockstep_due(120.0), vec![1]);
         // (…the tick covers what it was asked)
         assert_eq!(host.lockstep_next_at(120.0), Some(130.0));
-        host.worker_timers_left(1, -1.0, true);
+        host.worker_timers_left(1, -1.0, 1);
         assert_eq!(host.lockstep_next_at(120.0), None);
     }
 
     #[test]
     fn a_lagging_worker_is_back_in_the_lockstep_once_it_answers() {
         let host = host_with("dedicated");
-        host.worker_timers_left(1, 0.0, false);
+        host.worker_timers_left(1, 0.0, 0);
+        assert_eq!(host.lockstep_due(100.0), vec![1]);
+        assert_eq!(host.lockstep_due(100.0), vec![1]);
         host.with(1, (), |r| r.lagging = true);
         assert_eq!(host.lockstep_next_at(100.0), None);
-        host.worker_timers_left(1, 0.0, true);
+        // (…each of them: the answer to an earlier tick is none to the last)
+        host.worker_timers_left(1, 0.0, 1);
+        assert_eq!(host.lockstep_next_at(100.0), None);
+        host.worker_timers_left(1, 0.0, 1);
         assert_eq!(host.lockstep_next_at(100.0), Some(100.0));
     }
 
@@ -1134,7 +1137,7 @@ mod tests {
         host.wait_begin(1, 7, true, true);
         assert_eq!(host.wait_spent(1, 7, false), None);
         host.fetch_taken(1, 7);
-        host.worker_timers_left(1, 40.0, false);
+        host.worker_timers_left(1, 40.0, 0);
         // (…its time runs on to its next timer at once while the window waits inside its script)
         assert_eq!(host.worker_at_inbox(1), 0.0);
         assert_eq!(host.worker_idle_to(1, 100.0), 140.0);
@@ -1150,7 +1153,7 @@ mod tests {
     fn an_activation_wait_runs_the_worker_on_no_further_than_it_lets_it() {
         let host = host_with("service");
         let began = host.activation_wait_begin(1);
-        host.worker_timers_left(1, 5000.0, false);
+        host.worker_timers_left(1, 5000.0, 0);
         assert_eq!(host.worker_idle_to(1, 100.0), 100.0 + ACTIVATION_IN_PLACE_MS);
         assert_eq!(host.activation_wait(1, began, false), "wait");
         host.worker_clock_step(1, 100.0 + ACTIVATION_IN_PLACE_MS, 100.0);
@@ -1166,7 +1169,7 @@ mod tests {
         let host = host_with("service");
         host.worker_at_inbox(1);
         assert!(!host.worker_stalled(1, false));
-        host.worker_timers_left(1, -1.0, false);
+        host.worker_timers_left(1, -1.0, 0);
         assert!(host.worker_stalled(1, false));
         assert!(host.sw_parked(vec![]));
         assert!(!host.worker_stalled(1, true));
@@ -1212,7 +1215,7 @@ mod tests {
         let worker = std::sync::Arc::clone(&host);
         let answering = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));
-            worker.worker_timers_left(1, -1.0, true);
+            worker.worker_timers_left(1, -1.0, 1);
         });
         let began = Instant::now();
         host.lockstep_wait(vec![1], began, &AtomicBool::new(false));
@@ -1256,8 +1259,8 @@ mod tests {
     fn the_soonest_timer_is_of_the_workers_not_stopping() {
         let host = host_with("service");
         host.worker_new(2, "dedicated".into(), Some(1), 0, "u".into(), 0.0, 0.0, 0.0, 0.0, 0.0);
-        host.worker_timers_left(1, 20.0, false);
-        host.worker_timers_left(2, 10.0, false);
+        host.worker_timers_left(1, 20.0, 0);
+        host.worker_timers_left(2, 10.0, 0);
         assert_eq!(host.worker_next_timer(), 10.0);
         assert_eq!(host.sw_next_timer_at(), Some(120.0));
         assert_eq!(host.worker_children(1), vec![2]);
