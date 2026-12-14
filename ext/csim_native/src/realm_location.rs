@@ -222,7 +222,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "originStorageKey", origin_storage_key, context_id);
     register(scope, ns, "realmOrigin", realm_origin, context_id);
     register(scope, ns, "realmOriginKey", realm_origin_key, context_id);
-    register(scope, ns, "sameOriginRealm", same_origin_realm, context_id);
     register(scope, ns, "sameOriginDomainRealm", same_origin_domain_realm, context_id);
     register(scope, ns, "forgetOrigins", forget_origins, context_id);
     register(scope, ns, "setOriginKey", set_origin_key, context_id);
@@ -619,14 +618,8 @@ fn same_origin_domain_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
     let arena = realm(scope, cid);
     rv.set_bool(theirs.is_some_and(|r| arena.realms_same_origin_domain(cid, r)));
 }
-// __dom.sameOriginRealm(realm) -> whether realm `realm`'s origin is the calling realm's — by their keys: an opaque
-// origin is the same with the realms that share it alone (one that inherited it), never with another opaque one; false
-// for a realm gone (fail CLOSED).
-fn same_origin_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let other = args.get(0).is_int32().then(|| args.get(0).int32_value(scope)).flatten();
-    rv.set_bool(other.is_some_and(|other| same_origin(scope, cid, other)));
-}
+// Whether realm `other`'s origin is realm `cid`'s — by their keys: an opaque origin is the same with the realms that share it
+// alone (one that inherited it), never with another opaque one; false for a realm gone (fail CLOSED).
 pub(crate) fn same_origin(scope: &mut v8::PinScope<'_, '_>, cid: i32, other: i32) -> bool {
     let arena = &mut dom(scope).arena;
     let mut key = |realm: i32| arena.realm_state_mut(realm).map(|st| st.location.origin_key(realm));

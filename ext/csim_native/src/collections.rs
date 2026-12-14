@@ -260,7 +260,17 @@ fn window_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let name = utf16_arg(scope, args.get(1));
     let kind = args.get(2).int32_value(scope).unwrap_or(WINDOW_OBJECTS);
     let cid = realm_id(scope, &args);
-    let found = crate::dom::realm(scope, cid).window_named(doc, &name, kind);
+    let mut found = crate::dom::realm(scope, cid).window_named(doc, &name, kind);
+    if kind == WINDOW_NAVIGABLES {
+        // (…a target name the navigable gave itself only where its document is same origin with this one: HTML §7.2.2.3
+        // step 5 — a cross-origin frame's own `window.name` is not the parent's to see)
+        found.retain(|&container| {
+            let arena = crate::dom::realm(scope, cid);
+            let given = arena.get(container).is_some_and(|n| n.plain_attr_is("name", &name));
+            let realm = arena.frame_realm(container);
+            given || realm.is_none_or(|realm| crate::realm_location::same_origin(scope, cid, realm))
+        });
+    }
     rv.set(crate::dom::nodes_value(scope, cid, &found));
 }
 

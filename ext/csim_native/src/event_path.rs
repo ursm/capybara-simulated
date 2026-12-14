@@ -141,6 +141,7 @@ fn path(arena: &RealmArena, target: NodeId, related: Related, composed: bool) ->
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "eventPath", event_path, context_id);
+    crate::dom::register(scope, ns, "passiveTarget", passive_target, context_id);
     crate::dom::register(scope, ns, "activationTarget", activation_target_op, context_id);
     crate::dom::register(scope, ns, "retarget", retarget_op, context_id);
     crate::dom::register(scope, ns, "composedPath", composed_path_op, context_id);
@@ -278,6 +279,18 @@ pub(crate) fn path_plan(arena: &RealmArena, path: impl IntoIterator<Item = NodeI
         last = Some(id);
     }
     (end.unwrap_or(len), last.is_some_and(|id| arena.is_document(id)))
+}
+
+// __dom.passiveTarget(nid) -> whether a touch or wheel listener of the node defaults to passive (DOM "default passive
+// value"): a document, its document element, or the body element of that document — not any element named body, one a script
+// made or one nested in another.
+fn passive_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let cid = crate::dom::realm_id(scope, &args);
+    let arena = crate::dom::realm(scope, cid);
+    let root = arena.root_of(id);
+    let passive = root == id || arena.first_element_child(root) == Some(id) || arena.relative(root, crate::dom::RELATIVE_BODY) == Some(id);
+    rv.set_bool(passive && arena.is_document(root));
 }
 
 // __dom.eventPath(targetNid, relatedNid, relatedOther, composed, formStop, activation, bubbles, touchNids) -> [nodes,
