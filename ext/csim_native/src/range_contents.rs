@@ -8,7 +8,7 @@
 
 use crate::cloning::{clone_into, BindingsSteps};
 use crate::dom::{realm, NodeData, NodeId, NodeKind, RealmArena};
-use crate::mutation::Change;
+use crate::mutation::{Change, Refusal};
 use crate::node_handle::NodeHandle;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
@@ -22,9 +22,10 @@ const CLONE: u32 = 0;
 const EXTRACT: u32 = 1;
 const DELETE: u32 = 2;
 
-// Why it throws, before anything changed: a doctype among the contents a clone or an extraction would take (a
-// HierarchyRequestError).
-const DOCTYPE_CONTAINED: u32 = 1;
+// Why it throws, before anything changed: a doctype among the contents a clone or an extraction would take.
+fn throw_doctype(scope: &mut v8::PinScope<'_, '_>) {
+    crate::clone::throw_named(scope, "HierarchyRequestError", "A range containing a doctype cannot be cloned or extracted.");
+}
 
 // One run of the algorithm: the realm it runs in and the one whose code asked, what it makes, the node document of
 // what it makes, the bindings' steps of a change of children, and what it hands back — the changes made, in order, for
@@ -208,10 +209,11 @@ impl<'s> Run<'s> {
 }
 
 // __dom.processRangeContents(startNode, startOffset, endNode, endOffset, mode, steps) -> [fragment, collapseNode,
-// collapseOffset, changes, …], `DOCTYPE_CONTAINED`, or undefined where making the answer threw: the contents cloned
-// (`mode` 0), extracted (1) or deleted (2) — the fragment null for a deletion, the collapse point null where the range
-// collapses to its start; then the count of changes and each one as `[parent, added, removed, flags]`, for the
-// bindings to finish in order; then the copies whose cloning steps are the bindings' too, as `cloneTree` answers them.
+// collapseOffset, changes, …], or undefined where it threw — a doctype contained (`throw_doctype`), or making the
+// answer: the contents cloned (`mode` 0), extracted (1) or deleted (2) — the fragment null for a deletion, the collapse
+// point null where the range collapses to its start; then the count of changes and each one as `[parent, added,
+// removed, flags]`, for the bindings to finish in order; then the copies whose cloning steps are the bindings' too, as
+// `cloneTree` answers them.
 fn process_range_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sc), Some(ec)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 2)) else { return };
     let (so, eo) = (args.get(1).uint32_value(scope).unwrap_or(0), args.get(3).uint32_value(scope).unwrap_or(0));
@@ -222,7 +224,7 @@ fn process_range_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     crate::cloning::begin_clone(scope);
     let arena = realm(scope, cid);
     if mode != DELETE && !(sc == ec && (so == eo || is_character_data(arena, sc))) && crate::ranges::contents_plan(arena, sc, so, ec, eo).4 {
-        return rv.set_uint32(DOCTYPE_CONTAINED);
+        return throw_doctype(scope);
     }
     // (…what it makes, in the start node's node document — or the start node's, a document)
     let start = crate::dom::node_value(scope, Some(sc));
@@ -292,23 +294,16 @@ pub(crate) fn delete<'s>(
     Some((run.changes, any))
 }
 
-// Why Range `insertNode` or `surroundContents` stops: refused (mutation.rs `Refusal`, or one of surroundContents' own),
-// or a step threw — its exception the op's.
+// Why Range `insertNode` or `surroundContents` stops: the insertion refused, or a step threw — its exception the op's.
 enum Stop {
-    Refused(u32),
+    Refused(Refusal),
     Threw,
 }
-// What surroundContents refuses before anything changes: a partially contained node that is no Text node (an
-// InvalidStateError), a new parent that is a Document, a DocumentType or a DocumentFragment (an InvalidNodeTypeError).
-const PARTIAL_NON_TEXT: u32 = 100;
-const NEW_PARENT_KIND: u32 = 101;
-// …and what its extraction refuses, before anything changes too: a doctype contained (a HierarchyRequestError).
-const SURROUND_DOCTYPE: u32 = 102;
 
 // __dom.rangeInsertNode(range, node, steps) -> [changes…] — the changes made, as `[parent, added, removed, flags]`, for
-// the bindings to finish in order (mutation.rs `changes_value`) — or why the insertion is refused (mutation.rs
-// `Refusal`), nothing changed: Range `insertNode(node)` (DOM §5.5), the engine's whole. `steps` the bindings' steps of a
-// change of children (mutation.rs `change_children`).
+// the bindings to finish in order (mutation.rs `changes_value`); the insertion's refusal thrown (mutation.rs
+// `Refusal`), nothing changed: Range `insertNode(node)` (DOM §5.5), the engine's whole. `steps` the bindings' steps of
+// a change of children (mutation.rs `change_children`).
 fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let range = args.get(0);
     let node = crate::node_handle::nid_of(scope, args.get(1));
@@ -317,7 +312,7 @@ fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let mut changes = Vec::new();
     match insert_node(scope, cid, range, node, steps, &mut changes) {
         Ok(()) => {}
-        Err(Stop::Refused(refusal)) => return rv.set_uint32(refusal),
+        Err(Stop::Refused(refusal)) => return refusal.throw(scope),
         Err(Stop::Threw) => return,
     }
     let out = crate::mutation::changes_value(scope, cid, &changes);
@@ -347,7 +342,7 @@ fn insert_node(
         || (start_is_text && start.parent.is_none())
         || node.is_some_and(|n| crate::ranges::contains(arena, n, sc))
     {
-        return Err(Stop::Refused(crate::mutation::RANGE_START_REFUSED));
+        return Err(Stop::Refused(Refusal::RangeStart));
     }
     let mut reference = if start_is_text { Some(sc) } else { start.children.get(so as usize).copied() };
     let Some(parent) = reference.map_or(Some(sc), |r| arena.parent_of(r)) else { return Err(Stop::Threw) };
@@ -400,16 +395,17 @@ fn object_of<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) -> Result<v8::Loc
     v8::Local::<v8::Object>::try_from(value).map_err(|_| Stop::Threw)
 }
 
-// __dom.rangeSurroundContents(range, newParent, steps) -> [refusal, fragment, changes…, copies…], or why it is refused
-// before anything changes (`PARTIAL_NON_TEXT`, `NEW_PARENT_KIND`, `SURROUND_DOCTYPE`): Range
-// `surroundContents(newParent)` (DOM §5.5) up to the append — the contents extracted into a fragment (the range
-// collapsing as an extraction collapses it), the new parent's children removed and the new parent inserted where they
-// were (`insertNode`). `refusal` 0, or why the insertion refused the new parent — after the extraction, whose changes
-// stand: the bindings finish them, then throw. Then the changes as `changes_value` gives them, then the copies whose
-// cloning steps are the bindings' (`cloning::bindings_value`): a partially contained Text node's. The fragment's append
-// and the selection are the bindings' next steps, after they finished these changes: a change's connected steps run
-// over its subtree as it is when they finish, so children appended to the new parent in the same answer would be
-// connected twice — with its insertion and with their own.
+// __dom.rangeSurroundContents(range, newParent, steps) -> [refusal, fragment, changes…, copies…]: Range
+// `surroundContents(newParent)` (DOM §5.5) up to the append, refused before anything changes by an exception thrown — a
+// partially contained node that is no Text node, a new parent that is a Document, a DocumentType or a DocumentFragment,
+// a doctype contained — else the contents extracted into a fragment (the range collapsing as an extraction collapses
+// it), the new parent's children removed and the new parent inserted where they were (`insertNode`). `refusal` null, or
+// the exception of the insertion's refusal of the new parent — after the extraction, whose changes stand: the bindings
+// finish them, then throw. Then the changes as `changes_value` gives them, then the copies whose cloning steps are the
+// bindings' (`cloning::bindings_value`): a partially contained Text node's. The fragment's append and the selection are
+// the bindings' next steps, after they finished these changes: a change's connected steps run over its subtree as it is
+// when they finish, so children appended to the new parent in the same answer would be connected twice — with its
+// insertion and with their own.
 fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let range = args.get(0);
     // (…an Attr, which has no slot, no such kind: refused as the insertion refuses it, after the extraction)
@@ -419,13 +415,13 @@ fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let Some([(sc, so), (ec, eo)]) = crate::ranges::points(scope, range) else { return };
     let arena = realm(scope, cid);
     if crate::ranges::partial_non_text(arena, sc, so, ec, eo) {
-        return rv.set_uint32(PARTIAL_NON_TEXT);
+        return crate::clone::throw_named(scope, "InvalidStateError", "Failed to execute 'surroundContents' on 'Range': The range partially selects a non-Text node.");
     }
     if new_parent.and_then(|p| arena.get(p)).is_some_and(|n| matches!(n.kind, NodeKind::Document | NodeKind::Fragment | NodeKind::Other)) {
-        return rv.set_uint32(NEW_PARENT_KIND);
+        return crate::clone::throw_named(scope, "InvalidNodeTypeError", "Failed to execute 'surroundContents' on 'Range': The new parent is a Document, DocumentType or DocumentFragment node.");
     }
     if crate::ranges::contents_plan(realm(scope, cid), sc, so, ec, eo).4 {
-        return rv.set_uint32(SURROUND_DOCTYPE);
+        return throw_doctype(scope);
     }
     crate::cloning::begin_clone(scope);
     // (…what the extraction makes, in the start node's node document — or the start node's, a document)
@@ -438,12 +434,15 @@ fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let mut run = Run { cid, caller: cid, mode: EXTRACT, doc, steps, held: Vec::new(), changes: Vec::new(), bindings: Vec::new(), cut_any: false };
     let frag = run.fragment(scope);
     let refusal = match surround(scope, &mut run, range, (sc, so), (ec, eo), frag, new_parent) {
-        Ok(()) => 0,
-        Err(Stop::Refused(refusal)) => refusal,
+        Ok(()) => v8::null(scope).into(),
+        Err(Stop::Refused(refusal)) => {
+            let Some(exception) = refusal.exception(scope) else { return };
+            exception
+        }
         Err(Stop::Threw) => return,
     };
     let frag_object = crate::dom::node_value(scope, Some(frag));
-    let mut out: Vec<v8::Local<'_, v8::Value>> = vec![v8::Integer::new_from_unsigned(scope, refusal).into(), frag_object];
+    let mut out: Vec<v8::Local<'_, v8::Value>> = vec![refusal, frag_object];
     out.extend(crate::mutation::changes_value(scope, cid, &run.changes));
     if crate::dom::factory_threw(scope) {
         return;

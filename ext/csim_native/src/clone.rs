@@ -528,19 +528,24 @@ impl v8::ValueDeserializerImpl for Deserializer<'_> {
     }
 }
 
-// A DOMException of this realm's, thrown — made by its bindings' own constructor (dom-exception.js `newDOMException`), not
-// whatever a page has put at `globalThis.DOMException`; an Error where the realm has no bindings.
-pub(crate) fn throw_dom_exception(scope: &mut v8::PinScope<'_, '_>, message: v8::Local<'_, v8::String>, name: &str) {
-    let exception = match (host_step(scope, "newDOMException"), v8::String::new(scope, name)) {
+// A DOMException of this realm's — made by its bindings' own constructor (dom-exception.js `newDOMException`), not
+// whatever a page has put at `globalThis.DOMException` — or an Error where the realm has no bindings; None where the
+// step threw, its exception the one pending.
+pub(crate) fn dom_exception<'s>(scope: &mut v8::PinScope<'s, '_>, message: v8::Local<'s, v8::String>, name: &str) -> Option<v8::Local<'s, v8::Value>> {
+    match (host_step(scope, "newDOMException"), v8::String::new(scope, name)) {
         (Some(make), Some(name)) => {
             let undefined = v8::undefined(scope).into();
-            // (…a step that threw, its exception the one thrown)
-            let Some(exception) = make.call(scope, undefined, &[message.into(), name.into()]) else { return };
-            exception
+            make.call(scope, undefined, &[message.into(), name.into()])
         }
-        _ => v8::Exception::error(scope, message),
-    };
-    scope.throw_exception(exception);
+        _ => Some(v8::Exception::error(scope, message)),
+    }
+}
+// …thrown.
+pub(crate) fn throw_dom_exception(scope: &mut v8::PinScope<'_, '_>, message: v8::Local<'_, v8::String>, name: &str) {
+    let message = v8::Local::new(scope, message);
+    if let Some(exception) = dom_exception(scope, message, name) {
+        scope.throw_exception(exception);
+    }
 }
 // …one in `words`.
 pub(crate) fn throw_named(scope: &mut v8::PinScope<'_, '_>, name: &str, words: &str) {

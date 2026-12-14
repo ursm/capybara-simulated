@@ -12,37 +12,85 @@ use crate::dom::{
     DOCUMENT_TYPE_NODE as DOCTYPE, ELEMENT_NODE as ELEMENT, PROCESSING_INSTRUCTION_NODE as PI, TEXT_NODE as TEXT,
 };
 
-// Why an insertion is refused — the page side's exception and message for each.
-#[repr(u32)]
+// Why an insertion is refused: a HierarchyRequestError, but for `NotAChild`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Refusal {
-    // HierarchyRequestError: the parent is no Document, DocumentFragment or Element…
-    ParentKind = 1,
+pub(crate) enum Refusal {
+    // The parent is no Document, DocumentFragment or Element…
+    ParentKind { parent: u32 },
     // …the node is a host-including inclusive ancestor of the parent…
-    Ancestor = 2,
-    // NotFoundError: the reference child is no child of the parent.
-    NotAChild = 3,
-    // HierarchyRequestError: the node is no DocumentFragment, DocumentType, Element or CharacterData…
-    NodeKind = 4,
+    Ancestor,
+    // …the reference child is no child of the parent (a NotFoundError)…
+    NotAChild,
+    // …the node is no DocumentFragment, DocumentType, Element or CharacterData…
+    NodeKind { node: u32 },
     // …a Text node into a Document, a doctype into anything else…
-    Placement = 5,
+    Placement { node: u32, parent: u32 },
     // …a fragment with more than one element, or a Text node, into a Document…
-    FragmentContent = 6,
+    FragmentContent,
     // …an element (alone, or a fragment's) where the Document has one, or before its doctype…
-    ElementPlacement = 7,
+    ElementPlacement { node: u32 },
     // …a doctype where the Document has one, or after its element.
-    DoctypePlacement = 8,
-    // `moveBefore`: HierarchyRequestError — node and parent in different shadow-including trees…
-    MoveTree = 9,
+    DoctypePlacement,
+    // `moveBefore`: node and parent in different shadow-including trees…
+    MoveTree,
     // …a node no Element or CharacterData…
-    MoveKind = 10,
+    MoveKind { node: u32 },
     // …a Text node into a Document…
-    MoveText = 11,
+    MoveText,
     // …an element where the Document has another.
-    MoveElement = 12,
-    // Range `insertNode`: HierarchyRequestError — a ProcessingInstruction or Comment start node, a parentless Text one, or
-    // the node an inclusive ancestor of it.
-    RangeStart = 13,
+    MoveElement,
+    // Range `insertNode`: a ProcessingInstruction or Comment start node, a parentless Text one, or the node an
+    // inclusive ancestor of it.
+    RangeStart,
+}
+
+impl Refusal {
+    // Its exception's name and message.
+    fn words(self) -> (&'static str, String) {
+        let name = if self == Refusal::NotAChild { "NotFoundError" } else { "HierarchyRequestError" };
+        let message = match self {
+            Refusal::ParentKind { parent } => format!("Cannot add a child to a {} node", type_name(parent)),
+            Refusal::Ancestor => "The new child is an ancestor of the parent".into(),
+            Refusal::NotAChild => "The reference child is not a child of this node".into(),
+            Refusal::NodeKind { node } => format!("Cannot insert a {} node", type_name(node)),
+            Refusal::Placement { node, parent } => format!("A {} node cannot be a child of a {} node", type_name(node), type_name(parent)),
+            Refusal::FragmentContent => "Document can contain only one element".into(),
+            Refusal::ElementPlacement { node: FRAGMENT } => "Invalid placement of an element in a Document".into(),
+            Refusal::ElementPlacement { .. } => "Document can contain only one element child".into(),
+            Refusal::DoctypePlacement => "Invalid placement of a doctype in a Document".into(),
+            Refusal::MoveTree => "The node and the new parent are not in the same tree".into(),
+            Refusal::MoveKind { node } => format!("A {} node cannot be moved", type_name(node)),
+            Refusal::MoveText => "A Text node cannot be a child of a Document".into(),
+            Refusal::MoveElement => "Document can contain only one element child".into(),
+            Refusal::RangeStart => "The node may not be inserted at the start of the range".into(),
+        };
+        (name, message)
+    }
+    // The exception itself, this realm's — None where making it threw.
+    pub(crate) fn exception<'s>(self, scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Value>> {
+        let (name, message) = self.words();
+        let message = v8::String::new(scope, &message)?;
+        crate::clone::dom_exception(scope, message, name)
+    }
+    pub(crate) fn throw(self, scope: &mut v8::PinScope<'_, '_>) {
+        let (name, message) = self.words();
+        crate::clone::throw_named(scope, name, &message);
+    }
+}
+// A node type by its interface, as the messages name it.
+fn type_name(node_type: u32) -> &'static str {
+    match node_type {
+        ELEMENT => "Element",
+        ATTRIBUTE_NODE => "Attr",
+        TEXT => "Text",
+        CDATA => "CDATASection",
+        PI => "ProcessingInstruction",
+        COMMENT => "Comment",
+        DOCUMENT => "Document",
+        DOCTYPE => "DocumentType",
+        FRAGMENT => "DocumentFragment",
+        _ => "detached",
+    }
 }
 
 // Whether `node` is a host-including inclusive ancestor of `of`: its inclusive ancestor, or one of the host of the
@@ -83,7 +131,7 @@ fn refusal(
     replace: bool,
 ) -> Option<Refusal> {
     if !matches!(parent_type, DOCUMENT | FRAGMENT | ELEMENT) {
-        return Some(Refusal::ParentKind);
+        return Some(Refusal::ParentKind { parent: parent_type });
     }
     if node.is_some_and(|node| host_including_ancestor(arena, node, parent)) {
         return Some(Refusal::Ancestor);
@@ -94,10 +142,10 @@ fn refusal(
     }
     let child = child.flatten();
     if !matches!(node_type, FRAGMENT | DOCTYPE | ELEMENT | TEXT | CDATA | COMMENT | PI) {
-        return Some(Refusal::NodeKind);
+        return Some(Refusal::NodeKind { node: node_type });
     }
     if (matches!(node_type, TEXT | CDATA) && parent_type == DOCUMENT) || (node_type == DOCTYPE && parent_type != DOCUMENT) {
-        return Some(Refusal::Placement);
+        return Some(Refusal::Placement { node: node_type, parent: parent_type });
     }
     if parent_type != DOCUMENT {
         return None;
@@ -118,9 +166,9 @@ fn refusal(
             if elements > 1 || content.contains(&NodeKind::Text) {
                 return Some(Refusal::FragmentContent);
             }
-            (elements == 1 && element_placement(has_element)).then_some(Refusal::ElementPlacement)
+            (elements == 1 && element_placement(has_element)).then_some(Refusal::ElementPlacement { node: node_type })
         }
-        ELEMENT => element_placement(has_element).then_some(Refusal::ElementPlacement),
+        ELEMENT => element_placement(has_element).then_some(Refusal::ElementPlacement { node: node_type }),
         DOCTYPE => {
             let element_before = match child {
                 Some(c) => siblings(arena, parent, c, false).iter().any(|&s| kind(arena, s) == Some(NodeKind::Element)),
@@ -145,7 +193,7 @@ fn move_refusal(arena: &RealmArena, node: NodeId, node_type: u32, parent: NodeId
         return Some(Refusal::NotAChild);
     }
     if !matches!(node_type, ELEMENT | TEXT | CDATA | COMMENT | PI) {
-        return Some(Refusal::MoveKind);
+        return Some(Refusal::MoveKind { node: node_type });
     }
     if parent_type != DOCUMENT {
         return None;
@@ -158,32 +206,55 @@ fn move_refusal(arena: &RealmArena, node: NodeId, node_type: u32, parent: NodeId
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "insertionRefusal", insertion_refusal, context_id);
+    crate::dom::register(scope, ns, "checkInsertion", check_insertion, context_id);
     crate::dom::register(scope, ns, "changeChildren", change_children_op, context_id);
+    crate::dom::register(scope, ns, "checkMove", check_move, context_id);
     crate::dom::register(scope, ns, "moveChild", move_child_op, context_id);
 }
 
-// Why the insertion of `node` (None: an Attr) into `parent` before `child` (None: last) is refused, if it is.
-pub(crate) fn insertion_refusal_of(arena: &RealmArena, node: Option<NodeId>, parent: NodeId, child: Option<NodeId>) -> Option<u32> {
-    let node_type = node.and_then(|n| arena.get(n)).map_or(ATTRIBUTE_NODE, |n| n.node_type());
-    let parent_type = arena.get(parent).map_or(0, |n| n.node_type());
-    refusal(arena, node, node_type, parent, parent_type, child.map(Some), false).map(|r| r as u32)
+// The node type of `node` — an Attr's where it has no slot, the one kind that has none.
+fn type_of(arena: &RealmArena, node: Option<NodeId>) -> u32 {
+    node.and_then(|n| arena.get(n)).map_or(ATTRIBUTE_NODE, |n| n.node_type())
 }
-pub(crate) const RANGE_START_REFUSED: u32 = Refusal::RangeStart as u32;
+// Why the insertion of `node` (None: an Attr) into `parent` before `child` (None: last) is refused, if it is.
+pub(crate) fn insertion_refusal_of(arena: &RealmArena, node: Option<NodeId>, parent: NodeId, child: Option<NodeId>) -> Option<Refusal> {
+    refusal(arena, node, type_of(arena, node), parent, type_of(arena, Some(parent)), child.map(Some), false)
+}
 
-// __dom.insertionRefusal(node, parent, child, replace) -> 0 where the insertion of the node into the parent before
-// `child` (null for none) — or its replacing of `child`, `replace` — is valid, else why not (`Refusal`): each a node's
-// object, its slot and kind the arena's — a node with no slot an Attr, the one kind that has none.
-fn insertion_refusal(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.checkInsertion(node, parent, child, replace) -> the first steps of DOM "pre-insert" of the node into the parent
+// before `child` (null for none) — or, `replace`, of "replace" `child` with it — each a node's object: its refusal
+// thrown (`Refusal`), else the reference child its insertion is before, null for none: `child`, or the replaced child's
+// next sibling, or the next sibling of the node itself where that is the node.
+fn check_insertion(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let node = crate::node_handle::nid_of(scope, args.get(0));
-    let Some(parent) = crate::node_handle::nid_of(scope, args.get(1)) else { return rv.set_uint32(Refusal::ParentKind as u32) };
+    let Some(parent) = crate::node_handle::nid_of(scope, args.get(1)) else { return Refusal::ParentKind { parent: ATTRIBUTE_NODE }.throw(scope) };
     let child = (!args.get(2).is_null_or_undefined()).then(|| crate::node_handle::nid_of(scope, args.get(2)));
     let replace = args.get(3).is_true();
     let cid = realm_id(scope, &args);
-    let arena = crate::dom::realm(scope, cid);
-    let node_type = node.and_then(|n| arena.get(n)).map_or(ATTRIBUTE_NODE, |n| n.node_type());
-    let parent_type = arena.get(parent).map_or(0, |n| n.node_type());
-    rv.set_uint32(refusal(arena, node, node_type, parent, parent_type, child, replace).map_or(0, |r| r as u32));
+    let arena = realm(scope, cid);
+    if let Some(refused) = refusal(arena, node, type_of(arena, node), parent, type_of(arena, Some(parent)), child, replace) {
+        return refused.throw(scope);
+    }
+    let child = child.flatten();
+    let mut reference = if replace { child.and_then(|c| arena.sibling(c, 1)) } else { child };
+    if reference.is_some() && reference == node {
+        reference = reference.and_then(|n| arena.sibling(n, 1));
+    }
+    rv.set(node_value(scope, reference));
+}
+
+// __dom.checkMove(node, parent, child): the checks of DOM "move" of the node into the parent before `child` (null for
+// none), each a node's object — its refusal thrown.
+fn check_move(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let (Some(node), Some(parent)) = (crate::node_handle::nid_of(scope, args.get(0)), crate::node_handle::nid_of(scope, args.get(1))) else {
+        return Refusal::MoveTree.throw(scope);
+    };
+    let child = (!args.get(2).is_null_or_undefined()).then(|| crate::node_handle::nid_of(scope, args.get(2)));
+    let cid = realm_id(scope, &args);
+    let arena = realm(scope, cid);
+    if let Some(refused) = move_refusal(arena, node, type_of(arena, Some(node)), parent, type_of(arena, Some(parent)), child) {
+        refused.throw(scope);
+    }
 }
 
 // The steps of a change of a parent's children the bindings take in its course, by their index in the `steps` it is
@@ -510,21 +581,15 @@ fn move_child(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: N
     Some(old)
 }
 
-// __dom.moveChild(nodeNid, nodeType, parentNid, parentType, childNid, callerRealm) -> the parent the node left (`move_child`;
-// null for none), or why the move is refused (`Refusal`, the checks of "move": `move_refusal`); `childNid` -1 for none,
-// `callerRealm` the realm whose code moved it, whose generations its records move.
+// __dom.moveChild(nodeNid, parentNid, childNid, callerRealm) -> the parent the node left (`move_child`; null for none);
+// `childNid` -1 for none, `callerRealm` the realm whose code moved it, whose generations its records move.
 fn move_child_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(node), Some(parent)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 2)) else { return rv.set_uint32(Refusal::MoveTree as u32) };
-    let node_type = args.get(1).uint32_value(scope).unwrap_or(0);
-    let parent_type = args.get(3).uint32_value(scope).unwrap_or(0);
-    let child = (args.get(4).number_value(scope) != Some(-1.0)).then(|| nid_arg(scope, &args, 4));
+    let (Some(node), Some(parent)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
+    let child = nid_arg(scope, &args, 2);
     let cid = realm_id(scope, &args);
-    if let Some(refusal) = move_refusal(realm(scope, cid), node, node_type, parent, parent_type, child) {
-        return rv.set_uint32(refusal as u32);
-    }
-    let caller = args.get(5).int32_value(scope).unwrap_or(cid);
+    let caller = args.get(3).int32_value(scope).unwrap_or(cid);
     // (…nothing past a node factory that threw making its records: its exception is what the op ends with)
-    let Some(old) = move_child(scope, cid, caller, parent, node, child.flatten()) else { return };
+    let Some(old) = move_child(scope, cid, caller, parent, node, child) else { return };
     rv.set(node_value(scope, old));
 }
 

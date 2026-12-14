@@ -1113,39 +1113,43 @@ fn drag_fired(scope: &mut v8::PinScope<'_, '_>, ty: &'static str, target: NodeId
 }
 
 // Element's pointer capture (Pointer Events §10.2) of the pointer `pointerId` — the mouse's, 1, the only pointer there is:
-// another NotFoundError (1); an element in no document InvalidStateError (2); none taken while no button is held ("fails
+// another a NotFoundError, an element in no document an InvalidStateError, none taken while no button is held ("fails
 // silently": Chrome) — and its release, nothing where the element does not have it.
-const NOT_FOUND: u32 = 1;
-const INVALID_STATE: u32 = 2;
 const MOUSE_POINTER_ID: f64 = 1.0;
-// __dom.setPointerCapture(element, pointerId) -> 0, or the error (NOT_FOUND, INVALID_STATE).
-fn set_capture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    if args.get(1).number_value(scope) != Some(MOUSE_POINTER_ID) {
-        return rv.set_uint32(NOT_FOUND);
+// Whether the op's pointer, its second argument, is the mouse's — the NotFoundError thrown where it is none.
+fn is_active_pointer(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> bool {
+    let active = args.get(1).number_value(scope) == Some(MOUSE_POINTER_ID);
+    if !active {
+        crate::clone::throw_named(scope, "NotFoundError", "No active pointer with the given id is found.");
     }
-    let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_uint32(INVALID_STATE) };
+    active
+}
+// __dom.setPointerCapture(element, pointerId)
+fn set_capture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if !is_active_pointer(scope, &args) {
+        return;
+    }
+    let id = crate::node_handle::nid_of(scope, args.get(0));
     let d = crate::dom::dom(scope);
-    if !d.arena.is_connected(id) {
-        return rv.set_uint32(INVALID_STATE);
-    }
+    let Some(id) = id.filter(|&id| d.arena.is_connected(id)) else {
+        return crate::clone::throw_named(scope, "InvalidStateError", "The element is not connected.");
+    };
     // (…none where no button is held, nor of an element of a document the pointer's gesture is not in: §10.2 "the
     // element's node document is not the active document of the pointer")
     if d.mouse.buttons != 0 && d.arena.get(id).is_some_and(|n| n.realm == d.mouse.cid) {
         d.mouse.pending_capture = Some(id);
     }
-    rv.set_uint32(0);
 }
-// __dom.releasePointerCapture(element, pointerId) -> 0, or NOT_FOUND.
-fn release_capture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    if args.get(1).number_value(scope) != Some(MOUSE_POINTER_ID) {
-        return rv.set_uint32(NOT_FOUND);
+// __dom.releasePointerCapture(element, pointerId)
+fn release_capture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if !is_active_pointer(scope, &args) {
+        return;
     }
     let id = crate::node_handle::nid_of(scope, args.get(0));
     let mouse = &mut crate::dom::dom(scope).mouse;
     if id.is_some() && mouse.pending_capture == id {
         mouse.pending_capture = None;
     }
-    rv.set_uint32(0);
 }
 // __dom.hasPointerCapture(element, pointerId) -> whether the element is the pointer's pending capture target.
 fn has_capture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
