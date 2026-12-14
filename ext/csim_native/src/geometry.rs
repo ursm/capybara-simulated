@@ -308,7 +308,7 @@ fn scrollport(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 }
 
 // A box's CONTENT box, `[x, y, width, height]`: its border box less the borders and padding the pass laid it out with.
-fn content_box(b: &Box) -> [f64; 4] {
+pub(crate) fn content_box(b: &Box) -> [f64; 4] {
     let e = b.edges.unwrap_or([0.0; 12]);
     let [top, right, bottom, left] = [e[0] + e[4], e[1] + e[5], e[2] + e[6], e[3] + e[7]];
     [b.x + left, b.y + top, (b.w - left - right).max(0.0), (b.h - top - bottom).max(0.0)]

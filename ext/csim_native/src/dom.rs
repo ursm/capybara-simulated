@@ -837,7 +837,8 @@ pub(crate) struct Generations {
 // no call before they ask the engine anything (cascade.js `feedStyleEngineSheets`). And last the media's: moved where
 // what a media query asks of the realm's screen did — its viewport's size, the session's pointer — which no other
 // generation sees until the cascade is fed again, and a `matchMedia` list never. And then a word of flags again: the kinds
-// of observers the realm has (observations.rs), which a change asks the observations of only where it has some.
+// of observers the realm has (observations.rs), which a change asks the observations of only where it has some. And last
+// whether a style of the realm may ask a container its size, which a read of it is settled for first (container_queries.rs).
 pub(crate) const GEN_DIRTY: usize = 0;
 pub(crate) const GEN_SUBTREE_MARKS: usize = 1;
 pub(crate) const GEN_SETTLE: usize = 2;
@@ -853,7 +854,8 @@ pub(crate) const GEN_SHADOWS_FED: usize = 11;
 pub(crate) const GEN_SHADOWS_TREE: usize = 12;
 pub(crate) const GEN_MEDIA: usize = 13;
 pub(crate) const GEN_OBSERVERS: usize = 14;
-const GENERATIONS: usize = 15;
+pub(crate) const GEN_CONTAINERS: usize = 15;
+const GENERATIONS: usize = 16;
 
 impl Generations {
     pub(crate) fn get(&self, which: usize) -> u32 {
@@ -882,6 +884,12 @@ impl Generations {
         }
         for (cell, byte) in cells.iter().zip(u32::from_ne_bytes(bytes).wrapping_add(by).to_ne_bytes()) {
             cell.set(byte);
+        }
+    }
+    // The style text `css` is the realm's: whether it may ask a container its size (container_queries.rs `asks`).
+    pub(crate) fn note_style(&self, css: &str) {
+        if self.get(GEN_CONTAINERS) == 0 && crate::container_queries::asks(css) {
+            self.set(GEN_CONTAINERS, 1);
         }
     }
     // …the buffer, made as the realm's bindings first view it: every generation 0, its cascade stale.
@@ -1681,6 +1689,12 @@ impl RealmArena {
             stack.extend(node.assigned_slot);
         }
     }
+    // `id`'s `style` attribute written: whether it may ask a container its size.
+    fn note_style_attribute(&self, id: NodeId) {
+        if let Some(css) = self.get(id).and_then(|n| n.plain_attr("style")) {
+            self.generations.note_style(css);
+        }
+    }
     // …and one the style engine RESTYLED: stamped, as a write is, and kept for this side to take.
     pub(crate) fn note_restyled(&self, id: NodeId) {
         self.stamp_change(id);
@@ -1995,6 +2009,7 @@ impl RealmArena {
         // (…nor what the old page planned for its navigable, which the host took or let go — and the form it held with it)
         self.navigation_plan = Default::default();
         self.laid_out_at = None;
+        self.generations.set(GEN_CONTAINERS, 0);
         self.form_facts.get_mut().clear();
         self.directionality.get_mut().1.clear();
         self.sheets.reset();
@@ -4627,6 +4642,9 @@ fn attribute_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, names
     if names.iter().any(|n| matches!(*n, "name" | "content")) {
         arena.meta_referrer_steps(id);
     }
+    if names.contains(&"style") {
+        arena.note_style_attribute(id);
+    }
 }
 // …and the attribute change steps': a slottable's `slot` changed, so the slot it was assigned is assigned anew and then
 // the one that takes it now (DOM "slottable" attribute change steps: its old slot's `slotchange` first) — the rest of
@@ -4937,6 +4955,7 @@ pub(crate) fn replace_attributes(
             arena.autofocus.note_source();
         }
     }
+    arena.note_style_attribute(id);
     if reassigns {
         slot_attribute_steps(scope, cid, id, &["slot", "name"]);
     }
@@ -5218,6 +5237,8 @@ fn rule_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     own_sheet(scope, &args, sheet);
     let css = args.get(2).to_rust_string_lossy(scope);
     let index = args.get(3).uint32_value(scope).unwrap_or(0) as usize;
+    let cid = realm_id(scope, &args);
+    realm(scope, cid).generations.note_style(&css);
     match with_sheets(scope, &args, |store, lock| crate::cssom_rule::insert(store, lock, sheet, parent, &css, index)) {
         Ok((handle, kind, pending)) => {
             rules_moved(scope, &args, Some(sheet));
@@ -5940,6 +5961,8 @@ fn decl_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let key = decl_key(scope, &args);
     let name = args.get(4).to_rust_string_lossy(scope);
     let value = args.get(5).to_rust_string_lossy(scope);
+    let cid = realm_id(scope, &args);
+    realm(scope, cid).generations.note_style(&value);
     let made = written_style(scope, &args, &key, 7);
     match crate::cssom_decl::set(&key, made, &name, &value, args.get(6).is_true()) {
         Some(written) => {
@@ -6111,7 +6134,10 @@ fn style_flush(
     _rv: v8::ReturnValue<'_, v8::Value>,
 ) {
     let cid = realm_id(scope, &args);
-    let now = realm_clock(scope, &args);
+    flush_style(scope, cid);
+}
+pub(crate) fn flush_style(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let now = dom(scope).arena.timeline_time(cid);
     let flush = |scope: &mut v8::PinScope<'_, '_>| {
         style_op(scope, cid, |scope| {
             let d = dom(scope);

@@ -29756,6 +29756,16 @@ css/css-animations/event-order.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot-after-scroll.tentative.html:
+- name: Test that stuck state is updated in the resizeObserver loop
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot.tentative.html:
+- name: Test that the stuck state is updated in the resizeObserver loop
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 css/css-flexbox/alignment/flex-align-baseline-line-clamp-001.tentative.html:
 - name: ".target > * 15"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -69604,10 +69614,10 @@ service-workers/service-worker/client-navigate.https.html:
     navigate throws nothing for it, its fetch a network error. What it resolves with
     the ED leaves to its 7.9.1 ("... resolve promise with null and abort these steps"),
     read before the navigation ends; w3c/ServiceWorker#1500 (open; TPAC 2026: "Support
-    to pursue the proposed simplification") and PR #1867 (open) settle it: null for a
-    navigation blocked as mixed content, this test to be updated. Firefox 162 resolves
-    with null, Chrome 158 rejects (measured 2026-12-11): the engines disagree, and the
-    spec wins.'
+    to pursue the proposed simplification") and PR #1867 (open) settle it: null for
+    a navigation blocked as mixed content, this test to be updated. Firefox 162 resolves
+    with null, Chrome 158 rejects (measured 2026-12-11): the engines disagree, and
+    the spec wins.'
 service-workers/service-worker/clients-matchall-frozen.https.html:
 - name: Test Clients.matchAll()
   reason: "[WICG] Page Lifecycle API (Client.lifecycleState, document 'freeze', test_driver.freeze;

@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{dom, nid_arg, realm, realm_id, register, NodeId, NodeKind, RealmArena, GEN_CASCADE, GEN_SHADOWS_FED, GEN_SHADOWS_TREE, GEN_STYLE_FED, GEN_STYLE_STALE, GEN_TREE};
+use crate::dom::{dom, nid_arg, realm, realm_id, register, NodeId, NodeKind, RealmArena, GEN_CASCADE, GEN_CONTAINERS, GEN_SHADOWS_FED, GEN_SHADOWS_TREE, GEN_STYLE_FED, GEN_STYLE_STALE, GEN_TREE};
 use crate::font_files::Terminated;
 use crate::sheet_owners::MadeSheet;
 
@@ -83,6 +83,10 @@ pub(crate) fn fresh(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<
         g.set(GEN_SHADOWS_FED, marks[0]);
         g.set(GEN_SHADOWS_TREE, marks[1]);
         feed_shadows(scope, cid, host, doc)?;
+    }
+    let arena = realm(scope, cid);
+    if arena.sheets.asks_containers {
+        arena.generations.set(GEN_CONTAINERS, 1);
     }
     Ok(())
 }
@@ -377,7 +381,9 @@ pub(crate) fn blocks_scripts(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v
 fn style_fresh_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(host) = host_arg(&args, 0) else { return };
     let cid = realm_id(scope, &args);
-    let _ = fresh(scope, cid, host);
+    if fresh(scope, cid, host).is_ok() {
+        crate::container_queries::settle(scope, cid);
+    }
 }
 
 // __dom.cascadeStale(what): the realm's cascade stale (`STALE`) and its rule set moved (`VERSION`) — either or both — where

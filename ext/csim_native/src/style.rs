@@ -260,6 +260,8 @@ pub(crate) struct StyleEngine {
     // makes — and what the traversal left it to do, as Gecko's does (`update_animations`).
     pub(crate) web_animations: waapi::Animations,
     animation_tasks: RefCell<Vec<AnimationTask>>,
+    // What it answered the document's container queries (container_queries.rs).
+    pub(crate) containers: crate::container_queries::Containers,
     // The pseudo-elements whose style has animated values in it, as it was last made (`pseudo_animation_declarations`).
     animated_pseudos: RefCell<std::collections::HashSet<waapi::Target>>,
     // A change hook panicked (a bug): what the engine holds may be half-updated, so the next style op throws it and
@@ -614,6 +616,7 @@ impl StyleEngine {
             animations: Default::default(),
             web_animations: waapi::Animations::default(),
             animation_tasks: RefCell::new(Vec::new()),
+            containers: Default::default(),
             animated_pseudos: Default::default(),
         };
         engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
@@ -681,6 +684,7 @@ impl StyleEngine {
         self.doc = None;
         self.web_animations = waapi::Animations::default();
         self.animation_tasks.borrow_mut().clear();
+        self.containers = Default::default();
         self.animated_pseudos.borrow_mut().clear();
         self.snapshots.clear();
         self.shadow_styles.clear();
@@ -1526,7 +1530,7 @@ impl StyleEngine {
     // in the order they happened, for the rendering update to take them.
     pub(crate) fn flush(&mut self, arena: &RealmArena, now_ms: f64) {
         // (Nothing moved — neither the clock nor the document — nothing to do: the read that asks is a hot path.)
-        if now_ms == self.clock && self.styled == Some(arena.mutations) {
+        if now_ms == self.clock && self.styled == Some(arena.mutations) && (self.containers.settling || !self.containers.owes_animations.get()) {
             return;
         }
         self.advance_to(arena, now_ms);
@@ -1534,8 +1538,26 @@ impl StyleEngine {
         // traversal's before-change and after-change styles hold, so an animation starting starts no transition.)
         self.compute_effects(arena);
         self.ensure_styled(arena);
+        // (…the styles of a document being settled are no change its animations see: container_queries.rs)
+        self.containers.owes_animations.set(self.containers.settling);
+        if self.containers.settling {
+            return;
+        }
         self.update_animations(arena);
         self.compute_effects(arena);
+    }
+
+    // The containers `moved` are another size than their contents were styled with: those are styled again.
+    pub(crate) fn containers_moved(&mut self, arena: &RealmArena, moved: &[NodeId]) {
+        if moved.is_empty() {
+            return;
+        }
+        in_arena(arena, self, || {
+            for &id in moved {
+                hint_element(StyleNode::new(arena, id), RestyleHint::restyle_subtree());
+            }
+        });
+        self.styled = None;
     }
 
     // What `commitStyles()` writes for animation `id`: the model's effect stack up to it.
@@ -2030,8 +2052,8 @@ impl StyleEngine {
     // goes as though its style had listed none.
     fn update_animations(&mut self, arena: &RealmArena) {
         let tasks = std::mem::take(&mut *self.animation_tasks.borrow_mut());
-        for task in tasks {
-            let target = waapi::Target { node: task.node, pseudo: task.pseudo };
+        for task in crate::container_queries::joined(tasks) {
+            let target = task.target();
             if task.tasks.contains(UpdateAnimationsTasks::CSS_ANIMATIONS) {
                 let styles = self.css_animation_styles(arena, &target);
                 self.web_animations.update_css_animations(&target, styles);
@@ -2552,12 +2574,17 @@ fn to_milliseconds(seconds: f32) -> f64 {
 
 // What the traversal left the engine to do for an element (or one of its pseudo-elements) once it is over
 // (`StyleNode::update_animations`): which of its animations to update, and the styles a transition goes between.
-struct AnimationTask {
+pub(crate) struct AnimationTask {
     node: NodeId,
     pseudo: Option<PseudoElement>,
-    before_change_style: Option<Arc<ComputedValues>>,
-    after_change_style: Option<Arc<ComputedValues>>,
-    tasks: UpdateAnimationsTasks,
+    pub(crate) before_change_style: Option<Arc<ComputedValues>>,
+    pub(crate) after_change_style: Option<Arc<ComputedValues>>,
+    pub(crate) tasks: UpdateAnimationsTasks,
+}
+impl AnimationTask {
+    pub(crate) fn target(&self) -> waapi::Target {
+        waapi::Target { node: self.node, pseudo: self.pseudo.clone() }
+    }
 }
 
 // The properties the after-change style's `transition-property` lists (physical, the last item naming each deciding
@@ -2999,6 +3026,13 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 el.arena().faces.with(|faces| faces.styled_root(own, read));
             }
             let after = styles_of(&data);
+            let containers = &el.engine().containers;
+            containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
+            for (pseudo, (o, n)) in PSEUDOS_GENERATED.iter().zip(before.iter().zip(&after).skip(1)) {
+                if o.is_none() && n.is_some() {
+                    containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });
+                }
+            }
             let replaced = |o: &Option<Arc<ComputedValues>>, n: &Option<Arc<ComputedValues>>| match (o, n) {
                 (Some(o), Some(n)) => !Arc::ptr_eq(o, n),
                 (None, None) => false,
@@ -3651,7 +3685,7 @@ impl<'a> TElement for StyleNode<'a> {
         tasks: UpdateAnimationsTasks,
     ) {
         let task = AnimationTask { node: self.id, pseudo, before_change_style, after_change_style, tasks };
-        self.engine().animation_tasks.borrow_mut().push(task);
+        self.engine().animation_tasks.borrow_mut().push(self.engine().containers.interim_task(task));
     }
     fn has_css_animations(&self, _context: &SharedStyleContext, pseudo: Option<PseudoElement>) -> bool {
         self.engine().web_animations.has_css_animations(&waapi::Target { node: self.id, pseudo })
@@ -3749,8 +3783,8 @@ impl<'a> TElement for StyleNode<'a> {
     fn namespace(&self) -> &Namespace {
         &self.node().ns
     }
-    fn query_container_size(&self, _display: &style::values::specified::Display) -> euclid::default::Size2D<Option<app_units::Au>> {
-        Default::default()
+    fn query_container_size(&self, display: &style::values::specified::Display) -> euclid::default::Size2D<Option<app_units::Au>> {
+        self.engine().containers.size_of(self.arena(), self.id, display)
     }
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
         self.slot().selector_flags.get().contains(flags)

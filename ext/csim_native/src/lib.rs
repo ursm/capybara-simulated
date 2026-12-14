@@ -72,6 +72,7 @@ mod element_state;
 mod event_handlers;
 mod event_path;
 mod connections;
+mod container_queries;
 mod event_source_state;
 mod extendable_events;
 mod font_face_set;

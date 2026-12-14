@@ -237,6 +237,9 @@ const TREES = [
                                        // HARNESS-ONLY (see below): the tree is ~2000 files and three
                                        // quarters of them are reftests, which compare rendered pixels and
                                        // are not something this driver can ever answer.
+  'css/css-conditional/container-queries', // `@container` size and style queries, the container-relative units and the
+                                       // update a query runs on (layout, then style again): what component CSS is
+                                       // written with in place of media queries.
   'css/css-animations',                // `@keyframes` + `animation-*` — the timing model, the keyframe
   'css/css-transitions',               // cascade, the events, and the transition's own start / reverse /
                                        // cancel rules. The style engine runs both, on the driver's virtual
@@ -410,6 +413,7 @@ const SUPPORT_FILES = [
   'css/reference/ref-filled-green-100px-square.xht',
   'css/reference/ref-filled-green-200px-square.html',
   'css/reference/pass_if_square_96px_black.html',
+  'css/reference/pass_if_pass_below.html',
   'css/support/60x60-green.png',
   // html/rendering pulls these two by absolute path: an image one of its replaced-element
   // reftests renders, and the cross-document stash the details/text-fragment test posts through.

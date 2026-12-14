@@ -151,8 +151,6 @@ css/css-animations/animation-pseudo-dynamic-001.html:
 css/css-animations/animationevent-marker-pseudoelement.html:
 - AnimationEvent should have the correct pseudoElement memeber
 - "[harness] TIMEOUT"
-css/css-animations/cancel-animation-shadow-slot-invalidation.html:
-- "== css/reference/pass_if_pass_below.html (reference not vendored)"
 css/css-animations/dialog-backdrop-animation.html:
 - CSS Animations on a <dialog> ::backdrop are canceled and restarted as the dialog
   is hidden and shown
@@ -199,6 +197,549 @@ css/css-animations/svg-use-transform-keyframes-custom-property-override.html:
   (both renderings blank)"
 css/css-animations/translation-animation-subpixel-offset.html:
 - "== css/css-animations/translation-animation-subpixel-offset-ref.html"
+css/css-conditional/container-queries/backdrop-invalidation.html:
+- Pseudo-element ::backdrop responds to container size changes
+css/css-conditional/container-queries/column-spanner-in-container.html:
+- 'Reducing #multicol width means #spanner no longer gets column-span:all'
+css/css-conditional/container-queries/container-for-cue.html:
+- "== css/css-conditional/container-queries/container-for-cue-ref.html (both renderings
+  blank)"
+css/css-conditional/container-queries/container-for-shadow-dom.html:
+- Match container for ::before in ::slotted selector's originating element tree
+css/css-conditional/container-queries/container-ident-function.html:
+- Property container value '--c ident("--myident" calc(42 * sign(1em - 1px))) / size'
+- Property container value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property container-name value '--c ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property container-name value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+css/css-conditional/container-queries/container-selection-unknown-features.html:
+- 'style query with (foo: bar)'
+- 'width query with (foo: bar)'
+- width query with foo(bar)
+css/css-conditional/container-queries/container-units-animation.html:
+- CSS Animation using cqb unit
+- CSS Animation using cqb unit responds to changing container size
+- CSS Animation using cqh unit
+- CSS Animation using cqh unit responds to changing container size
+- CSS Animation using cqi unit
+- CSS Animation using cqi unit responds to changing container size
+- CSS Animation using cqmax unit
+- CSS Animation using cqmax unit responds to changing container size
+- CSS Animation using cqmin unit
+- CSS Animation using cqmin unit responds to changing container size
+- CSS Animation using cqw unit
+- CSS Animation using cqw unit responds to changing container size
+- Web Animation using cqb unit
+- Web Animation using cqb unit responds to changing container size
+- Web Animation using cqh unit
+- Web Animation using cqh unit responds to changing container size
+- Web Animation using cqi unit
+- Web Animation using cqi unit responds to changing container size
+- Web Animation using cqmax unit
+- Web Animation using cqmax unit responds to changing container size
+- Web Animation using cqmin unit
+- Web Animation using cqmin unit responds to changing container size
+- Web Animation using cqw unit
+- Web Animation using cqw unit responds to changing container size
+css/css-conditional/container-queries/container-units-auto.html:
+- Resolving cqh against a auto height size container should be 0
+css/css-conditional/container-queries/container-units-basic.html:
+- Container relative units
+- Container relative units in math functions
+css/css-conditional/container-queries/container-units-computational-independence.html:
+- Container relative unit cqb is not computationally independent
+- Container relative unit cqh is not computationally independent
+- Container relative unit cqi is not computationally independent
+- Container relative unit cqmax is not computationally independent
+- Container relative unit cqmin is not computationally independent
+- Container relative unit cqw is not computationally independent
+css/css-conditional/container-queries/container-units-content-box.html:
+- Container units are relative to the content box of the container
+- 'Container units are relative to the content box of the container (box-sizing: border-box)'
+css/css-conditional/container-queries/container-units-gradient-invalidation.html:
+- "== css/css-conditional/container-queries/container-units-gradient-ref.html (both
+  renderings blank)"
+css/css-conditional/container-queries/container-units-gradient.html:
+- "== css/css-conditional/container-queries/container-units-gradient-ref.html (both
+  renderings blank)"
+css/css-conditional/container-queries/container-units-in-at-container-dynamic.html:
+- Query with container-relative units are responsive to changes
+css/css-conditional/container-queries/container-units-in-at-container-fallback.html:
+- Use small viewport size as fallback
+css/css-conditional/container-queries/container-units-in-at-container.html:
+- cqb unit resolves against appropriate container
+- cqb unit resolves against appropriate container (vertical writing-mode on container)
+- cqb unit resolves against appropriate container (vertical writing-mode on subject)
+- cqh unit resolves against appropriate container
+- cqh unit resolves against appropriate container (vertical writing-mode on container)
+- cqh unit resolves against appropriate container (vertical writing-mode on subject)
+- cqi unit resolves against appropriate container
+- cqi unit resolves against appropriate container (vertical writing-mode on container)
+- cqi unit resolves against appropriate container (vertical writing-mode on subject)
+- cqmax unit resolves against appropriate container
+- cqmax unit resolves against appropriate container (vertical writing-mode on container)
+- cqmax unit resolves against appropriate container (vertical writing-mode on subject)
+- cqmin unit resolves against appropriate container
+- cqmin unit resolves against appropriate container (vertical writing-mode on container)
+- cqmin unit resolves against appropriate container (vertical writing-mode on subject)
+- cqw unit resolves against appropriate container
+- cqw unit resolves against appropriate container (vertical writing-mode on container)
+- cqw unit resolves against appropriate container (vertical writing-mode on subject)
+css/css-conditional/container-queries/container-units-ineligible-container.html:
+- "/* basic */"
+- 'container-type: inline-size'
+- 'container-type: inline-size; writing-mode: vertical-lr'
+- 'container-type: normal'
+- 'display: contents'
+- 'display: inline'
+- 'display: none'
+- 'display: table'
+- 'display: table-cell'
+css/css-conditional/container-queries/container-units-invalidation.html:
+- cqb respond when intermediate container changes type (inline-size -> size)
+- cqb respond when selected container changes block-size
+- cqb respond when selected container changes type (size -> normal)
+- cqi respond when selected container changes inline-size
+- cqi respond when selected container changes type (inline-size -> normal)
+css/css-conditional/container-queries/container-units-media-queries.html:
+- "@media(height:100cqb) applies"
+- "@media(height:100cqh) applies"
+- "@media(height:100cqmin) applies"
+- "@media(width:100cqi) applies"
+- "@media(width:100cqmax) applies"
+- "@media(width:100cqw) applies"
+css/css-conditional/container-queries/container-units-rule-cache.html:
+- "== css/css-conditional/container-queries/container-units-rule-cache-ref.html"
+css/css-conditional/container-queries/container-units-selection.html:
+- Container units select the proper container
+- Units respond to the writing-mode of the element
+css/css-conditional/container-queries/container-units-shadow.html:
+- Direct slotted child queries flat tree
+- Nondirect slotted child queries flat tree ancestors
+css/css-conditional/container-queries/container-units-sharing-via-rule-node.html:
+- "== css/css-conditional/container-queries/container-units-sharing-via-rule-node-ref.html"
+css/css-conditional/container-queries/container-units-small-viewport-fallback.html:
+- Use small viewport size as fallback
+css/css-conditional/container-queries/container-units-svglength.html:
+- Can modify value with container-relative units
+- "[harness] ERROR"
+- calc() with container-relative units can be resolved
+- cqi,cqb can be resolved
+- cqmin,cqmax can be resolved
+- cqw,cqh can be resolved
+- unitType with container-relative units
+css/css-conditional/container-queries/container-units-typed-om.html:
+- CSS.cqb function
+- CSS.cqh function
+- CSS.cqi function
+- CSS.cqmax function
+- CSS.cqmin function
+- CSS.cqw function
+- Reify value with cqb unit
+- Reify value with cqh unit
+- Reify value with cqi unit
+- Reify value with cqmax unit
+- Reify value with cqmin unit
+- Reify value with cqw unit
+- Set value with cqb unit (CSS.cqb)
+- Set value with cqb unit (string)
+- Set value with cqh unit (CSS.cqh)
+- Set value with cqh unit (string)
+- Set value with cqi unit (CSS.cqi)
+- Set value with cqi unit (string)
+- Set value with cqmax unit (CSS.cqmax)
+- Set value with cqmax unit (string)
+- Set value with cqmin unit (CSS.cqmin)
+- Set value with cqmin unit (string)
+- Set value with cqw unit (CSS.cqw)
+- Set value with cqw unit (string)
+css/css-conditional/container-queries/counters-in-container-dynamic.html:
+- "== css/css-conditional/container-queries/counters-ref.html"
+css/css-conditional/container-queries/counters-in-container.html:
+- "== css/css-conditional/container-queries/counters-ref.html"
+css/css-conditional/container-queries/custom-layout-container-001.https.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-conditional/container-queries/custom-property-style-queries.html:
+- Match registered <length> custom property with cqi unit.
+css/css-conditional/container-queries/custom-property-style-query-multiline-var.html:
+- multi-line var() fallback
+- newline before closing parentheses in var() fallback
+- newline before var() and around fallback
+css/css-conditional/container-queries/dialog-backdrop-create.html:
+- "== css/css-conditional/container-queries/top-layer-dialog-backdrop-ref.html"
+css/css-conditional/container-queries/display-none.html:
+- getComputedStyle when display:none inner container has forced style
+- getComputedStyle when intermediate ancestor is display:none
+css/css-conditional/container-queries/flex-basis-with-container-type.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-conditional/container-queries/font-relative-units-dynamic.html:
+- rlh units respond to changes
+css/css-conditional/container-queries/font-relative-units.html:
+- cap relative inline-size
+- ex relative inline-size
+- rcap relative inline-size
+- rex relative inline-size
+css/css-conditional/container-queries/fragmented-container-001.html:
+- Children of fragmented inline-size container should match inline-size of first fragment
+css/css-conditional/container-queries/idlharness.html:
+- CSSSupportsConditionRule interface object length
+- CSSSupportsConditionRule interface object name
+- 'CSSSupportsConditionRule interface: attribute name'
+- 'CSSSupportsConditionRule interface: existence and properties of interface object'
+- 'CSSSupportsConditionRule interface: existence and properties of interface prototype
+  object'
+- 'CSSSupportsConditionRule interface: existence and properties of interface prototype
+  object''s "constructor" property'
+- 'CSSSupportsConditionRule interface: existence and properties of interface prototype
+  object''s @@unscopables property'
+css/css-conditional/container-queries/iframe-in-container-invalidation.html:
+- "@container-dependent elements respond to size changes of an @container-dependent
+  iframe"
+css/css-conditional/container-queries/iframe-invalidation.html:
+- "@container-dependent elements respond to iframe size changes"
+css/css-conditional/container-queries/inline-size-bfc-floats.html:
+- "== css/css-conditional/container-queries/inline-size-bfc-floats-ref.html"
+css/css-conditional/container-queries/inline-size-containment-vertical-rl.html:
+- inline-size containment only
+css/css-conditional/container-queries/inner-first-line-non-matching.html:
+- "== css/css-conditional/container-queries/inner-first-line-non-matching-ref.html"
+css/css-conditional/container-queries/multicol-inside-container.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-conditional/container-queries/nested-query-containers.html:
+- test1 - inline - 0b000
+- test2 - inline - 0b001
+- test3 - inline - 0b010
+- test4 - inline - 0b011
+- test5 - inline - 0b100
+- test6 - inline - 0b101
+- test7 - inline - 0b110
+- test8 - inline - 0b111
+css/css-conditional/container-queries/orthogonal-wm-container-query.html:
+- Orthogonal width
+css/css-conditional/container-queries/percentage-padding-orthogonal.html:
+- "#container height measured with 499px width. Both container children visible"
+- "#container height measured with 500px width. Both container children visible"
+- "#container width 399px after padding is applied. #second is removed from the rendering"
+- "#container width 400px after padding is applied."
+css/css-conditional/container-queries/pseudo-elements-001.html:
+- Pseudo-element ::marker responds to container size changes
+css/css-conditional/container-queries/pseudo-elements-002b.html:
+- "== css/css-conditional/container-queries/pseudo-elements-002b-ref.html"
+css/css-conditional/container-queries/pseudo-elements-003.html:
+- Originating element container for ::backdrop
+- Originating element container for ::first-letter
+- Originating element container for ::first-line
+- Originating element container for ::marker
+- Originating element container for outer ::first-letter
+- Originating element container for outer ::first-line
+css/css-conditional/container-queries/pseudo-elements-004.html:
+- Color for ::backdrop depending on container
+- Color for ::first-letter depending on container
+- Color for ::first-line depending on container
+- Color for ::marker depending on container
+- Initial color for ::backdrop
+- Initial color for ::first-letter
+- Initial color for ::first-line
+- Initial color for ::marker
+css/css-conditional/container-queries/pseudo-elements-006.html:
+- Originating element container for ::after
+- Originating element container for ::backdrop
+- Originating element container for ::before
+- Originating element container for ::first-letter
+- Originating element container for ::first-line
+- Originating element container for ::marker
+- Originating element container for outer ::first-letter
+- Originating element container for outer ::first-line
+css/css-conditional/container-queries/pseudo-elements-007.html:
+- Initial font-size for ::backdrop
+- Initial font-size for ::first-letter
+- Initial font-size for ::first-line
+- Initial font-size for ::marker
+- font-size for ::after depending on container
+- font-size for ::backdrop depending on container
+- font-size for ::before depending on container
+- font-size for ::first-letter depending on container
+- font-size for ::first-line depending on container
+- font-size for ::marker depending on container
+css/css-conditional/container-queries/pseudo-elements-008.html:
+- Originating element container  for ::highlight
+- Originating element container for ::after
+- Originating element container for ::backdrop
+- Originating element container for ::before
+- Originating element container for ::first-letter
+- Originating element container for ::first-line
+- Originating element container for ::marker
+- Originating element container for outer ::first-letter
+- Originating element container for outer ::first-line
+css/css-conditional/container-queries/pseudo-elements-009.html:
+- "== css/css-conditional/container-queries/pseudo-elements-009-ref.html"
+css/css-conditional/container-queries/pseudo-elements-010.html:
+- "== css/css-conditional/container-queries/pseudo-elements-010-ref.html (never ready
+  to capture)"
+css/css-conditional/container-queries/pseudo-elements-011.html:
+- "== css/css-conditional/container-queries/pseudo-elements-010-ref.html"
+css/css-conditional/container-queries/pseudo-elements-012.html:
+- "== css/css-conditional/container-queries/pseudo-elements-010-ref.html (never ready
+  to capture)"
+css/css-conditional/container-queries/pseudo-elements-013.html:
+- Initial text-decoration-thickness for highlight pseudo
+- text-decoration-thickness for highlight pseudo depending on container
+- text-decoration-thickness for highlight pseudo depending on container only defined
+  in a query
+css/css-conditional/container-queries/query-content-box.html:
+- Size queries with border-box sizing and overflow:scroll
+- Size queries with border-box sizing and scrollbar-gutter:stable
+- Size queries with content-box sizing and overflow:scroll
+- Size queries with content-box sizing and scrollbar-gutter:stable
+css/css-conditional/container-queries/query-evaluation.html:
+- "((unknown) or (height) or (width))"
+- "((unknown) or (width) or (width))"
+- "((width) or (unknown) or (width))"
+- "((width) or (width) or (unknown))"
+css/css-conditional/container-queries/scroll-state/at-container-scrollable-parsing.html:
+- 'Query condition should be valid: (scroll-state(scrollable: inline-end))'
+- 'Query condition should be valid: scroll-state((scrollable: left) or (scrollable:
+  top))'
+- 'Query condition should be valid: scroll-state((scrollable: left))'
+- 'Query condition should be valid: scroll-state(not ((scrollable: bottom) and (scrollable:
+  right)))'
+- 'Query condition should be valid: scroll-state(scrollable)'
+- 'Query condition should be valid: scroll-state(scrollable: block)'
+- 'Query condition should be valid: scroll-state(scrollable: block-end)'
+- 'Query condition should be valid: scroll-state(scrollable: block-start)'
+- 'Query condition should be valid: scroll-state(scrollable: bottom)'
+- 'Query condition should be valid: scroll-state(scrollable: inline)'
+- 'Query condition should be valid: scroll-state(scrollable: inline-end)'
+- 'Query condition should be valid: scroll-state(scrollable: inline-start)'
+- 'Query condition should be valid: scroll-state(scrollable: left)'
+- 'Query condition should be valid: scroll-state(scrollable: none)'
+- 'Query condition should be valid: scroll-state(scrollable: right)'
+- 'Query condition should be valid: scroll-state(scrollable: top)'
+- 'Query condition should be valid: scroll-state(scrollable: x)'
+- 'Query condition should be valid: scroll-state(scrollable: y)'
+css/css-conditional/container-queries/scroll-state/at-container-scrollable-serialization.html:
+- Boolean context
+- Logical with 'or'
+- Normalize spaces
+css/css-conditional/container-queries/scroll-state/at-container-scrolled-parsing.html:
+- 'Query condition should be valid: (scroll-state(scrolled: inline-end))'
+- 'Query condition should be valid: scroll-state((scrolled: left) or (scrolled: top))'
+- 'Query condition should be valid: scroll-state((scrolled: left))'
+- 'Query condition should be valid: scroll-state(not ((scrolled: bottom) and (scrolled:
+  right)))'
+- 'Query condition should be valid: scroll-state(scrolled)'
+- 'Query condition should be valid: scroll-state(scrolled: block)'
+- 'Query condition should be valid: scroll-state(scrolled: block-end)'
+- 'Query condition should be valid: scroll-state(scrolled: block-start)'
+- 'Query condition should be valid: scroll-state(scrolled: bottom)'
+- 'Query condition should be valid: scroll-state(scrolled: inline)'
+- 'Query condition should be valid: scroll-state(scrolled: inline-end)'
+- 'Query condition should be valid: scroll-state(scrolled: inline-start)'
+- 'Query condition should be valid: scroll-state(scrolled: left)'
+- 'Query condition should be valid: scroll-state(scrolled: none)'
+- 'Query condition should be valid: scroll-state(scrolled: right)'
+- 'Query condition should be valid: scroll-state(scrolled: top)'
+- 'Query condition should be valid: scroll-state(scrolled: x)'
+- 'Query condition should be valid: scroll-state(scrolled: y)'
+css/css-conditional/container-queries/scroll-state/at-container-scrolled-serialization.html:
+- Boolean context
+- Logical with 'or'
+- Normalize spaces
+css/css-conditional/container-queries/scroll-state/at-container-snapped-parsing.html:
+- 'Query condition should be valid: (scroll-state(snapped: block))'
+- 'Query condition should be valid: scroll-state((snapped: inline))'
+- 'Query condition should be valid: scroll-state((snapped: x) or (snapped: y))'
+- 'Query condition should be valid: scroll-state(not ((snapped: inline) and (snapped:
+  block)))'
+- 'Query condition should be valid: scroll-state(snapped)'
+- 'Query condition should be valid: scroll-state(snapped: block)'
+- 'Query condition should be valid: scroll-state(snapped: both)'
+- 'Query condition should be valid: scroll-state(snapped: inline)'
+- 'Query condition should be valid: scroll-state(snapped: none)'
+- 'Query condition should be valid: scroll-state(snapped: x)'
+- 'Query condition should be valid: scroll-state(snapped: y)'
+css/css-conditional/container-queries/scroll-state/at-container-snapped-serialization.html:
+- Boolean context
+- Logical with 'or'
+- Normalize spaces
+css/css-conditional/container-queries/scroll-state/at-container-stuck-parsing.html:
+- 'Query condition should be valid: (scroll-state(stuck: top))'
+- 'Query condition should be valid: scroll-state((stuck: right) or (stuck: left))'
+- 'Query condition should be valid: scroll-state((stuck: top))'
+- 'Query condition should be valid: scroll-state(not ((stuck: top) and (stuck: bottom)))'
+- 'Query condition should be valid: scroll-state(stuck)'
+- 'Query condition should be valid: scroll-state(stuck: block-end)'
+- 'Query condition should be valid: scroll-state(stuck: block-start)'
+- 'Query condition should be valid: scroll-state(stuck: bottom)'
+- 'Query condition should be valid: scroll-state(stuck: inline-end)'
+- 'Query condition should be valid: scroll-state(stuck: inline-start)'
+- 'Query condition should be valid: scroll-state(stuck: left)'
+- 'Query condition should be valid: scroll-state(stuck: none)'
+- 'Query condition should be valid: scroll-state(stuck: right)'
+- 'Query condition should be valid: scroll-state(stuck: top)'
+css/css-conditional/container-queries/scroll-state/at-container-stuck-serialization.html:
+- Boolean context
+- Logical with 'or'
+- Normalize spaces
+css/css-conditional/container-queries/scroll-state/multiple-scroll-state-containers-comma-separated-queries.html:
+- 'Match the #combined outer container which is also a size container'
+- Should match the named outer container for scroll-state(scrollable)
+css/css-conditional/container-queries/scroll-state/scroll-state-initially-scrollable.html:
+- overflow:auto, no scrollable content - no matches
+- overflow:auto, scrollable content - matches scrollable:bottom
+- overflow:clip, no scrollable content - no matches
+- overflow:clip, scrollable content - no matches
+- overflow:scroll, no scrollable content - no matches
+- overflow:scroll, scrollable content - matches scrollable:bottom
+- overflow:visible, no scrollable content - no matches
+- overflow:visible, scrollable content - no matches
+css/css-conditional/container-queries/scroll-state/scroll-state-initially-snapped.html:
+- 'Check that scroll-state(snapped: block) matches'
+css/css-conditional/container-queries/scroll-state/scroll-state-initially-stuck.html:
+- 'Check that scroll-state(stuck: bottom) matches'
+css/css-conditional/container-queries/scroll-state/scroll-state-query-with-var.html:
+- Matching --match-registered
+- Matching --match-unknown-fallback
+- Matching --match-unregistered
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-axis.html:
+- Horizontal scroller with orthogonal writing mode
+- Vertical scroller with orthogonal writing mode
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-body-001.html:
+- Check that scroll-state(scrollable) matches both top and bottom in a middle position
+- Check that scroll-state(scrollable) matches both top when scrolled to the end
+- Check that scroll-state(scrollable) matches bottom before scroll
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-change.html:
+- Check that scroll-state(scrollable) matches both top and bottom in a middle position
+- Check that scroll-state(scrollable) matches both top when scrolled to the end
+- Check that scroll-state(scrollable) matches bottom before scroll
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-container-type-change.html:
+- Check scroll-state(scrollable) initially matching
+- Check scroll-state(scrollable) not matching when container-type is removed
+- Check scroll-state(scrollable) not matching when overflow is removed
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-layout-change-002.html:
+- Check scroll-state(scrollable) initially matching
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-layout-change.html:
+- Check scroll-state(scrollable) initially matching
+- Check scroll-state(scrollable) not matching after layout change no longer causing
+  overflow
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-pseudo.html:
+- "::before/::after matching after content starts scrollable #scroller"
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-root.html:
+- Check that scroll-state(scrollable) matches both top and bottom in a middle position
+- Check that scroll-state(scrollable) matches both top when scrolled to the end
+- Check that scroll-state(scrollable) matches bottom before scroll
+css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-wm.html:
+- scroll-state(scrollable) horizontal scrollbar horizontal-tb/ltr
+- scroll-state(scrollable) horizontal scrollbar horizontal-tb/rtl
+- scroll-state(scrollable) horizontal scrollbar vertical-lr/ltr
+- scroll-state(scrollable) horizontal scrollbar vertical-lr/rtl
+- scroll-state(scrollable) horizontal scrollbar vertical-rl/ltr
+- scroll-state(scrollable) horizontal scrollbar vertical-rl/rtl
+- scroll-state(scrollable) vertical scrollbar horizontal-tb/ltr
+- scroll-state(scrollable) vertical scrollbar horizontal-tb/rtl
+- scroll-state(scrollable) vertical scrollbar vertical-lr/ltr
+- scroll-state(scrollable) vertical scrollbar vertical-lr/rtl
+- scroll-state(scrollable) vertical scrollbar vertical-rl/ltr
+- scroll-state(scrollable) vertical scrollbar vertical-rl/rtl
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-arrow-key-scroll.html:
+- Arrow key press scroll
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-home-end-scroll.html:
+- End key scroll is an absolute scroll
+- Home key scroll is an absolute scroll
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-hv.html:
+- Check that scroll-state(scrolled) horizontal state is persisted across vertical
+  scroll event
+- Check that scroll-state(scrolled) state before scrolling
+- Check that scroll-state(scrolled) vertical state is persisted across horizontal
+  scroll event
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-keyboard-scroll-on-body.html:
+- Spacebar scroll on body
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-keyboard-scroll-on-root.html:
+- Spacebar scroll on root
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-multiple-scrollers.html:
+- User scroll caused programmatic relative scroll
+- "[harness] TIMEOUT"
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-programmatic-absolute-scrolls.html:
+- Check that scroll-state(scrolled) state before scrolling
+- scrollTo scrolls should not affect scroll-state(scrolled)
+- scrollTop and scrollLeft scrolls should not affect scroll-state(scrolled)
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-programmatic-relative-scrolls.html:
+- Check that scroll-state(scrolled) state before scrolling
+- Relative scroll followed by absolute scroll should change scroll scrolled
+- Scrolling up when scrollbar is on the top should not change  scroll-state(scrolled)
+- scroll-state(scrolled) after scrolling bottom
+- scroll-state(scrolled) after scrolling left
+- scroll-state(scrolled) after scrolling right
+- scroll-state(scrolled) after scrolling top
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-pu-pd-scroll.html:
+- PageUp key scroll
+- PageUp key shouldn't scroll when scroller is already on top
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-spacebar-scroll.html:
+- Spacebar scroll
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-user-touch-scroll.html:
+- Fling gesture scroll is a relative scroll
+- Panning gesture scroll is a relative scroll
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wheel-scroll.html:
+- Mouse wheel scroll
+- "[harness] TIMEOUT"
+css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wm.html:
+- scroll-state(scrolled) horizontal scrollbar horizontal-tb/ltr
+- scroll-state(scrolled) horizontal scrollbar horizontal-tb/rtl
+- scroll-state(scrolled) horizontal scrollbar vertical-lr/ltr
+- scroll-state(scrolled) horizontal scrollbar vertical-lr/rtl
+- scroll-state(scrolled) horizontal scrollbar vertical-rl/ltr
+- scroll-state(scrolled) horizontal scrollbar vertical-rl/rtl
+- scroll-state(scrolled) vertical scrollbar horizontal-tb/ltr
+- scroll-state(scrolled) vertical scrollbar horizontal-tb/rtl
+- scroll-state(scrolled) vertical scrollbar vertical-lr/ltr
+- scroll-state(scrolled) vertical scrollbar vertical-lr/rtl
+- scroll-state(scrolled) vertical scrollbar vertical-rl/ltr
+- scroll-state(scrolled) vertical scrollbar vertical-rl/rtl
+css/css-conditional/container-queries/scroll-state/scroll-state-snapped-both.html:
+- 'Check that scroll-state(snapped: block) matches'
+css/css-conditional/container-queries/scroll-state/scroll-state-snapped-change.html:
+- 'Check that scroll-state(snapped: block) matches on #target1 before scroll'
+- 'Check that scroll-state(snapped: block) matches on #target2 after scroll'
+css/css-conditional/container-queries/scroll-state/scroll-state-snapped-container-type-change.html:
+- Check scroll-state(snapped) initially matching
+- Check scroll-state(snapped) not matching when container-type is removed
+- Check scroll-state(snapped) not matching when scroll-snap-align is removed
+- Check scroll-state(snapped) not matching when scroll-snap-type is removed
+css/css-conditional/container-queries/scroll-state/scroll-state-snapped-layout-change.html:
+- scroll-state(snapped) matching after relative position changed
+css/css-conditional/container-queries/scroll-state/scroll-state-snapped-none.html:
+- Check scroll-state(snapped:none) and scroll-state(snapped) for non-snapping container
+css/css-conditional/container-queries/scroll-state/scroll-state-snapped-pseudo.html:
+- "::before/::after depending on snapped query"
+css/css-conditional/container-queries/scroll-state/scroll-state-snapped-snap-changing.html:
+- 'Initially snapped to #snapped1, scroll-state() styling #target1'
+- 'scroll-state(snapped) matching #snapped2 while scrolling'
+css/css-conditional/container-queries/scroll-state/scroll-state-snapped-wm.html:
+- Check scroll-state(snapped) matching dynamically changing to horizontal writing-mode
+- Check scroll-state(snapped) matching for vertical writing-mode
+css/css-conditional/container-queries/scroll-state/scroll-state-stuck-container-type-change.html:
+- 'Check that scroll-state(stuck: bottom) evaluation changes with container-type changes'
+css/css-conditional/container-queries/scroll-state/scroll-state-stuck-layout-change.html:
+- "@container: scroll-state(stuck) layout change 1"
+css/css-conditional/container-queries/scroll-state/scroll-state-stuck-pseudo.html:
+- "::before/::after depending on stuck query"
+css/css-conditional/container-queries/scroll-state/scroll-state-stuck-writing-direction.html:
+- bottom edge matching block-end for horizontal-tb/ltr
+- bottom edge matching block-end for horizontal-tb/rtl
+- bottom edge matching inline-end for vertical-lr/ltr
+- bottom edge matching inline-end for vertical-rl/ltr
+- bottom edge matching inline-start for vertical-lr/rtl
+- bottom edge matching inline-start for vertical-rl/rtl
+css/css-conditional/container-queries/scroll-state/scroll-state-target-query-change.html:
+- 'scroll-state(snapped) queried for #snapped after adding class to #target'
+css/css-conditional/container-queries/scrollbar-container-units-block.html:
+- "== css/css-conditional/container-queries/scrollbar-container-units-block-ref.html"
+css/css-conditional/container-queries/style-container-for-shadow-dom.html:
+- Match ::slotted as a container for its ::before
+css/css-conditional/container-queries/svg-foreignobject-child-container.html:
+- "#inner querying #container inside foreignObject"
+css/css-conditional/container-queries/viewport-units-dynamic.html:
+- 'CSS Container Queries Test: @container-dependent elements respond to viewport unit
+  changes'
 css/css-flexbox/align-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/align-items-baseline-column-horz.html:
@@ -492,11 +1033,6 @@ css/css-flexbox/flex-item-compressible-002.html:
 - ".flexbox 5"
 - ".flexbox 8"
 - ".flexbox 9"
-css/css-flexbox/flex-item-contains-strict.html:
-- ".inline-flex 1"
-- ".inline-flex 2"
-- ".inline-flex 5"
-- ".inline-flex 6"
 css/css-flexbox/flex-item-percentage-height-img-001.html:
 - ".flex-item 1"
 - ".flex-item 2"
@@ -1527,8 +2063,6 @@ css/css-transforms/ttwf-transform-skewy-001.html:
 - "== css/css-transforms/reference/ttwf-reftest-transform-skewy-001.html"
 css/css-transitions/after-change-style-inherited-try-fallback.html:
 - Position fallback correctly applied to after-change style
-css/css-transitions/after-change-style-inherited.html:
-- "@container rules apply to after-change style"
 css/css-transitions/animations/animate-with-color-mix.html:
 - Transition from color-mix to legacy rgb
 - Transition from color-mix to srgb
@@ -1590,7 +2124,6 @@ css/css-transitions/starting-style-rule-pseudo-elements.html:
 - Triggered transition on DOM insertion
 css/css-transitions/starting-style-size-container.html:
 - Triggered transition from first style update based on up-to-date container query
-- Triggered transition from the display change inside the up-to-date container query
 css/css-transitions/transition-reparented.html:
 - When an element is reparented, any CSS Transition on it should be cancelled
 css/css-transitions/unregistered-custom-property-transition.html:
@@ -1989,8 +2522,6 @@ dom/nodes/moveBefore/hover-style-update.html:
 - Element loses hover when moved to different position
 dom/nodes/moveBefore/iframe-document-preserve.window.js:
 - window.frames ordering does not change due to moveBefore()
-dom/nodes/moveBefore/moveBefore-size-query.html:
-- moveBefore() between different size containers invalidates target
 dom/nodes/moveBefore/pointer-events.html:
 - Pointer capture should not be released when moving
 dom/nodes/moveBefore/preserve-render-blocking-script.html:
@@ -55589,6 +56120,8 @@ html/rendering/widgets/field-sizing-input-text.html:
 - 'url: Text caret is shorter than the placeholder'
 - 'url: Text caret is taller than the placeholder'
 - 'url: Update field-sizing property dynamically'
+html/rendering/widgets/field-sizing-select-contain-size.html:
+- 'listbox: The width should not depend on content when contain:size is set'
 html/rendering/widgets/field-sizing-select.html:
 - 'dropdown: Change the field-sizing value dynamically'
 - 'dropdown: The width should depend on the selected OPTION'

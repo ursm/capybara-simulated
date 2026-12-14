@@ -2,7 +2,7 @@
 // asks for resolved on the way (font_resolve.rs).
 
 use crate::deep_stack::on_deep_stack;
-use crate::dom::{dom, realm, realm_id, register, NodeId, GEN_CASCADE, GEN_DIRTY, GEN_SCROLL, GEN_SETTLE};
+use crate::dom::{dom, realm, realm_id, register, NodeId, RealmArena, GEN_CASCADE, GEN_DIRTY, GEN_SCROLL, GEN_SETTLE};
 use crate::walk::{self, Basis, Face, Outcome};
 use crate::walk_reuse;
 
@@ -20,10 +20,16 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 fn layout_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope, &args);
     let arena = realm(scope, cid);
-    let now = [GEN_SETTLE, GEN_CASCADE, GEN_DIRTY].map(|w| arena.generations.get(w));
-    let due = arena.laid_out_at != Some(now);
-    arena.laid_out_at = Some(now);
+    let due = !laid_out(arena);
+    arena.laid_out_at = Some(layout_state(arena));
     rv.set_bool(due);
+}
+fn layout_state(arena: &RealmArena) -> [u32; 3] {
+    [GEN_SETTLE, GEN_CASCADE, GEN_DIRTY].map(|w| arena.generations.get(w))
+}
+// Whether the last layout is of the realm's document as it is.
+pub(crate) fn laid_out(arena: &RealmArena) -> bool {
+    arena.laid_out_at == Some(layout_state(arena))
 }
 // __dom.forgetLayout(): the next layout read lays the document out whatever the generations say — a viewport moved
 // (the window's, or the frame's container), which moves none of them, or a pass recording what it lays out.

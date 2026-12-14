@@ -101,7 +101,10 @@ pub(crate) struct SheetStore {
     // page) and SHARED by every sheet of the same text until CSSOM reaches one, which then takes a copy of its own
     // (`own`): an edit is its owner's alone. (Not one with an `@import`, whose imports are fetched for the parse that
     // asked for them.)
-    parsed: std::collections::HashMap<ParseKey, DocumentStyleSheet>,
+    // (…and whether its text may ask a container its size: container_queries.rs `asks`)
+    parsed: std::collections::HashMap<ParseKey, (DocumentStyleSheet, bool)>,
+    // Whether a sheet of the page's may.
+    pub(crate) asks_containers: bool,
     // The last identity a page's `@font-face` rule was given (style.rs `FaceIds`) — the realm's, so one never names
     // two rules, whatever style engine the realm has made since.
     pub(crate) last_face: std::cell::Cell<u32>,
@@ -276,6 +279,7 @@ impl SheetStore {
         self.rules.clear();
         self.pending.get_mut().clear();
         self.dirty_imports.clear();
+        self.asks_containers = false;
     }
 
     // Whether the `@import`ed sheet at `url` was made of a response that is no CORS-same-origin one (`import`).
@@ -304,6 +308,7 @@ impl SheetStore {
         for p in waiting {
             let sheet = match (css, url::Url::parse(location)) {
                 (Some(css), Ok(base)) => {
+                    self.asks_containers |= crate::container_queries::asks(css);
                     let chain = [&p.chain[..], &[url.to_owned()]].concat();
                     let loader = Loader { pending: &self.pending, chain, referrer: Some(location.to_owned()) };
                     let url = UrlExtraData::from(base);
@@ -330,8 +335,8 @@ impl SheetStore {
             constructed: source.constructed,
             quirks,
         };
-        let (sheet, shared) = match self.parsed.get(&key) {
-            Some(kept) => (kept.clone(), true),
+        let (sheet, asks, shared) = match self.parsed.get(&key) {
+            Some((kept, asks)) => (kept.clone(), *asks, true),
             None => {
                 let url = UrlExtraData::from(url::Url::parse(&source.base).unwrap_or_else(|_| url::Url::parse("about:blank").unwrap()));
                 let imports = if source.constructed { AllowImportRules::No } else { AllowImportRules::Yes };
@@ -344,16 +349,18 @@ impl SheetStore {
                 let loader = Loader { pending: &self.pending, chain, referrer };
                 let sheet = parse_sheet(lock, &source.css, url, Origin::Author, media, imports, Some(&loader), mode(quirks));
                 let sheet = DocumentStyleSheet(Arc::new(sheet));
+                let asks = crate::container_queries::asks(&source.css);
                 let keep = !source.css.to_ascii_lowercase().contains("@import");
                 if keep {
                     if self.parsed.len() >= PARSED_LIMIT {
                         self.parsed.clear();
                     }
-                    self.parsed.insert(key, sheet.clone());
+                    self.parsed.insert(key, (sheet.clone(), asks));
                 }
-                (sheet, keep)
+                (sheet, asks, keep)
             }
         };
+        self.asks_containers |= asks;
         StoredSheet {
             sheet,
             host_has: host_reads_descendants(&source.css),
