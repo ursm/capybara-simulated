@@ -28,7 +28,10 @@ RSpec.describe 'what a nest of containers costs to lay out', engine_global: true
     'a ratio in a grid'                        => '<div style="display:grid;justify-items:start"><p style="height:100%;aspect-ratio:1;margin:0">a</p>',
     'a percentage height in a table cell'      => '<table style="height:100%"><tr><td style="height:40px"><div style="height:100%">',
     'a block after a float'                    => '<div><p>a</p><div style="float:left">f</div><div><p>b</p>',
-    'a block that clears a float'              => '<div><div style="float:left">f</div><p>a</p><div style="clear:both">'
+    'a block that clears a float'              => '<div><div style="float:left">f</div><p>a</p><div style="clear:both">',
+    'a row of a ratio'                         => '<div style="display:flex;aspect-ratio:1">',
+    'a column in a row of a height'            => '<div style="display:flex;height:100%"><div style="display:flex;flex-direction:column;flex:1">',
+    'a scrolling row in a capped column'       => '<div style="display:flex;flex-direction:column;flex:0 0 auto;max-height:80%"><div style="height:50%">q</div><div style="display:flex;flex:1 1 auto;min-height:0;height:100%;overflow:auto"><div style="flex:1">b</div>'
   }.freeze
 
   # How many times the boxes of `nest`, `depth` deep, are laid out: the page's first layout, then one at another width.

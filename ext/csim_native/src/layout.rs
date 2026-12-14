@@ -550,6 +550,9 @@ pub(crate) struct Input {
     // `height: fit-content; inset-block: 0; margin: auto` is how a modal centres itself). A flex or grid item's
     // cross-axis stretch asks a DECLARED height, which a keyword already is not `auto` for.
     pub(crate) height_kw: bool,
+    // …and whether its `min-height` is one, which no length stands for: as tall as its content at least, which only a layout
+    // of it tells (CSS Sizing 3 §3.2).
+    pub(crate) min_h_kw: bool,
     // …and which of `min-width` (1) and `max-width` (2) is one. The figure it is, is known where a ratio makes the box's
     // width of a definite height — every intrinsic size is that width; elsewhere it bounds nothing (a gap).
     pub(crate) bound_kw: u8,
@@ -610,7 +613,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, bound_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, min_h_kw, bound_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -764,6 +767,7 @@ impl Input {
             && indent_spent.bit_eq(&o.indent_spent)
             && width_kw.bit_eq(&o.width_kw)
             && height_kw.bit_eq(&o.height_kw)
+            && min_h_kw.bit_eq(&o.min_h_kw)
             && bound_kw.bit_eq(&o.bound_kw)
             && cb_rect.bit_eq(&o.cb_rect)
             && fits_content.bit_eq(&o.fits_content)
@@ -6260,6 +6264,13 @@ fn measure_flex(
     let cross_basis = if main_is_x { own.definite_content_h().unwrap_or(0.0) } else { content_w };
     let cross_gap = bounded(n.flex_cross_gap + n.flex_cross_gap_frac * cross_basis, n.flex_cross_gap_math, cross_basis).max(0.0);
     let cnt = children[i].len();
+    // An item stretched to the one line of a row whose height is known before its items are: a definite one, or one as tall
+    // as its ratio makes it, which only an item that is not stretched makes taller (see `line_cross`). Its height is the
+    // line's whatever it comes to by itself, so it is laid out at that alone (§9.4 step 11) — unless its `min-height` is a
+    // keyword, its content's height, which makes the row taller (Chrome: 80 for a `min-height: min-content` item of 80 in a
+    // 100px row of `aspect-ratio: 2`).
+    let definite_row = main_is_x && !(is_auto(n.height) || n.item_auto_height || n.height_is_floor);
+    let stretched_to_line = |k: &Input| main_is_x && !n.flex_wrap && k.flex_stretch && !k.min_h_kw && (n.height_is_floor || definite_row);
 
     let kids: Vec<usize> = children[i].clone();
     // In-flow item positions (into `kids`). OUT-OF-FLOW children (abspos/fixed, §4.1) are removed from flex
@@ -6329,6 +6340,12 @@ fn measure_flex(
             }
         };
         for &p in &flow {
+            // (…but one the line will stretch whatever it comes to, laid out once at that height, below)
+            if stretched_to_line(&inputs[kids[p]].get()) {
+                boxes[kids[p]].w = widths[p];
+                boxes[kids[p]].h = f64::NAN;
+                continue;
+            }
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(kids[p], widths[p], f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
             owed[p] = (!stands).then_some(widths[p]);
@@ -6433,6 +6450,14 @@ fn measure_flex(
             match inputs[kids[p]].get().flex_cross_align {
                 CROSS_BASELINE => { fa = fa.max(asc); fb = fb.max(co[p] - asc); }
                 CROSS_BASELINE_LAST => { la = la.max(asc); lb = lb.max(co[p] - asc); }
+                // (…one stretched to the one line of a row as tall as its ratio makes it is as tall as that, and only another
+                // item's height makes the row grow: Chrome's and Firefox's 10px wide `aspect-ratio: 1` row of a 22px line is
+                // 10 tall)
+                _ if n.height_is_floor && stretched_to_line(&inputs[kids[p]].get()) => {
+                    let k = inputs[kids[p]].get();
+                    let least = k.with_imposed_height(0.0).definite_content_h().unwrap_or(0.0) + k.edges_y();
+                    plain = plain.max(least + Input::m(k.mt) + Input::m(k.mb));
+                }
                 _ => plain = plain.max(co[p]),
             }
         }
@@ -6463,7 +6488,7 @@ fn measure_flex(
         // content height (`item_auto_height`, `MEASURE_AUTO_HEIGHT`) takes this SAME auto path whatever it declares, and
         // so does a height its preferred aspect ratio gave it, a FLOOR the content grows past (`height_is_floor`). A
         // genuinely DEFINITE height (declared, or imposed by a stretch or an inset box) takes the else branch below.
-        if is_auto(n.height) || n.item_auto_height || n.height_is_floor {
+        if !definite_row {
             let floor = if n.height_is_floor { to_border_y(n.height) } else { 0.0 };
             let flowed = (lines_cross_sum + edges_y).max(floor);
             let bh = clamp_min_max(flowed, to_border_y(n.min_h), to_border_y(n.max_h)).max(0.0);
@@ -9486,6 +9511,7 @@ mod tests {
             indent_spent: false,
             width_kw: 0,
             height_kw: false,
+            min_h_kw: false,
             bound_kw: 0,
         }
     }

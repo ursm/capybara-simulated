@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/layout_measure'
+require_relative 'support/chrome_figures'
 
 # Flex MAIN-AXIS sizing, both ways round. A row already resolved its widths together; a column
 # fell through to block flow, which stacks items correctly and sizes them not at all — a `flex: 1`
@@ -345,5 +346,56 @@ RSpec.describe 'flex sizing' do
       boxes, = flex('height:60px;align-items:center', ['', 'align-self:flex-end'])
       expect(boxes.map {|b| b[1] }).to eq([21, 42, 0])
     end
+  end
+
+  # (CSS Flexbox 1 §9.4: the line of a row no taller than its ratio makes it stretches its items to that height, and only another
+  # item's makes it grow. Chrome and Firefox.)
+  it 'leaves a row its ratio height where the items are stretched to it' do
+    expect_boxes(
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m">a</div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m" style="align-self:start">a</div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:flex"><div class="m" style="align-self:start">a</div></div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:flex"><div class="m" style="height:30px;width:5px"></div></div></div>' =>
+        [[0, 0, 10, 30], [0, 0, 5, 30]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:flex;flex-wrap:wrap"><div class="m">a</div></div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;left:0;width:10px;aspect-ratio:1;display:flex"><div class="m">a</div></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;height:10px;aspect-ratio:1;display:flex"><div class="m">a</div></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m" style="min-height:15px">a</div></div>' =>
+        [[0, 0, 10, 15], [0, 0, 10, 15]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m" style="padding:8px 0">a</div></div>' =>
+        [[0, 0, 10, 16], [0, 0, 10, 16]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m" style="margin:8px 0">a</div></div>' =>
+        [[0, 0, 10, 16], [0, 8, 10, 0]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:inline-flex;align-items:center"><div class="m">a</div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex;align-items:baseline"><div class="m">a</div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex;flex-direction:row-reverse"><div class="m">a</div><canvas class="m" width=5 height=30></canvas></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10], [-1, 0, 2, 10]],
+      '<div style="width:10px"><div class="m" style="aspect-ratio:1;display:flex"><div class="m"><div class="m" style="height:50%">b</div></div></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10], [0, 0, 10, 5]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex;writing-mode:vertical-lr"><div class="m" style="width:15px"></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 15, 0]]
+    )
+  end
+
+  # A keyword `min-height` is the content's height (CSS Sizing 3 §3.2), so the item it is on is taller than the line its row's
+  # ratio makes, and the row grows to it: Chrome's figures. Firefox takes the keyword for `auto` and keeps the row 50 tall; with
+  # no `min-height` all three say 50.
+  it 'grows a row of a ratio to the keyword least height of an item it stretches' do
+    expect_boxes(
+      '<div class="m" style="display:flex;width:100px;aspect-ratio:2"><div class="m" style="min-height:min-content"><div class="m" style="height:80px"></div></div></div>' =>
+        [[0, 0, 100, 80], [0, 0, 0, 80], [0, 0, 0, 80]],
+      '<div class="m" style="display:flex;width:100px;aspect-ratio:2"><div class="m" style="min-height:max-content"><div class="m" style="height:80px"></div></div></div>' =>
+        [[0, 0, 100, 80], [0, 0, 0, 80], [0, 0, 0, 80]],
+      '<div class="m" style="display:flex;width:100px;aspect-ratio:2"><div class="m"><div class="m" style="height:80px"></div></div></div>' =>
+        [[0, 0, 100, 50], [0, 0, 0, 50], [0, 0, 0, 80]]
+    )
   end
 end
