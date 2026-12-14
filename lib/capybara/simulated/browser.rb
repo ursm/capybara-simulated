@@ -1500,17 +1500,11 @@ module Capybara
       # '' none). Chrome 156 and Firefox 159 both make it a navigation instead (measured 2026-10-31: Sec-Fetch-Mode
       # `navigate`, Sec-Fetch-Dest `empty` / `document`; a cross-site one's Lax cookie sent; Chrome refers through
       # `rel=noreferrer`); HTML's text is explicit, and the spec wins.
-      def download_link(url, filename_hint = '', realm: 0, link_policy: '')
-        # (…a `data:` URL's body its own, decoded: no request made of it)
-        if url.to_s.match?(/\Adata:/i)
-          mime, bytes = Native.data_url(url.to_s)
-          return save_downloaded_response(url, {'content-type' => mime}, [bytes], hint: filename_hint) if mime
-          return
-        end
+      def download_link(url, filename_hint, realm, link_policy)
         client = client_for(realm, link_policy)
         result = rack_fetch(
           'GET',
-          url.to_s,
+          url,
           '',
           {},
           'follow',
@@ -2145,16 +2139,19 @@ module Capybara
 
       # A download's resource saved to `downloads_directory` — `download` the one a hyperlink planned (navigation_plan.rs
       # `takeDownload`: its URL, file name, the realm whose document planned it and the link's referrer policy), by that
-      # document, which its sandbox may refuse (`save_downloaded_response`): a `blob:` URL's bytes from the page, anything
-      # else fetched — each named as any download is (downloads.rs `filename`: the hint a file's name alone, never a path).
+      # document, which its sandbox may refuse (`save_downloaded_response`): a `blob:` URL's bytes from the page, a `data:`
+      # URL's its own, anything else fetched — each named as any download is (downloads.rs `filename`: the hint a file's
+      # name alone, never a path).
       def save_download(download)
         url, filename, realm = download['url'].to_s, download['filename'].to_s, download['realm'].to_i
         from_document(realm) do
           if url.start_with?('blob:')
             blob = read_blob_for_window(url)
             save_downloaded_response(url, {'content-type' => blob[:type]}, [blob[:bytes].to_s], hint: filename) if blob
+          elsif url.match?(/\Adata:/i)
+            save_data_url(url, hint: filename)
           else
-            download_link(url, filename, realm: realm, link_policy: download['policy'].to_s)
+            download_link(url, filename, realm, download['policy'].to_s)
           end
         end
       end
@@ -6859,11 +6856,9 @@ module Capybara
         user_activated: false,
         replaces_realm: nil
       )
-        # (…a `data:` URL's response its own, here only one that makes no document — frame_response.rs: saved as a download
-        # is below, no request made of it)
+        # (…a `data:` URL's here only one that makes no document — frame_response.rs: saved as a download is below)
         if url.to_s.match?(/\Adata:/i)
-          mime, bytes = Native.data_url(url.to_s)
-          from_document(download_realm.to_i) { save_downloaded_response(url, {'content-type' => mime}, [bytes], sandbox: sandbox) } if mime && download_realm
+          from_document(download_realm.to_i) { save_data_url(url.to_s, sandbox: sandbox) } if download_realm
           return {'no_document' => true}
         end
         # (…the container's document's, where the document reloading is gone)
@@ -12188,6 +12183,12 @@ module Capybara
         dir = downloads_directory
         FileUtils.mkdir_p(dir)
         File.binwrite(File.join(dir, filename), read_rack_body(body))
+      end
+
+      # …a `data:` URL's, its response its own: no request made of it, and nothing saved of one that is no such URL.
+      private def save_data_url(url, hint: nil, sandbox: nil)
+        mime, bytes = Native.data_url(url)
+        save_downloaded_response(url, {'content-type' => mime}, [bytes], hint: hint, sandbox: sandbox) if mime
       end
 
       def downloads_directory
