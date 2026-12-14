@@ -1696,4 +1696,41 @@ x</div>))
         [[0, 0, 300, 80], [0, 0, 80, 80]]
     )
   end
+
+  # The min- and max-content widths of a box of a preferred aspect ratio and a definite height are the one its ratio makes (CSS
+  # Sizing 4 §5.2), and that is what a `min-width` or `max-width` of such a keyword bounds it by.
+  it 'holds a width its ratio makes against an intrinsic `min-width` or `max-width`' do
+    expect_boxes(
+      '<div class="m" style="display:flex;flex-direction:column;align-items:start"><div class="m" style="aspect-ratio:1/2;max-width:min-content;height:80px"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 40, 80]],
+      '<div class="m" style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1/2;max-width:min-content"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 50, 100]],
+      '<div class="m" style="display:flex;flex-direction:column"><div class="m" style="aspect-ratio:1;height:40px;min-width:min-content;align-self:start"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 40], [0, 0, 40, 40]],
+      '<div class="m"><div class="m" style="aspect-ratio:1/2;max-width:min-content;height:80px"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 40, 80]],
+      '<div class="m" style="display:flex"><div class="m" style="aspect-ratio:1/2;max-width:min-content;height:80px"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 40, 80]],
+      '<div class="m" style="display:grid"><div class="m" style="aspect-ratio:1/2;max-width:min-content;height:80px"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 40, 80]],
+      '<div class="m" style="display:flex;flex-direction:column"><div class="m" style="aspect-ratio:4;height:40px;max-width:min-content">a</div></div>' =>
+        [[0, 0, 300, 40], [0, 0, 160, 40]],
+      '<div class="m"><div class="m" style="aspect-ratio:1/2;max-width:min-content;min-width:80px;height:80px"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 80, 80]],
+      '<div class="m"><div class="m" style="aspect-ratio:1;float:left;max-width:min-content;min-width:50%;height:40px">a</div></div>' =>
+        [[0, 0, 300, 0], [0, 0, 150, 40]],
+      '<div class="m" style="display:flex;flex-direction:column"><div class="m" style="aspect-ratio:1;max-width:min-content;min-width:80px;height:40px"><div style="width:90px;height:3px"></div></div></div>' =>
+        [[0, 0, 300, 40], [0, 0, 80, 40]],
+      '<div class="m" style="display:grid"><div class="m" style="aspect-ratio:4;width:50%;min-width:50%;max-width:min-content;height:22px">aaaa bbbb</div></div>' =>
+        [[0, 0, 300, 22], [0, 0, 150, 22]],
+      '<div class="m"><canvas class="m" width=40 height=20 style="display:block;aspect-ratio:auto 1;max-width:min-content;height:90px"></canvas></div>' =>
+        [[0, 0, 300, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:flex;flex-direction:column;height:90px"><canvas class="m" width=40 height=20 style="aspect-ratio:auto 1;max-width:min-content;flex:1;align-self:start"></canvas></div>' =>
+        [[0, 0, 300, 90], [0, 0, 180, 90]],
+      '<div class="m"><table class="m" style="border-spacing:0;aspect-ratio:1;max-width:50px;min-width:min-content"><tr><td style="padding:0"><div style="width:90px;height:3px"></div></table></div>' =>
+        [[0, 0, 300, 90], [0, 0, 90, 90]],
+      '<div class="m"><table class="m" style="border-spacing:0;aspect-ratio:1;max-width:20%;min-width:min-content"><tr><td style="padding:0"><div style="width:90px;height:3px"></div></table></div>' =>
+        [[0, 0, 300, 90], [0, 0, 90, 90]]
+    )
+  end
 end

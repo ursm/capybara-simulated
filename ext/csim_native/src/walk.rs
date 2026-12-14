@@ -2042,6 +2042,12 @@ impl<'a> Walk<'a> {
             Size::FitContentFunction(_) => 0,
         };
         rec.height_kw = matches!(pos.height, Size::MinContent | Size::MaxContent | Size::FitContent);
+        rec.bound_kw = {
+            use style::values::generics::length::GenericMaxSize as MaxSize;
+            let least = matches!(pos.min_width, Size::MinContent | Size::MaxContent | Size::FitContent);
+            let most = matches!(pos.max_width, MaxSize::MinContent | MaxSize::MaxContent | MaxSize::FitContent);
+            least as u8 | (most as u8) << 1
+        };
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
             (size_lp(&pos.width), self.basis.w),
@@ -5034,6 +5040,7 @@ pub(crate) fn fresh_record() -> Input {
         indent_spent: false,
         width_kw: 0,
         height_kw: false,
+        bound_kw: 0,
         cb_rect: [0.0; 4],
     }
 }
