@@ -930,6 +930,31 @@ RSpec.describe 'native layout inline-atomic' do
     )
   end
 
+  # CSS Flexbox 1 §8.3: "If either of the flex item's cross-axis margins are auto, align-self has no effect."
+  it 'leaves out of the baseline alignment an item its `auto` margins place' do
+    expect_boxes(
+      '<i class="m">k</i><div class="m" style="display:inline-flex;height:60px;align-items:baseline"><div style="margin:auto 0">a</div><div>b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 60]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;height:60px"><div>a</div><div style="align-self:baseline;margin-top:auto">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 60]],
+      '<i class="m">k</i><div class="m" style="display:inline-flex;height:60px"><div>a</div><div style="align-self:last baseline;margin:auto 0">b</div></div>' =>
+        [[0, 0, 10, 22], [10, 0, 19, 60]],
+      '<div class="m" style="display:flex;align-items:baseline"><div style="padding-top:20px">a</div><div class="m" style="margin:auto 0;height:40px">b</div></div>' =>
+        [[0, 0, 300, 42], [10, 1, 10, 40]],
+      '<div class="m" style="display:flex;align-items:last baseline"><div style="padding-bottom:20px">a</div><div class="m" style="margin:auto 0;height:40px">b</div></div>' =>
+        [[0, 0, 300, 42], [10, 1, 10, 40]]
+    )
+  end
+
+  it 'holds a line to what is above the baseline of an item that lies past its own box' do
+    expect_boxes(
+      '<div class="m" style="display:flex;align-items:baseline"><div style="height:5px"><svg width=8 height=25></svg></div></div>' =>
+        [[0, 0, 300, 5]],
+      '<div class="m" style="display:flex;align-items:baseline"><div class="m" style="height:5px"><svg width=8 height=25></svg></div><div class="m" style="width:5px;height:9px"></div></div>' =>
+        [[0, 0, 300, 25], [0, 0, 8, 5], [8, 16, 5, 9]]
+    )
+  end
+
   # …and a grid's by those on its first row (CSS Grid 2 §10.6).
   it 'gives a grid container the baseline its first row shares' do
     expect_boxes(

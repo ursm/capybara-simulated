@@ -3015,13 +3015,15 @@ impl<'a> Walk<'a> {
                 }
             };
             let mode = BaselineMode::of(&plan);
+            let cross_auto_margin = if plan.main_is_x { auto & (4 | 8) != 0 } else { auto & (1 | 2) != 0 };
             let align = match plan.cross_align(items_align, own_align, own_sides, mode, true) {
                 // (…a row whose main axis runs DOWN has no baseline geometry to align its items on: they sit at the start)
                 Kw::Baseline | Kw::LastBaseline if mode == BaselineMode::Keep && !plan.main_is_x => Kw::FlexStart,
+                // (…nor does an item take part in it whose `auto` cross margins place it: CSS Flexbox 1 §8.3)
+                Kw::Baseline | Kw::LastBaseline if cross_auto_margin => Kw::FlexStart,
                 align => align,
             };
             let basis_math = self.math(basis.prog.as_deref());
-            let cross_auto_margin = if plan.main_is_x { auto & (4 | 8) != 0 } else { auto & (1 | 2) != 0 };
             let r = &mut self.inputs[at as usize];
             r.flex_basis_frac = basis.frac;
             r.flex_basis_cb = basis.px;

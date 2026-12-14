@@ -6046,7 +6046,8 @@ fn measure_flex(
     // arm a baseline align reached, where the table is filled.
     let asc_of = |p: usize| bl_asc.get(p).copied().unwrap_or(0.0);
     for (li, line) in lines.iter().enumerate() {
-        let (mut plain, mut fa, mut fb, mut la, mut lb) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        // (…what a group's items hold below its baseline, which may be above the bottom of all of them)
+        let (mut plain, mut fa, mut fb, mut la, mut lb) = (0.0f64, 0.0f64, f64::NEG_INFINITY, 0.0f64, f64::NEG_INFINITY);
         for &p in line {
             let asc = asc_of(p);
             match inputs[kids[p]].get().flex_cross_align {
