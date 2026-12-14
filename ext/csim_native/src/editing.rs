@@ -423,19 +423,20 @@ pub(crate) fn document_of<'s>(scope: &mut v8::PinScope<'s, '_>, near: NodeId) ->
     let doc = crate::dom::node_value(scope, Some(root));
     v8::Local::<v8::Object>::try_from(doc).ok()
 }
-// A node the engine makes of `data`, in `near`'s node document, by realm `caller`'s code — and what holds its handle
-// until a tree does.
-pub(crate) fn make(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, near: NodeId, data: NodeData) -> (NodeId, v8::cppgc::Persistent<crate::node_handle::NodeHandle>) {
+// A node the engine makes of `data` for a step of `near`, in its node document and of its realm (`maker_of`) — and what
+// holds its handle until a tree does.
+pub(crate) fn make(scope: &mut v8::PinScope<'_, '_>, cid: i32, near: NodeId, data: NodeData) -> (NodeId, v8::cppgc::Persistent<crate::node_handle::NodeHandle>) {
     let doc = document_of(scope, near);
+    let maker = crate::node_handle::maker_of(scope, near).unwrap_or(cid);
     let id = realm(scope, cid).create(data, None);
-    (id, crate::node_handle::bare(scope, id, doc, caller))
+    (id, crate::node_handle::bare(scope, id, doc, maker))
 }
 // …an HTML element named `name`, …
-pub(crate) fn make_element(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, near: NodeId, name: &str) -> (NodeId, v8::cppgc::Persistent<crate::node_handle::NodeHandle>) {
+pub(crate) fn make_element(scope: &mut v8::PinScope<'_, '_>, cid: i32, near: NodeId, name: &str) -> (NodeId, v8::cppgc::Persistent<crate::node_handle::NodeHandle>) {
     let data = NodeData { local_name: web_atoms::LocalName::from(name), ns: web_atoms::ns!(html), ..NodeData::of_kind(NodeKind::Element, Vec::new()) };
-    make(scope, cid, caller, near, data)
+    make(scope, cid, near, data)
 }
 // …a `<br>`.
-pub(crate) fn make_br(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, near: NodeId) -> (NodeId, v8::cppgc::Persistent<crate::node_handle::NodeHandle>) {
-    make_element(scope, cid, caller, near, "br")
+pub(crate) fn make_br(scope: &mut v8::PinScope<'_, '_>, cid: i32, near: NodeId) -> (NodeId, v8::cppgc::Persistent<crate::node_handle::NodeHandle>) {
+    make_element(scope, cid, near, "br")
 }

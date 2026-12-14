@@ -28,12 +28,14 @@ fn throw_doctype(scope: &mut v8::PinScope<'_, '_>) {
     crate::clone::throw_named(scope, "HierarchyRequestError", "A range containing a doctype cannot be cloned or extracted.");
 }
 
-// One run of the algorithm: the realm it runs in and the one whose code asked, what it makes, the node document of
-// what it makes, the bindings' steps of a change of children, and what it hands back — the changes made, in order, for
-// the bindings to finish, and the copies whose cloning steps are the bindings' too.
+// One run of the algorithm: the realm it runs in, the one whose code asked and the one what it makes is of — the node
+// document's (`maker_of`: Chrome) — what it makes, the node document of what it makes, the bindings' steps of a change of
+// children, and what it hands back — the changes made, in order, for the bindings to finish, and the copies whose cloning
+// steps are the bindings' too.
 struct Run<'s> {
     cid: i32,
     caller: i32,
+    maker: i32,
     mode: u32,
     doc: Option<v8::Local<'s, v8::Object>>,
     steps: v8::Local<'s, v8::Array>,
@@ -42,6 +44,12 @@ struct Run<'s> {
     bindings: BindingsSteps,
     // Whether it cut any data (a change of children is in `changes`).
     cut_any: bool,
+}
+
+// The realm the document `doc`'s object is of, realm `cid` for none.
+fn maker_in(scope: &mut v8::PinScope<'_, '_>, doc: Option<v8::Local<'_, v8::Object>>, cid: i32) -> i32 {
+    let doc = doc.and_then(|d| crate::node_handle::nid_of(scope, d.into()));
+    doc.and_then(|d| crate::node_handle::maker_of(scope, d)).unwrap_or(cid)
 }
 
 // What a run has left to do, the last first: a list of its own, as a partially contained child nests deeper than the
@@ -83,7 +91,7 @@ impl<'s> Run<'s> {
     // A new fragment, in the node document of what the run makes.
     fn fragment(&mut self, scope: &mut v8::PinScope<'s, '_>) -> NodeId {
         let id = realm(scope, self.cid).create(NodeData::of_kind(NodeKind::Fragment, Vec::new()), None);
-        self.held.push(crate::node_handle::bare(scope, id, self.doc, self.caller));
+        self.held.push(crate::node_handle::bare(scope, id, self.doc, self.maker));
         id
     }
     // `nodes` appended to `parent`, each taken out of the parent it has first (DOM "insert" step 6's adoption: a
@@ -110,7 +118,7 @@ impl<'s> Run<'s> {
     }
     // A copy of `src` (its descendants with it, `deep`).
     fn copy(&mut self, scope: &mut v8::PinScope<'s, '_>, src: NodeId, deep: bool) -> Option<NodeId> {
-        clone_into(scope, self.cid, self.caller, src, None, deep, self.doc, &mut self.held, &mut self.bindings)
+        clone_into(scope, self.cid, self.maker, src, None, deep, self.doc, &mut self.held, &mut self.bindings)
     }
     // A copy of the character data `node` holding its data from `from` to `to`.
     fn slice(&mut self, scope: &mut v8::PinScope<'s, '_>, node: NodeId, from: u32, to: u32) -> Option<NodeId> {
@@ -264,7 +272,8 @@ fn process_range_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     };
     // (…the steps re-rooted in this scope, as the run's other handles are)
     let steps = v8::Local::new(scope, steps);
-    let mut run = Run { cid, caller, mode, doc, steps, held: Vec::new(), changes: Vec::new(), bindings: Vec::new(), cut_any: false };
+    let maker = maker_in(scope, doc, cid);
+    let mut run = Run { cid, caller, maker, mode, doc, steps, held: Vec::new(), changes: Vec::new(), bindings: Vec::new(), cut_any: false };
     let frag = (mode != DELETE).then(|| run.fragment(scope));
     // (…what changed handed back whatever stopped it — a cut a script's steps had made impossible: the changes made are
     // the bindings' to finish, and the range collapses to its start)
@@ -315,7 +324,7 @@ pub(crate) fn delete<'s>(
     ec: NodeId,
     eo: u32,
 ) -> Option<(Vec<Change>, bool)> {
-    let mut run = Run { cid, caller, mode: DELETE, doc: None, steps, held: Vec::new(), changes: Vec::new(), bindings: Vec::new(), cut_any: false };
+    let mut run = Run { cid, caller, maker: cid, mode: DELETE, doc: None, steps, held: Vec::new(), changes: Vec::new(), bindings: Vec::new(), cut_any: false };
     run.process(scope, sc, so, ec, eo, None)?;
     let any = run.cut_any || !run.changes.is_empty();
     Some((run.changes, any))
@@ -458,7 +467,8 @@ fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         _ => crate::editing::document_of(scope, sc),
     };
     let steps = v8::Local::new(scope, steps);
-    let mut run = Run { cid, caller: cid, mode: EXTRACT, doc, steps, held: Vec::new(), changes: Vec::new(), bindings: Vec::new(), cut_any: false };
+    let maker = maker_in(scope, doc, cid);
+    let mut run = Run { cid, caller: cid, maker, mode: EXTRACT, doc, steps, held: Vec::new(), changes: Vec::new(), bindings: Vec::new(), cut_any: false };
     let frag = run.fragment(scope);
     let refusal = match surround(scope, &mut run, range, (sc, so), (ec, eo), frag, new_parent) {
         Ok(()) => v8::null(scope).into(),

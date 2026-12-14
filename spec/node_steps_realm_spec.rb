@@ -69,7 +69,7 @@ RSpec.describe "a node's steps, by the realm they are of" do
 
   # …and a frame's node adopted into the parent's document is still the frame's: the text a step of it makes too
   # (Chrome: the frame's).
-  it "makes an adopted frame node's text in the frame" do
+  it "makes an adopted frame node's objects in the frame" do
     session.visit '/'
     expect(session.evaluate_script("document.getElementById('fr').contentDocument.body.textContent")).to eq('frame')
     got = session.evaluate_script(<<~JS)
@@ -82,10 +82,21 @@ RSpec.describe "a node's steps, by the realm they are of" do
         const r = [proto(e.firstChild)];
         Element.prototype.insertAdjacentText.call(e, 'beforeend', 'y');
         r.push(proto(e.lastChild), proto(HTMLTemplateElement.prototype.__lookupGetter__('content').call(t)));
+        HTMLElement.prototype.__lookupSetter__('innerText').call(e, 'a\\nb');
+        r.push(proto(e.firstChild), proto(e.childNodes[1]));
+        const table = fd.createElement('table');
+        document.body.append(table);
+        r.push(proto(table.insertRow()), proto(HTMLTableElement.prototype.createTBody.call(table)));
+        // …and the events fired at it (DOM "fire an event": Chrome and Firefox make them the parent's)
+        const form = fd.createElement('form');
+        document.body.append(form);
+        for (const type of ['reset', 'formdata']) form.addEventListener(type, (e) => r.push(proto(e)));
+        HTMLFormElement.prototype.reset.call(form);
+        new FormData(form);
         return r;
       })()
     JS
-    expect(got).to eq(%w[F F F])
+    expect(got).to eq(%w[F F F F F F F F F])
   end
 
   # …a removed frame's node too, kept by the parent: its realm's steps are the ones it was made with, gone frame or not.
@@ -163,7 +174,11 @@ RSpec.describe "a node's steps, by the realm they are of" do
     expect(session.evaluate_script(<<~JS)).to eq([])
       (() => {
         const fw = document.getElementById('fr').contentWindow, fd = fw.document, wrong = [];
-        const made = (tag) => fd.body.appendChild(fd.createElement(tag));
+        const made = (tag, markup = '') => {
+          const el = fd.body.appendChild(fd.createElement(tag));
+          el.innerHTML = markup;
+          return el;
+        };
         const check = (name, object, again) => {
           if (!(object instanceof fw.Object)) wrong.push(name);
           if (again !== undefined && object !== again) wrong.push(name + ' twice');
@@ -195,7 +210,57 @@ RSpec.describe "a node's steps, by the realm they are of" do
           check(name, Element.prototype[name].apply(el, args));
         }
         check('getElementsByName', Document.prototype.getElementsByName.call(fd, 'a'));
-        check('cloneRange', Range.prototype.cloneRange.call(fd.createRange()));
+        const selecting = (markup) => {
+          const range = fd.createRange();
+          range.selectNodeContents(made('div', markup));
+          return range;
+        };
+        for (const name of ['cloneRange', 'cloneContents', 'extractContents', 'getClientRects', 'getBoundingClientRect']) {
+          check(name, Range.prototype[name].call(selecting('<p>a<b>b</b></p>')));
+        }
+        check('cloneContents child', Range.prototype.cloneContents.call(selecting('<p>a<b>b</b></p>')).firstChild.lastChild);
+        check('createContextualFragment', Range.prototype.createContextualFragment.call(selecting('a'), '<b>').firstChild);
+        // …those a table's, a media element's, a canvas's, an SVG element's and a document's members make,
+        check('createCaption', HTMLTableElement.prototype.createCaption.call(made('table')));
+        check('insertRow', HTMLTableElement.prototype.insertRow.call(made('table')));
+        check('insertCell', HTMLTableRowElement.prototype.insertCell.call(made('tr')));
+        for (const name of ['buffered', 'seekable', 'played']) check(name, Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name).get.call(made('video')));
+        check('getContext', HTMLCanvasElement.prototype.getContext.call(made('canvas'), '2d'));
+        const rect = svg.appendChild(fd.createElementNS('http://www.w3.org/2000/svg', 'rect'));
+        rect.setAttribute('width', 9);
+        rect.setAttribute('height', 9);
+        for (const name of ['createSVGPoint', 'createSVGMatrix', 'createSVGRect']) check(name, SVGSVGElement.prototype[name].call(svg));
+        for (const name of ['getBBox', 'getCTM', 'getScreenCTM']) check(name, SVGGraphicsElement.prototype[name].call(rect));
+        check('getPointAtLength', SVGGeometryElement.prototype.getPointAtLength.call(rect, 1));
+        check('animate', Element.prototype.animate.call(made('p'), [{opacity: 0}], 100));
+        fw.customElements.define('x-ce', class extends fw.HTMLElement {});
+        check('attachInternals', HTMLElement.prototype.attachInternals.call(made('x-ce')));
+        check('evaluate', Document.prototype.evaluate.call(fd, '//p', fd));
+        check('createExpression', Document.prototype.createExpression.call(fd, '//p'));
+        const decoded = HTMLImageElement.prototype.decode.call(made('img'));
+        decoded.catch(() => {});
+        check('decode', decoded);
+        // …and the events its members fire at it.
+        const fired = (node, type, at, Interface, member) => {
+          let event = null;
+          at.addEventListener(type, (e) => { event = e; e.preventDefault(); }, {once: true});
+          Interface.prototype[member].call(node);
+          check(member + ' ' + type, event);
+        };
+        const form = made('form', '<input required>'), input = form.firstChild;
+        fired(form, 'reset', form, HTMLFormElement, 'reset');
+        for (const name of ['checkValidity', 'reportValidity']) {
+          fired(form, 'invalid', input, HTMLFormElement, name);
+          fired(input, 'invalid', input, HTMLInputElement, name);
+        }
+        input.value = 'a';
+        fired(form, 'submit', form, HTMLFormElement, 'requestSubmit');
+        const popover = made('p');
+        popover.popover = 'auto';
+        fired(popover, 'beforetoggle', popover, HTMLElement, 'showPopover');
+        const dialog = made('dialog');
+        dialog.showModal();
+        fired(dialog, 'cancel', dialog, HTMLDialogElement, 'requestClose');
         for (const refused of [document, document.createElement('p').attachShadow({mode: 'open'})]) {
           try {
             Document.prototype.adoptNode.call(fd, refused);

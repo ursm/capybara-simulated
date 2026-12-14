@@ -58,7 +58,7 @@ fn pad<'s>(
     let cid = crate::dom::dom(scope).arena.get(select).map(|n| n.realm)?;
     let (mut made, mut held) = (Vec::new(), Vec::new());
     for _ in 0..count {
-        let (option, handle) = crate::editing::make_element(scope, cid, caller, select, "option");
+        let (option, handle) = crate::editing::make_element(scope, cid, select, "option");
         made.push(option);
         held.push(handle);
     }

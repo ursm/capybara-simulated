@@ -4026,7 +4026,7 @@ fn import_node(
     if let (Some(engine), Some(p)) = (engine, parent) {
         engine.children_changed(arena, p);
     }
-    crate::node_handle::bind(scope, args.get(5), id);
+    crate::node_handle::bind(scope, args.get(5), id, cid);
     set_nid(scope, &mut rv, id);
 }
 
@@ -4072,7 +4072,7 @@ fn create_node(
     if let (Some(engine), Some(p)) = (engine, parent) {
         engine.children_changed(arena, p);
     }
-    crate::node_handle::bind(scope, args.get(5), id);
+    crate::node_handle::bind(scope, args.get(5), id, cid);
     set_nid(scope, &mut rv, id);
 }
 

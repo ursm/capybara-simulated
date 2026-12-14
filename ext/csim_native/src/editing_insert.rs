@@ -290,14 +290,15 @@ impl<'s> Edit<'s, '_> {
         Some(())
     }
     pub(crate) fn element(&mut self, scope: &mut v8::PinScope<'_, '_>, near: NodeId, name: &str) -> NodeId {
-        let (id, held) = make_element(scope, self.cid, self.caller, near, name);
+        let (id, held) = make_element(scope, self.cid, near, name);
         self.held.push(held);
         id
     }
     // A copy of `src` alone — attributes, `id` too (Chrome) — its cloning steps the bindings' to run where it has them.
     fn copy(&mut self, scope: &mut v8::PinScope<'_, '_>, src: NodeId) -> Option<NodeId> {
         let doc = crate::editing::document_of(scope, src);
-        crate::cloning::clone_into(scope, self.cid, self.caller, src, None, false, doc, self.held, self.copies)
+        let maker = crate::node_handle::maker_of(scope, src).unwrap_or(self.cid);
+        crate::cloning::clone_into(scope, self.cid, maker, src, None, false, doc, self.held, self.copies)
     }
 
     // A fragment's children `kids` at the caret, and `descendants` all they hold (the Editing draft's insertHTML; a paste's
@@ -548,7 +549,7 @@ impl<'s> Edit<'s, '_> {
         } else {
             let before = arena.get(node)?.children.get(offset as usize).copied();
             let placeholder = before.filter(|&b| placeholder(arena, b));
-            let (made, held) = make(scope, self.cid, self.caller, node, NodeData::of_kind(NodeKind::Text, text.to_vec()));
+            let (made, held) = make(scope, self.cid, node, NodeData::of_kind(NodeKind::Text, text.to_vec()));
             self.held.push(held);
             self.insert(scope, node, &[made], before)?;
             if let Some(br) = placeholder {

@@ -102,7 +102,8 @@ pub(crate) struct NodeHandle {
     // …and, for a shadow root, whether it keeps its null registry as it is adopted (a declarative
     // `shadowrootcustomelementregistry` root's: HTML "keep custom element registry null").
     keep_null: Cell<bool>,
-    // The realm whose code made a node the engine made (`bare`), whose factory makes its object (`object_of`).
+    // The realm the node's object is of: the one whose code made it (`bind`), or — a node the engine made (`bare`) —
+    // whose factory makes it (`object_of`).
     maker: Cell<i32>,
 }
 
@@ -345,9 +346,10 @@ fn fresh() -> NodeHandle {
 }
 
 // The handle of a node the ENGINE made (`RealmArena::create`), which has no object until the page is handed it
-// (`object_of`): bound to slot `nid`, its node document `doc`'s, made by realm `maker`'s code. The Persistent returned holds it while the engine holds
-// the node — a collection in between would take it, held by nothing else yet; then the tree's edges hold it, once it is
-// in one, and its object once it has one; and otherwise it is collected, and its slot freed, as any node's is.
+// (`object_of`): bound to slot `nid`, its node document `doc`'s, its object to be of realm `maker`. The Persistent
+// returned holds it while the engine holds the node — a collection in between would take it, held by nothing else yet;
+// then the tree's edges hold it, once it is in one, and its object once it has one; and otherwise it is collected, and
+// its slot freed, as any node's is.
 pub(crate) fn bare(scope: &mut v8::PinScope<'_, '_>, nid: NodeId, doc: Option<v8::Local<'_, v8::Object>>, maker: i32) -> v8::cppgc::Persistent<NodeHandle> {
     let heap = scope.get_cpp_heap().expect("the engine makes nodes only on an isolate with a C++ heap");
     // SAFETY: the handle is moved onto the cppgc heap and held by the Persistent before anything else allocates.
@@ -357,6 +359,12 @@ pub(crate) fn bare(scope: &mut v8::PinScope<'_, '_>, nid: NodeId, doc: Option<v8
     h.maker.set(maker);
     attach(scope, &held, h, nid);
     held
+}
+
+// The realm the object of the node `id` is of — its relevant realm, which is what a step of it makes objects in,
+// whichever realm's code calls it (Web IDL; Chrome) — none for a node of no handle.
+pub(crate) fn maker_of(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> Option<i32> {
+    crate::dom::dom(scope).arena.get(id)?.link.handle().map(|h| h.maker.get())
 }
 
 // What holds a node's handle while the engine holds the node — one whose object the page made — or None where it has
@@ -405,11 +413,14 @@ pub(crate) fn node_document_of(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> 
     document_nid(scope, object)
 }
 
-// Bind the node `value` is the object of to slot `nid` — a no-op for an object that is no node's.
-pub(crate) fn bind(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>, nid: NodeId) {
+// Bind the node `value` is the object of, which realm `maker`'s code made, to slot `nid` — a no-op for an object that
+// is no node's.
+pub(crate) fn bind(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>, nid: NodeId, maker: i32) {
     let Some(ptr) = handle_of(scope, value) else { return };
     // SAFETY: the handle lives while its object does, which the caller holds.
-    attach(scope, &ptr, unsafe { ptr.as_ref() }, nid);
+    let h = unsafe { ptr.as_ref() };
+    h.maker.set(maker);
+    attach(scope, &ptr, h, nid);
 }
 // …the handle `ptr` points at (`h`) to slot `nid`: the slot holds it (weakly), its edges in the tree written as the
 // slot's are, and it frees the slot when it goes.

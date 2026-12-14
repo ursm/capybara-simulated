@@ -30,20 +30,20 @@ fn runs(units: &[u16]) -> Vec<&[u16]> {
     runs
 }
 
-// The rendered text fragment's nodes, in `near`'s node document and of realm `cid`'s interfaces — the element's, whose
-// setter in whichever realm made them (Chrome and Firefox: a frame's setter called on the page's element makes the page's
-// Text and `<br>`) — a Text of each run but an empty one, a `<br>` between each two; and what holds their handles until a
+// The rendered text fragment's nodes, in `near`'s node document and of its realm's interfaces, whichever realm's setter
+// makes them (Chrome and Firefox: a frame's setter called on the page's element makes the page's Text and `<br>`) — a
+// Text of each run but an empty one, a `<br>` between each two; and what holds their handles until a
 // tree does.
 fn fragment_nodes(scope: &mut v8::PinScope<'_, '_>, cid: i32, near: NodeId, units: &[u16]) -> (Vec<NodeId>, Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>) {
     let (mut nodes, mut held) = (Vec::new(), Vec::new());
     for (i, run) in runs(units).into_iter().enumerate() {
         if i > 0 {
-            let (br, handle) = crate::editing::make_br(scope, cid, cid, near);
+            let (br, handle) = crate::editing::make_br(scope, cid, near);
             nodes.push(br);
             held.push(handle);
         }
         if !run.is_empty() {
-            let (text, handle) = crate::editing::make(scope, cid, cid, near, NodeData::of_kind(NodeKind::Text, run.to_vec()));
+            let (text, handle) = crate::editing::make(scope, cid, near, NodeData::of_kind(NodeKind::Text, run.to_vec()));
             nodes.push(text);
             held.push(handle);
         }
@@ -91,7 +91,7 @@ fn set_outer_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let (next, previous) = (arena.sibling(element, 1), arena.sibling(element, -1));
     let (mut nodes, mut held) = fragment_nodes(scope, cid, element, &units);
     if nodes.is_empty() {
-        let (text, handle) = crate::editing::make(scope, cid, cid, element, NodeData::of_kind(NodeKind::Text, Vec::new()));
+        let (text, handle) = crate::editing::make(scope, cid, element, NodeData::of_kind(NodeKind::Text, Vec::new()));
         nodes.push(text);
         held.push(handle);
     }

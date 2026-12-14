@@ -322,7 +322,7 @@ fn join<'s>(
         };
         remove_emptied_up(scope, cid, caller, steps, end_block, start_block, changes)?;
         if let Some(after) = after {
-            let (br, held) = make_br(scope, cid, caller, parent);
+            let (br, held) = make_br(scope, cid, parent);
             changes.push(crate::mutation::insert(scope, cid, caller, parent, &[br], Some(after), steps)?);
             drop(held);
         }
@@ -469,7 +469,7 @@ fn tidy<'s>(
     }
     let arena = realm(scope, cid);
     if arena.get(start_block).is_some_and(|n| n.children.is_empty()) {
-        let (br, held) = make_br(scope, cid, caller, start_block);
+        let (br, held) = make_br(scope, cid, start_block);
         changes.push(crate::mutation::insert(scope, cid, caller, start_block, &[br], None, steps)?);
         drop(held);
         return Some((start_block, 0));

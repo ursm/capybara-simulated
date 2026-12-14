@@ -171,7 +171,7 @@ pub(crate) fn answer<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, made: Optio
 // createCaption / createTHead / createTFoot answers — its first of that name, or a new one where it goes — its
 // createTBody's (a new body after its last), its insertRow's (a new row at `index` among its rows, −1 the end: after the
 // last, or — none yet — in its last body, a new one where it has none), a section's insertRow's, a row's insertCell's;
-// each new element an HTML one of its node document, made by the calling realm's code.
+// each new element an HTML one of its node document, of its realm (editing.rs `make`).
 fn table_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let part = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
@@ -220,7 +220,7 @@ fn table_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         None => match realm(scope, cid).children_named(id, "tbody").last() {
             Some(&body) => (body, None),
             None => {
-                let (body, handle) = crate::editing::make_element(scope, cid, caller, id, "tbody");
+                let (body, handle) = crate::editing::make_element(scope, cid, id, "tbody");
                 held.push(handle);
                 let Some(change) = crate::mutation::insert(scope, cid, caller, id, &[body], None, steps) else { return };
                 changes.push(change);
@@ -228,7 +228,7 @@ fn table_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
             }
         },
     };
-    let (made, handle) = crate::editing::make_element(scope, cid, caller, id, tag);
+    let (made, handle) = crate::editing::make_element(scope, cid, id, tag);
     held.push(handle);
     let Some(change) = crate::mutation::insert(scope, cid, caller, parent, &[made], before, steps) else { return };
     changes.push(change);

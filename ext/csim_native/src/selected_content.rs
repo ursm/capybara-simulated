@@ -315,10 +315,11 @@ fn update_selected_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
             continue;
         }
         let doc = crate::editing::document_of(scope, target);
+        let maker = crate::node_handle::maker_of(scope, target).unwrap_or(cid);
         let mut clones = Vec::new();
         for kids in &sources {
             let parent = if multiple {
-                let (div, hold) = crate::editing::make_element(scope, cid, caller, target, "div");
+                let (div, hold) = crate::editing::make_element(scope, cid, target, "div");
                 held.push(hold);
                 clones.push(div);
                 Some(div)
@@ -327,7 +328,7 @@ fn update_selected_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
             };
             for &c in kids {
                 // (…a copy not made — its factory threw — ends the update: what it changed so far the op's answer)
-                let Some(copy) = crate::cloning::clone_into(scope, cid, caller, c, parent, true, doc, &mut held, &mut copies) else { break 'targets };
+                let Some(copy) = crate::cloning::clone_into(scope, cid, maker, c, parent, true, doc, &mut held, &mut copies) else { break 'targets };
                 if parent.is_none() {
                     clones.push(copy);
                 }

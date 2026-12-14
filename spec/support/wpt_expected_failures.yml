@@ -57405,11 +57405,6 @@ web-animations/interfaces/Animatable/animate-no-browsing-context.html:
   a browsing context leaves it in the pending state
 - The timeline associated with an animation trigger on an element in a document without
   a browsing context is inactive
-web-animations/interfaces/Animatable/animate.html:
-- Element.animate() creates an Animation object in the relevant realm of the target
-  element
-- Element.animate() creates an Animation object with a KeyframeEffect that is created
-  in the relevant realm of the target element
 web-animations/interfaces/Animatable/getAnimations-pseudoElement-option-on-view-transition.html:
 - Returns view transition animations with pseudoElement option
 web-animations/interfaces/Animatable/getAnimations.html:
