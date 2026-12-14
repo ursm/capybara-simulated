@@ -888,47 +888,30 @@ fn total(tracks: &[f64], gap: f64) -> f64 {
     tracks.iter().sum::<f64>() + gap * (tracks.len() as f64 - 1.0).max(0.0)
 }
 
-// What a pass keeps for its grids (installed by `layout_block`, as `IwMemo` is):
-#[derive(Default)]
-struct Kept {
-    // Which records have a percentage height, or a width a ratio makes of a height they are stretched to, in them or
-    // under them — the only ones whose width may hang on the height of the grid area they are in. Found the first time a
-    // grid asks.
-    height_readers: Option<Vec<bool>>,
-    // How tall an item with content of its own came out each time it was laid out to size its rows, by the record and the
-    // width it was laid out with: a grid is laid out again at the height its own parent gives it, and its rows ask the
-    // same of its items, at each width its columns come to (a grid in a grid in a grid … would lay the innermost out
-    // twice as often each level down).
-    row_heights: std::collections::HashMap<usize, Vec<RowHeight>>,
-}
-#[derive(Clone, Copy)]
-struct RowHeight {
-    item: Input,
-    w: f64,
-    height: f64,
-    // …whether a percentage in it found no height to be of
-    indefinite: bool,
-}
+// Which records of a pass have a percentage height, or a width a ratio makes of a height they are stretched to, in them or
+// under them — the only ones whose width may hang on the height of the grid area they are in. Found the first time a
+// grid asks (installed by `layout_block`, as `IwMemo` is).
+type HeightReaders = Option<Vec<bool>>;
 thread_local! {
-    static KEPT: std::cell::RefCell<Option<Kept>> = const { std::cell::RefCell::new(None) };
+    static HEIGHT_READERS: std::cell::RefCell<Option<HeightReaders>> = const { std::cell::RefCell::new(None) };
 }
-pub(super) struct GridMemo(Option<Kept>);
+pub(super) struct GridMemo(Option<HeightReaders>);
 impl GridMemo {
     pub(super) fn install() -> Self {
-        GridMemo(KEPT.with(|m| m.borrow_mut().replace(Kept::default())))
+        GridMemo(HEIGHT_READERS.with(|m| m.borrow_mut().replace(None)))
     }
 }
 impl Drop for GridMemo {
     fn drop(&mut self) {
-        KEPT.with(|m| *m.borrow_mut() = self.0.take());
+        HEIGHT_READERS.with(|m| *m.borrow_mut() = self.0.take());
     }
 }
 fn reads_height(i: usize, inputs: &[Cell<Input>]) -> bool {
-    KEPT.with(|m| {
+    HEIGHT_READERS.with(|m| {
         let mut m = m.borrow_mut();
         // (…outside a pass — the unit tests — every one may)
-        let Some(kept) = m.as_mut() else { return true };
-        let readers = kept.height_readers.get_or_insert_with(|| {
+        let Some(readers) = m.as_mut() else { return true };
+        let readers = readers.get_or_insert_with(|| {
             let mut reads = vec![false; inputs.len()];
             for (k, n) in inputs.iter().enumerate().rev() {
                 let n = n.get();
@@ -960,20 +943,11 @@ impl Pass<'_> {
         if is_auto(area_h) || !reads_height(c, self.inputs) {
             return ask();
         }
-        let mut end = c;
-        while let Some(&last) = self.children[end].last() {
-            end = last;
-        }
-        // (…held for the question, with the percentage heights it resolves under it)
-        let held: Vec<_> = (c..=end).map(|k| (k, self.inputs[k].get())).filter(|(k, n)| *k == c || n.pct_h_decl).collect();
-        let item = held[0].1.with_percent_heights(area_h);
+        let item = self.inputs[c].get().with_percent_heights(area_h);
         let stretched = is_auto(item.height) && matches!(item.grid_self[1], GRID_STRETCH | GRID_BY_RATIO);
-        self.inputs[c].set(if stretched { item.with_imposed_height(stretched_height(&item, area_h)) } else { item });
-        let answer = ask();
-        for (k, record) in held {
-            self.inputs[k].set(record);
-        }
-        answer
+        let mut held = Held::new(self.inputs);
+        held.hold(c, if stretched { item.with_imposed_height(stretched_height(&item, area_h)) } else { item });
+        ask()
     }
     // What each item asks of the columns it spans, its area as tall as `area_h` says; None where a width is not
     // measured.
@@ -1116,7 +1090,7 @@ impl<'a> Laid<'a> {
         Sized::new(tracks, self.gaps[1], self.rows_room.size, n.grid_align)
     }
     // …with what the items ask of them: as tall as they are at their columns' widths (§11.1, step 2).
-    fn size_rows(&self, n: &Input, columns: &Sized, laid_out: &mut [LaidItem], boxes: &mut [Box], failed: &std::cell::Cell<bool>) -> (Vec<Contribution>, Sized) {
+    fn size_rows(&self, n: &Input, columns: &Sized, laid_out: &mut [Option<LaidItem>], boxes: &mut [Box], failed: &std::cell::Cell<bool>) -> (Vec<Contribution>, Sized) {
         let pass @ Pass { inputs, runs, run_texts, grids, children } = self.pass;
         let rows = &self.tracks[1];
         let mut items = Vec::with_capacity(self.kids.len());
@@ -1130,28 +1104,11 @@ impl<'a> Laid<'a> {
             let item = inputs[c].get().on_basis(area_w, f64::NAN);
             inputs[c].set(item);
             let w = item_width(c, &item, [area_w, f64::NAN], pass, failed);
-            let nested = !children[c].is_empty();
-            let kept = if nested { KEPT.with(|m| m.borrow().as_ref()?.row_heights.get(&c)?.iter().find(|k| k.w == w && k.item.same(&item)).copied()) } else { None };
-            let height = match kept {
-                Some(RowHeight { height, indefinite, .. }) => {
-                    // (…in no box: only its height is known, and that a percentage in it found none to be of)
-                    laid_out[k].measured = false;
-                    INDEF_PCT_H_READS.with(|n| n.set(n.get() + indefinite as u64));
-                    height
-                }
-                None => {
-                    let reads = INDEF_PCT_H_READS.with(|n| n.get());
-                    measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-                    let indefinite = INDEF_PCT_H_READS.with(|n| n.get()) != reads;
-                    laid_out[k] = LaidItem { measured: true, w, indefinite };
-                    if nested {
-                        KEPT.with(|m| if let Some(m) = m.borrow_mut().as_mut() { m.row_heights.entry(c).or_default().push(RowHeight { item, w, height: boxes[c].h, indefinite }); });
-                    }
-                    boxes[c].h
-                }
-            };
+            let reads = INDEF_PCT_H_READS.with(|n| n.get());
+            let (_, stands) = measure_box(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
+            laid_out[k] = Some(LaidItem { stands, w, indefinite: INDEF_PCT_H_READS.with(|n| n.get()) != reads });
             let margins = Input::m(item.mt) + Input::m(item.mb);
-            let outer = height + margins;
+            let outer = boxes[c].h + margins;
             let to_border = |v: f64| if item.border_box { v.max(item.edges_y()) } else { v + item.edges_y() };
             let floor = if item.pct_size(4) { 0.0 } else { item.min_h };
             let minimum = minimum_contribution(outer, !is_auto(item.height) || item.height_kw, (!is_auto(floor)).then(|| to_border(floor) + margins), item.scrolls_y, item.edges_y() + margins, down, rows, self.gaps[1]);
@@ -1242,7 +1199,7 @@ pub(super) fn measure_grid(
         failed.set(true);
         return margins(&n);
     };
-    let mut laid_out = vec![LaidItem::default(); laid.kids.len()];
+    let mut laid_out = vec![None; laid.kids.len()];
     let mut columns = laid.size_columns(&n, &wanted, content_w);
     let (mut asked, mut rows) = laid.size_rows(&n, &columns, &mut laid_out, boxes, failed);
     // (…again where an item's width hangs on its area's height, at the heights the rows have now)
@@ -1282,17 +1239,20 @@ pub(super) fn measure_grid(
         // (…laid out as it was to size the rows where it comes out the same: at the same width, with no percentage in it
         // that its area's height now answers, and as tall as its area stretches it — or a block of flow content, whose
         // height places nothing in it)
-        let as_was = laid_out[k].measured && laid_out[k].w == item_w && !laid_out[k].indefinite && !item.pct_h_decl;
+        let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl);
         let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0);
-        if as_was && stretched && flows {
-            let to_border = |v: f64| if is_auto(v) || item.border_box { v } else { v + item.edges_y() };
-            boxes[c].h = clamp_min_max(room, to_border(item.min_h), to_border(item.max_h)).max(0.0);
-            boxes[c].clamped_h = false;
-        } else if !(as_was && (!stretched || boxes[c].h == room)) {
-            if stretched {
-                measure_stretched(c, item_w, room, inputs, runs, run_texts, grids, children, boxes, failed);
-            } else {
+        if stretched && !(as_was.is_some() && (flows || boxes[c].h == room)) {
+            measure_stretched(c, item_w, room, inputs, runs, run_texts, grids, children, boxes, failed);
+        } else {
+            if !as_was.is_some_and(|laid| laid.stands) {
                 measure(c, item_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            }
+            if stretched {
+                if flows {
+                    let to_border = |v: f64| if is_auto(v) || item.border_box { v } else { v + item.edges_y() };
+                    boxes[c].h = clamp_min_max(room, to_border(item.min_h), to_border(item.max_h)).max(0.0);
+                }
+                boxes[c].clamped_h = false;
             }
         }
         let auto = item.auto_margins;
@@ -1342,11 +1302,11 @@ pub(super) fn measure_grid(
 fn stretched_height(item: &Input, area_h: f64) -> f64 {
     (area_h - Input::m(item.mt) - Input::m(item.mb)).max(item.edges_y())
 }
-// How an item was last laid out to size the rows: whether it was, how wide, and whether a percentage in it found no
-// height to be of.
-#[derive(Clone, Copy, Default)]
+// How an item was last measured to size the rows: whether its contents stand so, how wide, and whether a percentage in it
+// found no height to be of.
+#[derive(Clone, Copy)]
 struct LaidItem {
-    measured: bool,
+    stands: bool,
     w: f64,
     indefinite: bool,
 }

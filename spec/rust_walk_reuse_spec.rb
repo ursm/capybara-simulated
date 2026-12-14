@@ -54,6 +54,28 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     expect(s.evaluate_script("(document.body.offsetHeight, f.style.float = 'left', document.body.offsetHeight)")).to eq(s.evaluate_script('document.body.offsetHeight'))
   end
 
+  # …and so is what a pass keeps of a box it asks about more than once (`layout.rs`, "The answers of a pass"): laid out
+  # afresh with nothing kept, the page is the same, before and after a change in it.
+  it 'answers for a box as laying it out again does' do
+    ENV['CSIM_NL_REUSE_VERIFY'] = '1'
+    column = 'display:flex;flex-direction:column'
+    shapes = [
+      %(<div style="display:grid;grid-template-rows:minmax(20px,1fr) auto"><div></div><div style="#{column};min-height:40px"><p class="t">a</p><div style="min-height:50%"></div></div></div>),
+      %(<div style="display:flex;height:150px"><div style="#{column};flex:1"><div class="t" style="flex:1"><div style="height:50%">a</div></div><div style="flex:1 1 auto;max-height:30px">b</div></div></div>),
+      %(<div style="display:flex"><div style="display:grid;flex:1"><div style="height:100%"><div class="t" style="float:left;height:30px">a</div></div></div><div>b<br>c</div></div>),
+      %(<table style="height:90px"><tr><td><div style="display:flex;height:100%"><div class="t">a</div></div><td>b<br>c</table>),
+      %(<div><div style="float:left;height:30px">f</div><p>a</p><div style="display:flow-root"><p class="t">b</p></div><div style="clear:both">c</div></div>),
+      %(<div style="display:flex;align-items:baseline"><div style="display:inline-grid;min-height:40px"><div class="t" style="aspect-ratio:2">a</div></div><div style="font-size:30px">b</div></div>)
+    ]
+    s = session(shapes.map {|shape| "<div>#{shape}</div>" }.join)
+    got = s.evaluate_script(<<~JS)
+      [...document.querySelectorAll('.t')].flatMap((t) => [
+        ['fontSize', '24px'], ['minHeight', '50%'], ['display', 'flex'], ['height', '10px']
+      ].map(([property, value]) => { t.style[property] = value; return document.body.offsetHeight; }))
+    JS
+    expect(got.size).to eq(shapes.size * 4)   # …each a pass that threw nothing
+  end
+
   # …and not WALKED again either: a row whose flat subtree nothing changed in since the last pass (its stamp), whose
   # walk reads nothing outside it that moved, is spliced back from that pass — each of the rows but the edited one, two
   # records apiece.

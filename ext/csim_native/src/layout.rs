@@ -1235,6 +1235,18 @@ pub(crate) enum Outcome {
     LaidOut(Laid),
     Unsupported,
 }
+impl Outcome {
+    // What a pass laid out otherwise than `o`, the same records laid out again: None where it did not.
+    pub(crate) fn differs_from(&self, o: &Outcome) -> Option<String> {
+        let (Outcome::LaidOut(a), Outcome::LaidOut(b)) = (self, o) else {
+            return matches!((self, o), (Outcome::LaidOut(_), _) | (_, Outcome::LaidOut(_))).then(|| "declined, or laid out, one time alone".to_owned());
+        };
+        if let Some(k) = (0..a.boxes.len()).find(|&k| a.boxes[k] != b.boxes[k]) {
+            return Some(format!("record {k} box {:?}, laid out afresh {:?}", a.boxes[k], b.boxes[k]));
+        }
+        (a.frags != b.frags).then(|| "fragments laid out otherwise afresh".to_owned())
+    }
+}
 pub(crate) struct Laid {
     pub(crate) boxes: Vec<Box>,
     pub(crate) frags: Vec<FragRow>,
@@ -1553,9 +1565,9 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
 // height is the children's stacked height (plus this box's own vertical edges).
 // A NaN origin is a pass root the layout places ITSELF — the document's body against the initial containing block
 // `root_cb_w` wide, from its right edge where that is where the block starts (`root_from_right`: an rtl or a vertical-rl
-// principal writing mode) — where anything else is handed its origin.
+// principal writing mode) — where anything else is handed its origin. Nothing of it is kept, for a later pass or within
+// this one.
 #[allow(clippy::too_many_arguments)]
-#[cfg(test)]
 pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_from_right: bool) -> Outcome {
     layout_block_in_place(&mut inputs.to_vec(), runs, run_texts, grids, inlines, maths, root_x, root_y, root_cb_w, root_from_right, None, false)
 }
@@ -1566,7 +1578,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 // …and with the chunks the pass placed, where each root is, and the measures kept of them (`MeasureCache`); `texts` asks
 // for the TEXT PIECES as well (`TextRow`), which only a paint does.
 pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_from_right: bool, kept: Option<(&mut MeasureCache, std::collections::HashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
-    let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check));
+    let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
         return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new() });
     }
@@ -4255,6 +4267,9 @@ pub(crate) struct MeasureCache {
     // again (a geometry read cannot tell a put-back layout from a fresh one).
     pub(crate) put_back: u64,
     pub(crate) kept: u64,
+    // …how many times the passes laid a box out, its contents with it, rather than answering for it: what a nesting that
+    // doubles with its depth shows in, whatever its time.
+    pub(crate) laid_out: u64,
     // …and how many records the kept measures hold between them (see `MEASURED_RECORDS_PER_PASS_RECORD`).
     records: usize,
 }
@@ -4324,6 +4339,7 @@ struct MeasurePass {
     check: bool,
     // …and whether the pass has made room yet (see `MEASURED_RECORDS_PER_PASS_RECORD`).
     evicted: bool,
+    answers: Answers,
 }
 thread_local! {
     static MEASURE_PASS: std::cell::RefCell<Option<MeasurePass>> = const { std::cell::RefCell::new(None) };
@@ -4331,9 +4347,9 @@ thread_local! {
 // The pass's cache, lent to the thread for the pass and handed back when the guard drops.
 struct MeasureCacheGuard<'a>(&'a mut MeasureCache);
 impl<'a> MeasureCacheGuard<'a> {
-    fn install(cache: &'a mut MeasureCache, roots: std::collections::HashMap<usize, ChunkRoot>, check: bool) -> Self {
+    fn install(cache: &'a mut MeasureCache, roots: std::collections::HashMap<usize, ChunkRoot>, check: bool, records: usize) -> Self {
         let taken = std::mem::take(cache);
-        MEASURE_PASS.with(|m| *m.borrow_mut() = Some(MeasurePass { cache: taken, roots, check, evicted: false }));
+        MEASURE_PASS.with(|m| *m.borrow_mut() = Some(MeasurePass { cache: taken, roots, check, evicted: false, answers: Answers::of(records) }));
         MeasureCacheGuard(cache)
     }
 }
@@ -4341,6 +4357,7 @@ impl Drop for MeasureCacheGuard<'_> {
     fn drop(&mut self) {
         if let Some(p) = MEASURE_PASS.with(|m| m.borrow_mut().take()) {
             *self.0 = p.cache;
+            self.0.laid_out += p.answers.laid_out;
         }
     }
 }
@@ -4397,8 +4414,110 @@ fn texts_of(i: usize) -> Vec<TextRow> {
     FRAG_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.texts.as_ref()).and_then(|t| t.get(i).cloned()).unwrap_or_default())
 }
 
-// Measure node `i` — put back where it is a chunk's root measured under these conditions before (see above), laid out
-// afresh (`measure_uncached`) and kept otherwise.
+// ── The answers of a pass ────────────────────────────────────────────────────────────────────────────────────────────
+// A container asks a box more than once: how tall it comes to by itself, then at the height its line or its area gives it
+// — and is asked so itself. Laid out again each time, a box under `n` such containers is laid out 2^n times. So a pass
+// keeps what each box with others in it came to under each set of conditions it was asked under (`Answer`), and lays it
+// out again only where its CONTENTS are wanted and stand as laid out under other conditions: once a layout of its
+// container, however many times it was asked about. A block in its container's flow is asked once anyway, and keeps none
+// (`measure_flowed`).
+//
+// A box's own figures are an `Answer`'s to give; its contents' — their boxes, records and fragments — are kept nowhere
+// but in place, as the last layout of it left them (`Answers::stands`). Only a layout of the box writes those, which
+// ends what stood; what writes them past one — a cell's contents moved to its baseline, a kept measure put back over the
+// boxes in it — says so (`contents_moved`, `measure_chunk`). What its parent writes in the box's OWN row (its place, its
+// margins, a height it is stretched to) is none of them: an answer gives the box's figures anew.
+//
+// The conditions are all that a layout reads from outside the box: the record its parent resolved for it, its width, the
+// height imposed on it and its place in its formatting context's frame — with no float of that context around it, which
+// are too many to key on — every record inside it being written by the layout itself, on the way down.
+struct Asked {
+    record: Input,
+    w: u64,
+    imposed_h: u64,
+    bfc: [u64; 2],
+}
+impl Asked {
+    fn same(&self, o: &Asked) -> bool {
+        self.w == o.w && self.imposed_h == o.imposed_h && self.bfc == o.bfc && self.record.same(&o.record)
+    }
+}
+struct Answer {
+    asked: Asked,
+    laid: Box,
+    info: MInfo,
+    // …the floats that left it for the context around it, and how many indefinite percentage heights were read in it.
+    floats: Vec<FloatItem>,
+    indef: u64,
+    // …and the answer given for the same box before this one, as in `Answers::last`.
+    before: u32,
+}
+struct Answers {
+    given: Vec<Answer>,
+    // By record, in `given`, counted from 1: the last answer given for it, and the one its contents stand as — 0 for none.
+    last: Vec<u32>,
+    stands: Vec<u32>,
+    laid_out: u64,
+}
+// How many answers a pass keeps before it starts afresh: what it forgets it lays out again.
+const ANSWERS_KEPT: usize = 1 << 15;
+impl Answers {
+    fn of(records: usize) -> Answers {
+        Answers { given: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0 }
+    }
+    // What box `i` came to where it was asked the same: its answer, and whether its contents stand as that one left them.
+    fn find(&self, i: usize, asked: &Asked) -> Option<(&Answer, bool)> {
+        let mut at = self.last[i];
+        while at != 0 {
+            let answer = &self.given[at as usize - 1];
+            if answer.asked.same(asked) {
+                return Some((answer, self.stands[i] == at));
+            }
+            at = answer.before;
+        }
+        None
+    }
+    // …and the answer a layout of it has just given, which its contents stand as.
+    fn give(&mut self, i: usize, answer: Answer) {
+        if self.given.len() >= ANSWERS_KEPT {
+            self.given.clear();
+            self.last.fill(0);
+            self.stands.fill(0);
+        }
+        self.given.push(Answer { before: self.last[i], ..answer });
+        self.last[i] = self.given.len() as u32;
+        self.stands[i] = self.last[i];
+    }
+}
+fn with_answers<T>(f: impl FnOnce(&mut Answers) -> T) -> Option<T> {
+    MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| f(&mut p.answers)))
+}
+// Box `i` is laid out: what it was laid out as ends with it.
+fn laying_out(i: usize) {
+    with_answers(|a| {
+        a.stands[i] = 0;
+        a.laid_out += 1;
+    });
+}
+// What moved inside box `i` since it was laid out: its contents stand as no answer.
+fn contents_moved(i: usize) {
+    with_answers(|a| a.stands[i] = 0);
+}
+// Box `i`'s answer to what it is asked, where the pass has one, written in its row: its margins, and whether its contents
+// stand as that layout left them — which `contents` requires.
+fn answered(i: usize, asked: &Asked, contents: bool, boxes: &mut [Box], fc: &mut FloatCtx) -> Option<(MInfo, bool)> {
+    with_answers(|a| {
+        let (answer, stands) = a.find(i, asked).filter(|&(_, stands)| stands || !contents)?;
+        let Box { x, y, used_margins, .. } = boxes[i];
+        boxes[i] = Box { x, y, used_margins, ..answer.laid };
+        fc.items.extend_from_slice(&answer.floats);
+        INDEF_PCT_H_READS.with(|n| n.set(n.get() + answer.indef));
+        Some((answer.info, stands))
+    })
+    .flatten()
+}
+
+// Measure node `i`: its box, and its contents laid out in it.
 #[allow(clippy::too_many_arguments)]
 fn measure(
     i: usize,
@@ -4415,8 +4534,99 @@ fn measure(
     bfc_x: f64,
     bfc_y: f64,
 ) -> MInfo {
-    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied()));
-    let Some(root) = root.filter(|_| fc.items.is_empty()) else {
+    measure_as(true, i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y).0
+}
+// …or its box alone, its contents wherever its last layout left them — for a container that may yet lay it out at another
+// size — and whether that is where `measure` would: where it is not, and the size was the right one, `measure` is owed.
+#[allow(clippy::too_many_arguments)]
+fn measure_box(
+    i: usize,
+    w: f64,
+    imposed_h: f64,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+) -> (MInfo, bool) {
+    measure_as(false, i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0)
+}
+#[allow(clippy::too_many_arguments)]
+fn measure_as(
+    contents: bool,
+    i: usize,
+    w: f64,
+    imposed_h: f64,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+    fc: &mut FloatCtx,
+    bfc_x: f64,
+    bfc_y: f64,
+) -> (MInfo, bool) {
+    // (…a box with no children has nothing in it to lay out over and over)
+    let answerable = fc.items.is_empty() && !children[i].is_empty();
+    if !answerable {
+        laying_out(i);
+        return (measure_chunk(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y), true);
+    }
+    let asked = Asked { record: inputs[i].get(), w: w.to_bits(), imposed_h: imposed_h.to_bits(), bfc: [bfc_x.to_bits(), bfc_y.to_bits()] };
+    if let Some(answer) = answered(i, &asked, contents, boxes, fc) {
+        return answer;
+    }
+    laying_out(i);
+    let indef = INDEF_PCT_H_READS.with(|n| n.get());
+    let info = measure_chunk(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
+    with_answers(|a| {
+        let indef = INDEF_PCT_H_READS.with(|n| n.get()) - indef;
+        a.give(i, Answer { asked, laid: boxes[i], info, floats: fc.items.clone(), indef, before: 0 });
+    });
+    (info, true)
+}
+// …or a block in its container's flow, which is laid out once each time that is: no answer of it is kept.
+#[allow(clippy::too_many_arguments)]
+fn measure_flowed(
+    i: usize,
+    w: f64,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+    fc: &mut FloatCtx,
+) -> MInfo {
+    laying_out(i);
+    measure_chunk(i, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, fc, 0.0, 0.0)
+}
+
+// Lay node `i` out — put back where it is a chunk's root measured under these conditions before (see above), laid out
+// afresh (`measure_uncached`) otherwise, and kept — which one with a float of an outer context around it never is.
+#[allow(clippy::too_many_arguments)]
+fn measure_chunk(
+    i: usize,
+    w: f64,
+    imposed_h: f64,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+    fc: &mut FloatCtx,
+    bfc_x: f64,
+    bfc_y: f64,
+) -> MInfo {
+    let root = if fc.items.is_empty() { MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied())) } else { None };
+    let Some(root) = root else {
         return measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
     };
     let at_entry = inputs[i].get();
@@ -4459,7 +4669,10 @@ fn measure(
         Some(k.info)
     });
     if hit.is_some() {
-        MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.put_back += 1));
+        MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| {
+            p.cache.put_back += 1;
+            p.answers.stands[i + 1..i + root.n].fill(0);
+        }));
     }
     if let Some(info) = hit {
         let Some(before) = before else { return info };
@@ -4971,7 +5184,8 @@ fn measure_uncached(
                 // (cm.top_only) comes out of it — its own margin joined with any a first descendant folds
                 // through its open top edge — which is what the flow advances by; the own declared margin
                 // alone would drop the descendant's.
-                let cm = measure(c, width_in(c, content_w), f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+                let alone = width_in(c, content_w);
+                let (cm, stands) = measure_box(c, alone, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
                 if cm.collapse_through {
                     // A cleared box that collapses THROUGH — the clearfix `<div style="clear: both">` — does
                     // not advance the flow by a height of its own; the clearance line moves the flow ITSELF
@@ -5053,6 +5267,9 @@ fn measure_uncached(
                         if y < floats_bottom(&ctx.items) {
                             place_beside_floats!(y);
                             continue;
+                        }
+                        if !stands {
+                            measure(c, alone, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
                         }
                         boxes[c].place_across(block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, boxes[c].w));
                         boxes[c].y = y;
@@ -5170,11 +5387,14 @@ fn measure_uncached(
         // float-free page — pays one `Vec::is_empty` and is measured once.
         let child_w = width_in(c, content_w);
         let mut sub = FloatCtx::new();
-        // The throwaway measure: only a position comes out of it, and only where one isn't known already.
+        // The throwaway measure: only a position comes out of it, and only where one isn't known already — and it is the
+        // child's one layout where this block holds no float.
         let probe = if first && top_open {
             None
+        } else if !ctx.items.is_empty() {
+            Some(measure_box(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed).0)
         } else {
-            Some(measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut sub, 0.0, 0.0))
+            Some(measure_flowed(c, child_w, inputs, runs, run_texts, grids, children, boxes, failed, &mut sub))
         };
         let cy = match &probe {
             None => content_top_rel,
@@ -5212,7 +5432,7 @@ fn measure_uncached(
                 Some(p) => p,
                 // The first child under an open top edge, with no float in the context: nothing was measured
                 // for the position, so this is its one measure.
-                None => measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut sub, 0.0, 0.0),
+                None => measure_flowed(c, child_w, inputs, runs, run_texts, grids, children, boxes, failed, &mut sub),
             }
         };
         // A box whose used width the measure settled for itself (a replaced leaf) would be placed against a
@@ -5587,9 +5807,9 @@ fn flex_row_sizes(
 // `max-height` cap), each line as wide as its widest item, `align-content` growing the lines, and a stretched item
 // is then widened to its line (`restretched`). Each line's heights are shared by `resolve_flexible_lengths`
 // against the definite main size, or re-resolved against a `min-height` floor the items underrun or a
-// `max-height` cap they overrun. Returns per position (width, height, imposed): `imposed` says the height is
-// handed to the item as definite (a definite column, a restretched item, or a height the measure did not
-// already produce); else the item keeps its auto height. `main` is the definite main size
+// `max-height` cap they overrun. Returns per position the width and what the item is still to be laid out at: a height
+// handed to it as definite (a definite column, a restretched item, or a height the measure did not already produce), or
+// its auto height where its contents do not stand as it was measured at that. `main` is the definite main size
 // or the min-height floor (NaN = none); `capacity` the size lines break against (NaN = single line).
 fn flex_column_sizes(
     kids: &[usize],
@@ -5612,7 +5832,7 @@ fn flex_column_sizes(
     children: &[Vec<usize>],
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
-) -> Option<Vec<(f64, f64, bool)>> {
+) -> Option<Vec<(f64, Option<f64>)>> {
     let cnt = kids.len();
     let floor = if height_definite { f64::NAN } else { main };
     // A MULTI-LINE container is one that SAYS `wrap` (its items shrink to fit and its line is as wide as its
@@ -5655,17 +5875,18 @@ fn flex_column_sizes(
     // declared one set aside — MEASURE_AUTO_HEIGHT), memoised in `measured`.
     // Each item's auto-height measure: its height, and whether that measure is no answer to a DEFINITE question of the
     // same height — its own min/max clamp moved it (`Box::clamped_h`), or a percentage height in it read the
-    // indefinite basis as nothing (`INDEF_PCT_H_READS`: a flexed item's size is definite, §9.8).
-    let mut measured: Vec<Option<(f64, bool)>> = vec![None; cnt];
-    let measure_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<(f64, bool)>>, boxes: &mut [Box]| -> f64 {
+    // indefinite basis as nothing (`INDEF_PCT_H_READS`: a flexed item's size is definite, §9.8) — and whether the item's
+    // contents stand as that measure lays them out.
+    let mut measured: Vec<Option<(f64, bool, bool)>> = vec![None; cnt];
+    let measure_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<(f64, bool, bool)>>, boxes: &mut [Box]| -> f64 {
         if measured[p].is_none() {
             let c = kids[p];
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
-            measure(c, width[p], MEASURE_AUTO_HEIGHT, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            let (_, stands) = measure_box(c, width[p], MEASURE_AUTO_HEIGHT, inputs, runs, run_texts, grids, children, boxes, failed);
             // (…except a TABLE with captions, whose flexed main size is the WRAPPER's: imposed, `measure_table` reads it as
             // the rows' and stacks the captions on top — 72 where Chrome keeps 50 — so the measure is its answer.)
             let read_indefinite = INDEF_PCT_H_READS.with(|n| n.get()) != reads && !table_has_caption(c, inputs, children);
-            measured[p] = Some((boxes[c].h, boxes[c].clamped_h || read_indefinite));
+            measured[p] = Some((boxes[c].h, boxes[c].clamped_h || read_indefinite, stands));
         }
         measured[p].unwrap().0
     };
@@ -5686,7 +5907,7 @@ fn flex_column_sizes(
     }
     // The automatic minimum: the item's content height (zero when it scrolls down), memoised in `auto_min`.
     let mut auto_min: Vec<Option<f64>> = vec![None; cnt];
-    let auto_min_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<(f64, bool)>>, auto_min: &mut Vec<Option<f64>>, boxes: &mut [Box]| -> f64 {
+    let auto_min_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<(f64, bool, bool)>>, auto_min: &mut Vec<Option<f64>>, boxes: &mut [Box]| -> f64 {
         if auto_min[p].is_none() {
             let k = inputs[kids[p]].get();
             auto_min[p] = Some(if k.scrolls_y {
@@ -5711,7 +5932,7 @@ fn flex_column_sizes(
             }
         }
     }
-    let clamp_with = |floors: &Vec<Option<f64>>, measured: &Vec<Option<(f64, bool)>>, p: usize, size: f64| -> f64 {
+    let clamp_with = |floors: &Vec<Option<f64>>, measured: &Vec<Option<(f64, bool, bool)>>, p: usize, size: f64| -> f64 {
         let k = inputs[kids[p]].get();
         let mut out = size;
         if is_auto(k.min_h) {
@@ -5784,7 +6005,7 @@ fn flex_column_sizes(
         }
     }
     // The main sizes, per line.
-    let mut out = vec![(0.0f64, 0.0f64, false); cnt];
+    let mut out = vec![(0.0f64, None); cnt];
     for line in lines.iter() {
         let k_n = line.len();
         let mut taken = gap * k_n.saturating_sub(1) as f64;
@@ -5836,38 +6057,46 @@ fn flex_column_sizes(
             // that is laid out at auto like any measured item — Chrome: a `height: 50%` child of a `flex: 1 1 content;
             // height: 200px` item that flexed to its 50px content is 0 tall, not 25.)
             let imposed = restretched[p] || (!is_auto(decl_h[p]) && !base_measured[p]) ||
-                          measured[p].map_or(true, |(m, stale)| m != h || (height_definite && stale));
-            out[p] = (width[p], h, imposed);
+                          measured[p].map_or(true, |(m, stale, _)| m != h || (height_definite && stale));
+            let stands = measured[p].is_some_and(|(_, _, stands)| stands);
+            out[p] = (width[p], if imposed { Some(h) } else { (!stands).then_some(MEASURE_AUTO_HEIGHT) });
         }
     }
     Some(out)
 }
 
-// The cross size of a flex ROW's stretched items whose width is their height's through a ratio, held on their records
-// while that width is asked: in a single line of a definite cross size it is definite, the line's (§9.8) — Chrome and
-// Firefox make a 100x50 canvas 160 wide in an 80px-tall row, and the row that wide where its own width is its content's.
-struct HeldCross<'a> {
+// Records written for a QUESTION — a width, asked as if a height were settled — and put back as they were once it is
+// answered: what a record holds outside one is its last layout's.
+struct Held<'a> {
     inputs: &'a [Cell<Input>],
     held: Vec<(usize, Input)>,
 }
-impl<'a> HeldCross<'a> {
-    fn of(n: &Input, items: &[usize], inputs: &'a [Cell<Input>]) -> Self {
-        let mut held = Vec::new();
+impl<'a> Held<'a> {
+    fn new(inputs: &'a [Cell<Input>]) -> Self {
+        Held { inputs, held: Vec::new() }
+    }
+    fn hold(&mut self, c: usize, record: Input) {
+        self.held.push((c, self.inputs[c].replace(record)));
+    }
+    // The cross size of a flex ROW's stretched items whose width is their height's through a ratio, while that width is
+    // asked: in a single line of a definite cross size it is definite, the line's (§9.8) — Chrome and Firefox make a 100x50
+    // canvas 160 wide in an 80px-tall row, and the row that wide where its own width is its content's.
+    fn cross(n: &Input, items: &[usize], inputs: &'a [Cell<Input>]) -> Self {
+        let mut held = Held::new(inputs);
         if let Some(cross) = n.definite_content_h().filter(|_| n.flex_main_is_x && !n.flex_wrap) {
             for &c in items {
                 let k = inputs[c].get();
                 if k.takes_width_of_cross() {
-                    inputs[c].set(k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
-                    held.push((c, k));
+                    held.hold(c, k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
                 }
             }
         }
-        HeldCross { inputs, held }
+        held
     }
 }
-impl Drop for HeldCross<'_> {
+impl Drop for Held<'_> {
     fn drop(&mut self) {
-        for (c, k) in self.held.drain(..) {
+        for (c, k) in self.held.drain(..).rev() {
             self.inputs[c].set(k);
         }
     }
@@ -5930,6 +6159,8 @@ fn measure_flex(
     // Which row items' measures read a percentage height against the indefinite basis (`INDEF_PCT_H_READS`): a stretched
     // one's height is DEFINITE (§9.8), so it is laid out again at it even where it comes to the height it measured.
     let mut read_indefinite = vec![false; cnt];
+    // …and the width each whose contents do not stand as it was measured is still to be laid out at.
+    let mut owed: Vec<Option<f64>> = vec![None; cnt];
     if !main_is_x {
         // The column's main size: its definite content height, else a min-height FLOOR (NaN = none); lines break
         // against the definite height or a max-height CAP (NaN = one line).
@@ -5950,16 +6181,16 @@ fn measure_flex(
             }
         };
         for &p in &flow {
-            let (w_p, h_p, imposed) = sizes[p];
+            let (w_p, h_p) = sizes[p];
             // An item whose measure already produced its height keeps that layout; the rest are laid out at
             // their resolved height, definite.
-            if imposed || boxes[kids[p]].w != w_p {
-                measure(kids[p], w_p, if imposed { h_p } else { f64::NAN }, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            if let Some(h) = h_p.or((boxes[kids[p]].w != w_p).then_some(f64::NAN)) {
+                measure(kids[p], w_p, h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             }
         }
     } else {
         // (…held for the sizing alone, the line each is then in stretching it)
-        let held = HeldCross::of(&n, &kids, inputs);
+        let held = Held::cross(&n, &kids, inputs);
         let widths = flex_row_sizes(&kids, &flow, &mut lines, content_w, gap, n.flex_wrap, inputs, runs, run_texts, grids, children);
         drop(held);
         let widths = match widths {
@@ -5971,7 +6202,8 @@ fn measure_flex(
         };
         for &p in &flow {
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
-            measure(kids[p], widths[p], f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            let (_, stands) = measure_box(kids[p], widths[p], f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
+            owed[p] = (!stands).then_some(widths[p]);
             read_indefinite[p] = INDEF_PCT_H_READS.with(|n| n.get()) != reads;
         }
     }
@@ -6190,13 +6422,12 @@ fn measure_flex(
             for &p in line {
                 let c = kids[p];
                 let cn = inputs[c].get();
-                if !cn.flex_stretch {
-                    continue;
-                }
                 let room = line_lc[li] - Input::m(cn.mt) - Input::m(cn.mb);
-                if boxes[c].h != room || read_indefinite[p] {
+                if cn.flex_stretch && (boxes[c].h != room || read_indefinite[p]) {
                     measure_stretched(c, boxes[c].w, room, inputs, runs, run_texts, grids, children, boxes, failed);
                     co[p] = boxes[c].h + Input::m(cn.mt) + Input::m(cn.mb);
+                } else if let Some(w) = owed[p] {
+                    measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
                 }
             }
         }
@@ -6986,10 +7217,13 @@ fn measure_table(
         }
         wsum
     };
+    // (…and the width each whose contents do not stand so is still to be laid out at, once its row has a height)
+    let mut owed: Vec<Option<f64>> = Vec::new();
     for &r in rows {
         for &c in &children[r] {
             let cw = span_w(c);
-            measure(c, cw, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            let (_, stands) = measure_box(c, cw, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
+            owed.push((!stands).then_some(cw));
         }
     }
 
@@ -7227,18 +7461,19 @@ fn measure_table(
     // its own content; an auto-height cell whose own CONTENT drives the row stays INDEFINITE, and re-laying
     // that one reproduces the first pass exactly — same box, same floor — so only the definite ones are
     // measured again.
+    let mut owed = owed.into_iter();
     for (ri, &r) in rows.iter().enumerate() {
         for &c in &children[r] {
             let k = inputs[c].get();
-            if !k.cell_pct_h_child || (is_auto(k.height) && !(imposed_h > 0.0)) {
-                continue;
-            }
+            let owed = owed.next().flatten();
             let h = row_h[ri..ri + k.cell_rowspan].iter().sum::<f64>() + (k.cell_rowspan as f64 - 1.0) * sy;
             let content_h = boxes[c].natural_h.unwrap_or(boxes[c].h);
-            if !(h > 0.0) || (is_auto(k.height) && !(h > content_h + 0.01)) {
-                continue;
+            let definite = if is_auto(k.height) { imposed_h > 0.0 && h > content_h + 0.01 } else { h > 0.0 };
+            if k.cell_pct_h_child && definite {
+                measure(c, boxes[c].w, h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            } else if let Some(w) = owed {
+                measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             }
-            measure(c, boxes[c].w, h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
         }
     }
 
@@ -7315,6 +7550,7 @@ fn measure_table(
                     boxes[ch].y += shift;
                 }
                 shift_frags(c, 0.0, shift);   // …and the inline fragments on the cell's own lines
+                contents_moved(c);
             }
         }
         table_first_base = table_first_base.or(row_first_base.map(|b| row_top[ri] + b));
@@ -7365,7 +7601,7 @@ fn measure_table(
 // edges a laid-out box uses. Floats pack on a line inside a block container as inline boxes would. `None` for what
 // isn't measured: an unmodelled run. `intrinsic_widths` is a pure function of the RECORD TREE's DECLARED sizing, which
 // no pass ever changes, and of the one size a parent resolves for the question: the box's own HEIGHT, which a ratio takes a
-// width from (`content_intrinsic` the percentage ones, `HeldCross` and `grid.rs` `in_area` a stretch or an area; nothing
+// width from (`content_intrinsic` the percentage ones, `Held::cross` and `grid.rs` `in_area` a stretch or an area; nothing
 // under it touches `boxes` or `failed`) — so within one pass each node's answer is asked once a height and kept. The USED
 // heights a layout before the question left in the records are none of it: each measure writes its children's anew.
 // Without the memo every shrink-to-fit route re-walks the whole subtree under it, and since `writing-mode` INHERITS, a
@@ -7532,12 +7768,13 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     } else {
         n.definite_content_h().unwrap_or(f64::NAN)
     };
+    let mut held = Held::new(inputs);
     for &c in &children[i] {
         let k = inputs[c].get();
-        if k.anon_group {
-            inputs[c].set(Input { group_pct_h: pct_h_basis, ..k });
+        if k.anon_group && !k.group_pct_h.bit_eq(&pct_h_basis) {
+            held.hold(c, Input { group_pct_h: pct_h_basis, ..k });
         } else if k.pct_h_decl && k.out_of_flow == 0 {
-            inputs[c].set(k.with_percent_heights(pct_h_basis));
+            held.hold(c, k.with_percent_heights(pct_h_basis));
         }
     }
     match n.display {
@@ -7646,7 +7883,7 @@ fn flex_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_tex
     let n = inputs[i].get();
     let column = !n.flex_main_is_x;
     let wrap = !column && n.flex_wrap;
-    let _held = HeldCross::of(&n, &children[i], inputs);
+    let _held = Held::cross(&n, &children[i], inputs);
     let (mut min, mut max) = (0.0f64, 0.0f64);
     let mut count = 0usize;
     for &c in &children[i] {

@@ -162,7 +162,12 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         crate::layout::Outcome::LaidOut(laid) if paints => Some(paint_rows(&laid.texts, &paint, &runs, &run_texts)),
         _ => None,
     };
-    let mismatch = measure.mismatch.take();
+    // (…and, under the check, the pass laid out again with nothing kept, from one pass to the next or within one)
+    let afresh = check.then(|| {
+        let inputs = &built_inputs;
+        on_deep_stack(|| crate::layout::layout_block(inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl))
+    });
+    let mismatch = measure.mismatch.take().or_else(|| out.differs_from(&afresh?));
     let reuse = dom(scope).walk_reuse.entry(cid).or_default();
     reuse.measure = measure;
     reuse.maths = maths;
