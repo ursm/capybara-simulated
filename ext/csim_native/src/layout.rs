@@ -6207,7 +6207,7 @@ fn measure_flex(
             let (w_p, h_p) = sizes[p];
             // An item whose measure already produced its height keeps that layout; the rest are laid out at
             // their resolved height, definite.
-            if let Some(h) = h_p.or((boxes[kids[p]].w != w_p).then_some(f64::NAN)) {
+            if let Some(h) = h_p {
                 measure(kids[p], w_p, h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             }
         }

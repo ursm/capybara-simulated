@@ -1778,7 +1778,9 @@ RSpec.describe 'native layout flex' do
       '<div class="m" style="display:flex;flex-direction:column"><div class="m" style="flex:1;height:120px">a</div></div>' =>
         [[0, 0, 300, 22], [0, 0, 300, 22]],
       '<div class="m" style="display:flex;flex-direction:column"><canvas class="m" width="20" height="10" style="flex:1;width:60px;height:120px"></canvas></div>' =>
-        [[0, 0, 300, 30], [0, 0, 60, 30]]
+        [[0, 0, 300, 30], [0, 0, 60, 30]],
+      '<div class="m" style="width:25px;display:flex;flex-direction:column"><div class="m" style="display:table;height:70px;flex:0 1 30%">cccc bb</div></div>' =>
+        [[0, 0, 25, 44], [0, 0, 38, 44]]
     )
   end
 
