@@ -376,7 +376,9 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
       JS
     }
 
+    # (…the guard 5 s here, so "at once" is told from waiting it out on a machine of any speed: it took 0.1 s)
     it 'gives up on a stalled handler at once while a job waits behind an Install no step takes, and keeps the worker' do
+      stub_const('Capybara::Simulated::Browser::WORKER_ANSWER_GUARD', 5.0)
       version = 0
       scripts['/sw.js'] = lambda {
         version += 1
@@ -396,7 +398,7 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
       began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       session.visit '/never'
       expect(session.text).to eq('page')
-      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - began).to be < 0.3
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - began).to be < 2.5
       session.visit '/plain'
       expect(session.text).to start_with('plain ')
     end
