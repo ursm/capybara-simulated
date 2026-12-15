@@ -306,6 +306,22 @@ RSpec.describe 'Worker clock', engine_global: true do
     expect(waited).to be_between(300, 1000)
   end
 
+  # What the host tells a worker of its own accord — the network going off line here, as a keepalive request's answer, a
+  # Soft Update to time or the registration's changes — is taken at the time it came: it was put in the inbox with the
+  # worker not asked, and the window, going on at once, ran past it before the worker's thread got there. The window's
+  # clock stands still between two commands, so the worker's 50 ms timer is set at the time the page's 30 and 80 ms ones
+  # were, and runs between them, whatever the machine's speed; it ran after both.
+  it 'takes the network going off line at the time it came' do
+    session = visit_page(
+      "postMessage('ready'); addEventListener('offline', () => setTimeout(() => postMessage('w'), 50));",
+      'setInterval(() => {}, 5);'
+    )
+    session.execute_script("for (const t of [30, 80]) setTimeout(() => log.push(['T' + t]), t);")
+    session.driver.browser.online = false
+    log = poll_until(timeout: 10) { l = session.evaluate_script('log'); l.size == 4 && l }
+    expect(log.map(&:first)).to eq(%w[ready T30 w T80])
+  end
+
   # A busy worker's answer is run at the time it was sent at, on the page's virtual clock: the page's own timers due
   # before then run first, and every later one at its time. It ran as it came, the page's `Date` lifted 1 s by it — ahead
   # of the page's `setTimeout(…, 300)` and `(…, 600)`, which then ran 1 s late, and its `(…, 1500)` read 2502 (Chrome:

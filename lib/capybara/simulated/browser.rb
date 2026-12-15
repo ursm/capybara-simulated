@@ -5761,7 +5761,7 @@ module Capybara
         @keepalive_lock.synchronize do
           group = Native.keepalive_release(id) or return
           if group.negative?
-            @workers.dig(-group, :inbox)&.push({kind: 'keepalive', id: id, response: r})
+            ask_worker(-group, {kind: 'keepalive', id: id, response: r})
           else
             @keepalive_done << [id, group, r]
           end
@@ -6011,7 +6011,7 @@ module Capybara
       def sw_soft_update_later(handle)
         timer = Native.sw_soft_update_later(@sw_partition, handle.to_i) or return
 
-        @workers[timer]&.dig(:inbox)&.push({kind: 'sw_told', fn: 'swSoftUpdateLater', args: []})
+        ask_worker(timer, {kind: 'sw_told', fn: 'swSoftUpdateLater', args: []})
       end
       # …a subresource request's, where the registration of the worker that answers it is stale.
       private def sw_soft_update_if_stale(handle)
@@ -6292,9 +6292,8 @@ module Capybara
         list.each do |req, fetch_id, realm_id, aborted|
           @worker_host.owe(WorkerHost::FETCH, 1)
           if alive && w
-            w[:inbox] << {kind: 'fetch', req:, fetch_id:, realm_id:}
-            w[:inbox] << {kind: 'fetch_abort', fetch_id:, realm_id:, data: aborted} if aborted
-            @worker_host.worker_asked(handle.to_i)
+            ask_worker(handle.to_i, {kind: 'fetch', req:, fetch_id:, realm_id:})
+            ask_worker(handle.to_i, {kind: 'fetch_abort', fetch_id:, realm_id:, data: aborted}) if aborted
           else
             Native.structured_drop(@session_partition, aborted) if aborted
             sw_deliver_fetch_response(handle.to_i, fetch_id, WorkerHost::FALLTHROUGH, @worker_host, realm_id)
@@ -6402,8 +6401,8 @@ module Capybara
       private def sw_tell_workers(fn, *args) = sw_browsers.each {|b| b.workers_told(fn, args) }
       def workers_told(fn, args)
         # Snapshot: a live worker thread can insert into @workers (a nested spawn) mid-walk.
-        @workers.to_a.each do |_h, w|
-          w[:inbox] << {kind: 'sw_told', fn: fn, args: args} if w[:thread]&.alive?
+        @workers.to_a.each do |h, w|
+          ask_worker(h, {kind: 'sw_told', fn: fn, args: args}) if w[:thread]&.alive?
         end
       end
 
@@ -6636,8 +6635,7 @@ module Capybara
       def sw_navigate_reply(handle, nav_id, url, client_id, error)
         return sw_host.sw_navigate_reply(handle, nav_id, url, client_id, error) unless sw_host?
 
-        w = @workers[handle.to_i] or return nil
-        w[:inbox] << {kind: 'client_navigate_result', nav_id: nav_id.to_i, url: url.to_s, client: client_id.to_s, error: error.to_s}
+        ask_worker(handle.to_i, {kind: 'client_navigate_result', nav_id: nav_id.to_i, url: url.to_s, client: client_id.to_s, error: error.to_s})
         nil
       end
 
@@ -6696,7 +6694,7 @@ module Capybara
       # (…and what was posted to it meanwhile put back on the outbox, for the next delivery to route — its document's realm
       # alive by then, its queue taking it — or to drop, the client discarded)
       def sw_client_settled(id)
-        @workers.each {|h, w| w[:inbox] << {kind: 'sw_client_settled', id: id.to_s} if w[:thread]&.alive? && service_worker?(h) }
+        @workers.each {|h, w| ask_worker(h, {kind: 'sw_client_settled', id: id.to_s}) if w[:thread]&.alive? && service_worker?(h) }
         @worker_host.outbox_release(id.to_s)
         nil
       end
@@ -9014,7 +9012,7 @@ module Capybara
 
       def network_changed
         @runtime&.network_changed(online?, uploads_held?)
-        @workers.each_value {|w| w[:inbox] << {kind: 'network', online: online?, held: uploads_held?} if w[:thread]&.alive? }
+        @workers.each {|h, w| ask_worker(h, {kind: 'network', online: online?, held: uploads_held?}) if w[:thread]&.alive? }
       end
 
       # Worker thread entry. Builds an isolate via `V8Runtime.build_worker`,
