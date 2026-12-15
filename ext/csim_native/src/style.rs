@@ -2182,6 +2182,14 @@ impl StyleEngine {
                 self.web_animations.target_restyled(task.node);
             }
         }
+        self.cancel_unrendered(arena);
+        self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, &self.lazy_styles, owner));
+    }
+    // …those of an owner no longer rendered gone, by the styles as they stand: a rendering update's first, before its
+    // animations' events are sent, where an owner gone from the document since its last — whose style it no longer
+    // has — cancels a transition a script finished in the task that removed it (Chrome 159, Firefox 162 `tcancel`;
+    // `css_transitions::transition_state`), not ended at that update's events first.
+    pub(crate) fn cancel_unrendered(&mut self, arena: &RealmArena) {
         let model = &self.web_animations;
         let unrendered: Vec<waapi::AnimationId> = model
             .css_owners()
@@ -2194,7 +2202,6 @@ impl StyleEngine {
         for id in unrendered {
             self.web_animations.unrendered(id);
         }
-        self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, &self.lazy_styles, owner));
     }
 
     // What `target`'s style says of its CSS animations (css-animations-1 §3): one for each `animation-name` a

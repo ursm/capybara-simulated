@@ -17,6 +17,10 @@ pub(crate) struct Css {
     // update does not look at it — its events are the next update's, from its commit — where one a task's style flush
     // made is looked at pending, its `transitionrun` sent ahead of the animation frame callbacks (Chrome, Firefox).
     pub(crate) fresh: bool,
+    // A script moved it on its timing (`finish()`, `currentTime`, `startTime`, `effect`, `updateTiming()`:
+    // `script_timed`) since a rendering update last looked at its phase: where that finished it, it ended unseen
+    // (css_transitions.rs `transition_state`).
+    pub(crate) seeked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -27,7 +31,7 @@ pub(crate) enum CssKind {
 
 impl Css {
     pub(crate) fn new(owner: &Target, kind: CssKind) -> Css {
-        Css { owner: Some(owner.clone()), kind, previous: (Phase::Idle, None), fresh: false }
+        Css { owner: Some(owner.clone()), kind, previous: (Phase::Idle, None), fresh: false, seeked: false }
     }
 
     pub(crate) fn animation(&self) -> Option<&CssAnimation> {
@@ -112,7 +116,8 @@ impl Animations {
     // when it is over (css-transitions-1 §3: an element that is not rendered has no style to change).
     pub(crate) fn unrendered(&mut self, id: AnimationId) {
         let transition = self.animations[&id].css.as_ref().is_some_and(|css| css.transition().is_some());
-        match self.play_state(id) {
+        let state = if transition { self.transition_state(id) } else { self.play_state(id) };
+        match state {
             PlayState::Finished | PlayState::Idle if transition => self.let_go(id),
             _ => self.cancel_from_style(id),
         }
@@ -141,6 +146,9 @@ impl Animations {
     // last frame, or `canceling` it, from where it stands to idle, which is looked at now — while its owner owns it.
     // Each is due when its `elapsedTime` falls on its own clock; a cancellation, now.
     pub(crate) fn queue_css_events(&mut self, id: AnimationId, canceling: bool) {
+        if let Some(css) = self.animations.get_mut(&id).and_then(|a| a.css.as_mut()) {
+            css.seeked = false;
+        }
         let Some(a) = self.animations.get(&id) else { return };
         let Some(css) = a.css.as_ref() else { return };
         let Some(owner) = css.owner.clone() else { return };

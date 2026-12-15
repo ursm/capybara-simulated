@@ -156,10 +156,26 @@ impl Animations {
     // A transition its owner's style no longer has: canceled if it is running, let go if it is over (css-transitions-1
     // §3 step 3).
     fn end_css_transition(&mut self, id: AnimationId) {
-        match self.play_state(id) {
+        match self.transition_state(id) {
             PlayState::Running | PlayState::Paused => self.cancel_from_style(id),
             _ => self.let_go(id),
         }
+    }
+
+    // Where a transition stands for its owner's style: its play state — but one a script finished (`finish()`, a
+    // `currentTime` or `startTime` past its end, a shorter `updateTiming()`) that no rendering update has seen end yet still RUNNING (css-transitions-1 §3: a
+    // transition is completed as the update that sends its `transitionend` finds its end reached), the style change of
+    // the task that finished it canceling it — Chrome 159 and Firefox 162 `fin tcancel`, where it ended with no event at
+    // all (csim-bench wk65 `S6`). (…not one the timeline took to its end unseen: a frame that would have seen it was owed,
+    // a busy worker's message having led the timeline past it — timers.rs `EventLoop::led` — whose events its `let_go`
+    // sends.)
+    pub(crate) fn transition_state(&self, id: AnimationId) -> PlayState {
+        let state = self.play_state(id);
+        let unseen = self.animations[&id].css.as_ref().is_some_and(|css| css.seeked && css.last_phase() != crate::animations::Phase::After);
+        if state == PlayState::Finished && unseen {
+            return PlayState::Running;
+        }
+        state
     }
 
     // css-transitions-1 §3, for one property.
@@ -173,7 +189,7 @@ impl Animations {
         // kept of it; one a script canceled is neither, and goes.)
         let (mut running, mut held) = (None, None);
         for id in existing {
-            match self.play_state(id) {
+            match self.transition_state(id) {
                 PlayState::Running | PlayState::Paused => running = Some(id),
                 PlayState::Finished => held = Some(id),
                 PlayState::Idle => self.let_go(id),
@@ -290,7 +306,12 @@ impl Animations {
     // The output of a transition's timing function where it stands now: how far along its run it has come.
     fn transition_output(&self, id: AnimationId) -> f64 {
         let Some(effect) = self.animations[&id].effect.and_then(|e| self.effects.get(&e)) else { return 0.0 };
-        let progress = self.computed_timing_of(effect).and_then(|t| t.progress).unwrap_or(0.0).clamp(0.0, 1.0);
+        // (…one still running at its end — a script finished it, no update has seen it end: `transition_state` — all the
+        // way through, though an effect that fills no forwards has no progress there: reversed, it takes as long as it
+        // ran, not none of it)
+        let timing = self.computed_timing_of(effect);
+        let ended = timing.as_ref().is_some_and(|t| t.phase == crate::animations::Phase::After);
+        let progress = timing.and_then(|t| t.progress).unwrap_or(if ended { 1.0 } else { 0.0 }).clamp(0.0, 1.0);
         match effect.keyframes.first().and_then(|k| k.easing.as_ref()) {
             Some(easing) => easing.calculate_output(progress, BeforeFlag::Unset, 1e-7),
             None => progress,

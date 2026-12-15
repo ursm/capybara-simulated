@@ -343,6 +343,48 @@ RSpec.describe 'CSS animation and transition events' do
     expect(drain(s, 4).grep(/^transition/)).to eq([])
   end
 
+  # A running transition a script finishes — `finish()`, or a start time or duration that puts it past its end — its style
+  # changed in the same task, has not been seen to end by any rendering update: it is still running for that style
+  # change, which cancels it — reversed, a new one starting, as long as the first ran; not rendered or gone from the
+  # document, it is canceled outright. It used to end at once, `transitionend`, and its reversal to take no time at all. Chrome 159 and Firefox 162: `transitioncancel`, and the reversal 400 ms
+  # (csim-bench wk65 `S6` heldfinish, finhide, finrm, `T9b`).
+  {
+    'reversed' => ["a.className = ''", %w[transitionrun transitionstart transitioncancel transitionrun transitionstart]],
+    'its start time moved past its end, reversed' => [
+      "a.getAnimations()[0].startTime = document.timeline.currentTime - 3000; a.className = ''",
+      %w[transitionrun transitionstart transitioncancel transitionrun transitionstart]
+    ],
+    'its duration shortened past where it stands, reversed' => [
+      "a.getAnimations()[0].effect.updateTiming({duration: 50}); a.className = ''",
+      %w[transitionrun transitionstart transitioncancel transitionrun transitionstart]
+    ],
+    'no longer rendered' => ["a.style.display = 'none'", %w[transitionrun transitionstart transitioncancel]],
+    # (…heard at the element itself: one out of the document bubbles to no document)
+    'gone from the document' => [
+      "a.remove(); for (const t of ['transitionend', 'transitioncancel']) a.addEventListener(t, () => log.push(t))",
+      %w[transitionrun transitionstart transitioncancel]
+    ]
+  }.each do |what, (change, events)|
+    it "cancels a transition a script finished as its style changes: #{what}" do
+      s = page('<div id="a" style="transition: flex-grow 2s linear"></div>')
+      watch(s)
+      s.execute_script(<<~JS)
+        const a = document.getElementById('a');
+        getComputedStyle(a).flexGrow;
+        a.className = 'to';
+      JS
+      drain(s, 2)
+      finish = change.include?('getAnimations') ? '' : 'a.getAnimations()[0].finish();'
+      s.execute_script(<<~JS)
+        const a = document.getElementById('a');
+        #{finish}
+        #{change};
+        getComputedStyle(a).flexGrow;
+      JS
+      expect(drain(s, 2).map {|e| e.split(':').first }).to eq(events)
+    end
+  end
+
   # The event interfaces themselves: readonly attributes, a required `type`, and the WebIDL
   # conversions (`null` is the string "null"; a non-finite `elapsedTime` is a TypeError).
   it 'constructs the event interfaces as WebIDL says' do

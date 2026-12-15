@@ -916,7 +916,15 @@ impl Animations {
             a.start_time = None;
         }
         a.previous_current_time = None;
+        self.script_timed(id);
         Ok(())
+    }
+    // …a script moved where it stands on its timing: its start time, its current time, its effect or its effect's timing
+    // — which, a CSS animation's, no rendering update has looked at since (`Css::seeked`).
+    pub(crate) fn script_timed(&mut self, id: AnimationId) {
+        if let Some(css) = self.animations.get_mut(&id).and_then(|a| a.css.as_mut()) {
+            css.seeked = true;
+        }
     }
 
     // `animation.currentTime = seek` (§4.4.4).
@@ -958,6 +966,7 @@ impl Animations {
         if a.pending.take().is_some() {
             self.resolve_ready(id);
         }
+        self.script_timed(id);
         self.update_finished_state(id, true, false);
     }
 

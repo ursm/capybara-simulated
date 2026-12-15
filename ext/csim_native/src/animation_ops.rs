@@ -372,6 +372,7 @@ fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
                     if let Some(effect) = model.effects.get_mut(&id) {
                         effect.timing = timing;
                         if let Some(a) = effect.animation {
+                            model.script_timed(a);
                             model.update_finished_state(a, false, false);
                             model.touch(a);
                         }
@@ -474,6 +475,7 @@ fn anim_call(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
                 "effect" => {
                     model.touch(id);
                     model.set_effect(id, arg.map(|n| n as EffectId).filter(|&e| e != 0));
+                    model.script_timed(id);
                     // (A CSS animation playing an effect of the page's is the page's to time and fill.)
                     if let Some(css) = model.animations.get_mut(&id).unwrap().css.as_mut().and_then(|c| c.animation_mut()) {
                         css.overridden = Overrides::all();
