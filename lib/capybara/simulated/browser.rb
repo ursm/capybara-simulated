@@ -6220,8 +6220,19 @@ module Capybara
       # …those a task of a spin of the event loop asked something — "the end"'s wait on a deferred script (timers.js
       # `spinUntil`) — run to the window's time now, the clock the spin moved on to, as a step's caller runs them
       # (V8Runtime#run_loop_step).
+      # (…and the session's service workers, where another window hosts them (`sw_host`): a fetch of this window's page they
+      # answer is asked as this window's step stops at it, and answered before it goes on from there — not a step of this
+      # window's clock later, as the host's own deliveries came to it)
       def spin_serve_workers = run_workers_due
       def run_workers_due(start = Process.clock_gettime(Process::CLOCK_MONOTONIC))
+        return run_own_workers_due(start) if sw_host? || !sw_registered?
+
+        sw_host.run_hosted_workers_due(start) + run_own_workers_due(start)
+      end
+      # …the host's run to its own time, its tasks taken as the deliveries of the asking window's take them
+      # (`step_sw_work`): none while it is busy.
+      def run_hosted_workers_due(start) = window_busy? || @ticking ? 0.0 : taking_window_tasks { run_own_workers_due(start) }
+      private def run_own_workers_due(start)
         now = @runtime.clock
         # (…each counted and sent with no interrupt between — Timeout, Thread#raise: one counted and never sent, its worker
         # never answers)

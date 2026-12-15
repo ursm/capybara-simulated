@@ -508,8 +508,9 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
   # …and on the asking window's clock, whichever window's clock the worker runs on: each window's `Date` is its own
   # virtual clock's, one that ran a 10 s timer chain 10 s from another's, and an answer carries the time it took, from
   # the asking window's own ask (timers.rs `swAnswered`). The time it was given at, carried as it was, read 9.1 s for
-  # a second window's quick answer after the first window's 10 s chain, its timers after it pushed out as far. (The
-  # answer reads 0 run alone, and 101 after this file's other examples: delivered a 100 ms step on, as before.)
+  # a second window's quick answer after the first window's 10 s chain, its timers after it pushed out as far. And at
+  # once: the asking window's step stops at the ask and the host's worker answers before it goes on (Browser#run_workers_due)
+  # — the answer read 101, a step of the asking window's clock late, the host's own deliveries bringing it.
   it "lands an answer on the asking window's clock, not the worker's window's" do
     s = controlled_session
     s.execute_script('window.chained = false; let n = 0; const f = () => (++n < 20 ? setTimeout(f, 500) : (chained = true)); f();')
@@ -527,8 +528,8 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
       });
     JS
     got = poll_until(timeout: 20) { s.evaluate_script('got') }
-    expect(got[0].round(1)).to be_between(0, 150), got.inspect
-    expect((got[1] - got[0]).round(1)).to be_between(100, 150), got.inspect
+    expect(got[0].round(1)).to be_between(0, 30), got.inspect
+    expect((got[1] - got[0]).round(1)).to be_between(100, 130), got.inspect
   end
 
   it "resolves a dedicated worker's XHR when the service worker answers, before its timeout" do
