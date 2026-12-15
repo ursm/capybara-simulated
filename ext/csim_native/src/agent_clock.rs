@@ -543,6 +543,13 @@ pub(crate) fn hold(d: &mut Dom, cid: i32, ms: f64) {
         d.arena.event_loop.led = d.arena.event_loop.led.max(led);
     }
 }
+// …and moved on by `ms` where it holds it: a script waited that long inside a synchronous call (timers.rs `clockBy`),
+// which passes after the time the hold brought the clock to, as the script's own time does — a 300 ms synchronous request
+// read 0 ms under a held clock, its server's time spent beneath the hold. (Nowhere above the agent's own time where it
+// holds nothing: its own moves on with the virtual clock by as much.)
+pub(crate) fn hold_on(d: &mut Dom, ms: f64) {
+    d.agent_time.held.at += ms;
+}
 // …and the time on the virtual clock the event loop of a window's realm is led to then, in whole milliseconds, that clock's
 // steps: a worker's is led nowhere (`Read::worker_lead`).
 pub(crate) fn leads_to(d: &mut Dom, cid: i32, ms: f64) -> Option<f64> {

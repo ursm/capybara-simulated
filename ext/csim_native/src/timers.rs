@@ -943,12 +943,14 @@ fn clock_to(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 
 // __dom.clockBy(ms) — the event loop's clock on by `ms`: a script's that waited that long inside a sync XHR, for a
 // worker's answer or its server's counted sleeps — which `Date` and `performance.now()` show as they advance by `ms`, the
-// real time the wait took none of their script time (agent_clock.rs `agentWait`).
+// real time the wait took none of their script time (agent_clock.rs `agentWait`), and where the clock is held, the hold
+// with it (`hold_on`).
 fn clock_by(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let ms = args.get(0).number_value(scope).unwrap_or(0.0);
     if ms > 0.0 {
         let to = dom(scope).arena.event_loop.clock + ms;
         move_clock(scope, to);
+        crate::agent_clock::hold_on(dom(scope), ms);
     }
 }
 

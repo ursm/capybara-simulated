@@ -464,4 +464,28 @@ RSpec.describe 'Worker clock', engine_global: true do
       expect(session.evaluate_script('log[1][0]')).to be > 1
     end
   end
+
+  # A synchronous request waits its server's 300 ms out inside send() under a clock a busy worker's message brought on:
+  # the wait passes after the time the message brought the clock to, as the script's own time does. It read 0 ms — the
+  # server's time spent beneath the hold, which the clock had not yet reached. Chrome 159 and Firefox 162: 300.
+  it "reads a synchronous request's time under a clock a worker's message brought on" do
+    html    = page('onmessage = () => { const t = Date.now(); while (Date.now() - t < 500); postMessage(1); }; postMessage(0);')
+    session = simulated_session(lambda {|env|
+      Capybara::Simulated::SleepHook.slept(0.3) if env['PATH_INFO'] == '/slow'
+      [200, {'content-type' => 'text/html'}, [html]]
+    })
+    session.visit('/')
+    poll_until { session.evaluate_script('window.log.length') >= 1 }
+    session.execute_script(<<~JS)
+      window.took = null;
+      w.onmessage = () => {
+        const t = performance.now(), x = new XMLHttpRequest();
+        x.open('GET', '/slow', false);
+        x.send();
+        took = performance.now() - t;
+      };
+      w.postMessage(1);
+    JS
+    expect(poll_until(timeout: 10) { session.evaluate_script('took') }).to be_within(30).of(300)
+  end
 end
