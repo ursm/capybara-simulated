@@ -54,10 +54,12 @@ RSpec.describe "a service worker's request whose client aborts it" do
         const xhr = (url, async = true) => { const x = new XMLHttpRequest(); x.open('GET', url, async); return x; };
       </script>
     HTML
+    dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='.unpack1('m')
     lambda {|env|
       case env['PATH_INFO']
       when '/sw.js'  then [200, {'content-type' => 'text/javascript'}, [sw]]
       when '/framed' then [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>framed']]
+      when '/dot.png' then [200, {'content-type' => 'image/png'}, [dot]]
       else [200, {'content-type' => 'text/html'}, [page]]
       end
     }
@@ -137,6 +139,32 @@ RSpec.describe "a service worker's request whose client aborts it" do
       'removed'   => ['asked', a_string_starting_with('AbortError:')],
       'kept'      => ['asked'],
       'navigated' => ['asked', a_string_starting_with('AbortError:')]
+    )
+  end
+
+  # (…HTML "update the image data" aborts an image's request where its element has no source left (step 11), where its
+  # source is no URL (step 15), and where a later one replaces the one pending (step 18) — but not one that replaces a
+  # current request with no image yet (step 20): that one's response comes to nothing, its fetch not aborted)
+  it 'aborts the requests of an image that "update the image data" aborts' do
+    log = told(<<~JS)
+      const img = (src) => { const i = new Image(); i.src = src; return i; };
+      const gone = img('/x?k=gone'), bad = img('/x?k=bad'), replaced = img('/x?k=replaced');
+      const shown = img('/dot.png');
+      await new Promise((r) => { shown.onload = r; });
+      shown.src = '/x?k=pending';
+      await wait(50);
+      gone.removeAttribute('src');
+      bad.src = 'http://[';
+      replaced.src = '/x?k=later';
+      shown.src = '/x?k=next';
+    JS
+    expect(log).to match(
+      'gone'     => ['asked', a_string_starting_with('AbortError:')],
+      'bad'      => ['asked', a_string_starting_with('AbortError:')],
+      'replaced' => ['asked'],
+      'later'    => ['asked'],
+      'pending'  => ['asked', a_string_starting_with('AbortError:')],
+      'next'     => ['asked']
     )
   end
 

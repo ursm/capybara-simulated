@@ -68,11 +68,18 @@ pub(crate) struct Request {
     preload: Option<(&'static str, u32)>,
     // (…an image's, the load of its element's it is for: image_requests.rs, 0 for none)
     load: u32,
-    // (…its element's object, held while a service worker is to answer: an element with a fetch under way and its
-    // listeners is no garbage, its answer's events owed to it)
-    holds: Option<v8::Global<v8::Value>>,
+    // (…what a service worker's `fetch` event that is to answer it keeps: `Asked`)
+    asked: Option<Asked>,
     initiator: &'static str,
     started: f64,
+}
+// …while a service worker is to answer it: its element's object, held — an element with a fetch under way and its
+// listeners is no garbage, its answer's events owed to it — and the abort of its fetch the bindings made, which tells the
+// worker (subresource-host.js `dispatchToWorker`).
+#[derive(Clone)]
+pub(crate) struct Asked {
+    _holds: Option<v8::Global<v8::Value>>,
+    abort: v8::Global<v8::Function>,
 }
 impl Request {
     // (…which the realm `cid`'s discarding, or its document's going, lets go of: it is answered by no one then — one of
@@ -246,7 +253,7 @@ fn fetch_css_images_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host: v8::Local<'_, v8::Function>, initiator: &'static str, url: String, referrer: Option<String>) -> Result<(), Terminated> {
     let started = now(scope, host)?;
     let plan = plan_in(realm(scope, cid), J_CSS_IMAGE, None, Some(doc), referrer.as_deref());
-    let r = Request { cid, kind: J_CSS_IMAGE, url, el: None, doc: Some(doc), plan, client: None, referrer, integrity: String::new(), preload: None, load: 0, holds: None, initiator, started };
+    let r = Request { cid, kind: J_CSS_IMAGE, url, el: None, doc: Some(doc), plan, client: None, referrer, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started };
     if preloaded(scope, host, &r)?.is_some() {
         return Ok(());
     }
@@ -284,7 +291,7 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: Node
     let arena = realm(scope, cid);
     let plan = plan_in(arena, kind, Some(el), Some(doc), None);
     let client = arena.get(el).map(|n| n.realm);
-    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, holds: None, initiator, started };
+    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started };
     if preloaded(scope, host, &r)?.is_some() {
         return Ok(());
     }
@@ -297,12 +304,9 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: Node
 
 // `request` handed to the controlling service worker's `fetch` event, its answer the engine's later (`obtainResume`) —
 // or, where no worker controls the document (or the URL is no http(s) one), handed back.
-fn dispatch(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, mut r: Request) -> Result<Option<Request>, Terminated> {
+fn dispatch(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: Request) -> Result<Option<Request>, Terminated> {
     let cid = r.cid;
-    if let Some(el) = r.el {
-        let object = crate::dom::node_value(scope, Some(el));
-        r.holds = (!object.is_null()).then(|| v8::Global::new(scope, object));
-    }
+    let el = r.el;
     let token = {
         let arena = realm(scope, cid);
         arena.obtain_tokens += 1;
@@ -315,12 +319,32 @@ fn dispatch(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>,
     // (…its `Accept` the one Fetch gives a request of none, its plan's: what a worker negotiating a format reads)
     let accept = text(scope, crate::subresource_plan::accept(r.plan));
     args.push(accept);
-    // (…kept before the event is dispatched: a worker that is gone answers at once, letting the request through)
+    // (…kept before the event is dispatched: a worker that is gone answers at once, letting the request through — and its
+    // element's object held from before then too, none of the dispatch's own garbage collecting it)
     realm(scope, cid).obtains.insert(token, r);
-    if call(scope, host, H_SW_DISPATCH, &args)?.is_some_and(|d| v8::Local::new(scope, d).is_true()) {
-        return Ok(None);
+    let holds = el.map(|el| crate::dom::node_value(scope, Some(el))).filter(|o| !o.is_null()).map(|o| v8::Global::new(scope, o));
+    let Some(abort) = call(scope, host, H_SW_DISPATCH, &args)?.and_then(|a| v8::Local::<v8::Function>::try_from(v8::Local::new(scope, a)).ok()) else {
+        return Ok(realm(scope, cid).obtains.remove(&token));
+    };
+    let asked = Asked { _holds: holds, abort: v8::Global::new(scope, abort) };
+    // (…unless it was answered already, as it was dispatched)
+    if let Some(r) = realm(scope, cid).obtains.get_mut(&token) {
+        r.asked = Some(asked);
     }
-    Ok(realm(scope, cid).obtains.remove(&token))
+    Ok(None)
+}
+
+// The request of the image `el`'s request `load` (realm `cid`'s) aborted, as "update the image data" aborts it (HTML
+// "abort the image request": "abort any instance of the fetching algorithm") — a service worker's `fetch` event that is
+// to answer it told, its request's signal aborted (Service Workers "Create Fetch Event and Dispatch"), and what it answers
+// dropped.
+pub(crate) fn abort_image_request(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, load: u32) {
+    let obtains = &mut realm(scope, cid).obtains;
+    let Some(token) = obtains.iter().find(|(_, r)| r.kind == crate::subresource_judge::J_IMAGE && r.el == Some(el) && r.load == load).map(|(t, _)| *t) else { return };
+    let Some(abort) = obtains.remove(&token).and_then(|r| r.asked).map(|a| a.abort) else { return };
+    let abort = v8::Local::new(scope, abort);
+    let recv = v8::undefined(scope).into();
+    abort.call(scope, recv, &[]);
 }
 
 // __dom.obtainResume(token, answer, redirected, render, host): a service worker's `fetch` event's answer to the request
@@ -396,7 +420,7 @@ fn process_plugin(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: N
                 let arena = realm(scope, cid);
                 let plan = plan_in(arena, kind, Some(el), Some(doc), None);
                 let client = arena.get(el).map(|n| n.realm);
-                let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, holds: None, initiator: dest, started };
+                let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: dest, started };
                 let resp = from_network(scope, host, &r)?.map(|resp| v8::Local::new(scope, resp));
                 let resp = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok());
                 if dest == "object" {
@@ -474,7 +498,7 @@ pub(crate) fn font_fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: 
     let started = now(scope, host)?;
     let plan = plan_in(realm(scope, cid), J_FONT, None, None, referrer);
     let doc = call(scope, host, H_DOCUMENT, &[])?.and_then(|d| v8::Local::new(scope, d).integer_value(scope)).and_then(NodeId::from_i64);
-    let r = Request { cid, kind: J_FONT, url: url.to_owned(), el: None, doc, plan, client: None, referrer: referrer.map(str::to_owned), integrity: String::new(), preload: None, load: 0, holds: None, initiator: "css", started };
+    let r = Request { cid, kind: J_FONT, url: url.to_owned(), el: None, doc, plan, client: None, referrer: referrer.map(str::to_owned), integrity: String::new(), preload: None, load: 0, asked: None, initiator: "css", started };
     if let Some(preloaded) = preloaded(scope, host, &r)? {
         let Some(response) = preloaded else { return Ok(FontFlight::answered(None, r)) };
         let facts = response.facts();
@@ -545,7 +569,7 @@ pub(crate) fn font_known(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, 
         return Ok(None);
     }
     let plan = plan_in(realm(scope, cid), crate::subresource_judge::J_FONT, None, None, referrer);
-    let r = Request { cid, kind: crate::subresource_judge::J_FONT, url: url.to_owned(), el: None, doc: None, plan, client: None, referrer: referrer.map(str::to_owned), integrity: String::new(), preload: None, load: 0, holds: None, initiator: "css", started: 0.0 };
+    let r = Request { cid, kind: crate::subresource_judge::J_FONT, url: url.to_owned(), el: None, doc: None, plan, client: None, referrer: referrer.map(str::to_owned), integrity: String::new(), preload: None, load: 0, asked: None, initiator: "css", started: 0.0 };
     if realm(scope, cid).preload_of(url) {
         return Ok(None);
     }
@@ -627,7 +651,7 @@ pub(crate) fn link_obtain(
     let obtains = kind >> 8;
     let started = now(scope, host)?;
     let client = realm(scope, cid).get(el).map(|n| n.realm);
-    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, holds: None, initiator: "link", started };
+    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, asked: None, initiator: "link", started };
     let route = crate::fetch_rules::fetch_route(&r.url, 0, "");
     if matches!(route, crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) {
         let preload_destination = if obtains & OBTAINS_PRELOAD != 0 { crate::script::preload_destination(&preload_as(scope, el, cid)).unwrap_or("") } else { "" };
@@ -784,7 +808,7 @@ pub(crate) fn link_preload_plan(
     arena.obtain_tokens += 1;
     let id = arena.obtain_tokens;
     let client = arena.get(el).map(|n| n.realm);
-    let request = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: integrity.clone(), preload: Some((destination, id)), load: 0, holds: None, initiator: "link", started };
+    let request = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: integrity.clone(), preload: Some((destination, id)), load: 0, asked: None, initiator: "link", started };
     arena.preload_begin(key.clone(), integrity, request.clone());
     arena.link_preloads.insert(el, LinkPreload { key, request, id, got: None, loaded: false, early });
     Ok(())
@@ -1031,7 +1055,7 @@ pub(crate) fn classic_script_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, h
         None => realm(scope, cid).get(el).and_then(crate::script::script_source).unwrap_or("").to_owned(),
     };
     let client = realm(scope, cid).get(el).map(|n| n.realm);
-    let mut r = Request { cid, kind: J_CLASSIC_SCRIPT, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, holds: None, initiator: "script", started: 0.0 };
+    let mut r = Request { cid, kind: J_CLASSIC_SCRIPT, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, asked: None, initiator: "script", started: 0.0 };
     // (…a scheme URL's: its response scheme fetch makes, none where that is a network error, or refused)
     if src.as_deref().is_some_and(|u| matches!(fetch_route(u, 0, ""), ROUTE_DATA | ROUTE_BLOB)) {
         let none = (false, ScriptText::Decoded(String::new()), None);
@@ -1278,7 +1302,7 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
         return;
     }
     let Ok(started) = now(scope, host) else { return };
-    let r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load, holds: None, initiator: "img", started };
+    let r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator: "img", started };
     // (…none answered at once: the network's)
     if let Ok(Some(r)) = dispatch(scope, host, r) {
         let _ = image_from_network(scope, host, cid, el, &r.url, load, plan);
@@ -1414,7 +1438,7 @@ pub(crate) fn fetch_media(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
     let kind = if video { crate::subresource_judge::J_VIDEO } else { crate::subresource_judge::J_AUDIO };
     let Ok(started) = now(scope, host) else { return (MediaFetched::Failed, 0.0) };
     let plan = plan_in(realm(scope, cid), kind, Some(el), Some(doc), None);
-    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client: None, referrer: None, integrity: String::new(), preload: None, load, holds: None, initiator: if video { "video" } else { "audio" }, started };
+    let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client: None, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator: if video { "video" } else { "audio" }, started };
     let mut took = 0.0;
     let done = if video { fetch_video(scope, host, &r, &mut took).map(|v| v.map_or(MediaFetched::Failed, MediaFetched::Arrived)) } else { fetch_audio(scope, host, r, &mut took) };
     (done.unwrap_or(MediaFetched::Failed), took)

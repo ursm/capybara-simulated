@@ -418,10 +418,11 @@ fn cors_mode(arena: &RealmArena, id: NodeId) -> Mode {
         Some(_) => ANONYMOUS,
     }
 }
-// The element's requests aborted — the current one and the pending one (HTML "abort the image request": their data
-// forgotten, their fetches' tasks dropped) — and `request` its current one, none pending: what it shows its data, and
-// the `decode()`s waiting on the one it replaces rejected (the current request changed).
-fn replace_current(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, request: Request) {
+// The element's current request replaced by `request`, its pending one aborted and none pending: what it shows its
+// data, and the `decode()`s waiting on the one it replaces rejected (the current request changed) — the one it replaces
+// handed back, which "update the image data" aborts too but where it replaces one that has no image (step 20: its
+// response comes to nothing).
+fn replace_current(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, request: Request) -> Request {
     let arena = crate::dom::realm(scope, cid);
     let r = arena.image_mut(id);
     let shown = r.current.data.is_some() || request.data.is_some();
@@ -431,13 +432,23 @@ fn replace_current(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, reque
     if shown {
         arena.show(id, data.as_ref());
     }
-    drop_gates(scope, std::iter::once(old).chain(pending));
+    abort(scope, cid, id, pending);
     let el = crate::dom::node_value(scope, Some(id));
     settle_decodes(scope, el, false);
+    old
 }
-// …the load gates of `aborted`'s responses let go of: an aborted fetch delays its document's load no more.
-fn drop_gates(scope: &mut v8::PinScope<'_, '_>, aborted: impl Iterator<Item = Request>) {
-    for (cid, gate) in aborted.filter_map(|r| r.gate) {
+// …`aborted` aborted (HTML "abort the image request": their data forgotten, their fetches aborted, their tasks dropped):
+// a service worker's `fetch` event that is to answer one told (subresource_obtain.rs `abort_image_request`).
+fn abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, aborted: Option<Request>) {
+    if let Some(r) = aborted {
+        crate::subresource_obtain::abort_image_request(scope, cid, id, r.id);
+        drop_gate(scope, &r);
+    }
+}
+// …the load gate of `dropped`'s response let go of: a fetch aborted, or come to nothing, delays its document's load no
+// more.
+fn drop_gate(scope: &mut v8::PinScope<'_, '_>, dropped: &Request) {
+    if let Some((cid, gate)) = dropped.gate {
         crate::load_gates::drop_gate(scope, cid, gate);
     }
 }
@@ -445,7 +456,8 @@ fn drop_gates(scope: &mut v8::PinScope<'_, '_>, aborted: impl Iterator<Item = Re
 // with no source none at all — nothing to draw, nothing broken (Chrome and Firefox: no pattern of one, no exception).
 fn abort_all(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, state: State) {
     let made = crate::dom::realm(scope, cid).image_mut(id).make(String::new(), 1.0);
-    replace_current(scope, cid, id, Request { state, ..made });
+    let old = replace_current(scope, cid, id, Request { state, ..made });
+    abort(scope, cid, id, Some(old));
 }
 // …and the list of available images' entry for `url` taken (HTML "update the image data" step 8): a new current request
 // completely available with its data, its URL `url` at once — where HTML sets it in the task, Chrome and Firefox read it
@@ -456,7 +468,8 @@ fn take_available(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, url: S
     r.stable = r.update;
     let made = r.make(url, 1.0);
     let load = made.id;
-    replace_current(scope, cid, id, Request { state: State::Complete, data: Some(data), key: Some(mode), ..made });
+    let old = replace_current(scope, cid, id, Request { state: State::Complete, data: Some(data), key: Some(mode), ..made });
+    abort(scope, cid, id, Some(old));
     queue_task(scope, id, load, Task::Available, 0.0);
 }
 
@@ -515,9 +528,10 @@ fn stable_state(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, update: 
     let load = request.id;
     if r.current.state == State::Complete {
         let old = r.pending.replace(request);
-        drop_gates(scope, old.into_iter());
+        abort(scope, cid, id, old);
     } else {
-        replace_current(scope, cid, id, request);
+        let old = replace_current(scope, cid, id, request);
+        drop_gate(scope, &old);
     }
     // HTML "will lazy load element steps": an `<img loading=lazy>`'s fetch put off until it intersects the viewport
     // (`imageLazyResume`), delaying its document's load by nothing meanwhile — Chrome and Firefox fire a page's `load`
