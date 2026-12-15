@@ -1360,12 +1360,17 @@ struct CrossingKey {
 
 // __dom.crossingAdd(key, at, id) -> what to run now, as `crossingNext` answers it: crossing `id`, sent by `key`'s sender at
 // `at` (on the agent's `Date` scale, as a message's wire carries it — agent_clock.rs `agent_shift_of` — 0 for no time), put
-// in the calling realm's crossing queue — nothing while a turn of it is queued, which runs it in its order.
+// in the calling realm's crossing queue — nothing while a turn of it is queued, which runs it in its order; -1 where the
+// realm's context is gone, which runs nothing again: the crossing dropped.
 fn crossing_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let at = args.get(1).number_value(scope).unwrap_or(0.0);
     let id = args.get(2).number_value(scope).unwrap_or(0.0);
     let cid = realm_id(scope, &args);
     let d = dom(scope);
+    // (…nothing for a realm whose context is gone: `next_crossing`)
+    if d.arena.context_gone(cid) {
+        return rv.set_double(-1.0);
+    }
     // (…one that comes to a queue with nothing waiting nor a turn queued, its key's none — the common case — run now or
     // queued alone, its turn queued with it, the queue's head as `next_crossing` would take it)
     let crossings = &mut d.arena.enter(cid).crossings;
@@ -1445,6 +1450,15 @@ fn crossing_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 }
 fn next_crossing(scope: &mut v8::PinScope<'_, '_>, cid: i32, rv: &mut v8::ReturnValue<'_, v8::Value>) {
     let d = dom(scope);
+    // (…none of a realm whose context is gone — a frame a crossing of its own removed, the step it runs in under way: its
+    // document is no longer fully active, what waits in its queue let go of, as Chrome and Firefox run none of it)
+    if d.arena.context_gone(cid) {
+        if let Some(arena) = d.arena.enter_known(cid) {
+            arena.crossings.queue.clear();
+            arena.crossings.keys.clear();
+        }
+        return;
+    }
     let crossings = &mut d.arena.enter(cid).crossings;
     let Some(&(when, ..)) = crossings.queue.front() else { return };
     if let Some(delay) = turn_due(d, cid, when) {

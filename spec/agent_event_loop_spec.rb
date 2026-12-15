@@ -521,6 +521,26 @@ RSpec.describe 'the event loop of a page and its frames' do
     expect(log).to eq(%w[F-rm F-micro P20])
   end
 
+  # …nor the messages its worker posted that wait behind the one whose handler removed it. Chrome 159 and Firefox 162:
+  # `F0 P100` (csim-bench wk65 `q1` `rmSelf`, measured 2026-12-15).
+  it "delivers no message waiting for a frame that one before it removed" do
+    log = run(<<~HTML)
+      <!DOCTYPE html><meta charset="utf-8"><title>rmself</title>#{frames}<pre id="out"></pre>
+      <script>
+        const log = [];
+        onload = () => {
+          const f = document.getElementById('f');
+          const w = new f.contentWindow.Worker(URL.createObjectURL(new Blob(['onmessage = () => { for (let i = 0; i < 3; i++) postMessage(i); };'], {type: 'text/javascript'})));
+          w.onmessage = f.contentWindow.Function('log', 'f', 'return (e) => { log.push("F" + e.data); f.remove(); };')(log, f);
+          w.postMessage(0);
+          setTimeout(() => log.push('P100'), 100);
+          setTimeout(() => { document.getElementById('out').textContent = log.join(' '); document.title = 'done'; }, 300);
+        };
+      </script>
+    HTML
+    expect(log).to eq(%w[F0 P100])
+  end
+
   # A timer's nesting level is the event loop's running task's (HTML timer initialization steps, step 5: "the surrounding
   # agent's event loop's currently running task"), whichever realm's `setTimeout` is called: a 0 ms timer set in a frame
   # from the page's timer nested eight deep is clamped to 4 ms, as the page's own is. Firefox 159 (two runs): `F +4 P +4`
