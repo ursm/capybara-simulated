@@ -1281,6 +1281,7 @@ pub(crate) fn clip(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, path
 }
 // A region of the bitmap: the fill of rings (even-odd or not), every pixel of any of some regions, or the pixels all of
 // them have — rings in device space where the bitmap is clipped to one, and in any other as they are made.
+#[derive(Clone, PartialEq)]
 pub(crate) enum Region {
     Fill(Vec<Ring>, bool),
     Any(Vec<Region>),

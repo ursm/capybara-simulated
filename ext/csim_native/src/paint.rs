@@ -35,6 +35,7 @@ pub(crate) struct Painted {
 pub(crate) const ROW: usize = 9;
 
 // The commands a display list is made of.
+#[derive(Clone, PartialEq)]
 enum Cmd {
     Save,
     Restore,
@@ -55,19 +56,38 @@ enum Cmd {
 
 // A text's font as layout measured it: the face its style's text was laid out with (walk.rs `Faces::laid_out`, -1 for
 // none) and its size in px.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Font {
     face: i32,
     size: f64,
 }
 
+#[derive(Default)]
 struct List {
     cmds: Vec<Cmd>,
     // The colours the commands name, each parsed once.
     colors: Vec<Color>,
     color_at: HashMap<String, usize>,
+    // The clips laid down for the boxes drawn last (`Painter::clipped`), still in force: the next box under the same
+    // ones draws inside them rather than lay each down again — a clip's mask is the size of the whole picture.
+    open: Vec<Cmd>,
 }
 impl List {
+    // The clips `chain` in force for what is drawn next — those in force already where they are the same; else those
+    // put back and `chain` laid down inside a `save()` of its own, nothing for none.
+    fn clips(&mut self, chain: Vec<Cmd>) {
+        if chain == self.open {
+            return;
+        }
+        if !self.open.is_empty() {
+            self.cmds.push(Cmd::Restore);
+        }
+        if !chain.is_empty() {
+            self.cmds.push(Cmd::Save);
+            self.cmds.extend(chain.iter().cloned());
+        }
+        self.open = chain;
+    }
     // The canvas put under `m`, an ABSOLUTE set rather than a multiply so a clip and the box it clips can each be laid
     // down under their own matrix inside one `save()`. The matrix is in VIEWPORT coordinates — the space the boxes are
     // in — so a full-page paint, which shifts the whole picture by the root's scroll, has to shift the matrix's
@@ -303,11 +323,11 @@ impl Painter<'_> {
         out
     }
 
-    // An element's ancestor clips laid down, `draw` run, and the context put back. A screenshot is not a hot path, so
-    // the clip chain is walked per box rather than tracked as a stack — which also means the painter cannot get out of
-    // step with a subtree it skipped. Each clip goes down under ITS OWN clipper's matrix, and only then is the canvas set
-    // to the matrix the element itself draws under: a rotated clipper clips to its true quad rather than to its bounding
-    // box. `content`: what is drawn is the element's CONTENT, which its own overflow clips too. Over those, what the
+    // An element's ancestor clips laid down — or kept, where the boxes drawn last were under the same ones (`List::clips`)
+    // — and `draw` run. The clip chain is walked per box rather than tracked as a stack — which means the painter cannot
+    // get out of step with a subtree it skipped. Each clip goes down under ITS OWN clipper's matrix, and only then is the
+    // canvas set to the matrix the element itself draws under: a rotated clipper clips to its true quad rather than to its
+    // bounding box. `content`: what is drawn is the element's CONTENT, which its own overflow clips too. Over those, what the
     // `clip` and `clip-path` of the element and of its groups leave of it (clip_path.rs `group_regions`) — the region
     // the hit test leaves it too.
     fn clipped(&mut self, el: NodeId, m: Option<[f64; 6]>, content: bool, draw: impl FnOnce(&mut Self)) {
@@ -317,34 +337,41 @@ impl Painter<'_> {
         // truth is a trapezoid. Clipping to the real quad keeps the ink inside the shape.
         let quad = crate::geometry::paint_quad(self.arena, el);
         let regions = crate::clip_path::group_regions(self.arena, el);
-        if boxes.is_empty() && m.is_none() && quad.is_none() && regions.is_empty() {
-            draw(self);
-            return;
-        }
         let (dx, dy) = (self.dx, self.dy);
         let shifted = |region: Region| region.map(&|(x, y)| (x + dx, y + dy));
-        self.list.cmds.push(Cmd::Save);
+        let mut chain = List::default();
         for b in &boxes {
             let identity = b.m == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-            self.list.matrix((!identity).then_some(&b.m), dx, dy);
+            chain.matrix((!identity).then_some(&b.m), dx, dy);
             // (…the curve of its padding edge where its corners are rounded: CSS Backgrounds 3 §4.3, as the hit test's)
             let rounded = b.both.then(|| crate::clip_path::rounded_edges(self.arena, b.clipper)).flatten();
             let region = rounded.map_or_else(|| rect_region(b.rect), |(_, padding)| Region::Fill(padding, false));
-            self.list.cmds.push(Cmd::Clip(shifted(region)));
+            chain.cmds.push(Cmd::Clip(shifted(region)));
         }
         for (clipper, region) in regions {
             let cm = crate::geometry::paint_transform(self.arena, clipper).flatten();
-            self.list.matrix(cm.as_ref(), dx, dy);
-            self.list.cmds.push(Cmd::Clip(shifted(region)));
+            chain.matrix(cm.as_ref(), dx, dy);
+            chain.cmds.push(Cmd::Clip(shifted(region)));
         }
         if let Some(q) = quad {
             // (…already in viewport coordinates)
-            self.list.matrix(None, dx, dy);
-            self.list.cmds.push(Cmd::Clip(shifted(Region::Fill(vec![q.chunks_exact(2).map(|p| (p[0], p[1])).collect()], false))));
+            chain.matrix(None, dx, dy);
+            chain.cmds.push(Cmd::Clip(shifted(Region::Fill(vec![q.chunks_exact(2).map(|p| (p[0], p[1])).collect()], false))));
+        }
+        // (…the matrix the element draws under set inside them — or, under none, inside a `save()` of its own)
+        let clipped = !chain.cmds.is_empty();
+        self.list.clips(chain.cmds);
+        if !clipped && m.is_none() {
+            return draw(self);
+        }
+        if !clipped {
+            self.list.cmds.push(Cmd::Save);
         }
         self.list.matrix(m.as_ref(), dx, dy);
         draw(self);
-        self.list.cmds.push(Cmd::Restore);
+        if !clipped {
+            self.list.cmds.push(Cmd::Restore);
+        }
     }
 
     // Where a box paints in the frame: its rectangle as layout placed it, and the transform the canvas draws it under —
@@ -698,7 +725,7 @@ fn bitmap_element(arena: &RealmArena, id: NodeId) -> bool {
 // `width` x `height`, shifted by (`dx`, `dy`) — a full-page paint undoes the root's own scroll.
 fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, root: Option<NodeId>, body: Option<NodeId>, frame: [f64; 4], now: f64) -> List {
     let [width, height, dx, dy] = frame;
-    let list = List { cmds: Vec::new(), colors: Vec::new(), color_at: HashMap::new() };
+    let list = List::default();
     let mut p = Painter { arena, engine, now, dx, dy, width, height, list, skipped: Default::default() };
     // A page with no background of its own is white, as a browser's canvas is.
     let background = root
@@ -765,6 +792,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             p.paint_run(painted, row, owner, el);
         }
     }
+    p.list.clips(Vec::new());
     p.list
 }
 
