@@ -584,6 +584,11 @@ impl WorkerHost {
     fn sw_parked(&self, reading: Vec<i64>) -> bool {
         self.records().map.iter().all(|(h, r)| r.kind != Kind::Service || !r.alive() || (r.idle() && !reading.contains(h)))
     }
+    // #workers_parked?(reading) -> …every live worker, of any kind: what one owes it posts only as the window's steps move
+    // it on — a timer the window's clock brings due, a message a step sends it.
+    fn workers_parked(&self, reading: Vec<i64>) -> bool {
+        self.records().map.iter().all(|(h, r)| !r.alive() || (r.idle() && !reading.contains(h)))
+    }
     // #worker_idle_to(handle, window) -> where a quiet poll of its inbox moves its clock to (`Record::idle_to`).
     fn worker_idle_to(&self, handle: i64, window: f64) -> f64 {
         self.with(handle, window, |r| r.idle_to(window))
@@ -1026,6 +1031,7 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("worker_at_inbox?", method!(WorkerHost::is_at_inbox, 1))?;
     class.define_method("inbox_pending?", method!(WorkerHost::inbox_pending, 0))?;
     class.define_method("sw_parked?", method!(WorkerHost::sw_parked, 1))?;
+    class.define_method("workers_parked?", method!(WorkerHost::workers_parked, 1))?;
     class.define_method("worker_timers_pending?", method!(WorkerHost::worker_timers_pending, 0))?;
     class.define_method("worker_next_timer", method!(WorkerHost::worker_next_timer, 0))?;
     class.define_method("sw_next_timer_at", method!(WorkerHost::sw_next_timer_at, 0))?;

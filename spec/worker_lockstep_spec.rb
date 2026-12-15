@@ -167,6 +167,40 @@ RSpec.describe 'a worker beside a page timer, on one virtual time', engine_globa
   end
   # A window's wait for its workers' ticks (worker_records.rs `lockstep_await`) runs with the GVL released; an interrupt of
   # its thread — Thread#raise, Timeout, a signal — ends it at once rather than after a booting worker's 10 s guard.
+  # (…a reply a worker owes that it gives only as the window's time moves — a `respondWith` waiting on its timer — is
+  # none a settle can wait for: the worker parked on its inbox, a frame's navigation meanwhile held a second of real time,
+  # its window's clock stopped)
+  it "waits no real time on a fetch a service worker answers at a timer of its own" do
+    sw = <<~JS
+      onactivate = (e) => e.waitUntil(clients.claim());
+      onfetch = (e) => { if (e.request.url.endsWith('/late')) e.respondWith(new Promise((r) => setTimeout(r, 3000, new Response('late')))); };
+    JS
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [sw]]
+      else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>']]
+      end
+    })
+    session.visit '/'
+    session.execute_script("navigator.serviceWorker.register('/sw.js')")
+    poll_until { session.evaluate_script('navigator.serviceWorker.controller?.state') == 'activated' }
+    session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const f = document.createElement('iframe');
+      f.onload = () => { f.onload = () => done(); fetch('/late'); f.contentWindow.location = '/framed?2'; };
+      f.src = '/framed';
+      document.body.append(f);
+    JS
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const f = document.querySelector('iframe');
+      f.onload = () => done();
+      f.contentWindow.location = '/framed?3';
+    JS
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 0.5
+  end
+
   it 'lets an interrupt end a wait for a tick' do
     host = Capybara::Simulated::Native::WorkerHost.new('')
     host.worker_new(1, 'dedicated', nil, 0, 'https://a.test/w.js', 0.0, 0.0, 0.0, 0.0, 0.0)

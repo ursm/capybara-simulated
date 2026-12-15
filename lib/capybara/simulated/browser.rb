@@ -2040,8 +2040,9 @@ module Capybara
           # tax every settle on such pages with the full budget.
           # (…nor while a worker waits in place on another's answer — a dedicated worker's main script or sync XHR a service
           # worker answers, which owes a fetch: that answer comes as the window's time moves, a service worker's timer
-          # running at it, which a window parked here would not move: `worker_awaits_worker?`)
-          if worker_reply_pending? && @worker_host.outbox_empty? && !worker_awaits_worker?
+          # running at it, which a window parked here would not move: `worker_awaits_worker?` — nor while every worker is
+          # parked on its inbox, a `respondWith` waiting on its own timer: `workers_parked?`)
+          if worker_reply_pending? && @worker_host.outbox_empty? && !worker_awaits_worker? && !workers_parked?
             worker_wait_deadline ||= Process.clock_gettime(Process::CLOCK_MONOTONIC) + WORKER_ROUND_TRIP_BUDGET
             park_worker_reply(worker_wait_deadline) while worker_reply_pending? &&
               @worker_host.outbox_empty? &&
@@ -6163,6 +6164,8 @@ module Capybara
       # and nothing reading for it off its thread: an EventSource's or a WebSocket's reader, which pushes what it reads
       # into that inbox (worker_records.rs `sw_parked`).
       private def sw_workers_parked? = @worker_host.sw_parked?(reading_workers)
+      # …and every live worker of any kind.
+      private def workers_parked? = @worker_host.workers_parked?(reading_workers)
       private def worker_reading?(handle) = reading_workers.include?(handle)
       # …the workers a socket's or an event stream's reader reads for, off their threads.
       private def reading_workers
