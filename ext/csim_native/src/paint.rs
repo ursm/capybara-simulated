@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 
+use crate::canvas::Region;
 use crate::canvas_state::{CanvasStateHandle, Color};
 use crate::dom::{NodeId, RealmArena};
 use crate::style::StyleEngine;
@@ -38,9 +39,8 @@ enum Cmd {
     Restore,
     // The canvas's matrix set to it.
     Matrix([f64; 6]),
-    // The clip narrowed to a rectangle `[x, y, w, h]`, to a quad `[x0, y0, … x3, y3]`.
-    ClipRect([f64; 4]),
-    ClipQuad([f64; 8]),
+    // The clip narrowed to a region of the canvas's user space.
+    Clip(Region),
     // A rectangle filled in a colour (the list's `colors`).
     FillRect(usize, [f64; 4]),
     // An element's content drawn into the rectangle — an image's bitmap, a canvas's — where it has any.
@@ -105,25 +105,20 @@ impl List {
             }
             if tc.has_caught() {
                 tc.reset();
-                if matches!(cmd, Cmd::ClipRect(_) | Cmd::ClipQuad(_)) {
+                if matches!(cmd, Cmd::Clip(_)) {
                     skipping = Some(depth);
                 }
             }
         }
     }
     fn command(&self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle, cmd: &Cmd) {
-        use crate::canvas_path::{Path, FILL_NONZERO};
         match cmd {
             Cmd::Save => g.save(scope),
             Cmd::Restore => g.restore(scope),
             Cmd::Matrix(m) => g.set_matrix(*m),
-            Cmd::ClipRect(r) => {
-                let m = g.state().m;
-                crate::canvas::clip(scope, g, Some(&Path::rect(m, *r)), FILL_NONZERO);
-            }
-            Cmd::ClipQuad(q) => {
-                let m = g.state().m;
-                crate::canvas::clip(scope, g, Some(&Path::polygon(m, q)), FILL_NONZERO);
+            Cmd::Clip(region) => {
+                let region = region.under(&g.state().m);
+                crate::canvas::clip_to(scope, g, &region);
             }
             Cmd::FillRect(color, r) => {
                 g.set_fill(scope, self.colors[*color].clone());
@@ -305,29 +300,38 @@ impl Painter<'_> {
     // the clip chain is walked per box rather than tracked as a stack — which also means the painter cannot get out of
     // step with a subtree it skipped. Each clip goes down under ITS OWN clipper's matrix, and only then is the canvas set
     // to the matrix the element itself draws under: a rotated clipper clips to its true quad rather than to its bounding
-    // box. `content`: what is drawn is the element's CONTENT, which its own overflow clips too.
+    // box. `content`: what is drawn is the element's CONTENT, which its own overflow clips too. Over those, what the
+    // `clip` and `clip-path` of the element and of its groups leave of it (clip_path.rs `group_regions`) — the region
+    // the hit test leaves it too.
     fn clipped(&mut self, el: NodeId, m: Option<[f64; 6]>, content: bool, draw: impl FnOnce(&mut Self)) {
         let boxes = crate::geometry::clip_boxes(self.arena, el, content);
         // …and the element's own PROJECTED QUAD where its map is one a canvas cannot draw: the affine the painter falls
         // back to carries three of the four corners and puts the fourth at `p1 + p2 - p0`, a parallelogram where the
         // truth is a trapezoid. Clipping to the real quad keeps the ink inside the shape.
         let quad = crate::geometry::paint_quad(self.arena, el);
-        if boxes.is_empty() && m.is_none() && quad.is_none() {
+        let regions = crate::clip_path::group_regions(self.arena, el);
+        if boxes.is_empty() && m.is_none() && quad.is_none() && regions.is_empty() {
             draw(self);
             return;
         }
         let (dx, dy) = (self.dx, self.dy);
+        let shifted = |region: Region| region.map(&|(x, y)| (x + dx, y + dy));
         self.list.cmds.push(Cmd::Save);
         for b in &boxes {
             let bm: [f64; 6] = [b[4], b[5], b[6], b[7], b[8], b[9]];
             let identity = bm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
             self.list.matrix((!identity).then_some(&bm), dx, dy);
-            self.list.cmds.push(Cmd::ClipRect([b[0] + dx, b[1] + dy, b[2], b[3]]));
+            self.list.cmds.push(Cmd::Clip(shifted(rect_region([b[0], b[1], b[2], b[3]]))));
+        }
+        for (clipper, region) in regions {
+            let cm = crate::geometry::paint_transform(self.arena, clipper).flatten();
+            self.list.matrix(cm.as_ref(), dx, dy);
+            self.list.cmds.push(Cmd::Clip(shifted(region)));
         }
         if let Some(q) = quad {
             // (…already in viewport coordinates)
             self.list.matrix(None, dx, dy);
-            self.list.cmds.push(Cmd::ClipQuad([q[0] + dx, q[1] + dy, q[2] + dx, q[3] + dy, q[4] + dx, q[5] + dy, q[6] + dx, q[7] + dy]));
+            self.list.cmds.push(Cmd::Clip(shifted(Region::Fill(vec![q.chunks_exact(2).map(|p| (p[0], p[1])).collect()], false))));
         }
         self.list.matrix(m.as_ref(), dx, dy);
         draw(self);
@@ -405,7 +409,7 @@ impl Painter<'_> {
                 let overflows = dx < 0.0 || dy < 0.0 || dx + dw > cw || dy + dh > ch;
                 if overflows {
                     p.list.cmds.push(Cmd::Save);
-                    p.list.cmds.push(Cmd::ClipRect([x + left, y + top, cw, ch]));
+                    p.list.cmds.push(Cmd::Clip(rect_region([x + left, y + top, cw, ch])));
                 }
                 p.list.cmds.push(Cmd::Image(el, [x + left + dx, y + top + dy, dw, dh]));
                 if overflows {
@@ -557,6 +561,11 @@ impl Painter<'_> {
 }
 
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
+
+// A rectangle `[x, y, w, h]` as a region.
+fn rect_region([x, y, w, h]: [f64; 4]) -> Region {
+    Region::Fill(vec![vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)]], false)
+}
 
 // A colour that is no zero alpha.
 fn opaque(v: String) -> Option<String> {

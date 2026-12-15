@@ -1274,35 +1274,86 @@ fn canvas_clip(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     clip(scope, h, path.as_ref(), how);
 }
 // The clip mask (1 inside) a path's fill (`Path::rings`, `how` the rule; none: an empty one) makes of the context's
-// bitmap, intersected with its clip and made its clip from then on: a pixel is inside where it is at least half covered.
-// Nothing on a bitmap of no area.
+// bitmap, intersected with its clip and made its clip from then on (`clip_to`).
 pub(crate) fn clip(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, path: Option<&Path>, how: u32) {
+    let (rings, even_odd) = path.map_or_else(Default::default, |path| path.rings(how, &h.state()));
+    clip_to(scope, h, &Region::Fill(rings, even_odd));
+}
+// A region of the bitmap: the fill of rings (even-odd or not), every pixel of any of some regions, or the pixels all of
+// them have — rings in device space where the bitmap is clipped to one, and in any other as they are made.
+pub(crate) enum Region {
+    Fill(Vec<Ring>, bool),
+    Any(Vec<Region>),
+    All(Vec<Region>),
+}
+impl Region {
+    // …the region with every point mapped by the matrix `m`.
+    pub(crate) fn under(&self, m: &Matrix) -> Region {
+        self.map(&|(x, y)| apply(m, x, y))
+    }
+    // The same region with every point mapped by `f`.
+    pub(crate) fn map(&self, f: &impl Fn((f64, f64)) -> (f64, f64)) -> Region {
+        match self {
+            Region::Fill(rings, even_odd) => Region::Fill(rings.iter().map(|ring| ring.iter().map(|&p| f(p)).collect()).collect(), *even_odd),
+            Region::Any(regions) => Region::Any(regions.iter().map(|r| r.map(f)).collect()),
+            Region::All(regions) => Region::All(regions.iter().map(|r| r.map(f)).collect()),
+        }
+    }
+    // Mark the region's pixels of a `cw` × `ch` bitmap in `mask` — 1, or inside `within` its byte there — leaving every
+    // other as it is: a pixel is the fill's where it is at least half covered.
+    fn mark(&self, mask: &mut [u8], cw: usize, ch: usize, within: Option<&[u8]>) -> Result<(), Oom> {
+        match self {
+            Region::Fill(rings, even_odd) => ring_rows(rings, *even_odd, cw, ch, (0.0, 0.0), &mut |py, runs| {
+                for run in runs.iter().filter(|run| run.cov >= 0.5) {
+                    let pixels = py * cw + run.x0..py * cw + run.x1;
+                    let inside = &mut mask[pixels.clone()];
+                    match within {
+                        // (…one shorter than the bitmap has nothing past its end inside it)
+                        Some(within) => {
+                            if let Some(within) = within.get(pixels) {
+                                inside.copy_from_slice(within);
+                            }
+                        }
+                        None => inside.fill(1),
+                    }
+                }
+            }),
+            Region::Any(regions) => regions.iter().try_for_each(|r| r.mark(mask, cw, ch, within)),
+            Region::All(regions) if regions.len() == 1 => regions[0].mark(mask, cw, ch, within),
+            Region::All(regions) => {
+                // (…each inside what the ones before it left; none of them: the whole bitmap)
+                let Some((first, rest)) = regions.split_first() else {
+                    match within {
+                        Some(within) => mask.iter_mut().zip(within).for_each(|(m, &w)| *m |= w),
+                        None => mask.fill(1),
+                    }
+                    return Ok(());
+                };
+                let mut left = zeroed(cw * ch, 0u8)?;
+                first.mark(&mut left, cw, ch, within)?;
+                for r in rest {
+                    let mut next = zeroed(cw * ch, 0u8)?;
+                    r.mark(&mut next, cw, ch, Some(&left))?;
+                    left = next;
+                }
+                mask.iter_mut().zip(left).for_each(|(m, l)| *m |= l);
+                Ok(())
+            }
+        }
+    }
+}
+// The clip mask (1 inside) a region in device space makes of the context's bitmap, intersected with its clip and made its
+// clip from then on. Nothing on a bitmap of no area.
+pub(crate) fn clip_to(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, region: &Region) {
     let [cw, ch] = h.size();
     if cw == 0 || ch == 0 {
         return;
     }
-    let (rings, even_odd) = path.map_or_else(Default::default, |path| path.rings(how, &h.state()));
     let Some(made) = crate::dom::zeroed_clamped_array(scope, cw * ch) else { return throw_oom(scope) };
     let Some(mask) = bytes_mut(made) else { return };
     let old_object = h.object(scope, crate::canvas_state::CLIP);
     let old = old_object.and_then(|o| bytes_read(o.into(), None));
-    // (…a run at a time: inside the old clip, the old clip's bytes are the new one's)
-    let covered = ring_rows(&rings, even_odd, cw, ch, (0.0, 0.0), &mut |py, runs| {
-        for run in runs.iter().filter(|run| run.cov >= 0.5) {
-            let pixels = py * cw + run.x0..py * cw + run.x1;
-            let inside = &mut mask[pixels.clone()];
-            match old.as_deref() {
-                // (…an old one shorter than the bitmap has nothing past its end inside it)
-                Some(old) => {
-                    if let Some(old) = old.get(pixels) {
-                        inside.copy_from_slice(old);
-                    }
-                }
-                None => inside.fill(1),
-            }
-        }
-    });
-    if covered.is_err() {
+    if region.mark(mask, cw, ch, old.as_deref()).is_err() {
         return throw_oom(scope);
     }
     h.set_object(scope, crate::canvas_state::CLIP, v8::Local::<v8::Object>::try_from(made).ok());

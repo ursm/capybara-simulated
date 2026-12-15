@@ -2,9 +2,12 @@
 // `elementFromPoint`, at a point outside its clipping region (§5: "pointer events must not be dispatched on the clipped
 // regions"), and neither is anything of its subtree — out-of-flow boxes included, whatever box they are placed against:
 // it is the element's group that is clipped, where an `overflow` clips the boxes it contains (`hit_test::clipped_at`).
+// And the same region as rings, which a screenshot clips what the element and its group paint to (paint.rs `clipped`),
+// so what is painted of a box is where a point finds it.
 
 use std::collections::HashMap;
 
+use crate::canvas::Region;
 use crate::dom::{NodeId, RealmArena, STATE_MODAL, STATE_POPOVER_OPEN};
 use crate::geometry::{box_style, edges, flat_parent, is_boxless, laid_frags, laid_out_box};
 use crate::svg_geometry::Shape;
@@ -36,11 +39,23 @@ impl ClippedOff {
         if let Some(&off) = self.boxes.get(&id) {
             return off;
         }
-        let top_layer = arena.get(id).is_some_and(|n| n.state & (STATE_MODAL | STATE_POPOVER_OPEN) != 0);
-        let off = clips_away(arena, id, self.at) || (!top_layer && flat_parent(arena, id).is_some_and(|p| self.from(arena, p)));
+        let off = clips_away(arena, id, self.at) || group_parent(arena, id).is_some_and(|p| self.from(arena, p));
         self.boxes.insert(id, off);
         off
     }
+}
+// The element whose group `id`'s is part of, which clips it with its own: its flat tree parent — none for a top layer
+// element, which is rendered as the root's sibling.
+fn group_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    let top_layer = arena.get(id).is_some_and(|n| n.state & (STATE_MODAL | STATE_POPOVER_OPEN) != 0);
+    if top_layer { None } else { flat_parent(arena, id) }
+}
+// What clips what `id` paints: each region its own `clip` and `clip-path` and its groups' leave (`own_region`), outermost
+// first, with the element whose box it is laid out with — the clip of a box's group as the hit test asks it of a point.
+pub(crate) fn group_regions(arena: &RealmArena, id: NodeId) -> Vec<(NodeId, Region)> {
+    let mut out: Vec<(NodeId, Region)> = std::iter::successors(Some(id), |&at| group_parent(arena, at)).filter_map(|at| Some((at, own_region(arena, at)?))).collect();
+    out.reverse();
+    out
 }
 
 // Whether a style has a `clip-path`…
@@ -72,6 +87,27 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
         let [bx, by, bw, bh] = border;
         crate::svg_geometry::clip_path_holds(arena, clip, [p[0] - bx, p[1] - by], [0.0, 0.0, bw, bh])
     })
+}
+
+// The region `id`'s own `clip` and `clip-path` leave of the viewport, before its transform — what `clips_away` asks of a
+// point, as rings — or None where they clip nothing.
+fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
+    let s = box_style(arena, id).filter(|s| (clips(s) || clip_applies(s)) && !is_boxless(arena, id, s))?;
+    let border @ [bx, by, bw, bh] = laid_out_box(arena, id)?;
+    let mut regions = Vec::new();
+    if let (true, ClipRectOrAuto::Rect(rect)) = (clip_applies(&s), &s.get_effects().clip) {
+        let side = |v: &style::values::computed::LengthOrAuto, auto: f64| v.non_auto().map_or(auto, |l| f64::from(l.px()));
+        let [left, top] = [side(&rect.left, 0.0), side(&rect.top, 0.0)];
+        let [right, bottom] = [side(&rect.right, bw), side(&rect.bottom, bh)];
+        regions.push(Region::Fill(Shape::Rect([bx + left, by + top, (right - left).max(0.0), (bottom - top).max(0.0)]).rings(), false));
+    }
+    let reference = |of: Reference| reference_box(&s, border, edges(arena, id).unwrap_or([0.0; 12]), of);
+    // (…a `<clipPath>`'s user space from the top left corner of the border box)
+    let clip_path = path_region(arena, id, &s.get_svg().clip_path, reference, |clip| {
+        crate::svg_geometry::clip_path_region(arena, clip, [0.0, 0.0, bw, bh]).map(&|(x, y)| (x + bx, y + by))
+    });
+    regions.extend(clip_path);
+    if regions.len() > 1 { Some(Region::All(regions)) } else { regions.pop() }
 }
 
 // Whether the viewport point is outside the curve of `id`'s border edge, in the corner a `border-radius` rounds off, where
@@ -160,6 +196,31 @@ pub(crate) fn path_leaves(
             let [x, y, w, h] = reference(*of).0;
             let (shape, nonzero) = laid_out(shape, [w, h]);
             shape.holds([p[0] - x, p[1] - y], nonzero)
+        }
+    }
+}
+
+// …and the region it leaves, as rings in the same space: None where it clips nothing.
+pub(crate) fn path_region(
+    arena: &RealmArena,
+    id: NodeId,
+    path: &ClipPath,
+    reference: impl Fn(Reference) -> ReferenceBox,
+    region_of: impl Fn(NodeId) -> Region,
+) -> Option<Region> {
+    match path {
+        ClipPath::None | ClipPath::Url(ComputedUrl::Valid(_)) => None,
+        ClipPath::Url(ComputedUrl::Invalid(reference)) => {
+            crate::svg_geometry::referenced(arena, id, reference).filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath")).map(region_of)
+        }
+        ClipPath::Box(of) => {
+            let (rect, corners) = reference(*of);
+            Some(Region::Fill(Shape::rounded(rect, corners).rings(), false))
+        }
+        ClipPath::Shape(shape, of) => {
+            let [x, y, w, h] = reference(*of).0;
+            let (shape, nonzero) = laid_out(shape, [w, h]);
+            Some(Region::Fill(shape.rings(), !nonzero).map(&|(px, py)| (px + x, py + y)))
         }
     }
 }

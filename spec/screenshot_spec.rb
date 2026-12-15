@@ -478,6 +478,56 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # `clip` and `clip-path` (CSS Masking 1) clip what an element paints to the region the hit test leaves it: a point
+  # painted the element's is one `elementFromPoint` finds it at, and a point clipped away is neither.
+  it 'paints a clip-path where the hit test takes the box, and nothing where it does not' do
+    s = page_with('<div class="c"></div>',
+                  css: '.c{width:100px;height:100px;background:rgb(255,0,0);clip-path:circle(40px at 50px 50px)}')
+    hits = (0...100).map {|x| s.evaluate_script("document.elementFromPoint(#{x} + 0.5, 50.5) === document.querySelector('.c')") }
+    shot(s) do |_img, px, _path|
+      expect(px.call(50, 50)).to eq([255, 0, 0])
+      expect(px.call(4, 4)).to   eq([255, 255, 255])   # a corner of the box, outside the circle
+      expect((0...100).map {|x| px.call(x, 50) == [255, 0, 0] }).to eq(hits)
+    end
+  end
+
+  # `clip` applies to an absolutely positioned element alone, from its border box's corner, `auto` its edge.
+  it 'clips an absolutely positioned box to its clip rectangle, and no other' do
+    s = page_with('<div class="a"></div><div class="s"></div>',
+                  css: '.a{position:absolute;left:0;top:0;width:100px;height:100px;background:rgb(255,0,0);clip:rect(10px,auto,auto,60px)}' \
+                       '.s{margin-top:120px;width:100px;height:40px;background:rgb(0,0,255);clip:rect(0,10px,10px,0)}')
+    shot(s) do |_img, px, _path|
+      expect(px.call(80, 50)).to  eq([255, 0, 0])
+      expect(px.call(30, 50)).to  eq([255, 255, 255])   # left of the rectangle
+      expect(px.call(80, 5)).to   eq([255, 255, 255])   # above it
+      expect(px.call(50, 140)).to eq([0, 0, 255])       # a static box: no clip
+    end
+  end
+
+  # A clip clips the element's whole group — its children, an out-of-flow one too — in its own space; a `<clipPath>`
+  # it names is the union of its children, in the box's bounding-box units where it says so.
+  it "clips a group to its element's clip-path, a <clipPath> one and a transformed one" do
+    s = page_with(<<~HTML, css: '.g{position:relative;width:100px;height:70px}.k{position:absolute;left:-50px;top:0;width:200px;height:70px;background:rgb(0,160,0)}')
+      <div class="g" style="clip-path:inset(0 0 35px 0)"><div class="k"></div></div>
+      <div class="g" style="clip-path:url(#halves)"><div class="k"></div></div>
+      <div class="g" style="clip-path:inset(15px);transform:translateX(100px)"><div class="k"></div></div>
+      <svg width="0" height="0" style="position:absolute"><clipPath id="halves" clipPathUnits="objectBoundingBox">
+        <rect width="0.5" height="0.5"/><rect x="0.5" y="0.5" width="0.5" height="0.5"/>
+      </clipPath></svg>
+    HTML
+    shot(s) do |_img, px, _path|
+      expect(px.call(50, 17)).to  eq([0, 160, 0])
+      expect(px.call(50, 52)).to  eq([255, 255, 255])   # the inset's bottom half
+      expect(px.call(120, 17)).to eq([255, 255, 255])   # the child overflowing the box: clipped with it
+      expect(px.call(17, 87)).to  eq([0, 160, 0])
+      expect(px.call(52, 122)).to eq([0, 160, 0])
+      expect(px.call(52, 87)).to  eq([255, 255, 255])   # neither rectangle of the <clipPath>
+      expect(px.call(150, 175)).to eq([0, 160, 0])      # the inset, moved with the box
+      expect(px.call(105, 175)).to eq([255, 255, 255])
+      expect(px.call(195, 175)).to eq([255, 255, 255])
+    end
+  end
+
   # Reading a transform reaches `documentBoxOf`, and a style read can move the keys `ensureLayout`
   # gates on — so the paint laid the page out a second time. With the run recorder still armed that
   # pass re-offered every run and the painter drew each of them twice, compositing the text darker.
