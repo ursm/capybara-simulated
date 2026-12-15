@@ -292,14 +292,31 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: Node
     let plan = plan_in(arena, kind, Some(el), Some(doc), None);
     let client = arena.get(el).map(|n| n.realm);
     let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started };
-    if preloaded(scope, host, &r)?.is_some() {
+    if let Some(preload) = preloaded(scope, host, &r)? {
+        timed_obtained(scope, &r, preload.as_ref().map(crate::preload_map::Response::body));
         return Ok(());
     }
     if code & 15 == crate::subresources::SAME_ORIGIN_REFUSED {
         return file(scope, host, &r, Answered::Network(None));
     }
     let Some(r) = dispatch(scope, host, r)? else { return Ok(()) };
-    from_network(scope, host, &r).map(drop)
+    timed_from_network(scope, host, &r)
+}
+// …the network's answer to one, and what it obtained (`timed_obtained`): the body the host hands with the facts of an
+// image's response (Browser#resource_timing_fetch).
+fn timed_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(), Terminated> {
+    let resp = from_network(scope, host, r)?.map(|resp| v8::Local::new(scope, resp));
+    let body = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok()).and_then(|resp| member(scope, resp, "body")).and_then(|b| view_bytes(scope, b));
+    timed_obtained(scope, r, body.as_deref());
+    Ok(())
+}
+// …what one of them obtained, `body` its body (none for a network error): a poster's, the poster frame of every video
+// whose `poster` names its URL where it is an image (media.rs `Posters`) — whatever the response's status, as an
+// `<img>`'s is.
+fn timed_obtained(scope: &mut v8::PinScope<'_, '_>, r: &Request, body: Option<&[u8]>) {
+    if let Some(body) = body.filter(|b| r.initiator == "video" && !b.is_empty()) {
+        realm(scope, r.cid).posters.obtained(r.url.clone(), body.to_vec());
+    }
 }
 
 // `request` handed to the controlling service worker's `fetch` event, its answer the engine's later (`obtainResume`) —
@@ -373,12 +390,15 @@ fn resume_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         return;
     }
     let Ok(answer) = v8::Local::<v8::Object>::try_from(args.get(1)) else {
-        let _ = from_network(scope, host, &r);
+        let _ = timed_from_network(scope, host, &r);
         return;
     };
     let kind = member(scope, answer, "type").map_or_else(|| "default".to_owned(), |t| t.to_rust_string_lossy(scope));
     let blocked = member(scope, answer, "blocked").is_some_and(|v| v.is_true());
-    let answer = if blocked || crate::fetch_rules::service_worker_response_allowed(fields(r.plan).0, "follow", &kind, args.get(2).is_true()) {
+    let allowed = crate::fetch_rules::service_worker_response_allowed(fields(r.plan).0, "follow", &kind, args.get(2).is_true());
+    // (…its bytes — an opaque one's `render` — where it is a response the request takes)
+    let body = if blocked || !allowed { None } else { view_bytes(scope, args.get(3)).filter(|b| !b.is_empty()).or_else(|| member(scope, answer, "bytes").and_then(|b| view_bytes(scope, b))) };
+    let answer = if blocked || allowed {
         answer
     } else {
         let refused = v8::Object::new(scope);
@@ -387,7 +407,9 @@ fn resume_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         refused
     };
     let answer = v8::Global::new(scope, v8::Local::<v8::Value>::from(answer));
-    let _ = file(scope, host, &r, Answered::Worker(answer));
+    if file(scope, host, &r, Answered::Worker(answer)).is_ok() {
+        timed_obtained(scope, &r, body.as_deref());
+    }
 }
 
 // __dom.processPlugin(el, doc, host) -> what HTML's embed setup steps and object processing model came to for the

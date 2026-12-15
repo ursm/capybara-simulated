@@ -66,6 +66,7 @@ pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -
         return Vec::new();
     }
     let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return Vec::new() };
+    let video = n.is_html_named("video");
     // (…each by the element whose `crossorigin` its request takes, none for one of no CORS settings: a poster's)
     let mut wanted: Vec<(&'static str, u32, Option<NodeId>, String)> = Vec::new();
     if n.ns == ns!(html) {
@@ -89,8 +90,12 @@ pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -
         }
     }
     let mut out = Vec::new();
+    let mut poster = None;
     for (initiator, track, el, raw) in wanted {
         let Some(url) = arena.parse_document_url(doc, &raw) else { continue };
+        if initiator == "video" {
+            poster = Some((raw, url.href().to_owned()));
+        }
         let cors = match el.map_or(NO_CORS, |el| cors_of(arena, el)) {
             NO_CORS if track != 0 => same_origin(arena, url.origin()),
             cors => cors,
@@ -100,6 +105,10 @@ pub(crate) fn timed_resources(arena: &mut RealmArena, id: NodeId, doc: NodeId) -
     if let Some(url) = use_reference(arena, id, doc) {
         let cors = ada_url::Url::parse(&url, None).map_or(SAME_ORIGIN_REFUSED, |u| same_origin(arena, u.origin()));
         out.push(("other", url, cors));
+    }
+    // (…and the poster frame the video's `poster` names — whichever video's connecting fetched it: media.rs `Posters`)
+    if video {
+        arena.posters.name(id, poster);
     }
     let seen = &mut arena.timed_resources;
     out.retain(|(initiator, url, _)| seen.insert((initiator, url.clone())));

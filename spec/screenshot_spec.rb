@@ -552,6 +552,33 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # …and its poster frame where `poster` names one: while it has no video to show, and while it is paused at its first
+  # frame with its show poster flag set — until it first seeks or plays. A second video naming the same poster, which
+  # the page fetched once, shows it too, and so does a third given its `poster` once it is in the document.
+  it "paints a video's poster frame until it seeks" do
+    s = page_with('<video src="/2x2-green.webm" poster="/poster.png"></video><video poster="/poster.png"></video>',
+                  css: 'video{display:block;width:102px;height:77px}', media: ['2x2-green.webm', 'poster.png'])
+    s.evaluate_async_script(<<~JS)
+      const done = arguments[0], v = document.querySelector('video');
+      if (v.readyState >= 2) done(); else v.onloadeddata = () => done();
+    JS
+    poster = Raster.read(File.join(__dir__, 'wpt/media/poster.png'))
+    shot(s) do |_img, px, _path|
+      expect(px.call(51, 38)).to eq(poster[51, 38].first(3))        # the 102x77 poster, drawn at its own size
+      expect(px.call(20, 77 + 60)).to eq(poster[20, 60].first(3))
+    end
+    s.execute_script(<<~JS)
+      document.querySelector('video').currentTime = 0;
+      document.body.append(document.createElement('video'));
+      document.querySelectorAll('video')[2].setAttribute('poster', '/poster.png');
+    JS
+    shot(s) do |_img, px, _path|
+      expect(px.call(51, 38)).to satisfy {|(r, g, b)| r < 60 && g > 100 && b < 60 }
+      expect(px.call(20, 77 + 60)).to eq(poster[20, 60].first(3))
+      expect(px.call(20, 154 + 60)).to eq(poster[20, 60].first(3))
+    end
+  end
+
   # Reading a transform reaches `documentBoxOf`, and a style read can move the keys `ensureLayout`
   # gates on — so the paint laid the page out a second time. With the run recorder still armed that
   # pass re-offered every run and the painter drew each of them twice, compositing the text darker.

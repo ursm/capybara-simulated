@@ -392,9 +392,9 @@ impl Painter<'_> {
     }
 
     // A replaced element's bitmap, which fills its CONTENT box — the border box less its own borders and padding, where
-    // layout sized it to sit: an image's decoded one, a canvas's context's, a video's frame (the first: the one frame of
-    // its resource decoded, which `drawImage` draws too) — the command names the element, and draws nothing where it has
-    // none.
+    // layout sized it to sit: an image's decoded one, a canvas's context's, what a video represents — its poster frame,
+    // or its video's frame (the first: the one frame of its resource decoded, which `drawImage` draws too) — the command
+    // names the element, and draws nothing where it has none.
     fn paint_bitmap(&mut self, el: NodeId) {
         if !self.visible(el, None) || self.skipped.node(self.arena, el) {
             return;
@@ -427,7 +427,11 @@ impl Painter<'_> {
         let Some(node) = self.arena.get(el) else { return [0.0, 0.0, cw, ch] };
         let natural = match node.rendering_tag() {
             "img" | "input" => node.natural_size.map(|n| n.concrete()),
-            "video" => self.arena.video_source_facts(el).0.map(|[w, h]| (f64::from(w), f64::from(h))),
+            "video" => match self.arena.poster_frame(el).filter(|_| self.arena.video_shows_poster(el)) {
+                Some(poster) => Some([poster.width, poster.height]),
+                None => self.arena.video_source_facts(el).0,
+            }
+            .map(|[w, h]| (f64::from(w), f64::from(h))),
             "canvas" => {
                 let dim = |name: &str, default: f64| node.get_attr(name).and_then(crate::validity::parse_non_negative).map_or(default, |n| n as f64);
                 Some((dim("width", 300.0), dim("height", 150.0)))
@@ -600,7 +604,7 @@ fn transformed_bounds(m: &[f64; 6], r: [f64; 4], dx: f64, dy: f64) -> [f64; 4] {
 }
 
 // Whether `id`'s content includes a bitmap it may have: an `<img>`, an SVG `<image>`, an `<input type=image>`, a
-// `<canvas>`, a `<video>`.
+// `<canvas>`, a `<video>` (its poster frame, or its video's).
 fn bitmap_element(arena: &RealmArena, id: NodeId) -> bool {
     let Some(n) = arena.get(id) else { return false };
     n.is_html_named("img")

@@ -1015,6 +1015,8 @@ pub(crate) struct RealmArena {
     // The video elements' decoded frames (media.rs): each one's first, which a canvas draws — none until a
     // video decodes, and none again once a load fails.
     pub(crate) video_frames: std::collections::HashMap<NodeId, crate::image_requests::Pixels>,
+    // …and their poster frames, each video's naming one (media.rs `Posters`).
+    pub(crate) posters: crate::media::Posters,
     // Each `<canvas>`'s 2D context, its drawing state's object (canvas_state.rs `context_of`) — held weakly: the context
     // lives as long as its canvas's bindings keep it.
     pub(crate) canvas_contexts: std::collections::HashMap<NodeId, v8::Weak<v8::Object>>,
@@ -1659,6 +1661,7 @@ impl RealmArena {
         self.link_preloads.retain(|id, _| live(slots, id));
         self.sheet_requests.retain(|id, _| live(slots, id));
         self.video_frames.retain(|id, _| live(slots, id));
+        self.posters.retain(|id| live(slots, id));
         self.canvas_contexts.retain(|id, _| live(slots, id));
         self.images.retain(|id, _| live(slots, id));
         self.lazy_images.retain(|(id, _)| live(slots, id));
@@ -1926,6 +1929,7 @@ impl RealmArena {
             self.media_arrived.remove(&id);
             self.video_frames.remove(&id);
         }
+        self.posters.forget(id);
         if !self.canvas_contexts.is_empty() {
             self.canvas_contexts.remove(&id);
         }

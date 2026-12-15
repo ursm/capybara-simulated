@@ -40,6 +40,9 @@ pub(crate) struct Media {
     // state (`SEEK_STABLE`), the last of which sets `seeking` false; an earlier one a later one aborted (step 3) ends
     // there, its `timeupdate` and `seeked` not fired.
     seeks: u32,
+    // Its show poster flag (§4.8.11.5): set as its resource selection begins, unset as it first plays or seeks — what it
+    // represents while paused at its first frame, its poster frame where it has one (`video_shows_poster`).
+    show_poster: bool,
     // NaN with no media data.
     duration: f64,
     playing: bool,
@@ -88,6 +91,7 @@ static INITIAL: Media = Media {
     current_time: 0.0,
     default_start: 0.0,
     seeks: 0,
+    show_poster: true,
     duration: f64::NAN,
     playing: false,
     default_rate: 1.0,
@@ -117,6 +121,11 @@ impl Default for Media {
 }
 
 impl Media {
+    // A seek begun (§4.8.11.9 "seek", its step 4: the show poster flag unset).
+    fn seek(&mut self) {
+        self.seeks += 1;
+        self.show_poster = false;
+    }
     // What `currentTime` reads: the default playback start position while there is no media data and it is not 0.
     fn current_time(&self) -> f64 {
         if self.ready == HAVE_NOTHING && self.default_start != 0.0 { self.default_start } else { self.current_time }
@@ -137,7 +146,68 @@ fn looping(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| n.plain_attr("loop").is_some())
 }
 
+// The poster frames (HTML §4.8.12): each image a video's `poster` URL obtained — by that URL, as a page fetches each once
+// (subresources.rs `timed_resources`), its bytes decoded the first time a paint asks for it (a page is seldom painted) —
+// and the URL of each video's poster as it was last connected, with the attribute's value that named it: one changed
+// since names no poster frame until it is obtained.
+#[derive(Default)]
+pub(crate) struct Posters {
+    frames: std::cell::RefCell<std::collections::HashMap<String, Poster>>,
+    named: std::collections::HashMap<NodeId, (String, String)>,
+}
+enum Poster {
+    Obtained(Vec<u8>),
+    // …none for bytes that are no image.
+    Decoded(Option<std::rc::Rc<crate::image_decode::Bitmap>>),
+}
+impl Posters {
+    // The video `id`'s poster attribute `value` names `url` (None: it has none).
+    pub(crate) fn name(&mut self, id: NodeId, named: Option<(String, String)>) {
+        match named {
+            Some(named) => self.named.insert(id, named),
+            None => self.named.remove(&id),
+        };
+    }
+    // `url` obtained `bytes`.
+    pub(crate) fn obtained(&mut self, url: String, bytes: Vec<u8>) {
+        self.frames.get_mut().insert(url, Poster::Obtained(bytes));
+    }
+    // …`id` freed, and every element `live` does not keep.
+    pub(crate) fn forget(&mut self, id: NodeId) {
+        if !self.named.is_empty() {
+            self.named.remove(&id);
+        }
+    }
+    pub(crate) fn retain(&mut self, live: impl Fn(&NodeId) -> bool) {
+        self.named.retain(|id, _| live(id));
+    }
+}
+
 impl RealmArena {
+    // The poster frame of the video `id`: the image its `poster` attribute's URL obtained — none where it has no such
+    // attribute, or one that names no image obtained.
+    pub(crate) fn poster_frame(&self, id: NodeId) -> Option<std::rc::Rc<crate::image_decode::Bitmap>> {
+        let (value, url) = self.posters.named.get(&id)?;
+        self.get(id)?.plain_attr("poster").filter(|v| v == value)?;
+        let mut frames = self.posters.frames.borrow_mut();
+        let poster = frames.get_mut(url)?;
+        if let Poster::Obtained(bytes) = poster {
+            let decoded = match std::panic::catch_unwind(|| crate::image_decode::decode(bytes, None)) {
+                Ok(crate::image_decode::Decoded::Bitmap(b)) if !b.rgba.is_empty() => Some(std::rc::Rc::new(b)),
+                _ => None,
+            };
+            *poster = Poster::Decoded(decoded);
+        }
+        match poster {
+            Poster::Decoded(decoded) => decoded.clone(),
+            Poster::Obtained(_) => None,
+        }
+    }
+    // Whether the video `id` represents its poster frame (§4.8.12): it has one, and its show poster flag is set or it has
+    // no frame of its video to show — else its frame, where it has one.
+    pub(crate) fn video_shows_poster(&self, id: NodeId) -> bool {
+        (self.media(id).show_poster || !self.video_frames.contains_key(&id)) && self.poster_frame(id).is_some()
+    }
     // What a video element says of itself as an image source (canvas_image.rs): its decoded frame's size — none where it
     // has none — and whether that frame taints a canvas.
     pub(crate) fn video_source_facts(&self, id: NodeId) -> (Option<[u32; 2]>, bool) {
@@ -360,7 +430,7 @@ fn media_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         // (…the new position no later than the end of the resource and no earlier than its start: the seek's steps 8-9)
         CURRENT_TIME => {
             m.current_time = number.min(m.duration).max(0.0) + 0.0;
-            m.seeks += 1;
+            m.seek();
             &SEEK
         }
         _ => &[],
@@ -471,6 +541,7 @@ fn invoke_selection(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host
         return;
     }
     m.network = NETWORK_NO_SOURCE;
+    m.show_poster = true;
     m.delaying = true;
     select_soon(scope, cid, id, host, false);
 }
@@ -702,12 +773,13 @@ fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let rewound = m.ended(looped);
     if rewound {
         m.current_time = 0.0;
-        m.seeks += 1;
+        m.seek();
     }
     let has_data = m.ready > HAVE_CURRENT_DATA;
     let mut events: Vec<&str> = if rewound { vec![SEEK[0]] } else { vec![] };
     if !m.playing {
         m.playing = true;
+        m.show_poster = false;
         events.extend(if has_data { &["play", "playing", RESOLVE][..] } else { &["play", "waiting"][..] });
     } else if has_data {
         events.push(RESOLVE);
@@ -936,7 +1008,7 @@ fn loop_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
         return Vec::new();
     }
     m.current_time = 0.0;
-    m.seeks += 1;
+    m.seek();
     SEEK.to_vec()
 }
 // The resource's metadata (§4.8.11.5 "media data processing", §4.8.11.7): its duration — a video's decoded, an audio's
@@ -962,7 +1034,7 @@ fn metadata_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
     let seeked = start > 0.0;
     if seeked {
         m.current_time = if duration.is_finite() { start.min(duration) } else { start };
-        m.seeks += 1;
+        m.seek();
     }
     let mut events = Vec::new();
     if !same_number(had, duration) {
@@ -991,6 +1063,7 @@ fn data_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
         events.extend(["playing", RESOLVE]);
     } else if autoplay {
         m.playing = true;
+        m.show_poster = false;
         events.extend(["play", "playing", RESOLVE]);
     }
     events.push("canplaythrough");

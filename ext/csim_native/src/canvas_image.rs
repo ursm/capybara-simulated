@@ -16,6 +16,8 @@ const CANVAS: u32 = 1;
 const OFFSCREEN: u32 = 2;
 const IMAGE: u32 = 3;
 const VIDEO: u32 = 4;
+// …and what only the painter draws of an element: a video's poster frame (media.rs `poster_frame`).
+const POSTER: u32 = 5;
 
 // The verdict: usable — its pixels to draw, or transparent black (`blank`: a canvas never drawn on, a bitmap of none) —
 // bad (nothing drawn: an image not yet decodable or of no size, a video with no frame, a canvas too large for any
@@ -78,10 +80,13 @@ impl<'s> ImageSource<'s, '_> {
     }
 }
 impl<'s> ImageSource<'s, 's> {
-    // An element's content as the painter draws it (paint.rs): a `<canvas>`'s, a `<video>`'s frame, an image element's.
+    // An element's content as the painter draws it (paint.rs): a `<canvas>`'s, what a `<video>` represents — its poster
+    // frame or its video's frame (media.rs `video_shows_poster`) — an image element's.
     pub(crate) fn element(scope: &mut v8::PinScope<'s, '_>, el: NodeId) -> Self {
-        let kind = match dom(scope).arena.get(el) {
+        let arena = &dom(scope).arena;
+        let kind = match arena.get(el) {
             Some(n) if n.is_html_named("canvas") => CANVAS,
+            Some(n) if n.is_html_named("video") && arena.video_shows_poster(el) => POSTER,
             Some(n) if n.is_html_named("video") => VIDEO,
             _ => IMAGE,
         };
@@ -120,6 +125,10 @@ fn judge(scope: &mut v8::PinScope<'_, '_>, src: &ImageSource<'_, '_>) -> Judged 
             Some((_, _, tainted, _)) => Judged::bad(tainted),
             None => Judged::bad(false),
         },
+        POSTER => match src.node.and_then(|id| dom(scope).arena.poster_frame(id)) {
+            Some(poster) => Judged { verdict: GOOD, size: [poster.width, poster.height], tainted: false, blank: false },
+            None => Judged::bad(false),
+        },
         VIDEO => match src.node.map(|id| dom(scope).arena.video_source_facts(id)) {
             Some((Some(size), tainted)) if !size.contains(&0) => Judged { verdict: GOOD, size, tainted, blank: false },
             Some((_, tainted)) => Judged::bad(tainted),
@@ -140,6 +149,10 @@ fn views_of<'s>(scope: &mut v8::PinScope<'s, '_>, src: &ImageSource<'_, '_>) -> 
         BITMAP => crate::image_bitmaps::source_pixels(scope, src.object).map(tagged),
         CANVAS | OFFSCREEN => src.context.map(|c| (c.readable_bitmap(scope), null, c.color_space_code())),
         IMAGE => src.node.and_then(|id| crate::image_requests::source_pixels(scope, id)).map(tagged),
+        POSTER => src.node.and_then(|id| dom(scope).arena.poster_frame(id)).map(|poster| {
+            let pixels = crate::dom::u8_clamped_array(scope, poster.rgba.clone());
+            (pixels, null, if poster.display_p3 { DISPLAY_P3 } else { SRGB })
+        }),
         _ => src.node.and_then(|id| dom(scope).arena.video_frames.get(&id).cloned()).map(|frame| (frame.view(scope), null, SRGB)),
     }
     .unwrap_or((null, null, SRGB))
