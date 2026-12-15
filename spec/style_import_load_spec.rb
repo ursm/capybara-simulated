@@ -66,4 +66,103 @@ RSpec.describe 'a style block waiting on its @imports' do
     expect(got).to eq([])
     expect(fetched).not_to include('/inert.css')
   end
+
+  # An `@import` chain of `no-store` sheets, each 100 ms on its server, the last importing itself: each fetched once, the
+  # link loaded once the last is in. Each was fetched again as its level was handed over, the asset memo keeping no
+  # `no-store` response: 500 ms where the server really sleeps. Chrome 159: 304 ms, Firefox 162: 366, one request each
+  # (csim-bench wk65 `G1`, two levels and the self-import).
+  it 'fetches each sheet of a no-store @import chain once' do
+    chain = lambda {|env|
+      fetched << env['QUERY_STRING']
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body><p>x</p>']] unless env['PATH_INFO'] == '/c.css'
+
+      Capybara::Simulated::SleepHook.slept(0.1)
+      n    = env['QUERY_STRING'].to_i
+      body = "@import '/c.css?#{n > 1 ? n - 1 : 1}';"
+      [200, {'content-type' => 'text/css', 'cache-control' => 'no-store'}, [body]]
+    }
+    s = simulated_session(chain).tap {|session| session.visit '/' }
+    fetched.clear
+    s.execute_script(<<~JS)
+      window.waited = null;
+      const link = document.createElement('link'), at = performance.now();
+      link.rel = 'stylesheet';
+      link.href = '/c.css?3';
+      link.onload = () => { window.waited = Math.round(performance.now() - at); };
+      document.head.append(link);
+    JS
+    # (…its page's own script time on top, which a loaded machine stretches: 311 – 330 in 19 of 32 loaded runs)
+    expect(poll_until { s.evaluate_script('window.waited') }).to be_between(295, 400)
+    expect(fetched).to eq(%w[3 2 1])
+  end
+
+  # …and once however many sheets import it together: a second link's import of the same `no-store` sheet joins the
+  # first's flight, its answer kept for it. It was fetched again for each owner: four requests. Chrome 159 and Firefox
+  # 162: one — and a link made once those are gone fetches it again (csim-bench wk65 `G9`, `G10`).
+  it 'fetches a no-store sheet two links import together once' do
+    imports = lambda {|env|
+      fetched << env['PATH_INFO']
+      case env['PATH_INFO']
+      when '/i.css'
+        Capybara::Simulated::SleepHook.slept(0.1)
+        [200, {'content-type' => 'text/css', 'cache-control' => 'no-store'}, ['p { color: rgb(1, 2, 3) }']]
+      when %r{\A/l\d\.css\z} then [200, {'content-type' => 'text/css'}, ["@import '/i.css';"]]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body><p>x</p>']]
+      end
+    }
+    s = simulated_session(imports).tap {|session| session.visit '/' }
+    s.execute_script(<<~JS)
+      window.loaded = 0;
+      for (const href of ['/l1.css', '/l2.css']) {
+        const link = Object.assign(document.createElement('link'), {rel: 'stylesheet', href});
+        link.onload = () => { loaded++; };
+        document.head.append(link);
+      }
+    JS
+    poll_until { s.evaluate_script('loaded') == 2 }
+    expect(fetched.count('/i.css')).to eq(1)
+    s.execute_script(<<~JS)
+      for (const link of document.querySelectorAll('link')) link.remove();
+      const link = Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/l3.css'});
+      link.onload = () => { loaded++; };
+      document.head.append(link);
+    JS
+    poll_until { s.evaluate_script('loaded') == 3 }
+    expect(fetched.count('/i.css')).to eq(2)
+  end
+
+  # …its failure theirs both: a 503 the two joined fails them both, and a link made once they are gone fetches it again
+  # (Chrome 159 and Firefox 162 `o0 o2 n=2`, csim-bench wk65 `G11` errJoin; csim fetched it for each, and applied it).
+  it 'fails the imports that joined a no-store sheet whose response failed, and fetches it again later' do
+    imports = lambda {|env|
+      fetched << env['PATH_INFO']
+      case env['PATH_INFO']
+      when '/i.css'
+        Capybara::Simulated::SleepHook.slept(0.1)
+        status = fetched.count('/i.css') == 1 ? 503 : 200
+        [status, {'content-type' => 'text/css', 'cache-control' => 'no-store'}, ['p { order: 7 }']]
+      when %r{\A/l\d\.css\z} then [200, {'content-type' => 'text/css'}, ["@import '/i.css';"]]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body><p>x</p>']]
+      end
+    }
+    s = simulated_session(imports).tap {|session| session.visit '/' }
+    s.execute_script(<<~JS)
+      window.done = 0;
+      for (const href of ['/l1.css', '/l2.css']) {
+        const link = Object.assign(document.createElement('link'), {rel: 'stylesheet', href});
+        link.onload = link.onerror = () => { done++; };
+        document.head.append(link);
+      }
+    JS
+    poll_until { s.evaluate_script('done') == 2 }
+    expect([fetched.count('/i.css'), s.evaluate_script("getComputedStyle(document.querySelector('p')).order")]).to eq([1, '0'])
+    s.execute_script(<<~JS)
+      for (const link of document.querySelectorAll('link')) link.remove();
+      const link = Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/l3.css'});
+      link.onload = link.onerror = () => { done++; };
+      document.head.append(link);
+    JS
+    poll_until { s.evaluate_script('done') == 3 }
+    expect([fetched.count('/i.css'), s.evaluate_script("getComputedStyle(document.querySelector('p')).order")]).to eq([2, '7'])
+  end
 end

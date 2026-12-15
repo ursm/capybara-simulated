@@ -67,6 +67,13 @@ pub(crate) struct RealmSheets {
     // …and an `@import`'s fetch under way, by request — `"{plan & PLAN_REQUEST} {url}"` — whoever's sheet asked for it
     // first (`resolve_imports`): its slot, and when its response comes in on the clock.
     import_flights: HashMap<String, (u32, f64)>,
+    // …and what one of those answered, taken as it came in — a failure too — kept for the fetch that hands its sheet over
+    // (`asset`) — the asset memo keeps no `no-store` response, which that fetch made again, on the clock — and for another
+    // owner's import still under way with its key, which reads it as it lands rather than fetch again. Dropped as the last
+    // of those has read it or its tree is let go of (`drop_unjoined`): a later import of the request fetches it again
+    // (Chrome 159 and Firefox 162: one request for two links importing one `no-store` sheet in flight together, its
+    // failure theirs both, and a second for a link made once they had let it go — csim-bench wk65 `G9` – `G11`).
+    import_answers: HashMap<String, v8::Global<v8::Value>>,
     // …and the `@import` tree of an owner's sheet as it was last made, which its load waits for (`imports_due`).
     trees: HashMap<NodeId, ImportTree>,
     encodings: HashMap<String, &'static str>,
@@ -74,6 +81,13 @@ pub(crate) struct RealmSheets {
     blob_texts: HashMap<String, Option<String>>,
 }
 
+impl RealmSheets {
+    // The `@import` answers no tree's import under way joined any more let go of (`import_answers`).
+    fn drop_unjoined(&mut self) {
+        let trees = &self.trees;
+        self.import_answers.retain(|key, _| trees.values().any(|t| t.under_way.iter().any(|i| i.key.as_deref() == Some(key.as_str()))));
+    }
+}
 // The `@import`s a sheet owner's sheet `made` (its id and rev, sheet_feed.rs `make`) asked for, its whole tree as far as
 // it is known: those still under way, handed to the style engine — their rules applied — only as its owner's load task
 // lands them (`imports_land`), each level's own then asked for in turn; when the last of them comes in, as late as their
@@ -221,6 +235,7 @@ pub(crate) fn imports_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8:
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(TreeLanded::Done(true)) };
     if state.sheet_fetches.cancelled.remove(&el) {
         state.sheet_fetches.trees.remove(&el);
+        state.sheet_fetches.drop_unjoined();
         return Ok(TreeLanded::Done(false));
     }
     let Some(mut tree) = state.sheet_fetches.trees.remove(&el) else { return Ok(TreeLanded::Done(true)) };
@@ -246,6 +261,7 @@ pub(crate) fn imports_forget(arena: &mut crate::dom::RealmArena, cid: i32, el: N
     if let Some(s) = arena.realm_state_mut(cid) {
         s.sheet_fetches.trees.remove(&el);
         s.sheet_fetches.cancelled.remove(&el);
+        s.sheet_fetches.drop_unjoined();
     }
 }
 // …how many ms after now the owner's load task is to run for its `@import` tree — the sheet `made` — -1 where it has none
@@ -642,9 +658,18 @@ fn network_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
     Ok(sheet)
 }
 // …the asset cache's response itself — an owner's fetch made once for the sheet it obtains where it failed (the cache
-// keeps none: the readers of one sheet's fetch share its failure) — none where there is no cache.
+// keeps none: the readers of one sheet's fetch share its failure), an `@import`'s the answer its flight brought
+// (`import_answers`) — none where there is no cache.
 pub(crate) fn asset(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, url: &str, plan: u32, owner: Option<Owner>, referrer: Option<&str>) -> Result<Option<v8::Global<v8::Value>>, Terminated> {
     let key = format!("{} {url}", plan & PLAN_REQUEST);
+    if owner.is_none() {
+        if let Some(fetches) = realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.sheet_fetches) {
+            if let Some(answer) = fetches.import_answers.get(&key).cloned() {
+                fetches.drop_unjoined();
+                return Ok(Some(answer));
+            }
+        }
+    }
     if let Some(o) = owner {
         let request = request_of(realm(scope, cid), o.id);
         if let Some((k, answered)) = &request.answered {
@@ -860,7 +885,8 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
 }
 // …an `@import`'s fetch begun in parallel where none of its request is under way — the host's slot, dated as the sheet
 // importing it came in — or joined: when its response comes in on the clock. One whose response is in is taken as it is
-// (its slot's answer the document's asset memo's, which its fetch then reads), nothing left of it to wait for.
+// (its slot's answer kept for the fetches that then read it: `import_answers`), nothing left of it to wait for — and one
+// whose flight another import took asks for nothing, its answer kept for it.
 fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, import: &mut Import) -> Result<f64, Terminated> {
     let clock = realm(scope, cid).event_loop.now();
     if crate::fetch_rules::fetch_route(&import.url, 0, "") != crate::fetch_rules::ROUTE_NETWORK {
@@ -868,7 +894,11 @@ fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
     }
     let plan = sheet_plan(scope, cid, None, import.referrer.as_deref());
     let key = format!("{} {}", plan & PLAN_REQUEST, import.url);
-    let flight = realm(scope, cid).realm_state(cid).and_then(|s| s.sheet_fetches.import_flights.get(&key)).copied();
+    let fetches = realm(scope, cid).realm_state(cid).map(|s| &s.sheet_fetches);
+    if fetches.is_some_and(|f| f.import_answers.contains_key(&key)) {
+        return Ok(clock);
+    }
+    let flight = fetches.and_then(|f| f.import_flights.get(&key)).copied();
     let (id, due_at) = match flight {
         Some(flight) => flight,
         None => match begin_flight(scope, cid, host, None, &import.url, plan, import.referrer.as_deref(), import.since)? {
@@ -887,7 +917,13 @@ fn begin_import(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
         s.sheet_fetches.import_flights.remove(&key);
     }
     let id = v8::Integer::new_from_unsigned(scope, id).into();
-    call(scope, host, crate::subresource_obtain::H_SCRIPT_TAKE, &[id])?;
+    if let Some(answer) = call(scope, host, crate::subresource_obtain::H_SCRIPT_TAKE, &[id])?.filter(|a| v8::Local::new(scope, a).is_array()) {
+        if let Some(s) = realm(scope, cid).realm_state_mut(cid) {
+            s.sheet_fetches.import_answers.insert(key.clone(), answer);
+        }
+        // (…its own import joining it too, where its tree defers the hand-over to its load task)
+        import.key = Some(key);
+    }
     Ok(clock)
 }
 // …an `@import`'s entry filed (performance.js `recordResourceTiming`): one fetch to the page however many rebuilds ask,
