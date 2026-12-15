@@ -972,6 +972,8 @@ fn clip_content_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64;
     if !clip_leaves(arena, clip, s.as_deref(), p, vp) {
         return false;
     }
+    let Some(inverse) = invert(&element_transform(arena, clip, n, s.as_deref(), vp)) else { return false };
+    let p = apply(&inverse, p[0], p[1]);
     let p = if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") {
         let [x, y, w, h] = bbox;
         if w <= 0.0 || h <= 0.0 {
@@ -981,8 +983,6 @@ fn clip_content_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: [f64;
     } else {
         p
     };
-    let Some(inverse) = invert(&element_transform(arena, clip, n, s.as_deref(), vp)) else { return false };
-    let p = apply(&inverse, p[0], p[1]);
     n.children.iter().any(|&c| clip_child_holds(arena, c, p, vp))
 }
 fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -> bool {
@@ -1062,7 +1062,7 @@ fn clip_content_region(arena: &RealmArena, clip: NodeId, bbox: [f64; 4]) -> Regi
     if invert(&m).is_none() {
         return nothing();
     }
-    let m = then(&units, &m);
+    let m = then(&m, &units);
     let children = Region::Any(n.children.iter().filter_map(|&c| clip_child_region(arena, c, vp)).map(|r| r.map(&mapped(m))).collect());
     match clip_region(arena, clip, s.as_deref(), vp) {
         Some(own) => Region::All(vec![own, children]),

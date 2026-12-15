@@ -336,7 +336,9 @@ impl Painter<'_> {
         // back to carries three of the four corners and puts the fourth at `p1 + p2 - p0`, a parallelogram where the
         // truth is a trapezoid. Clipping to the real quad keeps the ink inside the shape.
         let quad = crate::geometry::paint_quad(self.arena, el);
-        let regions = crate::clip_path::group_regions(self.arena, el);
+        // (…a `<clipPath>`'s content styled as the hit test styles it: `with_instance_styles`)
+        let arena = self.arena;
+        let regions = crate::svg_geometry::with_instance_styles(self.engine, || crate::clip_path::group_regions(arena, el));
         let (dx, dy) = (self.dx, self.dy);
         let shifted = |region: Region| region.map(&|(x, y)| (x + dx, y + dy));
         let mut chain = List::default();

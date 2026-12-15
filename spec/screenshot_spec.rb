@@ -552,6 +552,30 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # A `<clipPath>`'s content is painted as the hit test reads it: styled — a child's own `clip-path` clipping it — and,
+  # in `objectBoundingBox` units, under the clipPath's `transform` taken in the user space of what it clips (Chrome and
+  # Firefox both rotate this square about the point (0.5px, 0.5px), leaving a triangle at the left edge).
+  it "paints a <clipPath>'s content as the hit test reads it" do
+    s = page_with(<<~HTML, css: 'div{position:absolute;top:0;width:100px;height:100px;background:#0a0}')
+      <svg width="0" height="0" style="position:absolute">
+        <clipPath id="a" clipPathUnits="objectBoundingBox" transform="rotate(45 .5 .5)">
+          <rect x=".25" y=".25" width=".5" height=".5"/>
+        </clipPath>
+        <clipPath id="b"><circle cx="50" cy="50" r="40" clip-path="url(#h)"/></clipPath>
+        <clipPath id="h"><rect width="50" height="100"/></clipPath>
+      </svg>
+      <div id="x" style="left:0;clip-path:url(#a)"></div><div id="y" style="left:120px;clip-path:url(#b)"></div>
+    HTML
+    shot(s) do |_img, px, _path|
+      expect(px.call(10, 50)).to eq([0, 170, 0])        # the triangle at the left edge
+      expect(px.call(50, 50)).to eq([255, 255, 255])    # not a diamond about the centre
+      expect(px.call(150, 50)).to eq([0, 170, 0])       # the circle's left half
+      expect(px.call(190, 50)).to eq([255, 255, 255])   # its right half clipped by its own clip-path
+    end
+    hits = s.evaluate_script('[[10, 50], [50, 50], [150, 50], [190, 50]].map(([x, y]) => document.elementFromPoint(x, y).id || "page")')
+    expect(hits).to eq(%w[x page y page])
+  end
+
   # …and its poster frame where `poster` names one: while it has no video to show, and while it is paused at its first
   # frame with its show poster flag set — until it first seeks or plays. A second video naming the same poster, which
   # the page fetched once, shows it too, and so does a third given its `poster` once it is in the document.
