@@ -19,10 +19,18 @@ RSpec.describe 'save_screenshot', engine_global: true do
   # rendered from. The suite failed only on the example that actually depends on the number.
   def viewport = [320, 240]
 
-  def page_with(body, css: '')
+  # …`media` the WPT media fixtures it serves, each at `/` and its name.
+  def page_with(body, css: '', media: [])
     html = %(<!DOCTYPE html><html><head><style>body{margin:0;background:#fff;font:16px sans-serif}#{css}</style></head><body>#{body}</body></html>)
-    Capybara.register_driver(:sim_shot) {|app| Capybara::Simulated::Driver.new(app, viewport: viewport) }
-    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }, mode: :sim_shot)
+    app = lambda {|env|
+      name = env['PATH_INFO'].delete_prefix('/')
+      next [200, {'content-type' => 'text/html'}, [html]] unless media.include?(name)
+
+      types = {'.webm' => 'video/webm', '.png' => 'image/png'}
+      [200, {'content-type' => types.fetch(File.extname(name))}, [File.binread(File.join(__dir__, 'wpt/media', name))]]
+    }
+    Capybara.register_driver(:sim_shot) {|a| Capybara::Simulated::Driver.new(a, viewport: viewport) }
+    s = simulated_session(app, mode: :sim_shot)
     s.visit '/'
     s
   end
@@ -525,6 +533,22 @@ RSpec.describe 'save_screenshot', engine_global: true do
       expect(px.call(150, 175)).to eq([0, 160, 0])      # the inset, moved with the box
       expect(px.call(105, 175)).to eq([255, 255, 255])
       expect(px.call(195, 175)).to eq([255, 255, 255])
+    end
+  end
+
+  # A `<video>` paints the frame it represents — the first of its resource, the one `drawImage` draws — fitted into its
+  # content box as its `object-fit` says (`contain`, the UA style sheet's), over its background.
+  it "paints a video's frame, contained in its box" do
+    s = page_with('<video src="/2x2-green.webm"></video>', css: 'video{display:block;width:80px;height:40px;background:rgb(200,200,200)}',
+                                                           media: ['2x2-green.webm'])
+    s.evaluate_async_script(<<~JS)
+      const done = arguments[0], v = document.querySelector('video');
+      if (v.readyState >= 2) done(); else v.onloadeddata = () => done();
+    JS
+    shot(s) do |_img, px, _path|
+      expect(px.call(40, 20)).to satisfy {|(r, g, b)| r < 60 && g > 100 && b < 60 }
+      expect(px.call(10, 20)).to eq([200, 200, 200])   # the box either side of the square frame
+      expect(px.call(70, 20)).to eq([200, 200, 200])
     end
   end
 

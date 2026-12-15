@@ -78,11 +78,15 @@ impl<'s> ImageSource<'s, '_> {
     }
 }
 impl<'s> ImageSource<'s, 's> {
-    // An element's content as the painter draws it (paint.rs): a `<canvas>`'s, an image element's.
+    // An element's content as the painter draws it (paint.rs): a `<canvas>`'s, a `<video>`'s frame, an image element's.
     pub(crate) fn element(scope: &mut v8::PinScope<'s, '_>, el: NodeId) -> Self {
-        let canvas = dom(scope).arena.get(el).is_some_and(|n| n.is_html_named("canvas"));
-        let context = if canvas { crate::canvas_state::context_of(scope, el) } else { None };
-        ImageSource { kind: if canvas { CANVAS } else { IMAGE }, object: v8::undefined(scope).into(), node: Some(el), context }
+        let kind = match dom(scope).arena.get(el) {
+            Some(n) if n.is_html_named("canvas") => CANVAS,
+            Some(n) if n.is_html_named("video") => VIDEO,
+            _ => IMAGE,
+        };
+        let context = if kind == CANVAS { crate::canvas_state::context_of(scope, el) } else { None };
+        ImageSource { kind, object: v8::undefined(scope).into(), node: Some(el), context }
     }
     // Whether this is a canvas never drawn on — of no context, or one that has drawn nothing: transparent black.
     pub(crate) fn blank_canvas(&self, scope: &mut v8::PinScope<'_, '_>) -> bool {
