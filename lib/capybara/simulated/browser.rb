@@ -1063,7 +1063,7 @@ module Capybara
         # the delivered message never reaches the DOM during find-polling
         # (only `evaluate_script`, which ticks unconditionally, would see
         # it). Non-empty results keep the fast path — no extra tick.
-        return result unless empty_find_result?(result) && (@timers_active || async_io_pending? || background_steps_pending?)
+        return result unless empty_find_result?(result) && (timers_pending? || async_io_pending? || background_steps_pending?)
 
         tick_real_time
         return result unless @find_cache_dirty
@@ -1096,7 +1096,7 @@ module Capybara
       # between-actions app cases (Avo actions_spec:464); no action-path flake has surfaced there.
       def timer_wait_elapsed?
         @pre_tick_armed &&
-          (@timers_active || background_steps_pending?) &&
+          (timers_pending? || background_steps_pending?) &&
           (Process.clock_gettime(Process::CLOCK_MONOTONIC) - @last_tick_ts) >= FIND_PRE_TICK_MIN_S
       end
 
@@ -2996,7 +2996,7 @@ module Capybara
       # (…`drain` false for a tick inside a fetch under way, whose caller takes what its tasks planned as it comes to it)
       def tick_real_time(step_ms: nil, drain: true)
         # (…a worker's timer too: its clock is the window's, which moves only as this advances it — `worker_due_within`)
-        unless step_ms || @timers_active || async_io_pending? || background_steps_pending? || (!@workers.empty? && worker_next_timer_at)
+        unless step_ms || timers_pending? || async_io_pending? || background_steps_pending?
           # (…but what the last pass of the plan queue left taken now: a matcher's wait polls a page that has no timer)
           take_plans_left if drain
           return
@@ -3021,7 +3021,7 @@ module Capybara
           # step SIZE below is deterministic.
           @last_tick_ts = now
           effective_step = step_ms || horizon_fast_forward_step
-          if (step_ms || @timers_active || (!@workers.empty? && worker_next_timer_at)) && effective_step > 0
+          if (step_ms || timers_pending?) && effective_step > 0
             # (…an explicit step — a `sleep`'s, a server's — is real time spent already: none of it paced again)
             pace_image_fetches(step_ms ? 0 : effective_step)
             # When the page has work runnable NOW (a rAF chain / timer burst — set
@@ -6255,6 +6255,10 @@ module Capybara
       # its next timer's — or now, where another worker asked it something it waits on in place that no tick of the
       # window's has followed yet (worker_records.rs `due_at`).
       private def worker_next_timer_at = @worker_host.lockstep_next_at(@runtime.clock)
+      # …whether the window's clock has a timer to move on to: the page's, or one of a worker of its own, whose clock is the
+      # window's — the timer of an `install` a service worker's `waitUntil` waits on, which a matcher's wait for what the
+      # page does once it is activated moves on to as to a timer of the page's.
+      private def timers_pending? = @timers_active || (!@workers.empty? && !worker_next_timer_at.nil?)
 
       # The navigations deferred on an activating worker, made again — each as a navigation intent of this window's, as
       # it next takes its tasks (`consume_sw_deferred_navigations`), where it is still its navigable's ongoing navigation

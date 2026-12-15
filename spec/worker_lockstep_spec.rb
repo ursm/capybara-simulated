@@ -165,8 +165,28 @@ RSpec.describe 'a worker beside a page timer, on one virtual time', engine_globa
     session.click_button 'b'
     expect(poll_until { l = session.evaluate_script('log'); l.size == 6 && l }).to eq(%w[t50@50 m100@112 t200@200 w:sw@304 t500@500 t900@900])
   end
-  # A window's wait for its workers' ticks (worker_records.rs `lockstep_await`) runs with the GVL released; an interrupt of
-  # its thread — Thread#raise, Timeout, a signal — ends it at once rather than after a booting worker's 10 s guard.
+
+  # (…a matcher's wait moves the window's clock on to a timer of a worker's own as to one of the page's: it moved on to the
+  # page's alone, and a page with none sat at the time its `install` began however long the wait)
+  it "finds what a page does once an install's 800 ms timer has run" do
+    sw = 'oninstall = (e) => e.waitUntil(new Promise((r) => setTimeout(r, 800)));'
+    page = <<~HTML
+      <!doctype html><meta charset="utf-8"><body><script>
+      navigator.serviceWorker.register('/sw.js').then((reg) => {
+        const w = reg.installing;
+        w.onstatechange = () => { if (w.state === 'activated') document.body.append(Object.assign(document.createElement('p'), {id: 'done', textContent: 'activated'})); };
+      });
+      </script>
+    HTML
+    session = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/javascript'}, [sw]] if env['PATH_INFO'] == '/sw.js'
+
+      [200, {'content-type' => 'text/html'}, [page]]
+    })
+    session.visit '/'
+    expect(session).to have_css('#done', wait: 5)
+  end
+
   # (…a reply a worker owes that it gives only as the window's time moves — a `respondWith` waiting on its timer — is
   # none a settle can wait for: the worker parked on its inbox, a frame's navigation meanwhile held a second of real time,
   # its window's clock stopped)
@@ -201,6 +221,8 @@ RSpec.describe 'a worker beside a page timer, on one virtual time', engine_globa
     expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 0.5
   end
 
+  # A window's wait for its workers' ticks (worker_records.rs `lockstep_await`) runs with the GVL released; an interrupt of
+  # its thread — Thread#raise, Timeout, a signal — ends it at once rather than after a booting worker's 10 s guard.
   it 'lets an interrupt end a wait for a tick' do
     host = Capybara::Simulated::Native::WorkerHost.new('')
     host.worker_new(1, 'dedicated', nil, 0, 'https://a.test/w.js', 0.0, 0.0, 0.0, 0.0, 0.0)
