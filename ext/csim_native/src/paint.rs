@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 
 use crate::canvas::Region;
+use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color};
 use crate::dom::{NodeId, RealmArena};
 use crate::style::StyleEngine;
@@ -43,6 +44,8 @@ enum Cmd {
     Clip(Region),
     // A rectangle filled in a colour (the list's `colors`).
     FillRect(usize, [f64; 4]),
+    // Rings filled in a colour, by the even-odd rule or the nonzero one.
+    Fill(usize, Vec<Ring>, bool),
     // An element's content drawn into the rectangle — an image's bitmap, a canvas's — where it has any.
     Image(NodeId, [f64; 4]),
     // Text drawn from its left edge in a colour and a font, right to left or not, at a point, condensed to a width where
@@ -123,6 +126,10 @@ impl List {
             Cmd::FillRect(color, r) => {
                 g.set_fill(scope, self.colors[*color].clone());
                 crate::canvas::draw_rect(scope, g, crate::canvas::FILL_RECT, *r);
+            }
+            Cmd::Fill(color, rings, even_odd) => {
+                g.set_fill(scope, self.colors[*color].clone());
+                crate::canvas::fill_rings(scope, g, rings, *even_odd);
             }
             Cmd::Image(el, [x, y, w, h]) => {
                 let source = crate::canvas_image::ImageSource::element(scope, *el);
@@ -318,10 +325,12 @@ impl Painter<'_> {
         let shifted = |region: Region| region.map(&|(x, y)| (x + dx, y + dy));
         self.list.cmds.push(Cmd::Save);
         for b in &boxes {
-            let bm: [f64; 6] = [b[4], b[5], b[6], b[7], b[8], b[9]];
-            let identity = bm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-            self.list.matrix((!identity).then_some(&bm), dx, dy);
-            self.list.cmds.push(Cmd::Clip(shifted(rect_region([b[0], b[1], b[2], b[3]]))));
+            let identity = b.m == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            self.list.matrix((!identity).then_some(&b.m), dx, dy);
+            // (…the curve of its padding edge where its corners are rounded: CSS Backgrounds 3 §4.3, as the hit test's)
+            let rounded = b.both.then(|| crate::clip_path::rounded_edges(self.arena, b.clipper)).flatten();
+            let region = rounded.map_or_else(|| rect_region(b.rect), |(_, padding)| Region::Fill(padding, false));
+            self.list.cmds.push(Cmd::Clip(shifted(region)));
         }
         for (clipper, region) in regions {
             let cm = crate::geometry::paint_transform(self.arena, clipper).flatten();
@@ -365,28 +374,81 @@ impl Painter<'_> {
         b[0] > self.width || b[1] > self.height || b[0] + b[2] < 0.0 || b[1] + b[3] < 0.0
     }
 
-    // One box: its background and its borders — four rectangles, which is what a solid border IS. (A dashed or dotted
-    // one is painted solid for now, and a radius is not honoured.)
+    // One box: its background and its borders — four rectangles, which is what a solid border IS — or, where a
+    // `border-radius` rounds its corners, its background inside the curve of its border edge and its borders between
+    // that and the curve of its padding edge (CSS Backgrounds 3 §4.3, §4.4). (A dashed or dotted one is painted solid
+    // for now.)
     fn paint_box(&mut self, el: NodeId) {
         if !self.visible(el, None) || self.skipped.node(self.arena, el) {
             return;
         }
         let Some((r, m)) = self.box_frame(el) else { return };
         let (x, y) = (r[0] + self.dx, r[1] + self.dy);
+        let rounded = crate::clip_path::rounded_edges(self.arena, el).map(|(border, padding)| {
+            let shift = |rings: Vec<Ring>| -> Vec<Ring> { rings.into_iter().map(|ring| ring.into_iter().map(|(px, py)| (px + self.dx, py + self.dy)).collect()).collect() };
+            (shift(border), shift(padding))
+        });
         self.clipped(el, m, false, |p| {
-            if let Some(c) = p.paint_color(el, "background-color").and_then(|bg| p.color(&bg)) {
-                p.list.cmds.push(Cmd::FillRect(c, [x, y, r[2], r[3]]));
+            let background = p.paint_color(el, "background-color").and_then(|bg| p.color(&bg));
+            // (…each side of some width, and the colour it paints in — none for a transparent one, which still has its
+            // part of the ring)
+            let sides: Vec<_> = SIDES
+                .iter()
+                .filter_map(|&side| {
+                    let w = p.border_width(el, side);
+                    (w > 0.0).then(|| (side, w, p.border(el, side).and_then(|(_, color)| p.color(&color))))
+                })
+                .collect();
+            let Some((border, padding)) = rounded else {
+                if let Some(c) = background {
+                    p.list.cmds.push(Cmd::FillRect(c, [x, y, r[2], r[3]]));
+                }
+                for (side, w, c) in sides.into_iter().filter_map(|(side, w, c)| Some((side, w, c?))) {
+                    let rect = match side {
+                        "top" => [x, y, r[2], w],
+                        "bottom" => [x, y + r[3] - w, r[2], w],
+                        "left" => [x, y, w, r[3]],
+                        _ => [x + r[2] - w, y, w, r[3]],
+                    };
+                    p.list.cmds.push(Cmd::FillRect(c, rect));
+                }
+                return;
+            };
+            if let Some(c) = background {
+                p.list.cmds.push(Cmd::Fill(c, border.clone(), false));
             }
-            for side in SIDES {
-                let Some(c) = p.border(el, side).and_then(|(w, color)| Some((w, p.color(&color)?))) else { continue };
-                let (w, c) = c;
-                let rect = match side {
-                    "top" => [x, y, r[2], w],
-                    "bottom" => [x, y + r[3] - w, r[2], w],
-                    "left" => [x, y, w, r[3]],
-                    _ => [x + r[2] - w, y, w, r[3]],
-                };
-                p.list.cmds.push(Cmd::FillRect(c, rect));
+            let ring: Vec<Ring> = border.into_iter().chain(padding).collect();
+            match &sides[..] {
+                [] => {}
+                // (…one colour all round: the ring between the curves, filled at once)
+                [(_, _, Some(c)), rest @ ..] if rest.iter().all(|s| s.2 == Some(*c)) => p.list.cmds.push(Cmd::Fill(*c, ring, true)),
+                // (…else each painted side's part of it: where the side is nearer than every other of some width, in
+                // units of each one's width — the line between two meeting at a corner runs from the corner of the
+                // border edge to that of the padding edge, as §4.4 has a colour transition do)
+                _ => {
+                    let width = |side: &str| sides.iter().find(|s| s.0 == side).map_or(0.0, |s| s.1);
+                    let near = |side: &str| -> [f64; 3] {
+                        let w = width(side);
+                        match side {
+                            "top" => [0.0, 1.0 / w, -y / w],
+                            "right" => [-1.0 / w, 0.0, (x + r[2]) / w],
+                            "bottom" => [0.0, -1.0 / w, (y + r[3]) / w],
+                            _ => [1.0 / w, 0.0, -x / w],
+                        }
+                    };
+                    for (side, c) in sides.iter().filter_map(|&(side, _, c)| Some((side, c?))) {
+                        let [a, b, k] = near(side);
+                        let mut part = vec![(x, y), (x + r[2], y), (x + r[2], y + r[3]), (x, y + r[3])];
+                        for &(other, _, _) in sides.iter().filter(|s| s.0 != side) {
+                            let [oa, ob, ok] = near(other);
+                            part = half_plane(&part, [a - oa, b - ob, k - ok]);
+                        }
+                        p.list.cmds.push(Cmd::Save);
+                        p.list.cmds.push(Cmd::Clip(Region::Fill(vec![part], false)));
+                        p.list.cmds.push(Cmd::Fill(c, ring.clone(), true));
+                        p.list.cmds.push(Cmd::Restore);
+                    }
+                }
             }
         });
     }
@@ -567,6 +629,24 @@ impl Painter<'_> {
 }
 
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
+
+// The part of the convex polygon `poly` where `a x + b y + c <= 0` (Sutherland–Hodgman, one edge).
+fn half_plane(poly: &[(f64, f64)], [a, b, c]: [f64; 3]) -> Vec<(f64, f64)> {
+    let g = |(x, y): (f64, f64)| a * x + b * y + c;
+    let mut out = Vec::new();
+    for (i, &p) in poly.iter().enumerate() {
+        let q = poly[(i + 1) % poly.len()];
+        let (gp, gq) = (g(p), g(q));
+        if gp <= 0.0 {
+            out.push(p);
+        }
+        if gp * gq < 0.0 {
+            let t = gp / (gp - gq);
+            out.push((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+        }
+    }
+    out
+}
 
 // A rectangle `[x, y, w, h]` as a region.
 fn rect_region([x, y, w, h]: [f64; 4]) -> Region {

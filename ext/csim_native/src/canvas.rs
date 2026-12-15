@@ -1342,6 +1342,13 @@ impl Region {
         }
     }
 }
+// Rings of the user space filled — under the context's matrix, by the even-odd rule or the nonzero one — with its fill
+// style: the painter's (paint.rs), which has rings to fill and no path to build them from.
+pub(crate) fn fill_rings(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, rings: &[Ring], even_odd: bool) {
+    let m = h.state().m;
+    let rings = rings.iter().map(|ring| ring.iter().map(|&(x, y)| apply(&m, x, y)).collect()).collect();
+    draw_style(scope, h, crate::canvas_state::FILL, &Shape::Rings { rings, even_odd });
+}
 // The clip mask (1 inside) a region in device space makes of the context's bitmap, intersected with its clip and made its
 // clip from then on. Nothing on a bitmap of no area.
 pub(crate) fn clip_to(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, region: &Region) {

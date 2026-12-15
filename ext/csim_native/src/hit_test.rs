@@ -472,10 +472,11 @@ impl<'a> Painting<'a> {
         let r = crate::geometry::rendered_box(self.arena, id).and_then(|[x, y, w, h]| {
             let [mut x0, mut y0, mut x1, mut y1] = [x, y, x + w, y + h];
             for c in crate::geometry::clip_boxes(self.arena, id, false) {
-                if c[4..10] != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+                if c.m != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
                     continue;
                 }
-                [x0, y0, x1, y1] = [x0.max(c[0]), y0.max(c[1]), x1.min(c[0] + c[2]), y1.min(c[1] + c[3])];
+                let [cx, cy, cw, ch] = c.rect;
+                [x0, y0, x1, y1] = [x0.max(cx), y0.max(cy), x1.min(cx + cw), y1.min(cy + ch)];
             }
             (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
         });

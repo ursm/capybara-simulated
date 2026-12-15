@@ -1011,15 +1011,22 @@ pub(crate) fn paint_quad(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
     Some([p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]])
 }
 // The clips the painter lays `id` down under, innermost first — `id`'s own too where `own` (what it draws is its
-// CONTENT, which its own overflow clips) — each `[x, y, w, h, affine…]`: a clipping ancestor's padding box in the
-// UNTRANSFORMED space the painter draws in, open (±1e7) along an axis it does not clip (`clip` beside `visible` stays
-// so), and the affine THAT clipper is drawn under — a scrollport holds still while its child translates out of it, so
+// CONTENT, which its own overflow clips) — each a clipping ancestor's padding box in the UNTRANSFORMED space the painter
+// draws in, open (±1e7) along an axis it does not clip (`clip` beside `visible` stays so), and the affine THAT clipper
+// is drawn under — a scrollport holds still while its child translates out of it, so
 // drawn under the child's own matrix the clip travelled with the child (Chrome: no red at x 220 where it painted some)
 // — `[1, 0, 0, 1, 0, 0]` for none, or for a map the painter cannot express. Up the CONTAINING-BLOCK chain, as the hit
 // test's clip is (`hit_test::clipped_at`): an out-of-flow box escapes every clipper between it and its containing
 // block, and a fixed one against the viewport escapes them all (Chrome paints a fixed child of an `overflow: hidden`
 // box whole; it was not painted at all).
-pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<[f64; 10]> {
+pub(crate) struct ClipBox {
+    pub(crate) clipper: NodeId,
+    pub(crate) rect: [f64; 4],
+    pub(crate) m: [f64; 6],
+    // …whether it clips in both axes, where the curve of a rounded padding edge clips too (`clip_path::rounded_edges`).
+    pub(crate) both: bool,
+}
+pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<ClipBox> {
     use crate::layout::{CLIP_X, CLIP_Y};
     const OPEN: f64 = 1e7;
     let clip_parent = |at: NodeId| {
@@ -1039,7 +1046,7 @@ pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<[f64;
             let [cx, cw] = if b.clip & CLIP_X != 0 { [px, pw] } else { [-OPEN, 2.0 * OPEN] };
             let [cy, ch] = if b.clip & CLIP_Y != 0 { [py, ph] } else { [-OPEN, 2.0 * OPEN] };
             let m = paint_transform(arena, p).flatten().unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-            out.push([cx, cy, cw, ch, m[0], m[1], m[2], m[3], m[4], m[5]]);
+            out.push(ClipBox { clipper: p, rect: [cx, cy, cw, ch], m, both: b.clip & (CLIP_X | CLIP_Y) == CLIP_X | CLIP_Y });
         }
         at = clip_parent(p);
     }

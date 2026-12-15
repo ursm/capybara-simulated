@@ -579,6 +579,36 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # A `border-radius` rounds the background inside the curve of the border edge, the borders between it and the curve
+  # of the padding edge — each side's colour up to the line from one corner to the other, a transparent side's part
+  # left unpainted (a spinner's gap) — and what an `overflow:
+  # hidden` box clips to the curve of its padding edge (CSS Backgrounds 3 §4.3, §4.4), where the hit test finds the
+  # page there too.
+  it 'rounds a box, its borders and what it clips to its border-radius' do
+    s = page_with(
+      '<div id="a"></div><div id="b"></div><div id="c"><p></p></div><div id="d"></div>',
+      css: 'div{position:absolute;box-sizing:border-box;width:100px;height:60px;top:10px;border-radius:30px}' \
+           '#a{left:10px;background:#0a0}' \
+           '#b{left:120px;border:10px solid;border-color:#f00 #00f;background:#ff0}' \
+           '#c{left:10px;top:80px;overflow:hidden}#c>p{margin:0;width:200px;height:200px;background:#0a0}' \
+           '#d{left:120px;top:80px;width:60px;border:12px solid #00f;border-top-color:transparent;border-radius:50%}'
+    )
+    shot(s) do |_img, px, _path|
+      expect(px.call(12, 12)).to eq([255, 255, 255])   # outside each rounded corner: the page
+      expect(px.call(12, 82)).to eq([255, 255, 255])
+      expect(px.call(122, 12)).to eq([255, 255, 255])
+      expect(px.call(40, 12)).to eq([0, 170, 0])       # inside the curve: the background
+      expect(px.call(170, 14)).to eq([255, 0, 0])      # the top border, and the right one
+      expect(px.call(216, 40)).to eq([0, 0, 255])
+      expect(px.call(136, 26)).to eq([255, 255, 0])    # inside the curve of the padding edge: the background
+      expect(px.call(60, 110)).to eq([0, 170, 0])      # the child, and none of it past the corner
+      expect(px.call(108, 138)).to eq([255, 255, 255])
+      expect(px.call(150, 85)).to eq([255, 255, 255])  # a transparent side's part of the ring: none painted
+      expect(px.call(150, 135)).to eq([0, 0, 255])
+    end
+    expect(s.evaluate_script('document.elementFromPoint(108, 138).tagName')).to eq('HTML')
+  end
+
   # Reading a transform reaches `documentBoxOf`, and a style read can move the keys `ensureLayout`
   # gates on — so the paint laid the page out a second time. With the run recorder still armed that
   # pass re-offered every run and the painter drew each of them twice, compositing the text darker.

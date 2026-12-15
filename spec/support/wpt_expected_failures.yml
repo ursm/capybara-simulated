@@ -55635,8 +55635,6 @@ html/rendering/non-replaced-elements/the-page/iframe-scrolling-attribute.html:
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/canvas-aspect-ratio.html:
 - 'Computed style test: canvas with {"width":"0.5","height":"1.5"}'
 - 'Computed style test: canvas with {"width":"10%","height":"20"}'
-html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-border-radius.html:
-- "!= html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-border-radius-notref.html"
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/textarea-scrollheight-empty.html:
 - Textarea scrollHeight shouldn't collapse under a line height
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/video-aspect-ratio.html:

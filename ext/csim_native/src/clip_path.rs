@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::canvas::Region;
+use crate::canvas_path::Ring;
 use crate::dom::{NodeId, RealmArena, STATE_MODAL, STATE_POPOVER_OPEN};
 use crate::geometry::{box_style, edges, flat_parent, is_boxless, laid_frags, laid_out_box};
 use crate::svg_geometry::Shape;
@@ -123,18 +124,31 @@ pub(crate) fn clips_corner(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bo
     box_style(arena, id).is_some_and(|s| outside_corners(arena, id, &s, Reference::ShapeBox(ShapeBox::PaddingBox), x, y))
 }
 fn outside_corners(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Reference, x: f64, y: f64) -> bool {
+    let Some(rounded) = rounded_edge(arena, id, s, edge) else { return false };
+    crate::hit_test::untransformed(arena, id, x, y).is_some_and(|p| !rounded.holds(p, true))
+}
+// The curve of `id`'s `edge` — its border edge, its padding edge — where a `border-radius` rounds a corner of it, in the
+// space its box is laid out in: None where none does. An inline box broken over lines has its corners on its first and
+// last pieces: none taken off.
+fn rounded_edge(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Reference) -> Option<Shape> {
     let b = s.get_border();
     let corners = [&b.border_top_left_radius, &b.border_top_right_radius, &b.border_bottom_right_radius, &b.border_bottom_left_radius];
     if corners.iter().all(|c| c.0.width.0.is_zero() || c.0.height.0.is_zero()) {
-        return false;
+        return None;
     }
-    // (…an inline box broken over lines has its corners on its first and last pieces: none taken off)
     if arena.get(id).and_then(|n| laid_frags(arena, n)).is_some_and(|f| f.len() > 1) {
-        return false;
+        return None;
     }
-    let (Some(border), Some(p)) = (laid_out_box(arena, id), crate::hit_test::untransformed(arena, id, x, y)) else { return false };
-    let (rect, corners) = reference_box(s, border, edges(arena, id).unwrap_or([0.0; 12]), edge);
-    !Shape::rounded(rect, corners).holds(p, true)
+    let (rect, corners) = reference_box(s, laid_out_box(arena, id)?, edges(arena, id).unwrap_or([0.0; 12]), edge);
+    Some(Shape::rounded(rect, corners))
+}
+// …the border and padding edges of `id`'s box as rings, where it has rounded corners: what the painter fills its
+// background inside, its borders between, and clips its content to (§4.3).
+pub(crate) fn rounded_edges(arena: &RealmArena, id: NodeId) -> Option<(Vec<Ring>, Vec<Ring>)> {
+    let s = box_style(arena, id)?;
+    let border = rounded_edge(arena, id, &s, Reference::StrokeBox)?;
+    let padding = rounded_edge(arena, id, &s, Reference::ShapeBox(ShapeBox::PaddingBox))?;
+    Some((border.rings(), padding.rings()))
 }
 
 // A CSS box's reference boxes (§5.1), its border box and its edges given — padding, border and margin, each top / right /
