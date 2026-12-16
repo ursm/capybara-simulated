@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/layout_measure'
+require_relative 'support/chrome_figures'
 
 # Table layout. A table's geometry falls out of no other formatting context — a
 # column is as wide as the widest cell in that column across EVERY row, and the
@@ -1228,5 +1229,26 @@ RSpec.describe 'table layout' do
     JS
     expect(got[0]).to eq(1)
     expect(got[1..]).to eq([4, 20])
+  end
+
+  # A table of no width of its own shrinks to its columns (§17.5.2), and its ratio makes its height of that width, its content
+  # the floor (CSS Sizing 4 §4.3): an `aspect-ratio: 1/4` table of one 19.2px cell in a 100px block is 19.2 x 76.8, not the
+  # block's width and four times it. Chrome and Firefox; with a caption Chrome counts the caption's width (137.25), Firefox the
+  # table's (98.8).
+  it 'makes the height of a table of a ratio of the width its columns give it' do
+    expect_boxes(
+      '<div class="m" style="width:100px"><table class="m" style="aspect-ratio:2;border-spacing:0"><caption>cap</caption><td style="padding:0">ab</td></table></div>' =>
+        [[0, 0, 100, 44], [0, 0, 29, 44]],
+      '<div class="m" style="width:100px"><table class="m" style="aspect-ratio:2;border-spacing:0"><td style="padding:0">ab</td></table></div>' =>
+        [[0, 0, 100, 22], [0, 0, 19, 22]],
+      '<div class="m" style="width:100px"><table class="m" style="aspect-ratio:1;border-spacing:0"><td style="padding:0">ab</td></table></div>' =>
+        [[0, 0, 100, 22], [0, 0, 19, 22]],
+      '<div class="m" style="width:100px"><table class="m" style="aspect-ratio:1/4;border-spacing:0"><td style="padding:0">ab</td></table></div>' =>
+        [[0, 0, 100, 77], [0, 0, 19, 77]],
+      '<div class="m" style="width:100px"><table class="m" style="aspect-ratio:1/4;border-spacing:0"><caption>cap</caption><td style="padding:0">ab</td></table></div>' =>
+        [[0, 0, 100, 137], [0, 0, 29, 137]],
+      '<div class="m" style="width:100px"><table class="m" style="aspect-ratio:2;border-spacing:0;height:40px"><caption>cap</caption><td style="padding:0">ab</td></table></div>' =>
+        [[0, 0, 100, 62], [0, 0, 80, 62]]
+    )
   end
 end

@@ -7242,7 +7242,10 @@ fn measure_table(
     failed: &std::cell::Cell<bool>,
 ) -> MInfo {
     let declared = inputs[i].get().with_imposed_height(imposed_h);
-    let n = declared.with_ratio_height(w);
+    // (…its ratio's height of the width it was handed — but a table that sizes itself and has no width of its own is no
+    // wider than its columns, which its ratio makes its height of once they are known: Chrome's and Firefox's
+    // `aspect-ratio: 1/4` table of one 19.2px cell in a 100px block is 19.2 x 76.8)
+    let n = if declared.self_sizes && is_auto(declared.width) { declared } else { declared.with_ratio_height(w) };
     let (sx, sy) = (n.sp_x, n.sp_y);
     let bail = |failed: &std::cell::Cell<bool>| {
         failed.set(true);
