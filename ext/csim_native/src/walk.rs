@@ -2684,7 +2684,9 @@ impl<'a> Walk<'a> {
         let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
         let node = self.node(id);
         Ok(Some(match node.rendering_tag() {
-            "iframe" | "frame" | "video" => sized(300.0, 150.0),
+            "iframe" | "frame" => sized(300.0, 150.0),
+            // (…a video's playback area its resource's natural size, its ratio too, once known — else the default: HTML §4.8.12)
+            "video" => self.arena.video_natural_size(id).map_or(sized(300.0, 150.0), |[w, h]| Intrinsic { ratio: true, ..sized(w, h) }),
             // (…the default object size, as an `<iframe>`'s — unless it shows its fallback, and is no replaced element;
             // an image's, an SVG document's root's, where its resource is one: the bindings' `processPluginElement`)
             "object" if crate::rendered::renders_object_fallback(self.arena, node) => return Ok(None),

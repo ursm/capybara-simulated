@@ -247,4 +247,24 @@ RSpec.describe 'inline replaced elements' do
     _h2, _b2, progress = on_a_line('<progress value="0.5"></progress>')
     expect(progress[2, 2]).to eq([160, 16])
   end
+
+  # A video's playback area is its resource's natural size once its metadata is known, and its ratio (HTML §4.8.12): Chrome's
+  # `movie_5.webm` is 320 x 240, 75 tall at `width: 100px` — the default object size, 300 x 150, before any and once its
+  # source is gone.
+  it "lays a video out at its resource's size" do
+    video = File.binread(File.expand_path('wpt/media/movie_5.webm', __dir__))
+    page  = '<!DOCTYPE html><meta charset=utf-8><body style="margin:0"><video id=v src="/m.webm"></video>' \
+            '<video id=w src="/m.webm" style="width:100px"></video><video id=x></video>'
+    s = simulated_session(->(env) {
+      next [200, {'content-type' => 'video/webm'}, [video]] if env['PATH_INFO'] == '/m.webm'
+
+      [200, {'content-type' => 'text/html'}, [page]]
+    })
+    s.visit '/'
+    sizes = '[v, w, x].map((e) => [e.offsetWidth, e.offsetHeight])'
+    expect(s.evaluate_script('v.readyState')).to eq(4)
+    expect(s.evaluate_script(sizes)).to eq([[320, 240], [100, 75], [300, 150]])
+    s.execute_script("v.removeAttribute('src'); v.load()")
+    expect(s.evaluate_script(sizes)).to eq([[300, 150], [100, 75], [300, 150]])
+  end
 end

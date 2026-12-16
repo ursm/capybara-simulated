@@ -214,6 +214,19 @@ impl RealmArena {
         let m = self.media(id);
         (self.video_frames.contains_key(&id).then_some(m.video_size), m.tainted)
     }
+    // …and as the playback area it lays out (HTML §4.8.12): the natural size of its video resource once its metadata is
+    // known — none before, and none for one of no size. (A poster frame's comes before it while the video represents
+    // that, which no layout reads yet.)
+    pub(crate) fn video_natural_size(&self, id: NodeId) -> Option<[f64; 2]> {
+        let m = self.media(id);
+        (m.ready >= HAVE_METADATA && m.video_size[0] > 0 && m.video_size[1] > 0).then(|| m.video_size.map(f64::from))
+    }
+    // …which moved: its box laid out again, in the realm whose tree it is in.
+    fn video_resized(&mut self, id: NodeId) {
+        if let Some(cid) = self.get(id).map(|n| n.realm) {
+            self.enter(cid).note_shown_changed(1);
+        }
+    }
     fn media(&self, id: NodeId) -> &Media {
         self.media.get(&id).unwrap_or(&INITIAL)
     }
@@ -488,6 +501,7 @@ fn media_load(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = crate::dom::realm_id(scope, &args);
     let arena = &mut crate::dom::dom(scope).arena;
+    let sized = arena.video_natural_size(id).is_some();
     let m = arena.media_mut(id);
     m.load += 1;
     let mut owed = Vec::new();
@@ -522,6 +536,9 @@ fn media_load(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     arena.media_arrived.remove(&id);
     if had {
         arena.video_frames.remove(&id);
+    }
+    if sized {
+        arena.video_resized(id);
     }
     if !owed.is_empty() {
         queue_events(scope, id, &owed);
@@ -978,6 +995,9 @@ pub(crate) enum MediaResource {
 // The dedicated media source failure steps: the error MEDIA_ERR_SRC_NOT_SUPPORTED (a failure counted, its MediaError a
 // new one), the network state NO_SOURCE, no media data — no duration, no frame, no taint.
 fn failure_steps(arena: &mut RealmArena, id: NodeId) {
+    if arena.video_natural_size(id).is_some() {
+        arena.video_resized(id);
+    }
     arena.video_frames.remove(&id);
     arena.media_arrived.remove(&id);
     let m = arena.media_mut(id);
@@ -1035,6 +1055,9 @@ fn metadata_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
     if seeked {
         m.current_time = if duration.is_finite() { start.min(duration) } else { start };
         m.seek();
+    }
+    if sized {
+        arena.video_resized(id);
     }
     let mut events = Vec::new();
     if !same_number(had, duration) {

@@ -55628,9 +55628,6 @@ html/rendering/replaced-elements/attributes-for-embedded-content-and-images/canv
 - 'Computed style test: canvas with {"width":"10%","height":"20"}'
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/textarea-scrollheight-empty.html:
 - Textarea scrollHeight shouldn't collapse under a line height
-html/rendering/replaced-elements/attributes-for-embedded-content-and-images/video-aspect-ratio.html:
-- Aspect ratio for regular video
-- Aspect ratio for regular video with width:auto
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/video-intrinsic-width-height.html:
 - both width/height attributes and style keeping aspect-ratio
 html/rendering/replaced-elements/embedded-content-rendering-rules/audio-controls-001.html:
