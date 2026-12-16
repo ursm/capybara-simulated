@@ -243,9 +243,12 @@ give the common script-written frame the Document gap above (bridge.entry.js
 `realmHooks.frameWindow`); and a service
 worker runs on the event loop of the Browser that hosts the session's
 (the primary window's, `Browser#sw_host`), so its clock is that window's
-virtual clock — another window's controlled fetch, answered there, holds no
-clock of its own window's while it waits (`hold_for_sw_fetch` is the
-host's): the driver's windows run one at a time on virtual clocks of their
+virtual clock — another window's controlled fetch, answered there, ends that
+window's step at the ask and runs the host's workers to the host's time then
+(`run_hosted_workers_due`), but not while the host is mid-step itself; an answer
+that takes time holds no clock of the asking window's while it waits
+(`hold_for_sw_fetch` is the host's): the driver's windows run one at a time on
+virtual clocks of their
 own, which a worker of every window's has to follow one of — and a timer any
 worker, dedicated, shared or service, sets as its own scripts have run its
 `Date` past the clock it follows falls due on that clock all the same, running
