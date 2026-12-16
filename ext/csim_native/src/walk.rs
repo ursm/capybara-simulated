@@ -2086,8 +2086,11 @@ impl<'a> Walk<'a> {
             Size::FitContentFunction(_) => 0,
         };
         rec.height_kw = matches!(pos.height, Size::MinContent | Size::MaxContent | Size::FitContent);
-        rec.min_h_kw = matches!(pos.min_height, Size::MinContent | Size::MaxContent | Size::FitContent);
         use style::values::generics::length::GenericMaxSize as MaxSize;
+        let height_bound_kw = [
+            matches!(pos.min_height, Size::MinContent | Size::MaxContent | Size::FitContent),
+            matches!(pos.max_height, MaxSize::MinContent | MaxSize::MaxContent | MaxSize::FitContent)
+        ];
         let bound_kw = [
             match pos.min_width {
                 Size::MinContent => 1,
@@ -2102,9 +2105,12 @@ impl<'a> Walk<'a> {
                 _ => 0,
             }
         ];
-        // (…bounds by the content's INLINE size, which a box of a vertical writing mode has down: its width is its content's
-        // block size, a bound of a keyword there one this layout does not give — a gap, the keywords taken for `none`)
-        rec.bound_kw = if style.writing_mode.is_horizontal() { bound_kw } else { [0; 2] };
+        // (…bounds by the content's INLINE size and BLOCK size, which a box of a vertical writing mode has the other way
+        // round: its width is its content's block size and its height its inline size, a bound of a keyword there one this
+        // layout does not give — a gap, the keywords taken for `none`)
+        let horizontal = style.writing_mode.is_horizontal();
+        rec.bound_kw = if horizontal { bound_kw } else { [0; 2] };
+        rec.height_bound_kw = if horizontal { height_bound_kw } else { [false; 2] };
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
             (size_lp(&pos.width), self.basis.w),
@@ -5210,7 +5216,7 @@ pub(crate) fn fresh_record() -> Input {
         indent_spent: false,
         width_kw: 0,
         height_kw: false,
-        min_h_kw: false,
+        height_bound_kw: [false; 2],
         bound_kw: [0; 2],
         cb_rect: [0.0; 4],
     }

@@ -570,4 +570,55 @@ RSpec.describe 'layout box model' do
         [[0, 0, 29, 14]]
     )
   end
+
+  # In the block axis every intrinsic-size keyword is the content's height, the height an `auto` one would have (CSS Sizing 3
+  # §3.2): a `min-height: min-content` box of a smaller declared height grows to its lines, a `max-height: max-content` one of a
+  # larger one shrinks to them — a block, an inline block, a flex item, a grid item stretched or not. Chrome's figures; Firefox
+  # takes the keywords for `auto` and `none`.
+  it 'sizes a box by its content where its min-height or max-height is a keyword' do
+    expect_boxes(
+      '<div class="m" style="width:300px"><div class="m" style="height:40px;min-height:min-content">hello<br>world<br>foo</div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="height:400px;max-height:max-content">hello<br>world<br>foo</div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="height:400px;max-height:fit-content">hello<br>world<br>foo</div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="max-height:min-content;overflow:auto;height:300px">hello<br>world</div></div>' =>
+        [[0, 0, 300, 44], [0, 0, 300, 44]],
+      '<div class="m" style="display:flex;flex-direction:column;height:300px"><div class="m" style="flex:1;max-height:min-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 300], [0, 0, 300, 44]],
+      '<div class="m" style="display:flex;flex-direction:column;height:10px"><div class="m" style="min-height:max-content;height:0">a<br>b</div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 300, 44]],
+      '<div class="m" style="display:grid;height:300px"><div class="m" style="max-height:max-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 300], [0, 0, 300, 44]],
+      '<div class="m" style="display:grid;height:10px;grid-template-rows:10px"><div class="m" style="min-height:max-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 300, 44]],
+      '<div class="m" style="width:300px"><div class="m" style="display:inline-block;height:400px;max-height:max-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 44], [0, 0, 10, 44]],
+      '<div class="m" style="width:300px"><div class="m" style="display:grid;height:400px;max-height:max-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 400], [0, 0, 300, 400]],
+      '<div class="m" style="width:300px"><div class="m" style="height:400px;max-height:max-content;padding:5px;box-sizing:border-box">a<br>b</div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 300, 54]],
+      '<div class="m" style="width:300px"><div class="m" style="height:4px;min-height:fit-content;border:3px solid">a<br>b</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 300, 50]]
+    )
+  end
+
+  # A keyword `min-height` or `max-height` of a box of block children is the height they come to, which a declared height
+  # lays them out to tell all the same: Chrome's `height: 40px; min-height: min-content` block of three lines is as tall as
+  # they are, an inline-block's and a grid item's likewise. (Firefox takes the keywords for `auto` and `none`.)
+  it 'sizes a box of block children by them where its min-height or max-height is a keyword' do
+    expect_boxes(
+      '<div class="m" style="width:300px"><div class="m" style="height:40px;min-height:min-content"><div>a</div><div>b</div><div>c</div></div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="height:400px;max-height:max-content"><div>a</div><div>b</div><div>c</div></div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="display:inline-block;height:10px;min-height:fit-content"><div>a</div><div>b</div></div></div>' =>
+        [[0, 0, 300, 44], [0, 0, 10, 44]],
+      '<div class="m" style="display:grid;grid-template-rows:10px;width:300px"><div class="m" style="min-height:max-content"><p>a</p><p>b</p></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 300, 92]],
+      '<div class="m" style="width:300px"><div class="m" style="height:10px;min-height:max-content;padding:3px"><div>a</div><div>b</div></div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 300, 50]]
+    )
+  end
 end

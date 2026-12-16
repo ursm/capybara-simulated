@@ -1369,8 +1369,9 @@ pub(super) fn measure_grid(
             }
             if stretched {
                 if flows {
-                    let to_border = |v: f64| if is_auto(v) || item.border_box { v } else { v + item.edges_y() };
-                    boxes[c].h = clamp_min_max(room, to_border(item.min_h), to_border(item.max_h)).max(0.0);
+                    // (…its auto height, as it was just laid out, what a keyword bound is)
+                    let [least, most] = item.height_bounds(boxes[c].h);
+                    boxes[c].h = clamp_min_max(room, least, most).max(0.0);
                 }
                 boxes[c].clamped_h = false;
             }
@@ -1415,7 +1416,8 @@ pub(super) fn measure_grid(
     } else {
         to_border(n.height).max(n.edges_y())
     };
-    boxes[i].h = clamp_min_max(box_h, to_border(n.min_h), to_border(n.max_h)).max(0.0);
+    let [least, most] = n.height_bounds(if n.height_is_floor { box_h } else { content });
+    boxes[i].h = clamp_min_max(box_h, least, most).max(0.0);
     boxes[i].clamped_h = is_auto(n.height) && boxes[i].h != box_h;
     set_item_baselines(&n, &mut boxes[i], first, last);
     margins(&n)
