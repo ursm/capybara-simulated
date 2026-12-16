@@ -2809,12 +2809,15 @@ impl<'a> Walk<'a> {
         let zoom = style.effective_zoom.value() as f64;
         let node = self.node(id);
         let ty = node.input_type();
-        let wide = |text: &str| self.measure(&font, &text.encode_utf16().collect::<Vec<_>>());
+        let wide = |font: &FontInfo, text: &str| self.measure(font, &text.encode_utf16().collect::<Vec<_>>());
         let fields: f64 = crate::input_value::temporal_parts(ty, &self.arena.sanitized_value(node, ty), &crate::input_value::Attrs::of(node))
             .iter()
             .map(|part| match part {
-                Part::Text(text) => wide(text),
-                Part::Field(shown) => shown.iter().map(|text| wide(text)).fold(0.0, f64::max) + 2.0 * zoom,
+                // (…a text of nothing but a narrow no-break space, the one before AM / PM, drawing no letter spacing: Chrome's
+                // flex item of that space alone takes none, `letter-spacing: 10px` making a time field 70 wider, not 80)
+                Part::Text("\u{202f}") => wide(&FontInfo { ls: 0.0, ..font }, "\u{202f}"),
+                Part::Text(text) => wide(&font, text),
+                Part::Field(shown) => shown.iter().map(|text| wide(&font, text)).fold(0.0, f64::max) + 2.0 * zoom,
             })
             .sum();
         let (button, gap) = if ty == "time" { (1.05 * font.size + 6.0 * zoom, 8.0 * zoom) } else { (font.size + 4.0 * zoom, 0.0) };

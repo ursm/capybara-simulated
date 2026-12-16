@@ -372,6 +372,17 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     end
   end
 
+  # Letter spacing widens every text a date or time field shows but the narrow no-break space before AM / PM, which Chrome
+  # draws as a flex item of its own, unspaced: `letter-spacing: 10px` makes a time field 70 wider, 100 with seconds, a
+  # datetime-local 210, a date 120. (Firefox spaces it too, its fields other than Chrome's.)
+  it 'spaces the letters of a date and time field but the space before AM and PM' do
+    types = %w[time time date datetime-local]
+    s     = page_with(types.each_with_index.map {|t, i| %(<input id="u#{i}" type="#{t}"#{' step="1"' if i == 1}>) }.join +
+                      types.each_with_index.map {|t, i| %(<input id="s#{i}" type="#{t}"#{' step="1"' if i == 1} style="letter-spacing:10px">) }.join)
+    got   = types.each_index.map {|i| (size(s, "s#{i}")[0] - size(s, "u#{i}")[0]).round }
+    expect(got).to eq([70, 100, 120, 210])
+  end
+
   it 'sizes a time field again as its value or its step changes' do
     s = page_with('<input id="c" type="time">')
     expect(size(s, 'c')).to eq([103, 24])
