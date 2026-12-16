@@ -2710,7 +2710,10 @@ impl<'a> Walk<'a> {
                     "file" => self.file_size(id)?,
                     "range" => {
                         let zoom = self.style(id)?.effective_zoom.value() as f64;
-                        sized(129.0 * zoom, 16.0 * zoom)
+                        // (…taller where its `list` names a `<datalist>`, empty or not, by the room of the tick marks it draws:
+                        // Chrome's 22, Firefox's as tall either way)
+                        let height = if self.arena.list_attribute(id).is_some() { 22.0 } else { 16.0 };
+                        sized(129.0 * zoom, height * zoom)
                     }
                     "color" => sized(44.0, 23.0),
                     // (…an image button's its decoded image's, as an `<img>`'s: Chrome and Firefox, a 100x50 one 100x50)

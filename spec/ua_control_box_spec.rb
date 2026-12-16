@@ -168,6 +168,16 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(%w[g x m f].map {|id| size(s, id)[0] }).to eq([57, 57, 57, 57])
   end
 
+  # A range whose `list` names a `<datalist>` — empty or not, named then or later — is 22 tall to make room for its tick
+  # marks, 16 where it names nothing or no datalist: Chrome. (Firefox's range is 20 either way.)
+  it 'makes a range of a datalist taller by its tick marks' do
+    s   = page_with('<input id="a" type="range" list="l"><input id="b" type="range" list="d"><input id="c" type="range">' \
+                    '<datalist id="l"></datalist><div id="d"></div>')
+    got = [size(s, 'a'), size(s, 'b'), size(s, 'c')]
+    s.execute_script("document.getElementById('c').setAttribute('list', 'l')")
+    expect(got << size(s, 'c')).to eq([[129, 22], [129, 16], [129, 16], [129, 22]])
+  end
+
   it 'sizes a field again as its attributes change' do
     s   = page_with('<input id="t">')
     got = ['t.size = 4', 't.removeAttribute("size")', 't.type = "number"; t.min = 0; t.max = 10', 't.step = "any"'].map {|js|
