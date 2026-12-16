@@ -70,6 +70,15 @@ RSpec.describe 'frame viewport', engine_global: true do
     expect(s.evaluate_script("(w => [w.innerWidth, w.innerHeight])(document.querySelector('iframe').contentWindow)")).to eq([0, 0])
   end
 
+  # …and its outer size the client window's, the one the top-level page is shown in (CSSOM View: `outerWidth` is "the
+  # width of the client window"), shown or not, where its inner size is its container's: Chrome's and Firefox's `[1024,
+  # 300]` and `[1024, 0]` (their outer height has the browser's chrome in it, which here there is none of).
+  it "reports the client window as a frame window's outer size" do
+    read = "(w => [w.outerWidth, w.innerWidth, w.outerHeight])(document.querySelector('iframe').contentWindow)"
+    expect(framed.evaluate_script(read)).to eq([1024, 300, 768])
+    expect(framed('display:none').evaluate_script(read)).to eq([1024, 0, 768])
+  end
+
   # …and a removed frame's window, held on to, as none: its browsing context discarded, it has no viewport (Chrome:
   # `[0, 0]`).
   it 'reports a removed frame\'s window as a zero viewport' do
@@ -85,12 +94,13 @@ RSpec.describe 'frame viewport', engine_global: true do
   end
 
   # …but one a navigation of the frame replaced keeps its size: a held `contentWindow` follows the navigable in Chrome
-  # (its WindowProxy, `[300, 300, true]`), where here it is the old Window — which answers the container's size still.
+  # (its WindowProxy, `[300, 1024, true]`, as Firefox's), where here it is the old Window — which answers the container's
+  # size still, and the client window's outer one.
   it "keeps a navigated frame's held window's size" do
     s = framed
     s.execute_script("window.w = document.querySelector('iframe').contentWindow; document.querySelector('iframe').src = '/child?2'")
     s.within_frame(0) { expect(s).to have_css('#r') }
-    expect(s.evaluate_script("[w.innerWidth, w.outerWidth, w.matchMedia('(min-width: 100px)').matches]")).to eq([300, 300, true])
+    expect(s.evaluate_script("[w.innerWidth, w.outerWidth, w.matchMedia('(min-width: 100px)').matches]")).to eq([300, 1024, true])
   end
 
   it 'follows a window resize' do

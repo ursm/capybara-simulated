@@ -88,6 +88,7 @@ impl Viewport {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     register(scope, ns, "viewport", viewport_op, context_id);
+    register(scope, ns, "clientWindow", client_window_op, context_id);
     register(scope, ns, "screen", screen_op, context_id);
     register(scope, ns, "devicePixelRatio", device_pixel_ratio_op, context_id);
     register(scope, ns, "viewportSet", set_op, context_id);
@@ -162,6 +163,22 @@ fn size_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
 fn viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let axis = usize::from(args.get(0).uint32_value(scope) == Some(1));
     rv.set_double(here(scope, &args)[axis]);
+}
+
+// __dom.clientWindow(axis) -> the width (axis 0) or height (1) of the client window the realm's document is shown in
+// (CSSOM View's `outerWidth` / `outerHeight`): its top-level traversable's viewport, no window chrome around it — a frame's
+// the window's, shown or not (Chrome and Firefox: a 200px frame's 1024) — none for a realm whose navigable is gone.
+fn client_window_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let axis = usize::from(args.get(0).uint32_value(scope) == Some(1));
+    let mut cid = realm_id(scope, &args);
+    let arena = &crate::dom::dom(scope).arena;
+    if arena.is_dropped(cid) || arena.navigables.lost_navigable(cid) {
+        return rv.set_double(0.0);
+    }
+    while let Some(parent) = arena.parent_realm(cid).filter(|&p| !arena.is_dropped(p)) {
+        cid = parent;
+    }
+    rv.set_double(of(scope, cid)[axis]);
 }
 
 // __dom.screen(field) -> the display's width (`SCREEN_FIELD_WIDTH`), height (`SCREEN_FIELD_HEIGHT`) or colour depth
