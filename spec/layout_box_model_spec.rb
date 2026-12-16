@@ -621,4 +621,40 @@ RSpec.describe 'layout box model' do
         [[0, 0, 300, 50], [0, 0, 300, 50]]
     )
   end
+
+  # `stretch` (and `-webkit-fill-available`) is the containing block's room less the box's margins, its border box (CSS Sizing 4
+  # §3.1: the stretch-fit size): a 400px block of `max-width: stretch` with 10px margins in 200px is 180 wide, a 20px one of
+  # `min-width: stretch` 180 too, a float, a flex item, an inline block and an out-of-flow box alike — and in a shrink-to-fit
+  # container it bounds nothing of the container's size. Chrome's figures; Firefox does not know the keyword on these.
+  it 'bounds a box by the room it is in where its min-width or max-width is stretch' do
+    expect_boxes(
+      '<div class="m" style="width:200px"><div class="m" style="max-width:stretch;width:400px;margin:0 10px">x</div></div>' =>
+        [[0, 0, 200, 22], [10, 0, 180, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="float:left;max-width:stretch;width:400px;margin:0 10px">x</div></div>' =>
+        [[0, 0, 200, 0], [10, 0, 180, 22]],
+      '<div class="m" style="display:flex;width:200px"><div class="m" style="max-width:stretch;width:400px;flex-shrink:0;margin:0 10px">x</div></div>' =>
+        [[0, 0, 200, 22], [10, 0, 180, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="max-width:-webkit-fill-available;width:400px;padding:0 5px">x</div></div>' =>
+        [[0, 0, 200, 22], [0, 0, 200, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="min-width:stretch;width:20px;margin:0 10px">x</div></div>' =>
+        [[0, 0, 200, 22], [10, 0, 180, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="min-width:stretch;width:20px;padding:0 5px;border:2px solid">x</div></div>' =>
+        [[0, 0, 200, 26], [0, 0, 200, 26]],
+      '<div class="m" style="width:200px"><div class="m" style="min-width:stretch;width:20px;padding:0 5px;box-sizing:border-box">x</div></div>' =>
+        [[0, 0, 200, 22], [0, 0, 200, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="display:inline-block;max-width:stretch;width:400px">x</div></div>' =>
+        [[0, 0, 200, 22], [0, 0, 200, 22]],
+      '<div class="m" style="display:inline-block"><div class="m" style="min-width:stretch">x</div><div class="m" style="width:50px">y</div></div>' =>
+        [[0, 0, 50, 44], [0, 0, 50, 22], [0, 22, 50, 22]],
+      '<div class="m" style="width:200px;position:relative;height:50px"><div class="m" style="position:absolute;left:10px;max-width:stretch;width:400px">x</div></div>' =>
+        [[0, 0, 200, 50], [10, 0, 190, 22]],
+      # (…a length once it has its room, which no ratio makes of a height: a content keyword's is, `stretch`'s not)
+      '<div class="m" style="width:200px"><div class="m" style="aspect-ratio:1;height:50px;min-width:stretch"></div></div>' =>
+        [[0, 0, 200, 50], [0, 0, 200, 50]],
+      '<div class="m" style="width:200px"><div class="m" style="aspect-ratio:1;height:300px;max-width:stretch"></div></div>' =>
+        [[0, 0, 200, 300], [0, 0, 200, 300]],
+      '<div class="m" style="width:200px"><div class="m" style="float:left;aspect-ratio:1;height:50px;min-width:stretch"></div></div>' =>
+        [[0, 0, 200, 0], [0, 0, 200, 50]]
+    )
+  end
 end

@@ -2096,12 +2096,14 @@ impl<'a> Walk<'a> {
                 Size::MinContent => 1,
                 Size::MaxContent => 2,
                 Size::FitContent => 3,
+                Size::Stretch | Size::WebkitFillAvailable => 4,
                 _ => 0,
             },
             match pos.max_width {
                 MaxSize::MinContent => 1,
                 MaxSize::MaxContent => 2,
                 MaxSize::FitContent => 3,
+                MaxSize::Stretch | MaxSize::WebkitFillAvailable => 4,
                 _ => 0,
             }
         ];

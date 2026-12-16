@@ -558,8 +558,8 @@ pub(crate) struct Input {
     // is the content's height — the height an `auto` one would have (CSS Sizing 3 §3.2) — which only a layout of it tells
     // (`height_bounds`). Chrome's figures; Firefox takes them for `auto` and `none`.
     pub(crate) height_bound_kw: [bool; 2],
-    // …and the ones on `min-width` and `max-width`, coded as `width_kw`, which `min_w` and `max_w` hold the figures of once the
-    // box has a containing block to be sized in (`with_keyword_bounds`).
+    // …and the ones on `min-width` and `max-width`, coded as `width_kw` and 4 for `stretch`, which `min_w` and `max_w` hold the
+    // figures of once the box has a containing block to be sized in (`resolve_keyword_bounds`).
     pub(crate) bound_kw: [u8; 2],
     // …and where that containing block is NOT a record of this pass — the viewport for a `fixed` box, an
     // ancestor above the pass root — its PADDING BOX arrives instead, in the pass's own (document) coordinates:
@@ -1154,12 +1154,17 @@ impl Input {
             bounded(self.flex_basis_frac * main + self.flex_basis_cb, self.flex_basis_math, main)
         }
     }
-    // The least and the most its border box may be across (NaN = no bound), a keyword's being what its ratio makes of its
-    // height (`bound_kw`) — but on a replaced box, whose ratio may be its natural one.
+    // Whether its `min-width` (`k` 0) or its `max-width` (1) is a keyword of its content's widths — `min-content`,
+    // `max-content`, `fit-content` — not `stretch`, which is of the room it has and is a length once it has one.
+    fn content_bound(&self, k: usize) -> bool {
+        matches!(self.bound_kw[k], 1..=3)
+    }
+    // The least and the most its border box may be across (NaN = no bound), a content keyword's being what its ratio makes
+    // of its height (`content_bound`) — but on a replaced box, whose ratio may be its natural one.
     fn width_bounds(&self) -> (f64, f64) {
         let to_border = |v: f64| if is_auto(v) || self.border_box { v } else { v + self.edges_x() };
-        let transferred = if self.bound_kw != [0; 2] && !self.replaced { ratio_width(self) } else { None };
-        let bound = |k: usize, v: f64| transferred.filter(|_| self.bound_kw[k] != 0).unwrap_or(to_border(v));
+        let transferred = if (self.content_bound(0) || self.content_bound(1)) && !self.replaced { ratio_width(self) } else { None };
+        let bound = |k: usize, v: f64| transferred.filter(|_| self.content_bound(k)).unwrap_or(to_border(v));
         (bound(0, self.min_w), bound(1, self.max_w))
     }
     fn edges_y(&self) -> f64 {
@@ -7311,7 +7316,7 @@ fn measure_table(
     let table_w = if c_count == 0 { border_w.max(cap_floor) } else { (grid_w + n.edges_x()).max(cap_floor) };
     // (…and its ratio makes its height of that one, its content past its `max-width` aside unless that is its `min-width`)
     let (least, most) = n.width_bounds();
-    let n = declared.with_ratio_height(if n.bound_kw[0] != 0 { table_w } else { clamp_min_max(table_w, least, most) });
+    let n = declared.with_ratio_height(if n.content_bound(0) { table_w } else { clamp_min_max(table_w, least, most) });
     // A CELL's percentage edges resolve against THAT box's content — the cell's containing block, after the columns
     // have grown the table past a declared width they overflow — so they are resolved here, before any cell is laid
     // out. (Its column contribution is read off the
@@ -7918,15 +7923,16 @@ fn within_bounds(i: usize, (min, max): (f64, f64), inputs: &[Cell<Input>], runs:
     let to_border = |v: f64| if is_auto(v) || n.decl_border_box { v } else { v + n.decl_edges_x };
     let declared = [n.decl_min_w, n.decl_max_w].map(|v| [to_border(v); 2]);
     // (…no bound where a ratio makes its width of a height: every intrinsic size of it is that one)
-    let [least, most] = if n.bound_kw == [0; 2] || (!n.replaced && ratio_width(&n).is_some()) {
+    let [least, most] = if !(n.content_bound(0) || n.content_bound(1)) || (!n.replaced && ratio_width(&n).is_some()) {
         declared
     } else {
         let (min, max) = own_widths(i, inputs, runs, run_texts, grids, children)?;
+        // (…a `stretch` one is as `auto` and `none` are to the box's own sizes: CSS Sizing 4 §3.1)
         [0, 1].map(|k| match n.bound_kw[k] {
-            0 => declared[k],
             1 => [min; 2],
             2 => [max; 2],
-            _ => [min, max],
+            3 => [min, max],
+            _ => declared[k],
         })
     };
     Some((clamp_min_max(min, least[0], most[0]), clamp_min_max(max, least[1], most[1])))
@@ -7949,7 +7955,10 @@ fn resolve_keyword_bounds(c: usize, room: f64, inputs: &[Cell<Input>], runs: &[R
     if n.bound_kw == [0; 2] {
         return;
     }
-    let Some((min, max)) = own_widths(c, inputs, runs, run_texts, grids, children) else { return failed.set(true) };
+    // (…its own widths asked only of a content keyword: `stretch` is of the room alone, and asking costs a pass of the
+    // subtree past the memo)
+    let own = if n.content_bound(0) || n.content_bound(1) { own_widths(c, inputs, runs, run_texts, grids, children) } else { Some((f64::NAN, f64::NAN)) };
+    let Some((min, max)) = own else { return failed.set(true) };
     let room = (room - Input::m(n.ml) - Input::m(n.mr)).max(0.0);
     let bound = |kw: u8, declared: f64| {
         if kw == 0 {
@@ -9376,12 +9385,14 @@ fn content_sized_width(
 // …the keyword arithmetic alone, over a pair already in hand: `min-content` and `max-content` take their side
 // outright and `fit-content` takes the room clamped between them — min-content winning where the two figures
 // cross (a negative margin can take max-content under the widest piece). Each carries back the percentage part
-// of the box's own edges, which an intrinsic CONTRIBUTION leaves out. Shared with `measure_table`'s caption.
+// of the box's own edges, which an intrinsic CONTRIBUTION leaves out. `stretch` is the room, its margins taken off
+// already (CSS Sizing 4 §3.1: the stretch-fit size). Shared with `measure_table`'s caption.
 fn keyword_width(kw: u8, imin: f64, imax: f64, room: f64, pct: f64) -> f64 {
     match kw {
         1 => imin + pct,
         2 => imax + pct,
-        _ => (room - pct).min(imax).max(imin) + pct,
+        3 => (room - pct).min(imax).max(imin) + pct,
+        _ => room,
     }
 }
 // The BORDER-BOX width a box uses given what an AUTO width would be (`auto_w`: the containing block's room in
