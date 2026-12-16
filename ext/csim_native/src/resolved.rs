@@ -242,6 +242,11 @@ impl Reader<'_> {
         (!owes).then_some(text)
     }
 
+    // The zoom the style's lengths carry, which a resolved value is reported without: in the element's own coordinate space
+    // (CSS Viewport 1 §5) — stylo zooms a transform's lengths and an origin's as it computes them.
+    fn zoom(&self) -> f64 {
+        self.style.effective_zoom.value() as f64
+    }
     // A `<position>`-valued origin as the px its offsets land on against the element's BORDER box (Chrome:
     // `transform-origin: center` on a 100x20 box is `50px 10px`, with `padding: 10px; border: 5px` `65px 25px`), a zero
     // z not reported. A non-replaced inline box, which `transform` does not apply to, resolves against nothing — `0px
@@ -268,9 +273,10 @@ impl Reader<'_> {
             // (…a zero z dropped, as a resolved one is: the computed `50% 50% 0px` reads `50% 50%`)
             return computed.strip_suffix(" 0px").map_or(computed.clone(), str::to_owned);
         };
-        let mut out = format!("{} {}", px_text(px), px_text(py));
+        let zoom = self.zoom();
+        let mut out = format!("{} {}", px_text(px / zoom), px_text(py / zoom));
         if z != 0.0 {
-            out = format!("{out} {}", px_text(z));
+            out = format!("{out} {}", px_text(z / zoom));
         }
         out
     }
@@ -313,7 +319,20 @@ impl Reader<'_> {
         use style::values::computed::Length;
         let reference = euclid::default::Rect::new(euclid::default::Point2D::origin(), euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)));
         match transform.to_transform_3d_matrix_f64(Some(&reference)) {
-            Ok((m, _)) => serialize_matrix(&m.to_array()),
+            Ok((m, _)) => {
+                // (…in the element's own coordinate space, its zoom undone: the matrix conjugated by the zoom's scale — its
+                // translation divided by it, its perspective row multiplied — Chrome's and Firefox's `translateX(10px)`
+                // under `zoom: 2` is `matrix(1, 0, 0, 1, 10, 0)`)
+                let zoom = self.zoom();
+                let mut m = m.to_array();
+                for k in [12, 13, 14] {
+                    m[k] /= zoom;
+                }
+                for k in [3, 7, 11] {
+                    m[k] *= zoom;
+                }
+                serialize_matrix(&m)
+            }
             Err(_) => computed,
         }
     }

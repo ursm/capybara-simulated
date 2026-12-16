@@ -424,6 +424,14 @@ pub(crate) fn placed_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     Some([x0, y0, x1 - x0, y1 - y0])
 }
 
+// The effective zoom of `id`'s box, which the lengths CSSOM View reads off an element — its offsets, its client box, its
+// scrolling area, the used values `getComputedStyle` reports — are unzoomed by (CSS Viewport 1 §5: in its own coordinate
+// space, where its client rects are not): Chrome's and Firefox's `zoom: 2; width: 50px` box is 50 wide to `offsetWidth`
+// and `getComputedStyle`, 100 to `getBoundingClientRect`.
+pub(crate) fn zoom_of(arena: &RealmArena, id: NodeId) -> f64 {
+    box_style(arena, id).map_or(1.0, |s| s.effective_zoom.value() as f64)
+}
+
 // ── offsets ────────────────────────────────────────────────────────────────────────────────────────────────────
 // CSSOM View's `offsetParent`, `offsetLeft` / `offsetTop` and `offsetWidth` / `offsetHeight` of `id`, as `[offsetParent
 // nid (-1 for none), left, top, width, height]` — None for an element with no box (a `display: contents` one, one not
@@ -432,7 +440,8 @@ pub(crate) fn placed_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 pub(crate) fn offsets(arena: &RealmArena, id: NodeId) -> Option<[f64; 5]> {
     let [x, y] = offset_origin(arena, id)?;
     let [_, _, w, h] = placed_box(arena, id)?;
-    let round = crate::walk::js_round;
+    let zoom = zoom_of(arena, id);
+    let round = |v: f64| crate::walk::js_round(v / zoom);
     // (…the BODY's own position is 0, whatever its margin puts it at: CSSOM View answers zero for "the HTML body element")
     if is_body(arena, id) {
         return Some([-1.0, 0.0, 0.0, round(w), round(h)]);
@@ -863,17 +872,20 @@ pub(crate) fn client_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     }
     let [_, _, w, h] = placed_box(arena, id)?;
     let e = edges(arena, id).unwrap_or([0.0; 12]);
-    let round = crate::walk::js_round;
+    let zoom = zoom_of(arena, id);
+    let round = |v: f64| crate::walk::js_round(v / zoom);
     let [w, h] = if is_table_box(arena, id, &style) { [w, h] } else { [w - e[5] - e[7], h - e[4] - e[6]] };
     Some([round(e[7]), round(e[4]), round(w.max(0.0)), round(h.max(0.0))])
 }
 
 // The sizes a ResizeObserver observes of `id` (Resize Observer §3.4.8), `[border width, border height, content width,
-// content height, padding-left, padding-top, vertical]`: its border area and content area as the layout sized them —
-// unrounded, and no `transform` changes them ("observations will not be triggered by CSS transforms") — and whether its
-// writing mode is vertical, whose inline size is a height. None where it has none: no box, a box-less one, and a
-// non-replaced inline one ("non-replaced inline Elements will always have an empty content rect").
-pub(crate) fn observed_sizes(arena: &RealmArena, id: NodeId) -> Option<[f64; 7]> {
+// content height, padding-left, padding-top, vertical, zoom]`: its border area and content area as the layout sized them —
+// unrounded, and no `transform` changes them ("observations will not be triggered by CSS transforms") — in its own
+// coordinate space, its zoom undone (`zoom_of`; Chrome's and Firefox's `zoom: 2; width: 50px` box observes 50), whether
+// its writing mode is vertical, whose inline size is a height, and the zoom, which its device pixels have. None where it
+// has none: no box, a box-less one, and a non-replaced inline one ("non-replaced inline Elements will always have an empty
+// content rect").
+pub(crate) fn observed_sizes(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
     let style = box_style(arena, id)?;
     if is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style) {
         return None;
@@ -881,7 +893,9 @@ pub(crate) fn observed_sizes(arena: &RealmArena, id: NodeId) -> Option<[f64; 7]>
     let [_, _, w, h] = placed_box(arena, id)?;
     let e = edges(arena, id).unwrap_or([0.0; 12]);
     let [cw, ch] = [(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)];
-    Some([w, h, cw, ch, e[3], e[0], f64::from(u8::from(style.writing_mode.is_vertical()))])
+    let zoom = style.effective_zoom.value() as f64;
+    let [w, h, cw, ch, left, top] = [w, h, cw, ch, e[3], e[0]].map(|v| v / zoom);
+    Some([w, h, cw, ch, left, top, f64::from(u8::from(style.writing_mode.is_vertical())), zoom])
 }
 
 // The VIEWPORT a frame element gives the document inside it, `[x, y, w, h]` in this one's viewport: its box less its
@@ -1252,8 +1266,11 @@ fn scroll_origin(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> [boo
 // insets' (Chrome: an rtl `padding-inline-start: 5%` of 180px is 9px) — the paddings, a margin as the slack an `auto` one took where its
 // placer distributed some, else as its edge says, and a positioned box's insets (`used_insets`): a DECLARED one as
 // itself, an `auto` one from the box. One geometry: `getComputedStyle(el).width` and `getBoundingClientRect().width` are
-// two views of one box.
+// two views of one box — each in the element's own coordinate space, its zoom undone (`zoom_of`).
 pub(crate) fn used_value(arena: &RealmArena, id: NodeId, property: &str) -> Option<f64> {
+    zoomed_used_value(arena, id, property).map(|v| v / zoom_of(arena, id))
+}
+fn zoomed_used_value(arena: &RealmArena, id: NodeId, property: &str) -> Option<f64> {
     use crate::walk::Side;
     use style::computed_values::position::T as Position;
     let style = box_style(arena, id)?;
@@ -1472,6 +1489,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     use crate::dom::register;
     register(scope, ns, "renderedBox", rendered_box_op, context_id);
     register(scope, ns, "scrollSize", scroll_size_op, context_id);
+    register(scope, ns, "laidOutScrollSize", laid_out_scroll_size_op, context_id);
+    register(scope, ns, "paddingEdgeOrigin", padding_edge_origin_op, context_id);
     register(scope, ns, "clientBox", client_box_op, context_id);
     register(scope, ns, "frameViewport", frame_viewport_op, context_id);
     register(scope, ns, "clientRects", client_rects_op, context_id);
@@ -1481,14 +1500,31 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // __dom.renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box as the page measures it
-// (`rendered_box`), and its scrollable overflow region's size (`scroll_size`) — written to the Float64Array `out`.
+// (`rendered_box`), and its scrollable overflow region's size (`scroll_size`) as `scrollWidth` / `scrollHeight` report it,
+// in its own coordinate space (`zoom_of`) — written to the Float64Array `out`. laidOutScrollSize(nid, out): that region as
+// laid out, zoomed, as the viewport's pixels are — what a full-page screenshot is as tall as.
+// paddingEdgeOrigin(nid, out): its padding edge's corner, `[x, y]`, where `renderedBox` puts its border box — what a mouse
+// event's offset is measured from.
 fn rendered_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, rendered_box);
 }
 fn scroll_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    answer_into(scope, &args, rv, |arena, id| scroll_size(arena, id).map(|[w, h, ..]| [w, h].map(|v| v / zoom_of(arena, id))));
+}
+fn laid_out_scroll_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, |arena, id| scroll_size(arena, id).map(|[w, h, ..]| [w, h]));
 }
-// The content area's `[width, height]` of `id`'s box, None for none,  as the layout sized it
+fn padding_edge_origin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    answer_into(scope, &args, rv, |arena, id| {
+        let [x, y, ..] = rendered_box(arena, id)?;
+        // (…past its borders, laid out as they are — none for a box-less one, a non-replaced inline one: `client_box`)
+        let style = box_style(arena, id)?;
+        let bordered = !(is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style));
+        let e = if bordered { edges(arena, id).unwrap_or([0.0; 12]) } else { [0.0; 12] };
+        Some([x + crate::walk::js_round(e[7]), y + crate::walk::js_round(e[4])])
+    });
+}
+// The content area's `[width, height]` of `id`'s box, None for none, as the layout sized it, in its own coordinate space
 // (`observed_sizes`) — a non-replaced inline's, an image rendering its alt text, its fragments' bounding box less its
 // borders and padding (Chrome: `<img alt="hi there" style="padding:3px; border:1px solid">` reads 64 where its box is
 // 72.4 wide) — what an image being rendered answers for `width` / `height`.
@@ -1496,7 +1532,7 @@ pub(crate) fn content_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     observed_sizes(arena, id).map(|[_, _, w, h, ..]| [w, h]).or_else(|| {
         let [_, _, w, h] = laid_out_box(arena, id)?;
         let e = edges(arena, id).unwrap_or([0.0; 12]);
-        Some([(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)])
+        Some([(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)].map(|v| v / zoom_of(arena, id)))
     })
 }
 fn answer_into<const N: usize>(

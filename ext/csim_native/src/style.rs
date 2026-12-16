@@ -2709,6 +2709,18 @@ impl StyleEngine {
                     "0px".to_owned()
                 }
             }
+            // …and a `line-height` other than `normal` — a length stylo computes zoomed, a number it resolves against the
+            // zoomed font size — in the element's own coordinate space (CSS Viewport 1 §5): Chrome's and Firefox's
+            // `line-height: 15px`, and `1.5` of a 10px font, under `zoom: 2` are `15px`.
+            PropertyDeclarationId::Longhand(LonghandId::LineHeight) => {
+                use style::values::generics::font::LineHeight;
+                let zoomed = match &style.get_font().line_height {
+                    LineHeight::Length(length) => length.0.px(),
+                    LineHeight::Number(number) => number.0 * style.get_font().clone_font_size().computed_size().px(),
+                    LineHeight::Normal => return value,
+                };
+                style_traits::ToCss::to_css_string(&style::values::computed::CSSPixelLength::new(style.effective_zoom.unzoom(zoomed)))
+            }
             _ => value,
         }
     }

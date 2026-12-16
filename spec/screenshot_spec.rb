@@ -127,6 +127,17 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # …as tall as the root is laid out, its zoom applied — the viewport's scrolling area, in its pixels: Chrome's and
+  # Firefox's `scrollHeight` of a 1000px page under `html { zoom: 2 }` is 2000, its body's 1000.
+  it 'paints the whole of a zoomed document with full: true' do
+    s = page_with('<div class="tall"></div>', css: 'html{zoom:2}.tall{height:1000px;background:rgb(0,0,255)}')
+    expect(s.evaluate_script('[document.documentElement.scrollHeight, document.body.scrollHeight]')).to eq([2000, 1000])
+    shot(s, full: true) do |img, px, _path|
+      expect(img.height).to be >= 2000
+      expect(px.call(10, 1900)).to eq([0, 0, 255])
+    end
+  end
+
   it 'follows a scroll offset' do
     s = page_with('<div class="a"></div><div class="b"></div>',
                   css: '.a{height:300px;background:rgb(255,0,0)}.b{height:300px;background:rgb(0,0,255)}')

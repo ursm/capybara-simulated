@@ -194,9 +194,19 @@ fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Optio
     if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
         return;
     }
+    let arena = crate::dom::realm(scope, cid);
+    let scale = offset_scale(arena, cid, id);
+    let to = to.map(|v| v.map(|v| v * scale));
     // (…by 0 the axis stays)
-    let to = if by { [0, 1].map(|axis| to[axis].filter(|&d| d != 0.0).map(|d| shown_offset(crate::dom::realm(scope, cid), id, axis) + d)) } else { to };
+    let to = if by { [0, 1].map(|axis| to[axis].filter(|&d| d != 0.0).map(|d| shown_offset(arena, id, axis) + d)) } else { to };
     scroll_move(scope, cid, id, to);
+}
+// The scale box `id`'s scroll offsets are given and read in: none for the root, whose are the viewport's in its pixels,
+// as the window's are; any other box's its effective zoom (geometry.rs `zoom_of`), its offsets in its own coordinate space
+// as its scrolling area is (CSS Viewport 1 §5 — Chrome and Firefox: a `zoom: 2` scroller of 200px of content in 50
+// scrolls to 150, not 300).
+fn offset_scale(arena: &RealmArena, cid: i32, id: NodeId) -> f64 {
+    if viewport_box(arena, cid) == Some(id) { 1.0 } else { crate::geometry::zoom_of(arena, id) }
 }
 // The scroll offset box `id` shows in `axis` as laid out: what it keeps, or 0 while it has no box (CSSOM View: `scrollTop`
 // of an element with no associated box is zero — Chrome reads 0 under `display: none` and the kept offset again once it is
@@ -206,14 +216,15 @@ fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
     shown.map_or(0.0, |node| node.scroll[axis])
 }
 // …read once its realm is laid out, as a browser's is, so an offset whose content has shrunk since reads at its new end
-// (geometry.rs `reclamp_scrolls`) — unless it keeps 0, which is in every range, so no layout can move it and the everyday
-// read pays for none.
+// (geometry.rs `reclamp_scrolls`), in the scale it is given in (`offset_scale`) — unless it keeps 0, which is in every
+// range, so no layout can move it and the everyday read pays for none.
 fn settled_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, axis: usize) -> f64 {
     let kept = crate::dom::realm(scope, cid).get(id).map_or(0.0, |node| node.scroll[axis]);
     if kept == 0.0 || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
         return 0.0;
     }
-    shown_offset(crate::dom::realm(scope, cid), id, axis)
+    let arena = crate::dom::realm(scope, cid);
+    shown_offset(arena, id, axis) / offset_scale(arena, cid, id)
 }
 // Whether `id`'s node document is in quirks mode.
 fn quirks_of(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> bool {

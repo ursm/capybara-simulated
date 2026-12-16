@@ -12,11 +12,12 @@ pub(crate) type Sizes = [f64; 10];
 
 impl RealmArena {
     pub(crate) fn observed_box_sizes(&self, id: NodeId, device_pixel_ratio: f64) -> Sizes {
-        let Some([w, h, cw, ch, left, top, vertical]) = crate::geometry::observed_sizes(self, id) else { return [0.0; 10] };
+        let Some([w, h, cw, ch, left, top, vertical, zoom]) = crate::geometry::observed_sizes(self, id) else { return [0.0; 10] };
         let logical = |[x, y]: [f64; 2]| if vertical != 0.0 { [y, x] } else { [x, y] };
         let [bi, bb] = logical([w, h]);
         let [ci, cb] = logical([cw, ch]);
-        let [di, db] = logical([(cw * device_pixel_ratio).round(), (ch * device_pixel_ratio).round()]);
+        // (…the device pixels its content box covers, its zoom applied: Chrome's `zoom: 2` 50px box covers 100)
+        let [di, db] = logical([(cw * zoom * device_pixel_ratio).round(), (ch * zoom * device_pixel_ratio).round()]);
         [bi, bb, ci, cb, di, db, left, top, cw, ch]
     }
 
