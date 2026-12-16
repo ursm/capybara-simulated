@@ -248,23 +248,29 @@ RSpec.describe 'inline replaced elements' do
     expect(progress[2, 2]).to eq([160, 16])
   end
 
-  # A video's playback area is its resource's natural size once its metadata is known, and its ratio (HTML §4.8.12): Chrome's
-  # `movie_5.webm` is 320 x 240, 75 tall at `width: 100px` — the default object size, 300 x 150, before any and once its
-  # source is gone.
-  it "lays a video out at its resource's size" do
-    video = File.binread(File.expand_path('wpt/media/movie_5.webm', __dir__))
-    page  = '<!DOCTYPE html><meta charset=utf-8><body style="margin:0"><video id=v src="/m.webm"></video>' \
-            '<video id=w src="/m.webm" style="width:100px"></video><video id=x></video>'
+  # A video's playback area is its poster frame's natural size while it represents that, and its video resource's after
+  # (HTML §4.8.12): Chrome's `poster.png` (102 x 77) video is 102 x 77 before its metadata, and with it until a seek unsets
+  # its show poster flag; then it is `movie_5.webm`'s 320 x 240 — 75 tall at `width: 100px`, the ratio too — and the
+  # default object size, 300 x 150, with neither, of no ratio: 150 tall at `width: 100px`. Firefox takes the video's size
+  # as soon as it has it, and keeps the default's ratio (100 x 50).
+  it "lays a video out at its poster frame's size, then at its resource's" do
+    media = File.expand_path('wpt/media', __dir__)
+    page  = '<!DOCTYPE html><meta charset=utf-8><body style="margin:0"><video id=a poster="/p.png"></video>' \
+            '<video id=b poster="/p.png" src="/m.webm"></video><video id=c src="/m.webm" style="width:100px"></video><video id=d></video>'
     s = simulated_session(->(env) {
-      next [200, {'content-type' => 'video/webm'}, [video]] if env['PATH_INFO'] == '/m.webm'
-
-      [200, {'content-type' => 'text/html'}, [page]]
+      case env['PATH_INFO']
+      when '/m.webm' then [200, {'content-type' => 'video/webm'}, [File.binread("#{media}/movie_5.webm")]]
+      when '/p.png' then [200, {'content-type' => 'image/png'}, [File.binread("#{media}/poster.png")]]
+      else [200, {'content-type' => 'text/html'}, [page]]
+      end
     })
     s.visit '/'
-    sizes = '[v, w, x].map((e) => [e.offsetWidth, e.offsetHeight])'
-    expect(s.evaluate_script('v.readyState')).to eq(4)
-    expect(s.evaluate_script(sizes)).to eq([[320, 240], [100, 75], [300, 150]])
-    s.execute_script("v.removeAttribute('src'); v.load()")
-    expect(s.evaluate_script(sizes)).to eq([[300, 150], [100, 75], [300, 150]])
+    sizes = '[a, b, c, d].map((e) => [e.offsetWidth, e.offsetHeight])'
+    expect(s.evaluate_script('b.readyState')).to eq(4)
+    expect(s.evaluate_script(sizes)).to eq([[102, 77], [102, 77], [100, 75], [300, 150]])
+    s.execute_script('b.currentTime = 0.5')
+    expect(s.evaluate_script(sizes)).to eq([[102, 77], [320, 240], [100, 75], [300, 150]])
+    s.execute_script("a.removeAttribute('poster'); c.removeAttribute('src'); c.load()")
+    expect(s.evaluate_script(sizes)).to eq([[300, 150], [320, 240], [100, 150], [300, 150]])
   end
 end

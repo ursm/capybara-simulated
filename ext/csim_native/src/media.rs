@@ -146,10 +146,11 @@ fn looping(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| n.plain_attr("loop").is_some())
 }
 
-// The poster frames (HTML §4.8.12): each image a video's `poster` URL obtained — by that URL, as a page fetches each once
-// (subresources.rs `timed_resources`), its bytes decoded the first time a paint asks for it (a page is seldom painted) —
-// and the URL of each video's poster as it was last connected, with the attribute's value that named it: one changed
-// since names no poster frame until it is obtained.
+// The poster frames (HTML §4.8.12): each image a video's `poster` URL obtained — by that URL, as a page fetches each
+// once (subresources.rs `timed_resources`), its bytes decoded the first time a layout or a paint asks for it — the
+// layout of a video showing it, whose natural size is its (`video_natural_size`), and once per URL whatever asks — and
+// the URL of each video's poster as it was last connected, with the attribute's value that named it: one changed since
+// names no poster frame until it is obtained.
 #[derive(Default)]
 pub(crate) struct Posters {
     frames: std::cell::RefCell<std::collections::HashMap<String, Poster>>,
@@ -214,10 +215,16 @@ impl RealmArena {
         let m = self.media(id);
         (self.video_frames.contains_key(&id).then_some(m.video_size), m.tainted)
     }
-    // …and as the playback area it lays out (HTML §4.8.12): the natural size of its video resource once its metadata is
-    // known — none before, and none for one of no size. (A poster frame's comes before it while the video represents
-    // that, which no layout reads yet.)
+    // …and the natural size of the playback area it lays out (HTML §4.8.12): its poster frame's while it represents that
+    // (`video_shows_poster`) — before its metadata, and after it until it plays or seeks: Chrome's `poster.png` video is
+    // 102x77 until a seek makes it 320x240, where Firefox takes the video's as soon as it has it — else its video
+    // resource's once its metadata is known; none before, and none of no size. A poster that failed to load is no poster
+    // frame (HTML: "if this fails … there is no poster frame"): its video is its resource's size, as in Firefox, where
+    // Chrome leaves one of a 404 poster 300x150.
     pub(crate) fn video_natural_size(&self, id: NodeId) -> Option<[f64; 2]> {
+        if let Some(poster) = self.poster_frame(id).filter(|_| self.video_shows_poster(id)) {
+            return Some([poster.width, poster.height].map(f64::from));
+        }
         let m = self.media(id);
         (m.ready >= HAVE_METADATA && m.video_size[0] > 0 && m.video_size[1] > 0).then(|| m.video_size.map(f64::from))
     }
@@ -225,6 +232,14 @@ impl RealmArena {
     fn video_resized(&mut self, id: NodeId) {
         if let Some(cid) = self.get(id).map(|n| n.realm) {
             self.enter(cid).note_shown_changed(1);
+        }
+    }
+    // The poster `url` obtained `bytes` (media.rs `Posters`): every video it is the poster frame of laid out again.
+    pub(crate) fn poster_obtained(&mut self, url: String, bytes: Vec<u8>) {
+        let named: Vec<NodeId> = self.posters.named.iter().filter(|(_, (_, u))| *u == url).map(|(&id, _)| id).collect();
+        self.posters.obtained(url, bytes);
+        for id in named {
+            self.video_resized(id);
         }
     }
     fn media(&self, id: NodeId) -> &Media {
@@ -288,6 +303,18 @@ impl RealmArena {
         if self.get(id).is_some_and(|n| is_media(n) && n.plain_attr("muted").is_some()) {
             self.media_mut(id).muted = true;
         }
+    }
+}
+
+// `steps` run on the media element `id`, which lay it out again where they changed its playback area's natural size
+// (`video_natural_size`): a load's or a failure's forgetting its resource, its metadata, a play's or a seek's unsetting
+// its show poster flag.
+fn resizing<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, id: NodeId, steps: impl FnOnce(&mut v8::PinScope<'s, 'i>)) {
+    let size = |scope: &mut v8::PinScope<'s, 'i>| crate::dom::dom(scope).arena.video_natural_size(id);
+    let before = size(scope);
+    steps(scope);
+    if size(scope) != before {
+        crate::dom::dom(scope).arena.video_resized(id);
     }
 }
 
@@ -414,6 +441,9 @@ const OUT_OF_RANGE: u32 = 2;
 fn media_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(DONE);
     let Some(id) = element(scope, args.get(0)) else { return };
+    resizing(scope, id, |scope| media_set_steps(scope, id, args, rv));
+}
+fn media_set_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let which = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
     let value = args.get(2);
     let (number, flag) = (value.number_value(scope).unwrap_or(f64::NAN), value.boolean_value(scope));
@@ -498,10 +528,12 @@ fn reached_end(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
 // (`invoke_selection`).
 fn media_load(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return };
+    resizing(scope, id, |scope| media_load_steps(scope, id, args));
+}
+fn media_load_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::FunctionCallbackArguments<'_>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = crate::dom::realm_id(scope, &args);
     let arena = &mut crate::dom::dom(scope).arena;
-    let sized = arena.video_natural_size(id).is_some();
     let m = arena.media_mut(id);
     m.load += 1;
     let mut owed = Vec::new();
@@ -536,9 +568,6 @@ fn media_load(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     arena.media_arrived.remove(&id);
     if had {
         arena.video_frames.remove(&id);
-    }
-    if sized {
-        arena.video_resized(id);
     }
     if !owed.is_empty() {
         queue_events(scope, id, &owed);
@@ -770,6 +799,9 @@ fn allowed_to_play(arena: &RealmArena, id: NodeId) -> bool {
 // fetch `preload` put off, which playing triggers, made.
 fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return rv.set_uint32(NOT_SUPPORTED) };
+    resizing(scope, id, |scope| media_play_steps(scope, id, args, rv));
+}
+fn media_play_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return rv.set_uint32(NOT_SUPPORTED) };
     let cid = crate::dom::realm_id(scope, &args);
     let arena = &crate::dom::dom(scope).arena;
@@ -901,8 +933,12 @@ impl RealmArena {
 }
 fn run_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(data) = v8::Local::<v8::Array>::try_from(args.data()) else { return };
-    let [el, load, task, extra] = [0, 1, 2, 3].map(|i| data.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
-    let Some(id) = element(scope, el) else { return };
+    let task = [0, 1, 2, 3].map(|i| data.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
+    let Some(id) = element(scope, task[0]) else { return };
+    resizing(scope, id, |scope| run_task_steps(scope, id, task));
+}
+// …its element `id`, and the task's `[element, load, task, extra]` as queued.
+fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task, extra]: [v8::Local<'_, v8::Value>; 4]) {
     let (load, task) = (load.uint32_value(scope).unwrap_or(0), task.uint32_value(scope).unwrap_or(u32::MAX));
     let tasks = [Task::Events, Task::Fetched, Task::Metadata, Task::Data, Task::Failed, Task::SourceError, Task::Loop];
     let Some(task) = tasks.into_iter().find(|&t| t as u32 == task) else { return };
@@ -995,9 +1031,6 @@ pub(crate) enum MediaResource {
 // The dedicated media source failure steps: the error MEDIA_ERR_SRC_NOT_SUPPORTED (a failure counted, its MediaError a
 // new one), the network state NO_SOURCE, no media data — no duration, no frame, no taint.
 fn failure_steps(arena: &mut RealmArena, id: NodeId) {
-    if arena.video_natural_size(id).is_some() {
-        arena.video_resized(id);
-    }
     arena.video_frames.remove(&id);
     arena.media_arrived.remove(&id);
     let m = arena.media_mut(id);
@@ -1055,9 +1088,6 @@ fn metadata_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
     if seeked {
         m.current_time = if duration.is_finite() { start.min(duration) } else { start };
         m.seek();
-    }
-    if sized {
-        arena.video_resized(id);
     }
     let mut events = Vec::new();
     if !same_number(had, duration) {

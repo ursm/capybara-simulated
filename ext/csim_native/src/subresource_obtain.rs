@@ -314,7 +314,7 @@ fn timed_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::
 // `<img>`'s is.
 fn timed_obtained(scope: &mut v8::PinScope<'_, '_>, r: &Request, body: Option<&[u8]>) {
     if let Some(body) = body.filter(|b| r.initiator == "video" && !b.is_empty()) {
-        realm(scope, r.cid).posters.obtained(r.url.clone(), body.to_vec());
+        realm(scope, r.cid).poster_obtained(r.url.clone(), body.to_vec());
     }
 }
 
