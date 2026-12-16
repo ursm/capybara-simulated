@@ -9421,7 +9421,11 @@ fn height_bound_width(n: &Input, h: f64) -> Option<f64> {
     asks.then(|| ratio_width(&Input { height: h, item_auto_height: false, ..*n })).flatten()
 }
 // …and the width those make of `w`, an automatic one (CSS Sizing 4 §4.4: the transferred minimum over the transferred
-// maximum): Chrome's and Firefox's `aspect-ratio: 2; max-height: 11px` block in 60px is 22 wide.
+// maximum): Chrome's and Firefox's `aspect-ratio: 2; max-height: 11px` block in 60px is 22 wide. None for a grid item
+// stretched across, whose width its area gives it and whose height its ratio makes of that (CSS Sizing 4 §4.4 transfers
+// the bounds of the ratio-determining axis to the ratio-dependent one, not back): Chrome's `justify-self: stretch;
+// aspect-ratio: 1; min-height: 82px` item in a 60px column is 60 x 82 — Firefox's 82 wide — though its contribution grows
+// an `auto` column to 82 in both (grid.rs `column_contributions`).
 fn within_height_bounds(n: &Input, w: f64) -> f64 {
     let (least, most) = (height_bound_width(n, n.min_h), height_bound_width(n, n.max_h));
     w.min(most.unwrap_or(f64::INFINITY)).max(least.unwrap_or(0.0))

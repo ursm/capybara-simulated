@@ -995,7 +995,16 @@ impl Pass<'_> {
             if !columns[tracks.range()].iter().any(|t| t.asks(definite)) {
                 continue;
             }
+            // (…of its size, whatever its alignment: an item stretched across its area asks of it what its ratio makes of
+            // its height as an unstretched one does — Chrome's and Firefox's `justify-self: stretch; aspect-ratio: 1;
+            // min-height: 82px` item grows its `auto` column to 82)
+            let n = self.inputs[c].get();
+            let mut unstretched = Held::new(self.inputs);
+            if n.stretch_x {
+                unstretched.hold(c, Input { stretch_x: false, ..n });
+            }
             let (min, max) = self.in_area(c, area_h(k), || intrinsic_widths(c, self.inputs, self.runs, self.run_texts, self.grids, self.children))?;
+            drop(unstretched);
             let n = self.inputs[c].get();
             let (min, max) = (min + n.decl_margin_x, max + n.decl_margin_x);
             let to_border = |v: f64| if n.decl_border_box { v.max(n.decl_edges_x) } else { v + n.decl_edges_x };

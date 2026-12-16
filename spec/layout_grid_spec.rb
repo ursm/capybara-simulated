@@ -382,4 +382,25 @@ RSpec.describe 'grid track sizing' do
         [[0, 7, 20, 5], [0, 7, 20, 10]]
     )
   end
+
+  # An item stretched across its area asks of its column what its ratio makes of its `min-height`, as an unstretched one
+  # does: a `justify-self: stretch; aspect-ratio: 1; min-height: 82px` item grows an `auto` or `1fr` column of a 60px grid
+  # to 82, the item beside it with it (Chrome and Firefox). In a column of a fixed 60px the area gives it its width and its
+  # ratio its height, its `min-height` floor holding that (CSS Sizing 4 §4.4 transfers the bounds of the ratio-determining
+  # axis to the ratio-dependent one): 60 x 82 in Chrome, 82 x 82 in Firefox. A block and an out-of-flow box of an automatic
+  # width are 82 wide in both.
+  it 'grows a column by the least height of a stretched item of a ratio' do
+    expect_boxes(
+      '<div class="m" style="display:grid;width:60px"><div class="m" style="justify-self:stretch;aspect-ratio:1;min-height:82px"></div><div class="m">x</div></div>' =>
+        [[0, 0, 60, 104], [0, 0, 82, 82], [0, 82, 82, 22]],
+      '<div class="m" style="display:grid;width:60px;grid-template-columns:1fr"><div class="m" style="justify-self:stretch;aspect-ratio:1;min-height:82px">x</div><div class="m">x</div></div>' =>
+        [[0, 0, 60, 104], [0, 0, 82, 82], [0, 82, 82, 22]],
+      '<div class="m" style="display:grid;width:60px;grid-template-columns:60px"><div class="m" style="justify-self:stretch;aspect-ratio:1;min-height:82px"></div><div class="m">x</div></div>' =>
+        [[0, 0, 60, 104], [0, 0, 60, 82], [0, 82, 60, 22]],
+      '<div class="m" style="width:60px"><div class="m" style="aspect-ratio:1;min-height:82px"></div></div>' =>
+        [[0, 0, 60, 82], [0, 0, 82, 82]],
+      '<div class="m" style="position:relative;width:60px;height:300px"><div class="m" style="position:absolute;left:0;right:0;aspect-ratio:1;min-height:82px"></div></div>' =>
+        [[0, 0, 60, 300], [0, 0, 82, 82]]
+    )
+  end
 end
