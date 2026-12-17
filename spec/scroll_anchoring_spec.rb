@@ -61,6 +61,39 @@ RSpec.describe 'scroll anchoring' do
     expect(s.evaluate_script('seen')).to eq(['scroll 250'])
   end
 
+  # An anchor that stops generating a box — `display: none` — is out of the selection (§2.1): the next is selected, as
+  # it was before the change, and kept in place. Chrome: the row after it stays at 100, `scrollY` 100.
+  it 'selects the next anchor where the one kept goes display: none' do
+    s = simulated_session(page_app(<<~HTML))
+      <div class="row"></div><div class="row"></div><div id="r2" class="row"></div><div id="r3" class="row"></div>
+    HTML
+    s.visit '/'
+    s.execute_script('scrollTo(0, 200)')
+    before = top_of(s, '#r3')
+    s.execute_script("document.getElementById('r2').style.display = 'none'")
+
+    expect(top_of(s, '#r3')).to eq(before)
+    expect(s.evaluate_script('window.scrollY')).to eq(100)
+  end
+
+  # A focused editable element is a priority candidate, examined as any other (§2.1): content of it the page shows is the
+  # anchor where the element is only partly in view, so a line inserted at the top of a tall editor keeps the one
+  # scrolled to in place. Chrome: `scrollY` 400.
+  it 'anchors to the content of a focused editor scrolled into' do
+    paragraphs = ('a'..'m').map {|c| c == 'd' ? '<p id="p3">d</p>' : "<p>#{c}</p>" }.join
+    s = simulated_session(page_app(<<~HTML))
+      <style>p { height: 100px; margin: 0 }</style>
+      <div id="ed" contenteditable>#{paragraphs}</div>
+    HTML
+    s.visit '/'
+    s.execute_script("document.getElementById('ed').focus({preventScroll: true}); scrollTo(0, 300)")
+    before = top_of(s, '#p3')
+    s.execute_script("const p = document.createElement('p'); p.textContent = 'new'; document.getElementById('ed').prepend(p)")
+
+    expect(top_of(s, '#p3')).to eq(before)
+    expect(s.evaluate_script('window.scrollY')).to eq(400)
+  end
+
   # `overflow-anchor: none` on the root opts the viewport out (§3): the content moves, the offset stays.
   it 'adjusts nothing where the page opts out' do
     s = simulated_session(page_app(<<~HTML))

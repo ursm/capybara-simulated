@@ -76,6 +76,7 @@ use crate::animations as waapi;
 use crate::css_animations::CssAnimationStyle;
 use crate::css_transitions::TransitionChange;
 use crate::dom::{NodeId, NodeKind, RealmArena};
+use crate::walk::PSEUDOS;
 
 
 // A realm's style lock: every block the engine parses — a sheet, a `style` attribute, a hint — is wrapped in it and
@@ -3740,9 +3741,6 @@ struct Recalc<'a> {
     context: SharedStyleContext<'a>,
 }
 
-// The generated boxes a layout walk lays out, whose values a restyle replacing is a change to it.
-const PSEUDOS_GENERATED: [PseudoElement; 2] = [PseudoElement::Before, PseudoElement::After];
-
 impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
     fn process_preorder<F: FnMut(StyleNode<'dom>)>(
         &self,
@@ -3757,7 +3755,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
             // what only paints is a change a layout walk reads, stamped as a DOM write is, and one the JS side's memos hear
             // of: `note_restyled`. A `:hover` that only recolours lays nothing out again: `layout_relevant_change`)
             let styles_of = |data: &style::data::ElementData| {
-                [data.styles.get_primary(), data.styles.pseudos.get(&PSEUDOS_GENERATED[0]), data.styles.pseudos.get(&PSEUDOS_GENERATED[1])]
+                [data.styles.get_primary(), data.styles.pseudos.get(&PSEUDOS[0]), data.styles.pseudos.get(&PSEUDOS[1])]
                     .map(|v| v.cloned())
             };
             let before = styles_of(&data);
@@ -3784,7 +3782,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 }
             }
             engine.containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
-            for (pseudo, (o, n)) in PSEUDOS_GENERATED.iter().zip(before.iter().zip(&after).skip(1)) {
+            for (pseudo, (o, n)) in PSEUDOS.iter().zip(before.iter().zip(&after).skip(1)) {
                 if o.is_none() && n.is_some() {
                     engine.containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });
                 }
@@ -3797,7 +3795,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 engine.redisplayed.borrow_mut().insert(el.id);
                 // (…its pseudo-elements' animations start, whatever styles those had while it was hidden: stylo looks for a
                 // change of theirs alone)
-                for (pseudo, style) in PSEUDOS_GENERATED.iter().zip(&after[1..]) {
+                for (pseudo, style) in PSEUDOS.iter().zip(&after[1..]) {
                     if style.as_ref().is_some_and(|s| s.get_ui().specifies_animations()) {
                         let pseudo = Some(pseudo.clone());
                         let (before_change_style, after_change_style) = (None, None);
@@ -3811,13 +3809,18 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 (None, None) => false,
                 _ => true,
             };
-            // (…and a change that suppresses a scroll anchoring adjustment, where some box holds an offset to adjust)
-            if let (Some(was), Some(is)) = (&before[0], &after[0]) {
-                if !Arc::ptr_eq(was, is) && !el.arena().scrolled_nodes.is_empty() {
-                    el.arena().scroll_anchors.restyled(el.id, was, is);
-                }
-            }
             if before.iter().zip(&after).any(|(o, n)| replaced(o, n)) {
+                // (…and a change that suppresses a scroll anchoring adjustment, the element's or a pseudo-element's of it,
+                // where some box holds an offset to adjust)
+                if !el.arena().scrolled_nodes.is_empty() {
+                    for (which, (o, n)) in before.iter().zip(&after).enumerate() {
+                        if let (Some(was), Some(is)) = (o, n) {
+                            if !Arc::ptr_eq(was, is) {
+                                el.arena().scroll_anchors.restyled(el.id, which.checked_sub(1), was, is);
+                            }
+                        }
+                    }
+                }
                 let laid_out = before.iter().zip(&after).any(|(o, n)| match (o, n) {
                     (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && layout_relevant_change(o, n),
                     (None, None) => false,
@@ -3830,7 +3833,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 // (…a `display: none` element's pseudo-elements generate no box either, though their values are computed)
                 if let Some(style) = data.styles.get_primary().filter(|s| !s.get_box().clone_display().is_none()) {
                     crate::rendered::note_css_images(el.arena(), el.id, style, false);
-                    for pseudo in &PSEUDOS_GENERATED {
+                    for pseudo in &PSEUDOS {
                         if let Some(style) = data.styles.pseudos.get(pseudo) {
                             crate::rendered::note_css_images(el.arena(), el.id, style, true);
                         }
