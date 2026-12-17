@@ -64,7 +64,7 @@ fn focus_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
             return;
         }
         let (_, range) = crate::selection::caret_points(scope, cid, args.get(1));
-        if range.is_some_and(|[start, _]| crate::ranges::contains(&dom(scope).arena, el, start.0)) {
+        if range.is_some_and(|[start, _]| dom(scope).arena.is_inclusive_ancestor(el, start.0)) {
             return;
         }
         let Some(edge) = crate::rendered::with_engine(scope, &args, |engine, arena, now| arena.caret_edge(engine, now, el, false)) else { return };

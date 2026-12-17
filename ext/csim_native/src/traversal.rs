@@ -431,7 +431,7 @@ pub(crate) fn pre_remove(arena: &RealmArena, removed: NodeId, root: NodeId, at: 
     if at.node != removed && arena.get(removed).is_none_or(|n| n.children.is_empty()) {
         return None;
     }
-    if !crate::ranges::contains(arena, removed, at.node) || crate::ranges::contains(arena, removed, root) {
+    if !arena.is_inclusive_ancestor(removed, at.node) || arena.is_inclusive_ancestor(removed, root) {
         return None;
     }
     // (…before it: the first node following the removed one and not in it, under the root)
@@ -458,7 +458,7 @@ pub(crate) fn pre_remove(arena: &RealmArena, removed: NodeId, root: NodeId, at: 
 // last child under the root, before it; else to the parent, after it.
 pub(crate) fn pre_remove_all(arena: &RealmArena, parent: NodeId, root: NodeId, at: Pointer) -> Option<Pointer> {
     // (…the child the pointer is in; one that holds the root takes the iterator's whole tree with it)
-    if at.node == parent || !crate::ranges::contains(arena, parent, at.node) {
+    if at.node == parent || !arena.is_inclusive_ancestor(parent, at.node) {
         return None;
     }
     let child = arena.chain(at.node).into_iter().skip_while(|&n| n != parent).nth(1);

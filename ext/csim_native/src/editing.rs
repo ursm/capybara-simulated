@@ -26,7 +26,7 @@ impl RealmArena {
     // Where a command starts from: `node` where the host holds it (or is it), else the host — a selection outside the
     // host never sends a walk past it.
     fn edit_anchor(&self, host: NodeId, node: NodeId) -> NodeId {
-        if crate::ranges::contains(self, host, node) { node } else { host }
+        if self.is_inclusive_ancestor(host, node) { node } else { host }
     }
 
     // The nearest element at or above `from` (the anchor of the selection's start, entering the child at `offset`

@@ -94,8 +94,12 @@ fn type_name(node_type: u32) -> &'static str {
 }
 
 // Whether `node` is a host-including inclusive ancestor of `of`: its inclusive ancestor, or one of the host of the
-// fragment its root is — a shadow root's host, a template's contents' template — and so on up.
+// fragment its root is — a shadow root's host, a template's contents' template — and so on up. (…a node with no
+// children, no shadow root and no contents is one only of itself: no walk, as `is_inclusive_ancestor`)
 fn host_including_ancestor(arena: &RealmArena, node: NodeId, of: NodeId) -> bool {
+    if arena.get(node).is_some_and(|n| n.children.is_empty() && n.shadow_root.is_none() && n.template_content.is_none()) {
+        return node == of;
+    }
     let mut cur = Some(of);
     while let Some(n) = cur {
         if n == node {

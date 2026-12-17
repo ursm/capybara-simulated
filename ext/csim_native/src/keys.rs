@@ -1594,7 +1594,7 @@ impl KeyGesture {
                 let n = set.n;
                 let swapped = focus_of(arena, self.cid).filter(|&a| {
                     a != n
-                        && (crate::ranges::contains(arena, n, a) || arena.parent_of(n).is_none())
+                        && (arena.is_inclusive_ancestor(n, a) || arena.parent_of(n).is_none())
                         && arena.get(a).is_some_and(|e| e.is_html_named("input") || e.is_html_named("textarea") || arena.is_editable(a))
                 });
                 set.n = swapped.unwrap_or(n);
@@ -1993,7 +1993,7 @@ fn selection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         None => None,
     };
     let Some(at) = at.filter(|&at| arena.get(at).is_some_and(|a| a.kind == crate::dom::NodeKind::Element) && arena.is_editable(at)) else { return };
-    if crate::ranges::contains(arena, n, at) {
+    if arena.is_inclusive_ancestor(n, at) {
         rv.set_uint32(if start == end { SELECTION_COLLAPSED } else { SELECTION_RANGE });
     }
 }

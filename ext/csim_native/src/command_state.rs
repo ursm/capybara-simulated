@@ -279,7 +279,7 @@ impl Query<'_> {
         }
         let mut at = br;
         while let Some(n) = self.previous(at).filter(|&n| n != block) {
-            if self.is_html(n, &["br"]) || (self.is_block(n) && !crate::ranges::contains(self.arena, n, br)) {
+            if self.is_html(n, &["br"]) || (self.is_block(n) && !self.arena.is_inclusive_ancestor(n, br)) {
                 return false;
             }
             if self.is_html(n, &["img"]) || (self.is_text(n) && !self.is_collapsed_whitespace(n)) {
@@ -343,7 +343,7 @@ impl Query<'_> {
         if id == end.0 && self.is_text(id) && end.1 != 0 {
             return true;
         }
-        let inside = |node: NodeId| node != id && crate::ranges::contains(self.arena, id, node);
+        let inside = |node: NodeId| node != id && self.arena.is_inclusive_ancestor(id, node);
         !self.children(id).is_empty()
             && self.children(id).iter().all(|&c| self.is_effectively_contained(c, range))
             && (!inside(start.0) || !self.is_text(start.0) || start.1 == 0)

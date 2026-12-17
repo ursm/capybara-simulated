@@ -183,19 +183,6 @@ fn ranges<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Ranges {
     &mut crate::dom::dom(scope).ranges
 }
 
-// Whether `node` is an inclusive ancestor of `of` in its node tree — not across a shadow root, whose tree is its own (a
-// range inside one is not disturbed by its host's removal).
-pub(crate) fn contains(arena: &RealmArena, node: NodeId, of: NodeId) -> bool {
-    let mut cur = Some(of);
-    while let Some(n) = cur {
-        if n == node {
-            return true;
-        }
-        cur = arena.parent_of(n);
-    }
-    false
-}
-
 // The constructor a Range's object is made with (`__dom.RangeBase`): branded, and a wrapper of a fresh handle.
 fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     if args.new_target().is_undefined() {
@@ -640,7 +627,7 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
         if compare(arena, Boundary { node: n, offset: len }, e) != Some(Greater) {
             match text_len(n) {
                 Some(len) => out.push(Selected::Text(n, 0, len)),
-                None if arena.is_element(n) && !whole.is_some_and(|w| contains(arena, w, n)) => {
+                None if arena.is_element(n) && !whole.is_some_and(|w| arena.is_inclusive_ancestor(w, n)) => {
                     out.push(Selected::Element(n));
                     whole = Some(n);
                 }
@@ -838,7 +825,7 @@ pub(crate) fn inserted(scope: &mut v8::PinScope<'_, '_>, parent: NodeId, index: 
 fn inside(arena: &RealmArena, r: &Ranges, node: NodeId) -> Vec<(u32, usize)> {
     let mut out = Vec::new();
     for (&n, list) in &r.by_node {
-        if contains(arena, node, n) {
+        if arena.is_inclusive_ancestor(node, n) {
             out.extend(list.iter().map(|&(e, w)| (e, w as usize)));
         }
     }

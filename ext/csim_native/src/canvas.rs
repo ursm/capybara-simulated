@@ -1074,7 +1074,7 @@ fn canvas_focus_ring(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let Some(h) = crate::canvas_state::handle(scope, args.get(0)) else { return };
     let (Some(canvas), Some(element)) = (crate::node_handle::nid_of(scope, args.get(1)), crate::node_handle::nid_of(scope, args.get(2))) else { return };
     let arena = &crate::dom::dom(scope).arena;
-    if element == canvas || crate::focus::document_focus(arena, canvas) != Some(element) || !crate::ranges::contains(arena, canvas, element) {
+    if element == canvas || crate::focus::document_focus(arena, canvas) != Some(element) || !arena.is_inclusive_ancestor(canvas, element) {
         return;
     }
     let baked = args.get(4).boolean_value(scope);

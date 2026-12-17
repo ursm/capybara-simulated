@@ -368,7 +368,7 @@ fn insert_node(
     let start_is_text = start.kind == NodeKind::Text;
     if matches!(start.kind, NodeKind::Comment | NodeKind::ProcessingInstruction)
         || (start_is_text && start.parent.is_none())
-        || node.is_some_and(|n| crate::ranges::contains(arena, n, sc))
+        || node.is_some_and(|n| arena.is_inclusive_ancestor(n, sc))
     {
         return Err(Stop::Refused(Refusal::RangeStart));
     }

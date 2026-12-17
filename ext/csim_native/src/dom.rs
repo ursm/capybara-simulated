@@ -2656,12 +2656,8 @@ impl RealmArena {
             return;
         }
         self.state_epoch += 1;
-        let mut p = Some(parent);
-        while let Some(a) = p {
-            if a == child {
-                return;
-            }
-            p = self.get(a).and_then(|n| n.parent);
+        if self.is_inclusive_ancestor(child, parent) {
+            return;
         }
         self.detach(child);
         self.edge_gen.bump();
@@ -2683,15 +2679,9 @@ impl RealmArena {
             return Vec::new();
         }
         self.state_epoch += 1;
-        let mut ancestors = Vec::new();
-        let mut a = Some(parent);
-        while let Some(n) = a {
-            ancestors.push(n);
-            a = self.get(n).and_then(|d| d.parent);
-        }
         let mut seen = std::collections::HashSet::with_capacity(nodes.len());
         let nodes: Vec<NodeId> =
-            nodes.iter().copied().filter(|&n| self.get(n).is_some() && !ancestors.contains(&n) && seen.insert(n)).collect();
+            nodes.iter().copied().filter(|&n| self.get(n).is_some() && !self.is_inclusive_ancestor(n, parent) && seen.insert(n)).collect();
         self.detach_all(&nodes);
         self.edge_gen.bump();
         let len = self.get(parent).map_or(0, |p| p.children.len());
@@ -2718,6 +2708,22 @@ impl RealmArena {
         n.parent.and_then(|p| self.get(p)).map_or(0, |p| {
             n.index_in(p).filter(|&i| p.children[i] == id).or_else(|| p.children.iter().position(|&c| c == id)).unwrap_or(0)
         })
+    }
+    // Whether `node` is an inclusive ancestor of `of` in its node tree — not across a shadow root, whose tree is its own (a
+    // range inside one is not disturbed by its host's removal). (…a node with no children is one only of itself: no walk
+    // up a tree as deep as `of` is, which a node made and appended at the bottom of one would walk each time)
+    pub(crate) fn is_inclusive_ancestor(&self, node: NodeId, of: NodeId) -> bool {
+        if self.get(node).is_some_and(|n| n.children.is_empty()) {
+            return node == of;
+        }
+        let mut cur = Some(of);
+        while let Some(n) = cur {
+            if n == node {
+                return true;
+            }
+            cur = self.parent_of(n);
+        }
+        false
     }
     pub(crate) fn parent_of(&self, id: NodeId) -> Option<NodeId> {
         let parent = self.get(id)?.parent?;
@@ -3973,14 +3979,14 @@ const CHILD_COUNT_FAST: &[v8::fast_api::CFunction] = &[v8::fast_api::CFunction::
 // descendant": a shadow tree's nodes are no host's).
 fn contains(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (a, b) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1));
-    rv.set_bool(a.zip(b).is_some_and(|(a, b)| crate::ranges::contains(&dom(scope).arena, a, b)));
+    rv.set_bool(a.zip(b).is_some_and(|(a, b)| dom(scope).arena.is_inclusive_ancestor(a, b)));
 }
 fn fast_pair(a: f64, b: f64) -> Option<(NodeId, NodeId)> {
     let id = |n: f64| if n >= 0.0 { NodeId::from_i64(n as i64) } else { None };
     id(a).zip(id(b))
 }
 fn contains_fast(_receiver: v8::Local<v8::Value>, a: f64, b: f64, options: *mut v8::fast_api::FastApiCallbackOptions) -> bool {
-    fast_dom(options).zip(fast_pair(a, b)).is_some_and(|(d, (a, b))| crate::ranges::contains(&d.arena, a, b))
+    fast_dom(options).zip(fast_pair(a, b)).is_some_and(|(d, (a, b))| d.arena.is_inclusive_ancestor(a, b))
 }
 const PAIR_PREDICATE: v8::fast_api::CFunctionInfo = v8::fast_api::CFunctionInfo::new(
     v8::fast_api::Type::Bool.as_info(),

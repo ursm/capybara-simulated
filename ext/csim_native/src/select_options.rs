@@ -140,7 +140,7 @@ fn options_add_reference(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     } else {
         let node = crate::node_handle::nid_of(scope, before);
         let arena = &crate::dom::dom(scope).arena;
-        let Some(node) = node.filter(|&n| n != select && crate::ranges::contains(arena, select, n)) else {
+        let Some(node) = node.filter(|&n| n != select && arena.is_inclusive_ancestor(select, n)) else {
             return rv.set_int32(ADD_NOT_FOUND);
         };
         if Some(node) == element {
