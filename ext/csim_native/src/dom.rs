@@ -5118,7 +5118,7 @@ pub(crate) fn own_sheet(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCal
 pub(crate) fn own_sheet_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) {
     let Some((old, new, version)) = realm(scope, cid).sheets.own(id) else { return };
     if let Some(engine) = dom(scope).styles.get_mut(&cid) {
-        engine.swap_sheet(&old, &new, version);
+        engine.swap_sheet(&old, &new, version, false);
     }
 }
 // The sheet an insertion or a removal is in: the one given — or, for a rule a sheet no longer holds (a grouping rule
@@ -5662,7 +5662,7 @@ pub(crate) fn style_import_in(
     let (pending, kept) = arena.sheets.import(&lock, url, referrer, location, css, quirks, clean);
     if let Some(engine) = d.styles.get_mut(&cid) {
         for (was, is, version) in &kept {
-            engine.swap_sheet(was, is, *version);
+            engine.swap_sheet(was, is, *version, true);
         }
         engine.sheets_changed();
     }

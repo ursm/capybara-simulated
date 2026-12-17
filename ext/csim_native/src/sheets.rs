@@ -68,6 +68,9 @@ pub(crate) struct StoredSheet {
     // The parse is the store's kept one (`parsed`), which other sheets of the same text share — or one sharing that
     // parse's rules, its `@import`s its own (`interim`): CSSOM takes a copy of its own before it reaches a rule (`own`).
     shared: bool,
+    // …and whether an `@import` of its asked for imports of its own, whose sheets land in its rules in place: one no
+    // cache may know by its identity (`fixed`), its parse never kept.
+    nested: bool,
     // …and, while its `@import`s are under way, what they answer, for the parse to be kept once they all have (`Track`).
     track: Option<Box<Track>>,
     // …and the base URL it has where the parse it shares was made at another — a `<style>`'s that reads no URL, of
@@ -220,6 +223,14 @@ impl StylesheetLoader for Loader<'_> {
     }
 }
 
+impl StoredSheet {
+    // Whether nothing writes to its rules in place: a kept parse (`SheetStore::parsed`), all its `@import`s landed,
+    // which CSSOM takes a copy of before it reaches a rule (`SheetStore::own`).
+    pub(crate) fn fixed(&self) -> bool {
+        self.shared && self.track.is_none() && !self.nested
+    }
+}
+
 impl SheetStore {
     pub(crate) fn get(&self, id: u32) -> Option<&StoredSheet> {
         self.sheets.get(&id)
@@ -244,6 +255,7 @@ impl SheetStore {
             set_excluded: false,
             located: false,
             shared: false,
+            nested: false,
             track: None,
             rebase: None,
         };
@@ -359,9 +371,9 @@ impl SheetStore {
     // The sheet at `url` arrived as `css` (None: it could not be fetched) for the requests referred by `referrer` (None
     // its document), of a CORS-same-origin response where `clean`, at `location` — the URL its response came from, a
     // redirect's last — which its URLs resolve against: every `@import` waiting for it takes it, and the URLs its own
-    // `@import`s wait for are returned, referred by that location — with the sheets that are a kept parse now, every
-    // import of theirs having answered as that parse's did: each the one it was and the one it is, and its version, for
-    // the engine to cascade the kept one in its place (`StyleEngine::swap_sheet`).
+    // `@import`s wait for are returned, referred by that location — with the sheets that are a kept parse now, their
+    // imports all landed (`settle`): each the one it was and the one it is, and its version, for the engine to cascade
+    // the kept one in its place (`StyleEngine::swap_sheet`).
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     pub(crate) fn import(
         &mut self,
@@ -416,6 +428,7 @@ impl SheetStore {
                         if let Some(stored) = stored {
                             if nested {
                                 stored.track = None;
+                                stored.nested = true;
                             } else if let Some(t) = stored.track.as_deref_mut() {
                                 t.from = None;
                             }
@@ -441,8 +454,9 @@ impl SheetStore {
     }
 
     // The sheet `id` once its last tracked `@import` has landed: the kept parse it was made of, every one of them having
-    // answered as that parse's did — the one it was and that one, and its version — or else kept itself, for the next
-    // sheet of its text.
+    // answered as that parse's did — or else kept itself, for the next sheet of its text: the one it was and the one it
+    // is now (itself, for one kept), and its version — a kept parse either way, which no write reaches in place.
+
     fn settle(&mut self, id: u32) -> Option<(DocumentStyleSheet, DocumentStyleSheet, u32)> {
         let stored = self.sheets.get_mut(&id)?;
         if stored.track.as_ref()?.landed.iter().any(Option::is_none) {
@@ -454,9 +468,10 @@ impl SheetStore {
             let was = std::mem::replace(&mut stored.sheet, kept.clone());
             return Some((was, kept, stored.version));
         }
-        let kept = Kept { sheet: stored.sheet.clone(), asks: track.asks, imports: track.landed.into_iter().flatten().collect() };
+        let (sheet, version) = (stored.sheet.clone(), stored.version);
+        let kept = Kept { sheet: sheet.clone(), asks: track.asks, imports: track.landed.into_iter().flatten().collect() };
         self.keep(track.key, kept);
-        None
+        Some((sheet.clone(), sheet, version))
     }
 
     fn keep(&mut self, key: ParseKey, kept: Kept) {
@@ -540,6 +555,7 @@ impl SheetStore {
             set_excluded: false,
             located: false,
             shared,
+            nested: false,
             track,
             rebase,
         }
@@ -764,22 +780,26 @@ mod tests {
         let mut store = SheetStore::default();
         let (a, waiting) = store.make(&lock, &link(IMPORTING), false);
         assert_eq!(waiting, vec![(IMPORT.to_owned(), Some("http://h/a.css".to_owned()))]);
+        assert!(!store.get(a).unwrap().fixed());
         let (_, kept) = store.import(&lock, IMPORT, Some("http://h/a.css"), IMPORT, Some("b {} i {}"), false, true);
-        assert!(kept.is_empty());
+        assert!(kept.len() == 1 && Arc::ptr_eq(&kept[0].0 .0, &kept[0].1 .0) && Arc::ptr_eq(&kept[0].1 .0, &sheet_of(&store, a).0));
+        assert!(store.get(a).unwrap().fixed());
 
         let (b, waiting) = store.make(&lock, &link(IMPORTING), false);
         assert_eq!(waiting, vec![(IMPORT.to_owned(), Some("http://h/a.css".to_owned()))]);
         assert!(!Arc::ptr_eq(&sheet_of(&store, b).0, &sheet_of(&store, a).0));
         assert_eq!(imported_rules(&store, &lock, b), None);
+        assert!(!store.get(b).unwrap().fixed());
         let (_, kept) = store.import(&lock, IMPORT, Some("http://h/a.css"), IMPORT, Some("b {} i {}"), false, true);
         assert_eq!(kept.len(), 1);
         assert!(Arc::ptr_eq(&kept[0].1 .0, &sheet_of(&store, a).0));
         assert_eq!(kept[0].2, store.get(b).unwrap().version);
         assert!(Arc::ptr_eq(&sheet_of(&store, b).0, &sheet_of(&store, a).0));
+        assert!(store.get(b).unwrap().fixed());
 
         let (c, _) = store.make(&lock, &link(IMPORTING), false);
         let (_, kept) = store.import(&lock, IMPORT, Some("http://h/a.css"), IMPORT, Some("b {}"), false, true);
-        assert!(kept.is_empty());
+        assert!(kept.len() == 1 && Arc::ptr_eq(&kept[0].0 .0, &kept[0].1 .0) && Arc::ptr_eq(&kept[0].1 .0, &sheet_of(&store, c).0));
         assert!(!Arc::ptr_eq(&sheet_of(&store, c).0, &sheet_of(&store, a).0));
         assert_eq!(imported_rules(&store, &lock, c), Some(1));
         assert_eq!(imported_rules(&store, &lock, a), Some(2));
@@ -799,8 +819,34 @@ mod tests {
         assert!(kept.is_empty());
         assert!(Arc::ptr_eq(&sheet_of(&store, b).0, &copy.0));
         assert_eq!(imported_rules(&store, &lock, b), Some(1));
+        assert!(!store.get(b).unwrap().fixed());
         // (…and the parse kept before is as it was)
         assert_eq!(imported_rules(&store, &lock, a), Some(1));
+    }
+
+    // An import of a sheet sharing a kept parse that answers otherwise and asks for an import of its own: the sheet is
+    // never fixed — that import lands in its rules in place — and lands in the copy CSSOM takes before it does.
+    #[test]
+    fn an_import_asking_for_imports_of_its_own_lands_in_the_copy_and_is_never_fixed() {
+        let lock = SharedRwLock::new();
+        let mut store = SheetStore::default();
+        store.make(&lock, &link(IMPORTING), false);
+        store.import(&lock, IMPORT, Some("http://h/a.css"), IMPORT, Some("b {}"), false, true);
+        let (b, _) = store.make(&lock, &link(IMPORTING), false);
+        let (waiting, kept) = store.import(&lock, IMPORT, Some("http://h/a.css"), IMPORT, Some("@import 'deep.css'; b {}"), false, true);
+        assert_eq!(waiting, vec![("http://h/deep.css".to_owned(), Some(IMPORT.to_owned()))]);
+        assert!(kept.is_empty());
+        assert!(!store.get(b).unwrap().fixed());
+        let (_, copy, _) = store.own(b).unwrap();
+        store.import(&lock, "http://h/deep.css", Some(IMPORT), "http://h/deep.css", Some("d {} e {}"), false, true);
+        let guard = lock.read();
+        let rules = copy.0.contents.read_with(&guard).rules(&guard);
+        let CssRule::Import(i) = &rules[0] else { panic!("no import first") };
+        let imported = i.read_with(&guard).stylesheet.as_sheet().unwrap().clone();
+        let rules = imported.contents.read_with(&guard).rules(&guard);
+        let CssRule::Import(deep) = &rules[0] else { panic!("no nested import first") };
+        let deep = deep.read_with(&guard).stylesheet.as_sheet().map(|s| s.contents.read_with(&guard).rules(&guard).len());
+        assert_eq!(deep, Some(2));
     }
 
     // A `<style>` whose text reads no URL shares its parse across documents of other URLs; CSSOM's copy has its own.

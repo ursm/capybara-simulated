@@ -297,6 +297,8 @@ struct AuthorSheet {
     sheet: DocumentStyleSheet,
     version: u32,
     located: bool,
+    // (…and whether nothing writes to its rules in place: sheets.rs `StoredSheet::fixed`)
+    fixed: bool,
 }
 
 // An `@font-face` rule of the page's, as `font_faces` lists it: its identity, the face font matching reads of it
@@ -834,11 +836,12 @@ impl StyleEngine {
         if sheets.len() == self.author.len() && sheets.iter().zip(&self.author).all(|(s, a)| same(&s.sheet, &a.sheet)) {
             for (s, a) in sheets.iter().zip(&mut self.author) {
                 a.version = s.version;
+                a.fixed = s.fixed();
             }
             return;
         }
         let guard = self.lock.read();
-        let new = sheets.iter().map(|s| AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located }).collect();
+        let new = sheets.iter().map(|s| AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located, fixed: s.fixed() }).collect();
         let old = std::mem::replace(&mut self.author, new);
         // The sheets that go are removed and the new ones put in where they go among those that stay — a page's `<link>`s
         // arriving one after another, a `<style>` a script puts first in the head — which stylo does without building the
@@ -888,9 +891,17 @@ impl StyleEngine {
 
     // The engine cascades `new` where it cascaded `old` as the sheet of `version` (one CSSOM took a copy of its parse
     // for, sheets.rs `own`; one that is the kept parse of its text now, sheets.rs `import`), in its place — the other
-    // sheets sharing that parse keep it — and the faces it held are the new one's, in the same places.
-    pub(crate) fn swap_sheet(&mut self, old: &DocumentStyleSheet, new: &DocumentStyleSheet, version: u32) {
+    // sheets sharing that parse keep it — and the faces it held are the new one's, in the same places; whether it is
+    // `fixed` (`AuthorSheet`), which is all a swap of a sheet for itself changes.
+    pub(crate) fn swap_sheet(&mut self, old: &DocumentStyleSheet, new: &DocumentStyleSheet, version: u32, fixed: bool) {
         let owned = |s: &DocumentStyleSheet, v: u32| v == version && Arc::ptr_eq(&s.0, &old.0);
+        if Arc::ptr_eq(&old.0, &new.0) {
+            let shadows = self.shadow_styles.values_mut().flat_map(|sh| sh.sheets.iter_mut());
+            for a in self.author.iter_mut().chain(shadows).filter(|a| owned(&a.sheet, a.version)) {
+                a.fixed = fixed;
+            }
+            return;
+        }
         let guard = self.lock.read();
         {
             let device = self.stylist.device();
@@ -908,6 +919,7 @@ impl StyleEngine {
             for a in &mut self.author {
                 if owned(&a.sheet, a.version) {
                     a.sheet = new.clone();
+                    a.fixed = fixed;
                 }
                 self.stylist.append_stylesheet(a.sheet.clone(), &guard);
             }
@@ -916,9 +928,9 @@ impl StyleEngine {
         for shadow in self.shadow_styles.values_mut().filter(|sh| sh.sheets.iter().any(|a| owned(&a.sheet, a.version))) {
             for a in std::mem::take(&mut shadow.sheets) {
                 shadow.styles.stylesheets.remove_stylesheet(Some(device), &NO_CUSTOM_MEDIA, a.sheet.clone(), &guard);
-                let sheet = if owned(&a.sheet, a.version) { new.clone() } else { a.sheet };
+                let (sheet, fixed) = if owned(&a.sheet, a.version) { (new.clone(), fixed) } else { (a.sheet, a.fixed) };
                 shadow.styles.stylesheets.append_stylesheet(Some(device), &NO_CUSTOM_MEDIA, sheet.clone(), &guard);
-                shadow.sheets.push(AuthorSheet { sheet, ..a });
+                shadow.sheets.push(AuthorSheet { sheet, fixed, ..a });
             }
             shadow.dirty = true;
             self.styled = None;
@@ -1051,7 +1063,7 @@ impl StyleEngine {
         shadow.host_has = sheets.iter().any(|s| s.host_has);
         for s in sheets {
             shadow.styles.stylesheets.append_stylesheet(Some(self.stylist.device()), &NO_CUSTOM_MEDIA, s.sheet.clone(), &guard);
-            shadow.sheets.push(AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located });
+            shadow.sheets.push(AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located, fixed: s.fixed() });
         }
         drop(guard);
         shadow.dirty = true;
@@ -1075,6 +1087,10 @@ impl StyleEngine {
         let _layout = LayoutThreadState::enter();
         let sheets_moved = {
             let guard = self.lock.read();
+            // (…the rules built for these very sheets before taken again — their parses are shared across the realm's
+            // pages, sheets.rs `parsed` — where no write reaches any of them in place, which a sheet's identity alone
+            // would not tell)
+            self.stylist.set_author_cascade_data_cache(self.author.iter().all(|a| a.fixed));
             let sheets_moved = self.stylist.flush(&StylesheetGuards::same(&guard));
             self.shadow_styles.retain(|&root, _| arena.get(root).is_some());
             for shadow in self.shadow_styles.values_mut().filter(|s| s.dirty) {
