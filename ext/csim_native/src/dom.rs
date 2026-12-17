@@ -5643,7 +5643,8 @@ pub(crate) fn current_rule_faces(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> 
 }
 
 // The sheet of `url` an `@import` (referred by `referrer`) waits for handed to realm `cid`'s engine — `css`, none for a
-// fetch that failed — at `location`: what ITS `@import`s wait for now.
+// fetch that failed — at `location`: what ITS `@import`s wait for now. (A sheet whose imports all answered as those of
+// the kept parse of its text did is that parse now, which the engine cascades in its place: sheets.rs `import`.)
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn style_import_in(
     scope: &mut v8::PinScope<'_, '_>,
@@ -5658,8 +5659,11 @@ pub(crate) fn style_import_in(
     let d = dom(scope);
     let arena = d.arena.enter(cid);
     let lock = arena.style_lock.0.clone();
-    let pending = arena.sheets.import(&lock, url, referrer, location, css, quirks, clean);
+    let (pending, kept) = arena.sheets.import(&lock, url, referrer, location, css, quirks, clean);
     if let Some(engine) = d.styles.get_mut(&cid) {
+        for (was, is, version) in &kept {
+            engine.swap_sheet(was, is, *version);
+        }
         engine.sheets_changed();
     }
     pending

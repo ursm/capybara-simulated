@@ -887,8 +887,8 @@ impl StyleEngine {
     }
 
     // The engine cascades `new` where it cascaded `old` as the sheet of `version` (one CSSOM took a copy of its parse
-    // for, sheets.rs `own`), in its place — the other sheets sharing that parse keep it — and the faces it held are the
-    // copy's, in the same places.
+    // for, sheets.rs `own`; one that is the kept parse of its text now, sheets.rs `import`), in its place — the other
+    // sheets sharing that parse keep it — and the faces it held are the new one's, in the same places.
     pub(crate) fn swap_sheet(&mut self, old: &DocumentStyleSheet, new: &DocumentStyleSheet, version: u32) {
         let owned = |s: &DocumentStyleSheet, v: u32| v == version && Arc::ptr_eq(&s.0, &old.0);
         let guard = self.lock.read();
