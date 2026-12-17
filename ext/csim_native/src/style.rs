@@ -3060,8 +3060,9 @@ fn element_state(arena: &RealmArena, id: NodeId, link: bool) -> ElementState {
     set(ElementState::INDETERMINATE, arena.is_indeterminate(id));
     set(ElementState::DISABLED, arena.is_actually_disabled(id));
     set(ElementState::ENABLED, arena.is_enabled(id));
-    set(ElementState::READWRITE, arena.is_read_write(id));
-    set(ElementState::READONLY, !arena.is_read_write(id));
+    let read_write = arena.is_read_write(id);
+    set(ElementState::READWRITE, read_write);
+    set(ElementState::READONLY, !read_write);
     set(ElementState::DEFAULT, arena.is_default(id));
     set(ElementState::OPEN, arena.is_open(id));
     set(ElementState::PLACEHOLDER_SHOWN, arena.is_placeholder_shown(id));

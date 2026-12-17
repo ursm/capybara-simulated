@@ -628,8 +628,6 @@ pub(crate) fn record_child_list(
         generations.bump(GEN_SUBTREE_MARKS);
         generations.bump(GEN_DIRTY);
     }
-    let in_shadow = arena.get(arena.root_of(target)).is_some_and(|r| r.host.is_some());
-    let shadow_hosts = arena.shadow_hosts;
     // (…the calling realm's generations, and the target's, where its code is another's: what a memo of the tree's realm
     // keys on moves with the tree)
     for moved in [caller, cid].into_iter().take(if caller == cid { 1 } else { 2 }) {
@@ -639,8 +637,11 @@ pub(crate) fn record_child_list(
         }
         crate::dom::dom(scope).arena.observers.note_observations(moved);
     }
-    let dom = crate::dom::dom(scope);
-    if renewals.is_some_and(|r| r != dom.arena.sheet_renewals) {
+    if renewals.is_some_and(|r| r != crate::dom::dom(scope).arena.sheet_renewals) {
+        // (…the walk to the target's root only here, where a sheet came or went: never on the commonest change)
+        let arena = realm(scope, cid);
+        let (in_shadow, shadow_hosts) = (arena.get(arena.root_of(target)).is_some_and(|r| r.host.is_some()), arena.shadow_hosts);
+        let dom = crate::dom::dom(scope);
         dom.arena.stale_cascade(cid, in_shadow);
         if shadow_hosts {
             dom.arena.stale_cascade(cid, true);
