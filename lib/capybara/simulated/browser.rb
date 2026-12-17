@@ -2695,17 +2695,18 @@ module Capybara
         # Diagnostic mirror: surface page console output on stderr regardless
         # of trace state (engine bring-up / CI triage).
         warn "[console:#{severity}] #{message.to_s[0, 300]}" if CONSOLE_STDERR
-        return unless @trace
+        return unless @trace&.recording?
         @trace.log_console(severity, annotate_console_message(severity, message))
       end
 
       # info/debug/log lines almost never carry stack traces — keep them
       # out of the regex pass so per-call cost stays at the severity gate.
+      # (…an error's or a warning's frames annotated as it is read: `StackResolver#annotation`, `Trace#resolve!`)
       ANNOTATABLE_SEVERITIES = %w[error warning warn].freeze
       def annotate_console_message(severity, message)
         return message unless ANNOTATABLE_SEVERITIES.include?(severity.to_s)
         return message unless message.is_a?(String) && message.include?('://')
-        stack_resolver.annotate(message)
+        stack_resolver.annotation(message)
       end
 
       def stack_resolver

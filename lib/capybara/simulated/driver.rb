@@ -216,7 +216,7 @@ module Capybara
       def start_tracing(**metadata) = browser.start_trace(metadata)
 
       def stop_tracing(path: nil)
-        active = current_trace or return nil
+        active = current_trace&.resolve! or return nil
         result = path ? browser.finish_trace_to(path, active) : active
         browser.clear_trace!
         result

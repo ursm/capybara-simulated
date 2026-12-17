@@ -40,9 +40,45 @@ RSpec.describe Capybara::Simulated::StackResolver do
     browser = s.driver.browser
     expect(%w[app dyn mod].map {|n| browser.source_map_of("http://www.example.com/#{n}.js") }).to eq(%w[app.js.map dyn.js.map mod.js.map])
     requests.clear
-    out = described_class.new(browser).annotate("Error\n    at f (http://www.example.com/app.js:1:1)\n    at g (http://www.example.com/page#frag:3:7)")
+    out = described_class.new(browser).annotation("Error\n    at f (http://www.example.com/app.js:1:1)\n    at g (http://www.example.com/page#frag:3:7)").to_s
     expect(out).to include('(http://www.example.com/app.js:1:1) → src.js:1:1')
     expect(out).to include('(http://www.example.com/page#frag:3:7)')
     expect(requests).to eq(['/app.js.map'])
+  end
+
+  it 'notes a frame’s map while its page is the document and fetches it only when the text is read' do
+    requests = []
+    app = lambda {|env|
+      requests << env['PATH_INFO']
+      case env['PATH_INFO']
+      when '/app.js' then [200, {'content-type' => 'text/javascript'}, ["window.ran = 1;\n//# sourceMappingURL=app.js.map\n"]]
+      when '/app.js.map' then [200, {'content-type' => 'application/json'}, [map_json]]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><script src="/app.js"></script>']]
+      end
+    }
+    s = simulated_session(app)
+    s.visit '/page'
+    s.has_css?('body')
+    text = described_class.new(s.driver.browser).annotation("Error\n    at f (http://www.example.com/app.js:1:1)")
+    s.visit '/next'
+    s.has_css?('body')
+    requests.clear
+    expect(text.to_s).to include('(http://www.example.com/app.js:1:1) → src.js:1:1')
+    expect(requests).to eq(['/app.js.map'])
+    expect(described_class.new(s.driver.browser).annotation('Error at nowhere')).to eq('Error at nowhere')
+  end
+  it 'leaves a frame as it is where its map is no map, rather than raising as the text is read' do
+    app = lambda {|env|
+      case env['PATH_INFO']
+      when '/app.js' then [200, {'content-type' => 'text/javascript'}, ["window.ran = 1;\n//# sourceMappingURL=app.js.map\n"]]
+      when '/app.js.map' then [200, {'content-type' => 'application/json'}, ['[1, 2]']]
+      else [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><script src="/app.js"></script>']]
+      end
+    }
+    s = simulated_session(app)
+    s.visit '/page'
+    s.has_css?('body')
+    text = "Error\n    at f (http://www.example.com/app.js:1:1)"
+    expect(described_class.new(s.driver.browser).annotation(text).to_s).to eq(text)
   end
 end

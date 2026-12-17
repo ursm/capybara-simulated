@@ -25,6 +25,38 @@ RSpec.describe Capybara::Simulated::Trace do
     end
   end
 
+  describe '#log_console' do
+    it 'keeps a message as it is given, reads it as the trace is written, and drops one outside a step' do
+      t     = described_class.new
+      reads = 0
+      lazy  = Object.new.tap {|o| o.define_singleton_method(:to_s) { reads += 1; 'annotated' } }
+      t.log_console(:warn, lazy)
+      expect(t.recording?).to be(false)
+      t.begin_step(:click, description: 'Pay')
+      expect(t.recording?).to be(true)
+      t.log_console(:warn, lazy)
+      t.finish_step
+      expect(reads).to eq(0)
+      expect(t.to_h[:steps].first[:console]).to eq([{severity: 'warn', message: 'annotated'}])
+      expect(reads).to eq(1)
+    end
+
+    it 'reads every message once on resolve!, the open step’s too, and hands Strings to whoever reads a step' do
+      t     = described_class.new
+      reads = 0
+      lazy  = Object.new.tap {|o| o.define_singleton_method(:to_s) { reads += 1; "annotated #{reads}" } }
+      t.begin_step(:click, description: 'Pay')
+      t.log_console(:warn, lazy)
+      t.begin_step(:click, description: 'Again')
+      t.log_console(:error, lazy)
+      t.resolve!
+      expect(reads).to eq(2)
+      t.finish_step
+      expect(t.steps.map {|step| step.console.first[:message] }).to eq(['annotated 1', 'annotated 2'])
+      expect(reads).to eq(2)
+    end
+  end
+
   describe '#log_network' do
     it 'records the rich fields and drops the ones the caller omitted' do
       t = described_class.new

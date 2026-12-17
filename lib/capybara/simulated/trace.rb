@@ -32,7 +32,11 @@ module Capybara
         :duration_ms,
         :error,
         keyword_init: true
-      )
+      ) do
+        # (…its console messages read as Strings, whatever `log_console` kept)
+        def console = self[:console].map {|entry| entry.merge(message: entry[:message].to_s) }
+        def to_h    = super.merge(console: console)
+      end
 
       VIEWER_TEMPLATE_PATH = File.expand_path('trace_viewer.html', __dir__)
       VIEWER_DATA_TOKEN    = '__CSIM_TRACE_DATA__'
@@ -79,11 +83,16 @@ module Capybara
       # Pushed from `Browser#log_console` (the JS bridge's `console.*`
       # host-fn target) and `Browser#rack_request` (network). Entries
       # land on the currently-open step; outside a step they're dropped
-      # (boot noise, post-test cleanup).
+      # (boot noise, post-test cleanup) — `recording?` false. A message is
+      # kept as it is given, a String or a stack whose frames are annotated
+      # as it is read (`StackResolver#annotation`), and read by `resolve!` or
+      # as anything reads its step.
       def log_console(severity, message)
         return unless @open_step
-        @console_buf << {severity: severity.to_s, message: message.to_s}
+        @console_buf << {severity: severity.to_s, message: message}
       end
+
+      def recording? = !@open_step.nil?
 
       def log_network(method, url, status,
                       content_type: nil, size: nil, duration_ms: nil, redirected: nil,
@@ -148,6 +157,16 @@ module Capybara
       end
 
       def empty? = @steps.empty?
+
+      # Every console message read now — while the session is still on the
+      # page that logged it, before a teardown resets it and rolls back the
+      # app's data (Driver#stop_tracing, MinitestTrace.settle): what reading
+      # one may fetch is that page's.
+      def resolve!
+        @steps.each {|step| step.console = step.console }
+        @console_buf.map! {|entry| entry.merge(message: entry[:message].to_s) }
+        self
+      end
 
       def to_h
         {version: 1, metadata: @metadata, steps: @steps.map(&:to_h)}
