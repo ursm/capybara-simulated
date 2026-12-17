@@ -306,6 +306,21 @@ RSpec.describe 'Worker clock', engine_global: true do
     expect(waited).to be_between(300, 1000)
   end
 
+  # …nor is its making any of its maker's time: the real time its spawn takes — its thread started, its isolate begun,
+  # 10 ms at rest and 70 under load — is the host's, which a browser's `new Worker()` returns before. Counted as the
+  # page's script time, its `Date` read eight spawns' worth on (158 ms), and the timers it set before them ran that much
+  # late, behind the clock its workers begin at: a worker's message posted past a 200 ms import ran ahead of the page's
+  # 100 ms timer on a loaded machine.
+  it "takes none of its maker's time to be made" do
+    session = visit_page('postMessage(1);', <<~SCRIPT)
+      const url = URL.createObjectURL(new Blob(['1'], {type: 'text/javascript'}));
+      const before = performance.now();
+      for (let i = 0; i < 8; i++) new Worker(url);
+      window.spent = performance.now() - before;
+    SCRIPT
+    expect(session.evaluate_script('window.spent')).to be < 30
+  end
+
   # What the host tells a worker of its own accord — the network going off line here, as a keepalive request's answer, a
   # Soft Update to time or the registration's changes — is taken at the time it came: it was put in the inbox with the
   # worker not asked, and the window, going on at once, ran past it before the worker's thread got there. The window's
