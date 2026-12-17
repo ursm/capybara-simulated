@@ -46,6 +46,7 @@ module Capybara
         # time, which a counted fetch counts the same: Browser#server_slept_ms; to another session's, and a
         # test's own above the threshold, any time passing)
         # (…to the microsecond, as the count is: `sleep(0.03)` is 30 ms on both)
+        # (…and a matcher's retry interval, below it, the step its failed try owed its page: Driver#retry_slept)
         ms = (seconds.to_f * 1000).round(3)
         pacing = seconds.to_f >= Capybara::Simulated::USER_SLEEP_THRESHOLD_S
         if ms.positive?
@@ -54,6 +55,8 @@ module Capybara
               d.browser.server_slept_ms(ms)
             elsif pacing
               d.browser.advance_virtual_clock_ms(ms.to_i)
+            else
+              d.retry_slept
             end
           }
         end
@@ -395,11 +398,19 @@ module Capybara
         def node    = @index ? context.all(:css, @selector, minimum: @index + 1)[@index] : context.find(:css, @selector)
         def nodes   = context.all(:css, @selector)
       end
-      # Dynamic wait?: only poll when there's pending timer work that
-      # real-time advancement could resolve. With no timers queued,
-      # polling can't change anything, so we fail fast via the
-      # `wait? = false` synchronize path.
-      def wait?               = current_browser.polling?
+      # Whether a matcher whose try failed tries again: while the page has work
+      # under way that could change the answer — with nothing left to run,
+      # polling changes nothing, so it fails fast via the `wait? = false`
+      # synchronize path — the sleep before the next try owing the page the
+      # time it stands for (`Browser#retry_wait?`, `#retry_slept`).
+      def wait?               = (@retry_asked = current_browser.retry_wait?)
+      # A sleep on this driver's thread over: what a matcher's owed its page — any window's, the one that asked.
+      def retry_slept
+        return unless @retry_asked
+
+        @retry_asked = false
+        window_browsers.each(&:retry_slept)
+      end
 
       # Run one real-cadence event-loop frame and return the loop's observable
       # state. Drives "advance the page one frame" without the full poll tick

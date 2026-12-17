@@ -529,6 +529,10 @@ module Capybara
         out
       end
 
+      # Whether the host is between its calls into the window — none of its requests under way, no step of the event loop's:
+      # where a step may run (`run_navigation_turn`'s rule).
+      def at_top_level? = @call_depth.to_i.zero? && !@stepping
+
       # …the event loop's navigation turn run, where one is queued (timers.js `queueNavigationTurn`), with what is due before
       # it, no clock advance: none from inside a call of the host's into the window, which a step must not nest in. Whether
       # one is queued still.

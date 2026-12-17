@@ -1,0 +1,72 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+
+# A matcher that failed sleeps before it tries again, and a browser's page lives through that sleep. Capybara asks the
+# driver whether to try again as it is about to sleep (`Driver#wait?`), so that is where the page's time passes for a try
+# that moved none of it (`Browser#retry_wait?`).
+RSpec.describe 'a failed matcher sleeping before its next try' do
+  def page_app(body)
+    html = "<!doctype html><html><head><meta charset=utf-8></head><body>#{body}</body></html>"
+    ->(_env) { [200, {'content-type' => 'text/html'}, [html]] }
+  end
+
+  def counting_tries(session)
+    tries = 0
+    allow(session.driver).to receive(:wait?).and_wrap_original {|original|
+      tries += 1
+      original.call
+    }
+    yield
+    tries
+  end
+
+  # The match is there but filtered out — hidden until the page's timer shows it — so the find that fails moves no
+  # time, and every later try read the same hidden element until the wall clock let a find step the page
+  # (`timer_wait_elapsed?`): about five tries for a 50 ms timer set just before.
+  it 'lets the page live through the sleep after a try that moved no time' do
+    s = simulated_session(page_app('<div id="menu" style="display: none">menu</div>'))
+    s.visit '/'
+    s.execute_script("setTimeout(() => { document.getElementById('menu').style.display = 'block'; }, 50)")
+
+    tries = counting_tries(s) { s.find('#menu') }
+    expect(tries).to eq(1)
+  end
+
+  # The step is the sleep's: Capybara asks before a matcher's first find too (an XPath query with `text:`, building its
+  # expression) and as the wait runs out, and neither sleeps — the page a matcher only looks at stays as it was.
+  context 'with no sleep to follow' do
+    def saving_app = page_app(<<~HTML)
+      <p id="st">Saving</p>
+      <script>setTimeout(() => { document.getElementById('st').textContent = 'Saved'; }, 80);</script>
+    HTML
+
+    it 'reads the page as it is on the first try of an XPath text query' do
+      s = simulated_session(saving_app)
+      s.visit '/'
+      expect(s.has_css?('#st')).to be(true)
+
+      expect(s.has_selector?(:xpath, '//p', text: 'Saving')).to be(true)
+    end
+
+    it 'leaves the page as it was after a matcher with no wait fails' do
+      s = simulated_session(saving_app)
+      s.visit '/'
+
+      expect(s.has_no_css?('#st', wait: 0)).to be(false)
+      expect(s.driver.browser.peek_script("document.getElementById('st').textContent")).to eq('Saving') # clock-free
+    end
+
+    # …nor later, by a sleep of someone else's: the page asked anything first, the debt is gone.
+    it 'leaves the page as it was for a later sleep once it was asked something else' do
+      s = simulated_session(saving_app)
+      s.visit '/'
+
+      expect(s.has_no_css?('#st', wait: 0)).to be(false)
+      expect(s.driver.browser.peek_script("document.getElementById('st').textContent")).to eq('Saving')
+      sleep 0.02
+      expect(s.driver.browser.peek_script("document.getElementById('st').textContent")).to eq('Saving')
+    end
+  end
+end

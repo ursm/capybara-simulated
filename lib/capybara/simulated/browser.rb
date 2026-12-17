@@ -329,6 +329,8 @@ module Capybara
         # timer_wait_elapsed?); armed by the first find, disarmed by reset_timer_state.
         @pre_tick_armed               = false
         @read_owes_tick               = false
+        # (…and what a matcher's sleep before its next try owes the page: `retry_wait?`)
+        @retry_owes_step              = false
         # (…and what a pass of the plan queue left: `take_planned`)
         @plans_left                   = false
         @last_read_handle             = nil
@@ -336,6 +338,8 @@ module Capybara
         # (…the settle generation a wait last sampled, by the realm whose document it was of: `polling?`)
         @last_polled_gens             = {}
         @idle_settle_polls            = 0
+        # (…and the clock as a matcher last looked at the page or slept: `retry_wait?`)
+        @clock_at_look                = nil
         @ticking                      = false
         @event_loop_running           = false
         @cors_preflight_cache         = Native.cors_preflight_cache_new
@@ -821,6 +825,8 @@ module Capybara
       # `@current_realm_id` is nil outside frames, so this is one nil-check over
       # a direct `@runtime.call`.
       def dom_call(name, *args)
+        # (…the page addressed again since a matcher's try failed: no sleep of its owes it a step — `retry_wait?`)
+        @retry_owes_step = false
         return @runtime.call(name, *args) if @current_realm_id.nil?
         # The active frame's realm was torn down mid-block (the iframe was
         # removed or re-navigated). Surface a stale element so Capybara
@@ -1042,6 +1048,10 @@ module Capybara
       end
 
       def find_with_timer_fallback(kind, arg, ctx)
+        # (…the page's time as the matcher looks, whatever this find goes on to move — and none owed it by a sleep that
+        # never came: `retry_wait?`)
+        @clock_at_look   = @runtime.clock
+        @retry_owes_step = false
         # A read since the last query owes the clock a step — pay it here, where
         # moving the clock can't strand a snapshot mid-walk (`tick_for_read`).
         settle_read_debt
@@ -2987,6 +2997,37 @@ module Capybara
         end
       end
 
+      # Capybara's question as a matcher's try fails (`Driver#wait?`): whether to try again (`polling?`) — and, where it
+      # will, what the sleep before the next try owes the page, which a browser's lives through. A try that moved no time
+      # since the matcher looked (its find) or last slept left the page where it was, so the next would read it
+      # unchanged: a match found but filtered out (Redmine's `#context-menu`, hidden until the task its right-click
+      # queued, due at once, runs) or one present that should be gone. The sleep pays it the step its find did not take
+      # (`retry_slept`), where five tries waited out the wall-clock gate of `timer_wait_elapsed?` for one.
+      #
+      # Owed, not taken here: Capybara asks this before its first find too (an XPath `text:` query, building its
+      # expression), and once more as the wait runs out (`wait: 0`, the last try), and neither sleeps — a step then would
+      # move the page under a matcher that only looks at it. Anything else the page is asked first — a find, a command,
+      # a step — takes the debt back, so only the retry interval's sleep pays it.
+      def retry_wait?
+        return false unless polling?
+
+        @retry_owes_step = @runtime.clock == @clock_at_look
+        @clock_at_look   = @runtime.clock
+        true
+      end
+
+      # A matcher's sleep between two tries over (`SleepHook`): the step it owes the page, if any (`retry_wait?`) — never
+      # from inside a call of the host's into the window or a step under way, which a step must not nest in.
+      def retry_slept
+        return unless @retry_owes_step
+
+        @retry_owes_step = false
+        return if @ticking || @event_loop_running || !@runtime.at_top_level?
+
+        tick_real_time
+        @clock_at_look = @runtime.clock
+      end
+
       # Advance the virtual JS clock and fire timers that came due.
       # When `step_ms` is omitted, advance by `horizon_fast_forward_step` — a
       # DETERMINISTIC step (never wall-derived, so per-poll JS/Ruby/GC cost can't
@@ -2998,6 +3039,8 @@ module Capybara
       # reads no wall clock beside the virtual one (a `click(delay: 2)`'s mouseup two seconds after its mousedown).
       # (…`drain` false for a tick inside a fetch under way, whose caller takes what its tasks planned as it comes to it)
       def tick_real_time(step_ms: nil, drain: true)
+        # (…a command's, whatever it goes on to do: what a matcher's sleep owed is the matcher's alone — `retry_wait?`)
+        @retry_owes_step = false
         # (…a worker's timer too: its clock is the window's, which moves only as this advances it — `worker_due_within`)
         unless step_ms || timers_pending? || async_io_pending? || background_steps_pending?
           # (…but what the last pass of the plan queue left taken now: a matcher's wait polls a page that has no timer)
@@ -3545,6 +3588,7 @@ module Capybara
         @polling_grace      = nil
         @last_polled_gens   = {}
         @idle_settle_polls  = 0
+        @clock_at_look      = nil
         @ff_transient_polls = 0
         # Disarm the find pre-tick so the FIRST find after this navigation reads the current DOM
         # without advancing timers (see timer_wait_elapsed?), independent of wall-clock timing.
