@@ -55,14 +55,13 @@ fn maker_in(scope: &mut v8::PinScope<'_, '_>, doc: Option<v8::Local<'_, v8::Obje
 // What a run has left to do, the last first: a list of its own, as a partially contained child nests deeper than the
 // stack goes.
 enum Work {
-    // The contents from a point to another, into a fragment (none for a deletion)…
+    // The contents from a point to another, into a fragment or a partially contained child's copy (none for a
+    // deletion)…
     Contents { start: (NodeId, u32), end: (NodeId, u32), frag: Option<NodeId> },
     // …after its first partially contained child, the contained ones…
     Contained { children: Vec<NodeId>, frag: Option<NodeId> },
-    // …and the last partially contained one…
+    // …and the last partially contained one.
     Last { child: NodeId, end: (NodeId, u32), frag: Option<NodeId> },
-    // …and a partially contained one's, gathered in a fragment, into its copy.
-    Into { copy: NodeId, gathered: NodeId },
 }
 
 // DOM's length of a node (§4.2): its data's for character data, its children's count for any other — a doctype's, none.
@@ -170,15 +169,6 @@ impl<'s> Run<'s> {
                         self.partial(scope, &mut work, child, (child, 0), (ec, eo), frag)?;
                     }
                 }
-                // (…DOM "insert" of a fragment, its children taken out of it first)
-                Work::Into { copy, gathered } => {
-                    let kids = realm(scope, self.cid).get(gathered)?.children.to_vec();
-                    if !kids.is_empty() {
-                        let out = crate::mutation::remove_all(scope, self.cid, self.caller, gathered, self.steps)?;
-                        let into = crate::mutation::insert(scope, self.cid, self.caller, copy, &kids, None, self.steps)?;
-                        self.changes.extend([out, into]);
-                    }
-                }
             }
         }
         Some(collapse)
@@ -226,15 +216,17 @@ impl<'s> Run<'s> {
         Some(())
     }
     // A partially contained child `child`: a shallow copy of it in `frag`, to hold what of it the range holds (from
-    // `start` to `end`) — or, for a deletion, that deleted.
+    // `start` to `end`) — or, for a deletion, that deleted. What it holds goes straight into the copy, where DOM gathers
+    // it in a fragment of its own and appends that once it is done: a move of a subtree no script has seen, from one
+    // node no script has seen into another, which walks every node of it — a level at a time, as deep as the point
+    // nests. No script runs while the contents move to tell the two apart (a removed frame fires no unload: dom-nodes.js
+    // `tearDown`).
     fn partial(&mut self, scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work>, child: NodeId, start: (NodeId, u32), end: (NodeId, u32), frag: Option<NodeId>) -> Option<()> {
         let into = match frag {
             Some(frag) => {
                 let copy = self.copy(scope, child, false)?;
                 self.append(scope, frag, &[copy])?;
-                let gathered = self.fragment(scope);
-                work.push(Work::Into { copy, gathered });
-                Some(gathered)
+                Some(copy)
             }
             None => None,
         };

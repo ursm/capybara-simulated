@@ -691,12 +691,11 @@ fn bounding_rect(rects: &[f64]) -> [f64; 4] {
 }
 
 // What the contents of the range from `s` to `e` are, as cloning, extracting and deleting them take them (DOM §5.5): its
-// common ancestor (as the number of steps up to it from the start node), the children of that partially contained in
-// it — first and last, as their indexes (None for none) — and the run of its children contained in it (from, to). With
-// the start node an inclusive ancestor of the end node there is no first partially contained child, and the range
-// collapses to its start; else to after the first one.
+// common ancestor, the children of that partially contained in it — first and last, as their indexes (None for none) —
+// and the run of its children contained in it (from, to). With the start node an inclusive ancestor of the end node there
+// is no first partially contained child, and the range collapses to its start; else to after the first one.
 struct Contents {
-    common_up: usize,
+    common: NodeId,
     first_partial: Option<usize>,
     last_partial: Option<usize>,
     contained: std::ops::Range<usize>,
@@ -711,18 +710,14 @@ struct Contents {
 // the last partially contained child's index, the contained children's run, and whether a doctype is among them.
 pub(crate) fn contents_plan(arena: &RealmArena, sc: NodeId, so: u32, ec: NodeId, eo: u32) -> (NodeId, Option<usize>, Option<usize>, std::ops::Range<usize>, bool) {
     let c = contents(arena, Boundary { node: sc, offset: so }, Boundary { node: ec, offset: eo });
-    let mut common = sc;
-    for _ in 0..c.common_up {
-        common = arena.parent_of(common).unwrap_or(common);
-    }
-    (common, c.first_partial, c.last_partial, c.contained, c.doctype)
+    (c.common, c.first_partial, c.last_partial, c.contained, c.doctype)
 }
 // …and whether a node partially contained is no Text node, which surroundContents refuses.
 pub(crate) fn partial_non_text(arena: &RealmArena, sc: NodeId, so: u32, ec: NodeId, eo: u32) -> bool {
     contents(arena, Boundary { node: sc, offset: so }, Boundary { node: ec, offset: eo }).partial_non_text
 }
 fn contents(arena: &RealmArena, s: Boundary, e: Boundary) -> Contents {
-    let (cs, ce) = (arena.chain(s.node), arena.chain(e.node));
+    let (cs, ce) = chains(arena, s.node, e.node);
     let shared = cs.iter().zip(&ce).take_while(|(x, y)| x == y).count().max(1);
     let common = cs[shared - 1];
     let index = |n: NodeId| arena.child_index(n);
@@ -735,7 +730,32 @@ fn contents(arena: &RealmArena, s: Boundary, e: Boundary) -> Contents {
     let contained = from.min(kids.len())..to.min(kids.len()).max(from.min(kids.len()));
     let doctype = kids[contained.clone()].iter().any(|&c| arena.get(c).is_some_and(|n| n.node_type() == crate::dom::DOCUMENT_TYPE_NODE));
     let partial_non_text = cs[shared..].iter().chain(&ce[shared..]).any(|&n| arena.get(n).is_some_and(|n| n.kind != NodeKind::Text));
-    Contents { common_up: cs.len() - shared, first_partial, last_partial, contained, doctype, partial_non_text }
+    Contents { common, first_partial, last_partial, contained, doctype, partial_non_text }
+}
+// `s`'s and `e`'s inclusive ancestors, each down to it from the other where one is an inclusive ancestor of the other —
+// as each partially contained child's contents are, a level at a time — else from their roots. Both walk up a step at a
+// time together, so that the walk is as long as the distance between the two, not as the deeper one's depth.
+fn chains(arena: &RealmArena, s: NodeId, e: NodeId) -> (Vec<NodeId>, Vec<NodeId>) {
+    let (mut cs, mut ce) = (vec![s], vec![e]);
+    let reversed = |mut chain: Vec<NodeId>| {
+        chain.reverse();
+        chain
+    };
+    loop {
+        if cs.last() == Some(&e) {
+            return (reversed(cs), vec![e]);
+        }
+        if ce.last() == Some(&s) {
+            return (vec![s], reversed(ce));
+        }
+        let up_s = cs.last().and_then(|&n| arena.parent_of(n));
+        let up_e = ce.last().and_then(|&n| arena.parent_of(n));
+        if up_s.is_none() && up_e.is_none() {
+            return (reversed(cs), reversed(ce));
+        }
+        cs.extend(up_s);
+        ce.extend(up_e);
+    }
 }
 
 // __dom.isRange(value) -> whether `value` is a live range's object, any realm's (WebIDL's check for a `Range` argument).
