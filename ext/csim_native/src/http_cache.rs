@@ -21,7 +21,8 @@ const HEURISTIC: [u32; 12] = [200, 203, 204, 206, 300, 301, 308, 404, 405, 410, 
 const HEURISTIC_CAP: f64 = 24.0 * 60.0 * 60.0;
 // §1.2.2: a delta-seconds too great to hold.
 const DELTA_SECONDS_MAX: f64 = 2_147_483_648.0;
-// `Vary` fields a stored response answers whatever the request said: none the host ever sends.
+// `Vary` fields a stored response answers whatever the request said: none the host ever sends — kept with none of the
+// request's values (`Kept::varied_of`), so a response varying on these alone answers any request, by its URL.
 const SAFE_VARY: [&str; 1] = ["accept-encoding"];
 
 // The fields of a response the policy reads, each its field lines combined ("a, b"), None for none.
@@ -159,13 +160,20 @@ fn lifetime(d: &Directives, f: &Fields<'_>, heuristic: bool, now: f64) -> Option
     Some(lifetime - apparent.max(age))
 }
 
-fn vary_compatible(vary: Option<&str>) -> bool {
-    vary.is_none_or(|v| v.split(',').map(|f| f.trim().to_ascii_lowercase()).filter(|f| !f.is_empty()).all(|f| SAFE_VARY.contains(&f.as_str())))
+// The request header fields a `Vary` value nominates (RFC 9111 §4.1), each name lowercased, once.
+fn nominated(vary: Option<&str>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in vary.unwrap_or("").split(',').map(|f| f.trim().to_ascii_lowercase()) {
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 // §3 "Storing Responses in Caches": what a response of `status` with `fields`, come at `now`, is stored with — None where
-// it may not be: a status not cacheable by default, `no-store`, a Vary the host cannot honour, and nothing to
-// go on (no freshness, no validator).
+// it may not be: a status not cacheable by default, `no-store`, a `Vary: *` (§4.1: it matches no request), and nothing
+// to go on (no freshness, no validator).
 pub(crate) fn storable(status: u32, f: &Fields<'_>, now: f64) -> Option<Policy> {
     if !CACHEABLE.contains(&status) {
         return None;
@@ -180,7 +188,7 @@ pub(crate) fn refreshed(status: u32, f: &Fields<'_>, now: f64) -> Option<Policy>
 }
 fn kept(status: u32, f: &Fields<'_>, now: f64) -> Option<Policy> {
     let d = directives(f.cache_control);
-    if d.no_store || !vary_compatible(f.vary) {
+    if d.no_store || nominated(f.vary).iter().any(|name| name == "*") {
         return None;
     }
     Some(Policy { max_age: lifetime(&d, f, HEURISTIC.contains(&status), now), no_cache: d.no_cache })
@@ -212,11 +220,49 @@ const MAX_BYTES: usize = 256 << 20;
 const MAX_ENTRY_BYTES: usize = MAX_BYTES / 8;
 
 // A stored response's header fields — each name lowercased, its field lines combined as one value (`combine`) — and what
-// it is kept with: when it was stored, the policy its fields give (`Policy`).
+// it is kept with: when it was stored, the policy its fields give (`Policy`), and what the request it answered presented
+// of the fields its `Vary` nominates (`Varied`).
 struct Kept {
     headers: Vec<(String, Vec<u8>)>,
     stored_at: f64,
     policy: Policy,
+    varied: Varied,
+}
+
+// The values a request presents of the header fields a `Vary` nominates, by name — None where it has none of one — which
+// a later request must present alike to be answered by the response stored with them (RFC 9111 §4.1: Chrome and Firefox
+// keep them so, one response per URL). Read off the Rack env the request is sent with, as `combine` reads a field: its
+// `HTTP_*` keys, Content-Type and Content-Length Rack's own.
+type Varied = Vec<(String, Option<Vec<u8>>)>;
+
+// …those of them the host may send (`SAFE_VARY`).
+fn nominated_sent(vary: Option<&str>) -> Vec<String> {
+    let mut names = nominated(vary);
+    names.retain(|name| !SAFE_VARY.contains(&name.as_str()));
+    names
+}
+
+// A header list's `Vary`, None for none.
+fn vary_field(headers: &[(String, Vec<u8>)]) -> Option<String> {
+    headers.iter().find(|(k, _)| k == "vary").map(|(_, v)| String::from_utf8_lossy(v).into_owned())
+}
+
+fn presented(names: Vec<String>, request: RHash) -> Result<Varied, Error> {
+    names
+        .into_iter()
+        .map(|name| {
+            let key = match name.as_str() {
+                "content-type" => "CONTENT_TYPE".to_owned(),
+                "content-length" => "CONTENT_LENGTH".to_owned(),
+                _ => format!("HTTP_{}", name.to_ascii_uppercase().replace('-', "_")),
+            };
+            let value = match request.get(key) {
+                Some(value) => combine(value)?,
+                None => None,
+            };
+            Ok((name, value))
+        })
+        .collect()
 }
 
 impl Kept {
@@ -236,6 +282,16 @@ impl Kept {
             vary: vary.as_deref(),
             age: age.as_deref(),
         })
+    }
+    // …and what `request` presents of the fields its `Vary` nominates.
+    // (…but those the host never sends: `SAFE_VARY`)
+    fn varied_of(headers: &[(String, Vec<u8>)], request: RHash) -> Result<Varied, Error> {
+        presented(nominated_sent(vary_field(headers).as_deref()), request)
+    }
+    // Whether `request` presents the fields its `Vary` nominates as the request it answered did (§4.1).
+    fn answers(&self, request: RHash) -> Result<bool, Error> {
+        let names = self.varied.iter().map(|(name, _)| name.clone()).collect();
+        Ok(presented(names, request)? == self.varied)
     }
 }
 
@@ -269,10 +325,11 @@ impl Stored {
 fn fields_size(headers: &[(String, Vec<u8>)]) -> usize {
     headers.iter().map(|(name, value)| name.len() + value.len()).sum()
 }
-// Whether `stored` is served without revalidation at the time `at` (RFC 9111 §4.2).
-fn served_fresh(stored: &Stored, at: f64) -> bool {
+// Whether what is made of `stored` answers by its URL at the time `at`: it is served without revalidation then (RFC 9111
+// §4.2), and whatever a request presents — it varies on no field the host sends.
+fn derivable(stored: &Stored, at: f64) -> bool {
     let kept = stored.kept();
-    fresh(kept.stored_at, kept.policy.max_age, kept.policy.no_cache, at)
+    fresh(kept.stored_at, kept.policy.max_age, kept.policy.no_cache, at) && kept.varied.is_empty()
 }
 
 // A header value as one: each of its fields — a Rack 3 app may give an Array of them — without the HTTP whitespace
@@ -319,8 +376,13 @@ fn header_fields(headers: RHash) -> Result<Vec<(String, Vec<u8>)>, Error> {
         if let Some(value) = combine(v)? {
             // (…a name's bytes lowercased as an HTTP token's are, ASCII alone — whatever else it holds kept)
             let name = String::from_utf8_lossy(&crate::fetch_rules::ruby_bytes(k.funcall("to_s", ())?)).to_ascii_lowercase();
+            // (…a name given twice in two cases — a Rack 2 app's `Vary` and `vary` — its field lines combined, as an HTTP
+            // response's header list combines them)
             match out.iter_mut().find(|(n, _)| *n == name) {
-                Some(slot) => slot.1 = value,
+                Some(slot) => {
+                    slot.1.extend_from_slice(b", ");
+                    slot.1.extend_from_slice(&value);
+                }
                 None => out.push((name, value)),
             }
         }
@@ -437,27 +499,28 @@ impl HttpCache {
             self.resize(entries, url, owner, -(source.size as isize));
         }
     }
-    // #lookup(url) -> its stored response, or nil.
+    // #lookup(url) -> its stored response, or nil: one that varies (`Entry#varies?`) the host's to ask whether it
+    // answers the request (`Entry#answers?`).
     fn lookup(&self, url: RString) -> Option<Entry> {
         let url = crate::fetch_rules::ruby_bytes(url);
         let stored = self.lock().get(&url).cloned()?;
         self.touch(&stored);
         Some(Entry(stored))
     }
-    // The stored responses a fetch through `url_list` was answered by, where each is there and fresh — the hops what
-    // is derived from that fetch is kept with. None where one is not: an uncacheable redirect, a response with no
-    // lifetime.
+    // The stored responses a fetch through `url_list` was answered by, where each is there and answers by its URL
+    // (`derivable`) — the hops what is derived from that fetch is kept with. None where one is not: an uncacheable
+    // redirect, a response with no lifetime, one varying on a field the host sends.
     fn hops(&self, url_list: RArray) -> Result<Option<Hops>, Error> {
         let urls = url_list.into_iter().map(|u| RString::try_convert(u).map(crate::fetch_rules::ruby_bytes)).collect::<Result<Vec<_>, _>>()?;
         let entries = self.lock();
         let at = now();
-        Ok(urls.into_iter().map(|url| entries.get(&url).filter(|stored| served_fresh(stored, at)).cloned().map(|stored| (url, stored))).collect())
+        Ok(urls.into_iter().map(|url| entries.get(&url).filter(|stored| derivable(stored, at)).cloned().map(|stored| (url, stored))).collect())
     }
     // Whether what was derived from `hops` may still be answered: each is still the response the store has for its URL
-    // — none replaced by a later fetch, dropped by a reset or a `clear`, or refused by a revalidation — and fresh. None
-    // at all is no response to answer from.
+    // — none replaced by a later fetch, dropped by a reset or a `clear`, or refused by a revalidation — and answers by
+    // it. None at all is no response to answer from.
     fn live(entries: &HashMap<Vec<u8>, Arc<Stored>>, hops: &Hops, at: f64) -> bool {
-        !hops.is_empty() && hops.iter().all(|(url, stored)| entries.get(url).is_some_and(|e| Arc::ptr_eq(e, stored)) && served_fresh(stored, at))
+        !hops.is_empty() && hops.iter().all(|(url, stored)| entries.get(url).is_some_and(|e| Arc::ptr_eq(e, stored)) && derivable(stored, at))
     }
     // #clear: every response gone, and what was made of them (a font's file itself kept: `FontFiles`).
     fn clear(&self) {
@@ -547,16 +610,18 @@ impl HttpCache {
         derived.fonts.insert(key, font);
         Ok(true)
     }
-    // #store(url, status, status_text, headers, body, encoded) -> whether it was stored: the response `rack_fetch` got for
-    // `url` (`status_text` its reason phrase's bytes, nil for none), its
+    // #store(url, status, status_text, headers, body, encoded, request) -> whether it was stored: the response
+    // `rack_fetch` got for `url` (`status_text` its reason phrase's bytes, nil for none), its
     // cookies not kept (they were set as it came, and a replay is no response that sets them), where its fields allow it
-    // (`storable`); `encoded` its body's size on the wire.
-    fn store(&self, url: RString, status: u32, status_text: Option<RString>, headers: RHash, body: RString, encoded: Option<u64>) -> Result<bool, Error> {
+    // (`storable`); `encoded` its body's size on the wire, `request` the Rack env of the request it answers.
+    #[allow(clippy::too_many_arguments)]
+    fn store(&self, url: RString, status: u32, status_text: Option<RString>, headers: RHash, body: RString, encoded: Option<u64>, request: RHash) -> Result<bool, Error> {
         let url = crate::fetch_rules::ruby_bytes(url);
         let mut headers = header_fields(headers)?;
         headers.retain(|(k, _)| k != "set-cookie");
         let stored_at = now();
         let Some(policy) = Kept::policy_of(&headers, |f| storable(status, f, stored_at)) else { return Ok(false) };
+        let varied = Kept::varied_of(&headers, request)?;
         let size = url.len() + body.len() + fields_size(&headers);
         if size > MAX_ENTRY_BYTES {
             return Ok(false);
@@ -566,7 +631,7 @@ impl HttpCache {
             status_text: status_text.map(crate::fetch_rules::ruby_bytes),
             body: RString::new_frozen(body).into(),
             encoded,
-            kept: RwLock::new(Arc::new(Kept { headers, stored_at, policy })),
+            kept: RwLock::new(Arc::new(Kept { headers, stored_at, policy, varied })),
             size: AtomicUsize::new(size),
             used: AtomicU64::new(0),
         });
@@ -626,26 +691,35 @@ impl HttpCache {
             self.bytes.store(self.bytes.load(Ordering::Relaxed) - stored.size(), Ordering::Relaxed);
         }
     }
-    // #refresh(url, entry, headers): RFC 9111 §4.3.4 — a 304 that revalidates the response stored for `url`
+    // #refresh(url, entry, headers, request): RFC 9111 §4.3.4 — a 304 that revalidates the response stored for `url`
     // refreshes it without replacing its body: its header fields updated with the ones the 304 carries — a rotated ETag
-    // or Last-Modified what the next revalidation sends — but for those it does not update (`unrefreshed`), and its
+    // or Last-Modified what the next revalidation sends — but for those it does not update (`unrefreshed`), its
     // freshness and no-cache read again off the fields as they now are (a bare 304 keeps the stored
-    // Cache-Control, a new Date shortens an Expires). Where they now forbid storing it — `no-store`, a Vary it
-    // cannot honour — it is dropped, though this request is still answered from it.
-    // (…the 304's fields read before the entry is locked, so two refreshing it at once each merge into the other's)
-    fn refresh(&self, url: RString, entry: &Entry, headers: RHash) -> Result<(), Error> {
+    // Cache-Control, a new Date shortens an Expires), and what it varies on now presented as `request`, the Rack env of
+    // the request that revalidated it, presents it. Where they now forbid storing it — `no-store`, `Vary: *` — it is
+    // dropped, though this request is still answered from it.
+    // (…the 304's fields read before the entry is locked, so two refreshing it at once each merge into the other's — and
+    // the request's, read off the fields as they stand then)
+    fn refresh(&self, url: RString, entry: &Entry, headers: RHash, request: RHash) -> Result<(), Error> {
         let url = crate::fetch_rules::ruby_bytes(url);
         let fresh_fields = header_fields(headers)?;
-        let (dropped, grown) = {
+        let (dropped, grown) = loop {
+            // (…what it varies on as the merge below makes it — the 304's Vary where it carries one — read again where a
+            // refresh between this and the lock changed the stored one's)
+            let vary = vary_field(&fresh_fields).or_else(|| vary_field(&entry.0.kept().headers));
+            let varied = presented(nominated_sent(vary.as_deref()), request)?;
             let mut kept = entry.0.kept.write().unwrap_or_else(PoisonError::into_inner);
+            if vary_field(&fresh_fields).is_none() && vary_field(&kept.headers) != vary {
+                continue;
+            }
             let mut merged = kept.headers.clone();
-            for (name, value) in fresh_fields {
-                if unrefreshed(&name) {
+            for (name, value) in &fresh_fields {
+                if unrefreshed(name) {
                     continue;
                 }
-                match merged.iter_mut().find(|(n, _)| *n == name) {
-                    Some(slot) => slot.1 = value,
-                    None => merged.push((name, value)),
+                match merged.iter_mut().find(|(n, _)| n == name) {
+                    Some(slot) => slot.1 = value.clone(),
+                    None => merged.push((name.clone(), value.clone())),
                 }
             }
             let stored_at = now();
@@ -653,8 +727,8 @@ impl HttpCache {
             let dropped = policy.is_none();
             let policy = policy.unwrap_or(Policy { max_age: None, no_cache: false });
             let grown = fields_size(&merged) as isize - fields_size(&kept.headers) as isize;
-            *kept = Arc::new(Kept { headers: merged, stored_at, policy });
-            (dropped, grown)
+            *kept = Arc::new(Kept { headers: merged, stored_at, policy, varied });
+            break (dropped, grown);
         };
         if dropped {
             self.drop_entry(&url, &entry.0);
@@ -698,6 +772,14 @@ impl Entry {
         };
         let kept = self.0.kept();
         Ok(fresh(kept.stored_at, kept.policy.max_age, kept.policy.no_cache, at))
+    }
+    // #varies? -> whether its `Vary` nominates any field the host sends; #answers?(request) -> whether `request`, the Rack env of a request
+    // about to be sent, presents them as the request it answered did (`Kept::answers`).
+    fn varies(&self) -> bool {
+        !self.0.kept().varied.is_empty()
+    }
+    fn answers(&self, request: RHash) -> Result<bool, Error> {
+        self.0.kept().answers(request)
     }
     // #no_cache? -> whether every use revalidates it.
     fn no_cache(&self) -> bool {
@@ -897,13 +979,15 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     class.define_method("keep_source", method!(HttpCache::keep_source, 5))?;
     class.define_method("font", method!(HttpCache::font, 1))?;
     class.define_method("keep_font", method!(HttpCache::keep_font, 4))?;
-    class.define_method("store", method!(HttpCache::store, 6))?;
-    class.define_method("refresh", method!(HttpCache::refresh, 3))?;
+    class.define_method("store", method!(HttpCache::store, 7))?;
+    class.define_method("refresh", method!(HttpCache::refresh, 4))?;
     let font_files = native.define_class("FontFiles", ruby.class_object())?;
     font_files.define_singleton_method("new", function!(FontFiles::new, 0))?;
     font_files.define_method("[]", method!(FontFiles::get, 1))?;
     font_files.define_method("keep", method!(FontFiles::keep, 2))?;
     let entry = class.define_class("Entry", ruby.class_object())?;
+    entry.define_method("varies?", method!(Entry::varies, 0))?;
+    entry.define_method("answers?", method!(Entry::answers, 1))?;
     entry.define_method("status", method!(Entry::status, 0))?;
     entry.define_method("status_text", method!(Entry::status_text, 0))?;
     entry.define_method("encoded", method!(Entry::encoded, 0))?;
@@ -999,9 +1083,10 @@ mod tests {
         assert_eq!(storable(200, &f("max-age=\"30\""), now).unwrap().max_age, Some(30.0));
         assert_eq!(storable(200, &Fields { cache_control: Some("max-age=x"), etag: Some("\"e\""), ..Default::default() }, now).unwrap().max_age, Some(0.0));
         assert_eq!(storable(200, &f("s-maxage=60"), now), None);
-        // (…a Vary the host cannot honour; nothing to go on)
-        assert_eq!(storable(200, &Fields { vary: Some("Accept-Encoding"), ..f("max-age=1") }, now).is_some(), true);
-        assert_eq!(storable(200, &Fields { vary: Some("Cookie"), ..f("max-age=1") }, now), None);
+        // (…a Vary of named fields, which a request is matched by; one of `*`, which matches none; nothing to go on)
+        assert!(storable(200, &Fields { vary: Some("Accept-Encoding"), ..f("max-age=1") }, now).is_some());
+        assert!(storable(200, &Fields { vary: Some("Origin, Cookie"), ..f("max-age=1") }, now).is_some());
+        assert_eq!(storable(200, &Fields { vary: Some("Origin, *"), ..f("max-age=1") }, now), None);
         assert_eq!(storable(200, &Fields::default(), now), None);
     }
 

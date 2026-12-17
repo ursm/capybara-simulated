@@ -4369,12 +4369,12 @@ module Capybara
           credentials: r['credentials'], referrer: r['referrer'], cache_mode: r['cache'], client_url: r['clientUrl'],
           client_origin: r['clientOrigin'], ancestors: r['ancestors'], dest: r['dest']
         )
-        step, facts = plan&.begin_hop(nil, Process.clock_gettime(Process::CLOCK_MONOTONIC))
+        facts = plan && !plan.begin_hop && plan.request_facts
         # (…a request Fetch refuses a network error: the connection failed — WebSockets "establish a WebSocket
         # connection", its response a network error)
         # (…nor goes one to a host the app does not serve, unless the session allows the network: `dispatched`'s rule — a
         # connection of the app's own, its handshake the app's to answer, with the network allowed)
-        unless step == 'dispatch' && !network_refused?(facts[1])
+        unless facts && !network_refused?(facts[1])
           queue << {id: id, type: '__error', message: 'websocket handshake refused'}
           return id
         end
@@ -9939,9 +9939,9 @@ module Capybara
         )
       end
 
-      # A hop's request as its FetchPlan gives it (`begin_hop`'s dispatch `facts`), as the Rack env it is sent with — of
-      # `body` (nil none), its destination `dest`, and `revalidation` the headers that revalidate a stored response.
-      private def hop_env(facts, body, dest, revalidation = nil)
+      # A hop's request as its FetchPlan gives it (`request_facts`), as the Rack env it is sent with — of `body` (nil
+      # none) and its destination `dest`.
+      private def hop_env(facts, body, dest)
         method, target, headers, drop_length, referer, cookie_context, authorization, origin, sec = facts
         env = rack_env_for(target, method: method, input: body || '')
         env['REQUEST_METHOD'] = method   # env_for upcases the method; restore the exact case (open-method-case-sensitive)
@@ -9949,7 +9949,6 @@ module Capybara
         # POST or PUT — send-entity-body-none)
         env.delete('CONTENT_LENGTH') if drop_length
         apply_request_headers(env, headers.to_h) unless headers.empty?
-        apply_request_headers(env, revalidation) if revalidation
         # Fetch "fetch" step 12: a request whose header list has no `Accept` carries its destination's — an image's image
         # types, a sheet's CSS, and `*/*` for every other (a script's, a media resource's, a worker's, a beacon's, a
         # WebSocket's) — not the document navigation's apply_default_request_env falls back to. (A fetch()'s, an XHR's, a
@@ -9964,6 +9963,20 @@ module Capybara
         env['HTTP_ORIGIN'] = origin if origin
         env['HTTP_SEC_FETCH_SITE'], env['HTTP_SEC_FETCH_MODE'], env['HTTP_SEC_FETCH_DEST'] = sec if sec
         env
+      end
+      # …and its header fields as the HTTP cache is asked of them, frozen: what a response stored for it is kept with of
+      # the fields it varies on — as they go on the wire (its Fetch Metadata to a potentially trustworthy URL alone:
+      # `dispatched`), not what the revalidation adds to the env, nor what the app makes of it as it answers.
+      private def hop_request(facts, body, dest)
+        env      = hop_env(facts, body, dest)
+        metadata = potentially_trustworthy_url?(facts[1])
+        fields   = env.each_with_object({}) {|(k, v), h|
+          next unless v.is_a?(String) && (k.start_with?('HTTP_') || k == 'CONTENT_TYPE' || k == 'CONTENT_LENGTH')
+          next if !metadata && k.start_with?('HTTP_SEC_FETCH_')
+
+          h[k] = v.dup.freeze
+        }
+        [env, fields]
       end
 
       # The fetch, step by step (fetch_plan.rs `FetchPlan`), of the request this describes: its client the realm that
@@ -10045,16 +10058,29 @@ module Capybara
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil
         loop do
-          t0          = @trace && Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          method      = plan.request_method
-          target      = plan.target
-          # The stored response for the hop's URL, the plan's to judge (the HTTP cache keeps it; http_cache.rs its policy).
+          t0 = @trace && Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          if (refused = plan.begin_hop)
+            raise StandardError, refused[1] if refused[1]
+
+            return nil
+          end
+          method = plan.request_method
+          target = plan.target
+          # The stored response for the hop's URL that its request matches, the plan's to judge (the HTTP cache keeps it;
+          # http_cache.rs its policy and what a request matches) — the request built as its Rack env first where the
+          # response varies, and for the network, a response that varies on nothing answering any.
           # (…none for a request the session refuses: a stored response is the network's, which another session — one that
           # allows it — put there)
-          cache_entry   = network_refused?(target) ? nil : @http_cache.lookup(target)
+          facts = env = presented = nil
+          cache_entry = network_refused?(target) ? nil : @http_cache.lookup(target)
+          if cache_entry&.varies?
+            facts          = plan.request_facts
+            env, presented = hop_request(facts, body, dest)
+            cache_entry    = nil unless cache_entry.answers?(presented)
+          end
           cache_headers = cache_entry&.headers
           stored        = cache_entry && [cache_entry.status, cache_entry.fresh?, Native.location_fields(cache_headers)]
-          step, *args = plan.begin_hop(stored, Process.clock_gettime(Process::CLOCK_MONOTONIC))
+          step, *args = plan.select(stored, Process.clock_gettime(Process::CLOCK_MONOTONIC))
           case step
           when 'error'
             raise StandardError, args[0] if args[0]
@@ -10072,8 +10098,12 @@ module Capybara
           when 'opaque_redirect_cached'
             return Native.opaque_redirect_wire(cache_entry.status, cache_headers, cache_entry.body, target)
           end
-          (method, target, hop_headers, _, hop_referer, cookie_context, _, _, _, revalidate), preflight = args
-          env = hop_env(args[0], body, dest, revalidate ? cache_entry.revalidation_headers : nil)
+          revalidate, preflight = args
+          facts ||= plan.request_facts
+          _, _, hop_headers, _, hop_referer, cookie_context = facts
+          env, presented = hop_request(facts, body, dest) unless env
+          revalidation   = revalidate ? cache_entry.revalidation_headers : nil
+          apply_request_headers(env, revalidation) if revalidation
           # The CORS-preflight a cross-origin CORS-unsafe hop sends first, unless the cache covers it (cors.rs).
           if preflight
             unsafe, preflight_origin = preflight
@@ -10094,9 +10124,14 @@ module Capybara
           # Transparent HTTP Basic auth (RFC 7617; http_auth.rs `answers_challenge`): a request carrying CHALLENGE
           # credentials (open() user/pass / URL userinfo) re-sent ONCE with them where a 401 "Basic" challenge asks; only
           # the authenticated response reaches script (send-authentication-basic / -existing-session).
+          # (…a request of its own, made again as the first was: not the env the app has answered already, its input read)
           if step == 'retry_auth'
             close_rack_body(resp_body)
+            env, presented = hop_request(facts, body, dest)
+            apply_request_headers(env, revalidation) if revalidation
+            env.merge!(env_extras) if env_extras
             env['HTTP_AUTHORIZATION'] = args[0]
+            presented = presented.merge('HTTP_AUTHORIZATION' => args[0].dup.freeze)
             response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
             status, resp_headers, resp_body, reason = response
             step, *args = plan.response(status.to_i, response_fields(resp_headers), true)
@@ -10108,7 +10143,7 @@ module Capybara
           when 'revalidated'
             trace_network(method, target, cache_entry.status, hop_headers, body, cache_headers, nil, t0, false)
             close_rack_body(resp_body)
-            @http_cache.refresh(target, cache_entry, resp_headers)
+            @http_cache.refresh(target, cache_entry, resp_headers, presented)
             cache_headers = cache_entry.headers
             # The cache stores the RAW response headers, so a cross-origin cached entry must
             # be re-filtered through the CORS exposed-header set on the way back to script —
@@ -10123,7 +10158,7 @@ module Capybara
             # it before the redirect is handled)
             unless store_redirect.nil?
               trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, true)
-              @http_cache.store(target, status.to_i, reason, resp_headers, '', nil) if store_redirect
+              @http_cache.store(target, status.to_i, reason, resp_headers, '', nil, presented) if store_redirect
             end
             close_rack_body(resp_body)
             raise StandardError, message if message
@@ -10141,7 +10176,7 @@ module Capybara
             # cacheable 3xx with freshness) BEFORE following it, so a later only-if-cached / force-cache request can follow
             # the chain from the cache (request-cache "uses cached … redirects").
             trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, true)
-            @http_cache.store(target, status.to_i, reason, resp_headers, '', nil) if store_redirect
+            @http_cache.store(target, status.to_i, reason, resp_headers, '', nil, presented) if store_redirect
             body = nil if to_get
             close_rack_body(resp_body)
             next
@@ -10167,7 +10202,7 @@ module Capybara
           # Access-Control-Expose-Headers names (`*` all); trace, Set-Cookie and the cache see the full set.
           exposed_headers = expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose)
           trace_network(method, target, status, hop_headers, body, resp_headers, body_str, t0, false)
-          @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size) if store && !cut_short
+          @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size, presented) if store && !cut_short
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
           # "Opaque filter") — what its load's own steps read past the filter beside it (response_wire.rs).
           return Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw) if kind == 'opaque'

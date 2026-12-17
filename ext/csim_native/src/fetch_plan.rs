@@ -3,7 +3,7 @@
 // and the chain's latches — whether it has been at another origin than its client's, its origin tainted, its referrer
 // source and policy — and, at each hop, what comes next: an answer from the HTTP cache, the request to dispatch (and the
 // CORS-preflight to send first), a network error, a redirect followed, or the response. The host keeps the transport — the Rack env, the dispatch, the bodies, the stored responses, the cookie
-// store's writes — and asks this at each step, three times a hop at most (`begin_hop`, `preflight_answer`, `response`).
+// store's writes — and asks this at each step (`begin_hop`, `request_facts`, `select`, `preflight_answer`, `response`).
 
 use std::cell::RefCell;
 
@@ -33,11 +33,16 @@ struct State {
     chain: RequestChain,
     crossed: bool,
     tainted: bool,
-    // This hop's: the Referer it sent, whether it is a CORS hop to another origin, whether it sent cookies, whether it
-    // revalidates a stored response, whether it answered a challenge.
+    // This hop's: the Referer it sent, whether it is a CORS hop to another origin, whether it sent cookies (its cookie
+    // context), its Origin and Sec-Fetch, whether it drops its Content-Length, whether it revalidates a stored response,
+    // whether it answered a challenge.
     referer: Option<String>,
     cross_origin: bool,
     send_cookies: bool,
+    cookies: Option<u32>,
+    origin_sent: Option<String>,
+    sec: Option<(&'static str, String, String)>,
+    drop_length: bool,
     revalidating: bool,
     answered: bool,
 }
@@ -243,6 +248,10 @@ impl FetchPlan {
                 referer: None,
                 cross_origin: false,
                 send_cookies: false,
+                cookies: None,
+                origin_sent: None,
+                sec: None,
+                drop_length: false,
                 revalidating: false,
                 answered: false,
             }),
@@ -303,21 +312,16 @@ impl FetchPlan {
         (self.preflight || !safe).then_some(names)
     }
 
-    // #begin_hop(cache, now) -> the next step of the chain, the stored response for its URL being `cache` ([status,
-    // fresh, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache runs on:
-    // - ['error', message] — a network error (`message` one the host raises with, nil for none);
-    // - ['serve_cache', tainted] — the stored response is the answer;
-    // - ['cache_follow', from] — a stored redirect followed from the cache (`from` the hop it was of, for the trace);
-    // - ['opaque_redirect_cached'] — a stored redirect, its request's redirect mode "manual";
-    // - ['dispatch', [method, target, header pairs, drop Content-Length, Referer, cookie context (nil: no credentials
-    //   included — no `Cookie` sent, no `Set-Cookie` stored; fetch_hop.rs), pre-emptive Authorization, Origin, Sec-Fetch
-    //   [site, mode, dest], revalidate], preflight] — the request to send, the CORS-preflight first where
-    //   `preflight` [unsafe names, Origin] says so.
-    fn begin_hop(ruby: &Ruby, rb_self: &Self, cache: Option<(u32, bool, RArray)>, now: f64) -> Result<RArray, Error> {
+    // #begin_hop -> the next hop of the chain, as Fetch "HTTP-network-or-cache fetch" makes its request before it asks
+    // the HTTP cache — whose stored response for it is the one that request matches (RFC 9111 §4.1: what its `Vary`
+    // nominates), the host's to look up and `select` by: nil, or ['error', message] for a network error (`message` one
+    // the host raises with, nil for none). The request itself the host asks for where it needs it (`request_facts`): to
+    // match a stored response that varies, and to send it — not to answer from one that does not.
+    fn begin_hop(ruby: &Ruby, rb_self: &Self) -> Option<RArray> {
         let plan = rb_self;
         let mut st = plan.st.borrow_mut();
         if st.chain.dispatch().is_none() {
-            return Ok(command(ruby, "error", &[TOO_MANY.into_value_with(ruby)]));
+            return Some(command(ruby, "error", &[TOO_MANY.into_value_with(ruby)]));
         }
         // (…cross-origin-ness for the request's mode and its response's type, latched: a tainted origin is of none)
         let target_origin = http_origin(&st.chain.target);
@@ -325,8 +329,62 @@ impl FetchPlan {
         st.crossed |= plan.doc_origin.as_deref().is_some_and(|d| tainted_origin || target_origin.as_deref() != Some(d));
         st.tainted |= plan.client_origin.as_deref() == Some("null") || target_origin.as_deref() != plan.client_origin.as_deref();
         if plan.same_origin && st.crossed {
-            return Ok(command(ruby, "error", &[ruby.qnil().as_value()]));
+            return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
         }
+        // Fetch "fetch" step 12-13 / "HTTP-network-or-cache fetch": a bodyless request sends Content-Length: 0 only where
+        // its method is POST or PUT (send-entity-body-none, request-headers custom-method).
+        let upper = st.chain.method.to_ascii_uppercase();
+        st.drop_length = st.chain.body_empty && upper != "POST" && upper != "PUT";
+        st.referer = st.chain.referer();
+        let (cross_origin, origin, sec, cookies) =
+            plan.hops.hop(st.chain.target.clone(), st.chain.method.clone(), st.chain.effective_origin.clone(), st.chain.ref_policy.clone(), st.chain.taint);
+        st.cross_origin = cross_origin;
+        st.send_cookies = cookies.is_some();
+        st.cookies = cookies;
+        st.origin_sent = origin;
+        st.sec = sec;
+        st.answered = false;
+        None
+    }
+
+    // #request_facts -> the hop's request: [method, target, header pairs, drop Content-Length, Referer, cookie context
+    // (nil: no credentials included — no `Cookie` sent, no `Set-Cookie` stored; fetch_hop.rs), pre-emptive Authorization,
+    // Origin, Sec-Fetch [site, mode, dest]].
+    fn request_facts(ruby: &Ruby, rb_self: &Self) -> RArray {
+        let plan = rb_self;
+        let st = plan.st.borrow();
+        // (…an authentication entry sent ahead of a challenge, where the request includes credentials, sent no
+        // Authorization of its own and brought none to answer one with)
+        let sent_authorization = st.chain.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(b"authorization"));
+        let preemptive = if st.send_cookies && !sent_authorization && plan.challenge.is_none() {
+            crate::http_auth::entry(plan.auth_entries, st.chain.target.clone())
+        } else {
+            None
+        };
+        ruby.ary_from_iter([
+            st.chain.method.clone().into_value_with(ruby),
+            st.chain.target.clone().into_value_with(ruby),
+            pairs(ruby, &plan.sent_headers(&st.chain.headers)).as_value(),
+            st.drop_length.into_value_with(ruby),
+            st.referer.clone().into_value_with(ruby),
+            st.cookies.into_value_with(ruby),
+            preemptive.into_value_with(ruby),
+            st.origin_sent.clone().into_value_with(ruby),
+            st.sec.clone().into_value_with(ruby),
+        ])
+    }
+
+    // #select(cache, now) -> how the hop's request is answered, the stored response it matches being `cache` ([status,
+    // fresh, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache runs on:
+    // - ['error', message] — a network error (`message` one the host raises with, nil for none);
+    // - ['serve_cache', tainted] — the stored response is the answer;
+    // - ['cache_follow', from] — a stored redirect followed from the cache (`from` the hop it was of, for the trace);
+    // - ['opaque_redirect_cached'] — a stored redirect, its request's redirect mode "manual";
+    // - ['dispatch', revalidate, preflight] — the request to send, conditional on the stored response's validators
+    //   where `revalidate` says so, the CORS-preflight first where `preflight` [unsafe names, Origin] says so.
+    fn select(ruby: &Ruby, rb_self: &Self, cache: Option<(u32, bool, RArray)>, now: f64) -> Result<RArray, Error> {
+        let plan = rb_self;
+        let mut st = plan.st.borrow_mut();
         let read = Self::reads_cache(&st, plan);
         let stored = cache.filter(|_| read);
         st.revalidating = stored.is_some();
@@ -341,10 +399,7 @@ impl FetchPlan {
                     match plan.follow(&mut st, *status, *locations)? {
                         Followed::Answer => {}
                         Followed::Fail => return Ok(command(ruby, "error", &[ruby.qnil().as_value()])),
-                        Followed::Follow(from, _) => {
-                            plan.hops.cached(from.clone());
-                            return Ok(command(ruby, "cache_follow", &[from.into_value_with(ruby)]));
-                        }
+                        Followed::Follow(from, _) => return Ok(command(ruby, "cache_follow", &[from.into_value_with(ruby)])),
                     }
                 }
                 let tainted = st.tainted && !st.crossed;
@@ -354,52 +409,20 @@ impl FetchPlan {
         if plan.cache_mode == "only-if-cached" {
             return Ok(command(ruby, "error", &[ruby.qnil().as_value()]));
         }
-        // Fetch "fetch" step 12-13 / "HTTP-network-or-cache fetch": a bodyless request sends Content-Length: 0 only where
-        // its method is POST or PUT (send-entity-body-none, request-headers custom-method).
-        let upper = st.chain.method.to_ascii_uppercase();
-        let drop_length = st.chain.body_empty && upper != "POST" && upper != "PUT";
-        let referer = st.chain.referer();
-        let (cross_origin, origin, sec, cookies) =
-            plan.hops.hop(st.chain.target.clone(), st.chain.method.clone(), st.chain.effective_origin.clone(), st.chain.ref_policy.clone(), st.chain.taint);
-        st.referer = referer.clone();
-        st.cross_origin = cross_origin;
-        let send_cookies = cookies.is_some();
-        st.send_cookies = send_cookies;
-        st.answered = false;
-        // (…an authentication entry sent ahead of a challenge, where the request includes credentials, sent no
-        // Authorization of its own and brought none to answer one with)
-        let sent_authorization = st.chain.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(b"authorization"));
-        let preemptive = if send_cookies && !sent_authorization && plan.challenge.is_none() {
-            crate::http_auth::entry(plan.auth_entries, st.chain.target.clone())
-        } else {
-            None
-        };
         // A CORS request to a URL with credentials is a network error (access-control-and-redirects "user info").
-        if cross_origin && has_userinfo(&st.chain.target) {
+        if st.cross_origin && has_userinfo(&st.chain.target) {
             return Ok(command(ruby, "error", &[ruby.qnil().as_value()]));
         }
         // The CORS-preflight, judged at every hop: a cross-origin CORS-unsafe request's, unless the cache covers it.
         let origin_sent = st.chain.effective_origin.clone().unwrap_or_default();
-        let preflight = if cross_origin {
+        let preflight = if st.cross_origin {
             plan.unsafe_request(&st)
                 .filter(|names| !crate::cors::covers_request(plan.preflight_cache, origin_sent.clone(), st.chain.target.clone(), plan.credentials == "include", st.chain.method.clone(), names.clone(), now, plan.preflight))
                 .map(|names| (names, origin_sent))
         } else {
             None
         };
-        let facts = ruby.ary_from_iter([
-            st.chain.method.clone().into_value_with(ruby),
-            st.chain.target.clone().into_value_with(ruby),
-            pairs(ruby, &plan.sent_headers(&st.chain.headers)).as_value(),
-            drop_length.into_value_with(ruby),
-            referer.into_value_with(ruby),
-            cookies.into_value_with(ruby),
-            preemptive.into_value_with(ruby),
-            origin.into_value_with(ruby),
-            sec.into_value_with(ruby),
-            st.revalidating.into_value_with(ruby),
-        ]);
-        Ok(command(ruby, "dispatch", &[facts.as_value(), preflight.into_value_with(ruby)]))
+        Ok(command(ruby, "dispatch", &[st.revalidating.into_value_with(ruby), preflight.into_value_with(ruby)]))
     }
 
     // #preflight_answer(response, now) -> whether the CORS-preflight's response ([status, its Access-Control-Allow-*
@@ -531,7 +554,9 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("request_method", method!(FetchPlan::request_method, 0))?;
     class.define_method("redirected?", method!(FetchPlan::redirected, 0))?;
     class.define_method("url_list", method!(FetchPlan::url_list, 0))?;
-    class.define_method("begin_hop", method!(FetchPlan::begin_hop, 2))?;
+    class.define_method("begin_hop", method!(FetchPlan::begin_hop, 0))?;
+    class.define_method("request_facts", method!(FetchPlan::request_facts, 0))?;
+    class.define_method("select", method!(FetchPlan::select, 2))?;
     class.define_method("preflight_answer", method!(FetchPlan::preflight_answer, 2))?;
     class.define_method("response", method!(FetchPlan::response, 3))?;
     // Native.client_origin(client_url, client_origin, top_url) -> the origin a request of that client is made as, as a

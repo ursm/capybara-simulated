@@ -194,13 +194,6 @@ impl FetchHops {
         });
         (cross_origin, origin_value, sec, cookies)
     }
-
-    // #cached(target): a hop the HTTP cache answered — a redirect it followed from the cache — is in the chain all the
-    // same: its URL widens the Sec-Fetch-Site latch as a network hop's does (and the chain's redirect-taint, as the
-    // chain follows it).
-    pub(crate) fn cached(&self, target: String) {
-        self.client.advance(&mut self.sec_site.borrow_mut(), &target);
-    }
 }
 
 // (…a site value the host seeded, as one of the three it can be)
@@ -332,12 +325,13 @@ mod tests {
 
     #[test]
     fn a_chain_seeds_reissues_and_caches_its_sec_fetch_site() {
-        // (…a seed the chain's widest site so far, a cached hop in the chain too)
+        // (…a seed the chain's widest site so far, an earlier hop in the chain too — one the HTTP cache answered with a
+        // redirect as well: its request was made all the same, as Fetch makes it before asking the cache)
         let seeded = hops(client(Some("no-cors")));
         seeded.seed(Some("same-site".into()));
         assert_eq!(seeded.hop("http://a.test/x".into(), "GET".into(), None, None, RedirectTaint::SameOrigin).2.map(|s| s.0), Some("same-site"));
         let cached = hops(client(Some("no-cors")));
-        cached.cached("http://b.test/r".into());
+        cached.hop("http://b.test/r".into(), "GET".into(), None, None, RedirectTaint::SameOrigin);
         let hop = cached.hop("http://a.test/x".into(), "GET".into(), None, None, RedirectTaint::CrossSite);
         assert_eq!((cross(&hop), hop.2.map(|s| s.0)), (Some(true), Some("cross-site")));
         // (…a re-issued navigation's cookies the navigation's verdict on the hop, not the chain's nor its client's)
