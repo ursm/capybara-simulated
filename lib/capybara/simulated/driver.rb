@@ -404,6 +404,9 @@ module Capybara
       # synchronize path — the sleep before the next try owing the page the
       # time it stands for (`Browser#retry_wait?`, `#retry_slept`).
       def wait?               = (@retry_asked = current_browser.retry_wait?)
+      # …and whether a modal not raised yet still may be (`Browser#modal_wait?`), the sleep before the next look owing the
+      # page as a matcher's does.
+      private def modal_wait? = (@retry_asked = current_browser.modal_wait?)
       # A sleep on this driver's thread over: what a matcher's owed its page — any window's, the one that asked.
       def retry_slept
         return unless @retry_asked
@@ -1129,16 +1132,16 @@ module Capybara
         @modal_handlers.push(entry)
         begin
           yield if block_given?
-          # Waited for as a matcher waits for what it looks for (`wait?`), so a setTimeout-driven alert can land: the
-          # page living through each sleep, for as long as it has work under way that could still raise one, up to the
-          # wait. A page with nothing left to run raises nothing however long it is watched, so `expect { accept_alert }
-          # .to raise_error(Capybara::ModalNotFound)` on an idle page answers at once, where it sat out the whole wait
-          # (Avo's app_spec, 5 s each). Asking spends what a matcher's waits are counted in — the grace an action armed,
-          # the polls of an idle page — as a matcher's own would; and an alert only a channel `wait?` does not see could
-          # bring is given up on with the rest, as a matcher looking for its dialog would give up on it.
+          # Waited for as a matcher waits for what it looks for, so a setTimeout-driven alert can land: the page living
+          # through each sleep, for as long as it has work under way that could still raise one, up to the wait
+          # (`modal_wait?`). A page with nothing left to run raises nothing however long it is watched, so `expect {
+          # accept_alert }.to raise_error(Capybara::ModalNotFound)` on an idle page answers at once, where it sat out the
+          # whole wait (Avo's app_spec, 5 s each) — after a click too, whose page the grace of a matcher's re-read does
+          # not make raise one, where nothing the page does not show under way is left to. Asking spends the polls of an
+          # idle page, as a matcher's own would.
           timeout = (wait || Capybara.default_max_wait_time).to_f
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-          sleep 0.01 while captured.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline && wait?
+          sleep 0.01 while captured.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline && modal_wait?
         ensure
           @modal_handlers.delete(entry)
         end

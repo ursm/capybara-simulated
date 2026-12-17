@@ -22,7 +22,7 @@ module Capybara
         outer_html peek_script rect right_click screenshot_png scroll_by scroll_to select_option send_keys
         send_session_keys set_geolocation set_header set_value_with_events shadow_root_handle submit_form
         switch_to_frame tag_name tick_for_read tick_real_time timer_wait_elapsed? trace_screenshot unselect_option value
-        visible? visible_text visible_text_if_alive retry_wait?
+        visible? visible_text visible_text_if_alive retry_wait? modal_wait?
       ].freeze
 
       attr_reader :host, :key

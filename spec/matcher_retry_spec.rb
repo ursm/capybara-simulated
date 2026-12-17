@@ -89,5 +89,112 @@ RSpec.describe 'a failed matcher sleeping before its next try' do
       expect { s.accept_alert(wait: 3) }.to raise_error(Capybara::ModalNotFound)
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
     end
+
+    # …after a click too, whose page changed and then had nothing left to run (Avo's `accept_alert { click_on 'Go back'
+    # }`, a Turbo visit that raised none): the grace a matcher's re-read is given then runs no script.
+    it 'is given up on at once after a click whose page raises none' do
+      s = simulated_session(page_app(<<~HTML))
+        <button id="quiet">quiet</button>
+        <button id="later" onclick="setTimeout(() => { this.textContent = 'done'; }, 50)">later</button>
+      HTML
+      s.visit '/'
+
+      %w[quiet later].each do |id|
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        expect { s.accept_alert(wait: 3) { s.click_button id } }.to raise_error(Capybara::ModalNotFound)
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+      end
+    end
+
+    # …nor one the response of a fetch the click made raises: the page waits on it as on a timer of its own.
+    it 'is still taken when a fetch the click made raises it' do
+      html = page_app(%(<button id="b" onclick="fetch('/late').then((r) => r.text()).then((t) => alert(t))">b</button>))
+      s = simulated_session(lambda {|env|
+        next html.call(env) unless env['PATH_INFO'] == '/late'
+
+        sleep 0.3
+        [200, {'content-type' => 'text/plain'}, ['late']]
+      })
+      s.visit '/'
+
+      expect(s.accept_alert(wait: 3) { s.click_button 'b' }).to eq('late')
+    end
+
+    # …nor one something the page's work under way does not show still brings: an image's `error` once its slow response
+    # lands, a shared worker's reply over its port after a timer of its own, a service worker's to its client after a
+    # fetch of its own.
+    context 'raised by what the page does not show under way' do
+      def routed(body, routes)
+        html = page_app(body)
+        ->(env) { (routes[env['PATH_INFO']] || html).call(env) }
+      end
+
+      def script(src) = ->(_) { [200, {'content-type' => 'text/javascript'}, [src]] }
+
+      def slow(status = 200)
+        lambda {|_|
+          sleep 0.3
+          [status, {'content-type' => 'text/plain'}, ['x']]
+        }
+      end
+
+      it 'takes one an image raises' do
+        s = simulated_session(routed(<<~HTML, '/missing.png' => slow(404)))
+          <button id="b" onclick="const i = new Image(); i.onerror = () => alert('img'); i.src = '/missing.png'">b</button>
+        HTML
+        s.visit '/'
+
+        expect(s.accept_alert(wait: 3) { s.click_button 'b' }).to eq('img')
+      end
+
+      it 'takes one a shared worker raises' do
+        shared = "onconnect = (e) => { const p = e.ports[0]; p.postMessage('ready'); p.onmessage = () => setTimeout(() => p.postMessage('shared'), 300); };"
+        s = simulated_session(routed(<<~HTML, '/shared.js' => script(shared)))
+          <button id="b" onclick="w.port.postMessage(1)">b</button>
+          <script>
+            var w = new SharedWorker('/shared.js');
+            w.port.onmessage = (e) => e.data === 'ready' ? document.body.classList.add('ready') : alert(e.data);
+          </script>
+        HTML
+        s.visit '/'
+        expect(s).to have_css('body.ready') # (…connected: a worker still booting is work under way, waited on anyway)
+
+        expect(s.accept_alert(wait: 3) { s.click_button 'b' }).to eq('shared')
+      end
+
+      it 'takes one a service worker raises' do
+        sw = "onmessage = (e) => e.waitUntil(fetch('/late').then((r) => r.text()).then(() => e.source.postMessage('sw')));"
+        s = simulated_session(routed(<<~HTML, '/sw.js' => script(sw), '/late' => slow))
+          <button id="b" onclick="navigator.serviceWorker.ready.then((r) => r.active.postMessage(1))">b</button>
+          <script>
+            navigator.serviceWorker.register('/sw.js');
+            navigator.serviceWorker.ready.then(() => document.body.classList.add('ready'));
+            navigator.serviceWorker.onmessage = (e) => alert(e.data);
+          </script>
+        HTML
+        s.visit '/'
+        expect(s).to have_css('body.ready')
+
+        expect(s.accept_alert(wait: 3) { s.click_button 'b' }).to eq('sw')
+      end
+    end
+
+    # …nor, the grace the click armed still running, where a channel the server pushes through is open, whose message may.
+    it 'is still taken when a stream open on the page brings it after the click' do
+      release = Queue.new
+      html = page_app(<<~HTML)
+        <button id="b">b</button>
+        <script>new EventSource('/stream').onmessage = (e) => { if (e.data !== 'open') alert(e.data); };</script>
+      HTML
+      s = simulated_session(lambda {|env|
+        next html.call(env) unless env['PATH_INFO'] == '/stream'
+
+        [200, {'content-type' => 'text/event-stream'}, Enumerator.new {|y| y << "data: open\n\n" << "data: #{release.pop}\n\n" }]
+      })
+      s.visit '/'
+
+      Thread.new { sleep 0.3; release << 'pushed' }
+      expect(s.accept_alert(wait: 3) { s.click_button 'b' }).to eq('pushed')
+    end
   end
 end

@@ -2950,7 +2950,9 @@ module Capybara
       # even though timers are scheduled. `settle_gen` already bumps
       # on every DOM mutation / URL change (`V8Runtime#settle_gen`),
       # so this only short-circuits genuinely idle loops.
-      def polling?
+      #
+      # (`grace` false: the page's work under way alone — what a modal waits on, which only a script raises: `modal_wait?`)
+      def polling?(grace: true)
         # Background-thread work (workers, EventSource, MessageBus long-poll) keeps the settle loop alive even when settle_gen
         # is otherwise idle — and an image fetch in flight that a document's load waits for, any document's of this isolate:
         # a frame's, whose container's `load` a wait is for, a pop-up's, whose `w.onload` its opener's is (`imagesHoldLoad`).
@@ -2989,7 +2991,7 @@ module Capybara
           # Treat as idle for this poll; if a fresh timer fires later
           # the next poll's settle_gen check will resume polling.
           false
-        elsif @polling_grace && @polling_grace > 0
+        elsif grace && @polling_grace && @polling_grace > 0
           @polling_grace -= 1
           true
         else
@@ -3008,13 +3010,24 @@ module Capybara
       # expression), and once more as the wait runs out (`wait: 0`, the last try), and neither sleeps — a step then would
       # move the page under a matcher that only looks at it. Anything else the page is asked first — a find, a command,
       # a step — takes the debt back, so only the retry interval's sleep pays it.
-      def retry_wait?
-        return false unless polling?
+      def retry_wait?(grace: true)
+        return false unless polling?(grace: grace)
 
         @retry_owes_step = @runtime.clock == @clock_at_look
         @clock_at_look   = @runtime.clock
         true
       end
+
+      # …and a modal's (`Driver#run_modal`), which only a script raises. The grace a matcher's re-read is given once the
+      # page changed or an action ended (`polling?`) runs none, so a modal's wait spends it only while something the
+      # page's work under way does not show may still run one: a channel the server pushes through (an event stream, a
+      # WebSocket), an image fetch in flight (its `load` / `error`, whatever load it holds), a worker alive (a shared one's
+      # reply over a port, a service worker's to its clients). A click whose Turbo visit rendered a page that raises
+      # nothing left Avo's `accept_alert { click_on 'Go back' }` sitting out its whole wait on that grace.
+      def modal_wait? = retry_wait?(grace: script_may_arrive?)
+
+      # (…the channels and workers among the threads that revive an idle page from outside its event loop: `cross_thread_actors?`)
+      private def script_may_arrive? = cross_thread_actors? || image_fetches_pending? || sw_registered?
 
       # A matcher's sleep between two tries over (`SleepHook`): the step it owes the page, if any (`retry_wait?`) — never
       # from inside a call of the host's into the window or a step under way, which a step must not nest in.
