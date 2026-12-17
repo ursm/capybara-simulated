@@ -102,9 +102,55 @@ module Capybara
         end
       end
       # …and what the map takes of it (`H_MODULE_TAKE`'s answer): its requests `[specifier, type, …]`, each its `type`
-      # import attribute — none of a synthetic one's.
-      def self.module_requests(m)
-        m.requests.flat_map {|specifier, attributes| [specifier, attributes['type']] }
+      # import attribute — none of a synthetic one's (a module of type `type` other than JavaScript's). A JavaScript
+      # module's are its source text's (ECMA-262 ModuleRequests), the same for every record made of it: those of a
+      # `source` a memo keeps are asked of V8 once (`text_facts`) — the asset cache answers every page with the one
+      # object, and a page of a few hundred modules asked each a crossing.
+      def self.module_requests(m, source, type)
+        return [] unless type.to_i.zero?
+        return requests_of(m) unless (facts = text_facts(source))
+
+        facts.fetch(:requests) { facts[:requests] = requests_of(m).freeze }
+      end
+      def self.requests_of(m) = m.requests.flat_map {|specifier, attributes| [specifier, attributes['type']] }
+
+      # Whether a response of `source` and Content-Type `content_type` may be the module script of module type `type`
+      # its request of `integrity` metadata asked for (`Native.module_response`): its MIME type its type's, its bytes
+      # matching the metadata — the digest of a megabyte bundle worked out once per `source` a memo keeps rather than
+      # once a page, as its requests are.
+      def self.module_response?(source, content_type, type, integrity)
+        facts = text_facts(source) unless integrity.empty?
+        return Native.module_response(source, content_type, type, integrity) unless facts
+
+        key = [content_type, type, integrity]
+        facts.fetch(key) { facts[key] = Native.module_response(source, content_type, type, integrity) }
+      end
+      # What is worked out of a module's source by its identity — its requests (`module_requests`), whether it answers a
+      # request (`module_response?`) — where the source is one a memo keeps, which the memo froze (Browser#asset_kept):
+      # those of the latest sources asked about, as many as TEXT_FACTS_KEPT and TEXT_FACTS_BYTES, the oldest let go of
+      # first; nil for any other source, made for the one record (an inline module's, a service worker's answer). The
+      # process's, which every driver's cache hands its objects to. (A WeakMap would hold the facts as weakly as their
+      # source, and WeakKeyMap keys a String by its contents, hashing the megabytes this saves reading.)
+      TEXT_FACTS_KEPT  = 1024
+      TEXT_FACTS_BYTES = 32 << 20
+      @text_facts       = {}.compare_by_identity
+      @text_facts_bytes = 0
+      @text_facts_lock  = Mutex.new
+      def self.text_facts(source)
+        return unless source.is_a?(String) && source.frozen?
+
+        @text_facts_lock.synchronize do
+          if (facts = @text_facts.delete(source))
+            @text_facts[source] = facts
+          else
+            @text_facts[source] = facts = {}
+            @text_facts_bytes += source.bytesize
+            while @text_facts.size > TEXT_FACTS_KEPT || (@text_facts_bytes > TEXT_FACTS_BYTES && @text_facts.size > 1)
+              @text_facts_bytes -= @text_facts.shift[0].bytesize
+            end
+          end
+          facts
+        end
       end
 
       # The type an `import()` is of — its `type` import attribute's, nil for none — or, where its attributes name a key no

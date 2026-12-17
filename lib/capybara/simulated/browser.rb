@@ -4035,6 +4035,12 @@ module Capybara
         # `rack_fetch_body`)
         text  = RuntimeShared.utf8_text(body)
         bytes = fetched[:bytes] || (body.b if text.b != body.b)
+        # (…frozen where a memo keeps them: every page that asks is answered with these very objects, which what is worked
+        # out of a module's text is kept by — `RuntimeShared.text_facts`)
+        unless fetched[:no_store]
+          text.freeze
+          bytes&.freeze
+        end
         @asset_memos.keep(request.document, request.memo_key, [text, meta, bytes]) if request.document && !fetched[:no_store]
         # (…and by the cache, with the responses it stored for the fetch, where it stored every one: `durable_source`)
         kept = !fetched[:no_store] && @http_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list])
@@ -8288,7 +8294,7 @@ module Capybara
       # module type and integrity metadata, when it began on the page's clock, `started`, and the consumer kind its
       # Resource Timing entry is filed as, `initiator`): what came in — `{source:, base:}`, the module's source bytes and
       # its base URL (its response's URL), its Resource Timing entry noted (`take_module_rt`, timed from its beginning to
-      # `now` on the page's clock) — where the engine finds it may be the module (`Native.module_response`: its integrity
+      # `now` on the page's clock) — where the engine finds it may be the module (`RuntimeShared.module_response?`: its integrity
       # matched, its MIME type its type's); nil where none came in, or none it may be — or, a controlling worker letting it
       # through to a server that takes time, how many milliseconds later it lands (`module_passthrough`).
       def module_fetch_take(r)
@@ -8334,7 +8340,7 @@ module Capybara
           content_type = meta&.dig('headers', 'content-type')
           base = meta&.[]('url').to_s.empty? ? url : meta['url']
         end
-        return nil unless source && Native.module_response(source, Array(content_type).join(', '), r['type'].to_i, r['integrity'].to_s)
+        return nil unless source && RuntimeShared.module_response?(source, Array(content_type).join(', '), r['type'].to_i, r['integrity'].to_s)
 
         note_module_source_map(url, source)
         {source: source, base: base}

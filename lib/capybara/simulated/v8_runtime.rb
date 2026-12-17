@@ -1576,7 +1576,7 @@ module Capybara
         end
         id = (@module_record_seq += 1)
         module_table(target)[:records][id] = m
-        [id, RuntimeShared.module_requests(m), base, m.script_id]
+        [id, RuntimeShared.module_requests(m, source, type), base, m.script_id]
       rescue RustyRacer::ParseError => e
         RuntimeShared.module_error(e.message, base)
       end

@@ -128,7 +128,7 @@ module Capybara
         })
         @ctx.attach('@moduleFetchTake', ->(r) {
           source, base, content_type = @fetched.delete(r['id'].to_i)
-          next nil unless source && Native.module_response(source, content_type.to_s, r['type'].to_i, r['integrity'].to_s)
+          next nil unless source && RuntimeShared.module_response?(source, content_type.to_s, r['type'].to_i, r['integrity'].to_s)
 
           module_record(source, base.to_s, r['type'], r['plan'])
         })
@@ -139,7 +139,7 @@ module Capybara
         end
         id = (@module_seq += 1)
         @modules[:records][id] = m
-        [id, RuntimeShared.module_requests(m), base, m.script_id]
+        [id, RuntimeShared.module_requests(m, source, type), base, m.script_id]
       rescue RustyRacer::ParseError => e
         RuntimeShared.module_error(e.message, base)
       end

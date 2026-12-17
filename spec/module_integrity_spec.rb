@@ -31,6 +31,25 @@ RSpec.describe 'module script integrity' do
     expect(title_of(%(<script type="module" integrity="#{SRI_MODULE_BAD}" src="/m.js" onerror="document.title += 'e'"></script>))).to eq('te')
   end
 
+  # …its verdict worked out once of a body the session's cache answers every visit with (RuntimeShared.text_facts), and
+  # again for other metadata: the same bytes refused by it
+  it 'checks the body the cache keeps once per metadata, the next visit answered as the first' do
+    app = ->(env) {
+      next [200, {'content-type' => 'text/javascript', 'cache-control' => 'max-age=600'}, [SRI_MODULE_BODY]] if env['PATH_INFO'] == '/m.js'
+
+      integrity = env['PATH_INFO'] == '/bad' ? SRI_MODULE_BAD : SRI_MODULE_GOOD
+      [200, {'content-type' => 'text/html'}, [%(<!DOCTYPE html><title>t</title><script type="module" integrity="#{integrity}" src="/m.js" onerror="document.title += 'e'"></script>)]]
+    }
+    s = simulated_session(app)
+    allow(Capybara::Simulated::Native).to receive(:module_response).and_call_original
+    titles = %w[/ / /bad /bad].map {|path|
+      s.visit path
+      s.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(document.title), 100)')
+    }
+    expect(titles).to eq(%w[tm tm te te])
+    expect(Capybara::Simulated::Native).to have_received(:module_response).twice
+  end
+
   # (…its graph none, the inline script's `error` fired: HTML "execute the script element" of a null result)
   it "checks an import against its import map's integrity" do
     map = %(<script type="importmap">{"imports": {"m": "/m.js"}, "integrity": {"/m.js": "#{SRI_MODULE_BAD}"}}</script>)
