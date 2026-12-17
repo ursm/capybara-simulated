@@ -25,6 +25,9 @@ use style::dom::{DummyElementContext, LayoutIterator, NodeInfo, OpaqueNode, TDoc
 use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::device::Device;
 use style::media_queries::{MediaList, MediaType};
+use style::invalidation::element::element_wrapper::ElementSnapshot;
+use style::invalidation::element::invalidator::{InvalidationResult, SiblingTraversalMap};
+use style::invalidation::element::relative_selector::{DomMutationOperation, RelativeSelectorInvalidator};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::parser::ParserContext;
 use style::properties::animated_properties::AnimationValue;
@@ -236,8 +239,12 @@ pub(crate) struct StyleEngine {
     // Each shadow root's own sheets (its `<style>` elements and adopted sheets), and whether they changed since
     // their cascade data was built.
     shadow_styles: std::collections::HashMap<NodeId, ShadowStyles>,
-    // Whether any sheet (a shadow root's included) has a `:has()`, as of the last flush.
+    // Whether any sheet (a shadow root's included) has a `:has()`, as of the last flush — and whether one is a
+    // `:host(:has(…))`, or one's argument has an `:empty`, an edge or an `:nth-*()` (`ts_state_to_selector`): what the
+    // relative selector invalidation does not take up, so a change it would have to see restyles the whole document.
     has_relative: bool,
+    relative_host: bool,
+    relative_structure: bool,
     // The arena's `state_epoch` when the element states were last compared — and its pointer marks' run (`PointerMarks`)
     // as it was then: where it began, and how many of its elements were looked at.
     scanned_epoch: u64,
@@ -617,6 +624,8 @@ impl StyleEngine {
             rules_changed: true,
             shadow_styles: Default::default(),
             has_relative: false,
+            relative_host: false,
+            relative_structure: false,
             scanned_epoch: u64::MAX,
             scanned_marks: (0, 0),
             quirks_sheet: ua.quirks,
@@ -1017,8 +1026,11 @@ impl StyleEngine {
             let relative = |data: &style::stylist::CascadeData| {
                 data.relative_selector_invalidation_map().len() != 0 || data.relative_invalidation_map_attributes().used
             };
-            self.has_relative = self.stylist.iter_origins().any(|(data, _)| relative(data))
-                || self.shadow_styles.values().any(|s| s.host_has || relative(&s.styles.data));
+            let all = || self.stylist.iter_origins().map(|(data, _)| data).chain(self.shadow_styles.values().map(|s| &*s.styles.data));
+            self.relative_host = self.shadow_styles.values().any(|s| s.host_has);
+            self.has_relative = self.relative_host || all().any(relative);
+            self.relative_structure =
+                self.relative_host || all().any(|data| !data.relative_invalidation_map_attributes().ts_state_to_selector.is_empty());
             let page = self.stylist.iter_origins().filter(|(_, origin)| *origin == Origin::Author).map(|(data, _)| data);
             let data: Vec<&style::stylist::CascadeData> = page.chain(self.shadow_styles.values().map(|s| &*s.styles.data)).collect();
             self.lazy_ruled = STYLE_ANIMATED
@@ -1030,6 +1042,12 @@ impl StyleEngine {
                 .collect();
         }
         self.snapshot_moved_states(arena);
+        if self.has_relative && !self.restyle_all {
+            let changed: Vec<NodeId> = self.snapshots.keys().map(|opaque| node_of(opaque.0)).collect();
+            for id in changed {
+                self.invalidate_relative_for_changes(arena, id);
+            }
+        }
         let restyle_all = std::mem::take(&mut self.restyle_all);
         let flags = match std::mem::take(&mut self.rules_changed) {
             true => TraversalFlags::ForCSSRuleChanges,
@@ -1244,15 +1262,19 @@ impl StyleEngine {
         self.scanned_epoch = arena.state_epoch;
         self.scanned_marks = (marks.from, marks.ids.len());
         let this: *const StyleEngine = self;
+        let has_relative = self.has_relative;
         let snapshots = &mut self.snapshots;
-        let mut moved = false;
         in_arena(arena, this, || {
             for id in candidates {
                 let Some(slot) = arena.existing_style_slot(id) else { continue };
+                let el = StyleNode::new(arena, id);
+                // (…one nothing styles has a state only a `:has()` that searched it reads, which it is held against for)
                 if unsafe { &*slot.data.get() }.is_none() {
+                    if has_relative && slot.selector_flags.get().intersects(SEARCHED) {
+                        note_moved_state(snapshots, el, slot);
+                    }
                     continue;
                 }
-                let el = StyleNode::new(arena, id);
                 // (…a filtered option's hint moved: its own style is all it reaches)
                 let filtered = arena.is_filtered(id);
                 if filtered != slot.styled_filtered.get() {
@@ -1260,22 +1282,13 @@ impl StyleEngine {
                     mark_ancestors_dirty(el);
                     hint_element(el, RestyleHint::RESTYLE_SELF);
                 }
-                let before = slot.styled_state.get();
-                if el.state() == before {
+                if !note_moved_state(snapshots, el, slot) {
                     continue;
                 }
-                moved = true;
-                snapshots.entry(TNode::opaque(&el)).or_default().state.get_or_insert(before);
-                // (…and the state it is now is the one the snapshot is held against from here: the restyle that follows
-                // may not reach the element itself — a `:checked ~ .panel` restyles its sibling alone — and a state left
-                // at its old value reads as unmoved when it flips BACK, so nothing is restyled for that)
-                slot.styled_state.set(el.state());
-                slot.has_snapshot.set(true);
                 mark_ancestors_dirty(el);
                 restyle_nth_of_siblings(el);
             }
         });
-        self.restyle_all |= moved && self.has_relative;
     }
 
     // The attributes `names` of `id` are about to change: the element is snapshotted as it stands, and the level the
@@ -1290,28 +1303,29 @@ impl StyleEngine {
         // (…a `:has()` reads it styled or not: an element nothing styles — under a `display: none`, or a host's light
         // child no slot takes — still decides the match of one above it)
         let styled = arena.existing_style_slot(id).is_some_and(|slot| unsafe { &*slot.data.get() }.is_some());
-        self.restyle_all |= self.relative_reads_attributes(names, !styled);
+        self.restyle_all |= self.relative_reads_attributes_unseen(names);
         let Some(node) = arena.get(id) else { return };
         if node.is_html_named("source") {
             if let Some(picture) = arena.parent_of(id) {
                 self.restyle_picture_images(arena, picture);
             }
         }
-        let Some(slot) = arena.existing_style_slot(id).filter(|_| styled) else { return };
+        // (…one nothing styles snapshotted all the same where a `:has()` searched it: what the change makes of the anchors
+        // above it is held against the snapshot, `invalidate_relative_for_changes`)
+        if !styled {
+            if self.has_relative && !self.restyle_all {
+                self.snapshot_unstyled(arena, id, names);
+            }
+            return;
+        }
+        let Some(slot) = arena.existing_style_slot(id) else { return };
         let this: *const StyleEngine = self;
         let snapshots = &mut self.snapshots;
         in_arena(arena, this, || {
             let el = StyleNode::new(arena, id);
-            let snapshot = snapshots.entry(TNode::opaque(&el)).or_default();
-            if snapshot.attrs.is_none() {
-                snapshot.attrs = Some(node.attributes.iter().map(|(k, v)| snapshot_attr(node, k, v)).collect());
-            }
+            snapshot_attributes(snapshots, el, node, names);
             let mut hint = RestyleHint::empty();
             for &name in names {
-                snapshot.changed_attrs.push(LocalName::from(name));
-                snapshot.id_changed |= name == "id";
-                snapshot.class_changed |= name == "class";
-                snapshot.other_attributes_changed |= name != "id" && name != "class";
                 hint |= match name {
                     "style" => RestyleHint::RESTYLE_STYLE_ATTRIBUTE,
                     "lang" | "dir" | "xml:lang" | "exportparts" | "cellpadding" => RestyleHint::restyle_subtree(),
@@ -1343,36 +1357,214 @@ impl StyleEngine {
         });
     }
 
-    // Whether a `:has()` can read an attribute named in `names`: a class or an id where its argument names any, another
-    // attribute where one names THAT one (`relative_selector_invalidation_map`, by its LOCAL name — `xlink:href` is
-    // `[xlink|href]`'s `href`), a `lang` / `dir` always (`:lang()` and `:dir()` read them through no attribute
-    // selector), and anything under a `:host(:has(…))`, which no map records. And on an element nothing styles
-    // (`unstyled`), any attribute a state can read (`dom::attribute_reads_state` — not a class, a style, a `data-*` or
-    // an `aria-*`) where an argument reads an element STATE: `checked`, `disabled`, `placeholder`, `form`… move one,
-    // and `snapshot_moved_states` sees a moved state only on an element it styled before.
-    // Every write restyled the whole document on a page with any `:has()` — a `data-*` attribute written under a
-    // `display: none` 300 times was 4x the page's time — though no argument can read one it does not name.
-    fn relative_reads_attributes(&self, names: &[&str], unstyled: bool) -> bool {
-        if !self.has_relative {
-            return false;
+    // Whether an attribute write in `names` can move a `:has()`'s match where the relative selector invalidation cannot see
+    // it (`invalidate_relative_for_changes`): a `lang` / `dir` (`:lang()` and `:dir()` read them through no attribute
+    // selector, and reach every descendant), and anything under a `:host(:has(…))`, which no map records. Those restyle
+    // the whole document.
+    fn relative_reads_attributes_unseen(&self, names: &[&str]) -> bool {
+        self.has_relative && (self.relative_host || names.iter().any(|&n| matches!(n, "lang" | "xml:lang" | "dir")))
+    }
+
+    // `id`, which nothing styles, snapshotted before its attributes `names` change as a styled one is, with no hint: the
+    // traversal has nothing of it to restyle, the snapshot is what the anchors a `:has()` searched it from are held
+    // against. Only where a `:has()` did search it (its selector flags say so); a state the write moves is
+    // `snapshot_moved_states`'s, as any other move of one.
+    fn snapshot_unstyled(&mut self, arena: &RealmArena, id: NodeId, names: &[&str]) {
+        let Some(node) = arena.get(id) else { return };
+        let Some(slot) = arena.style_slot(id) else { return };
+        if !slot.selector_flags.get().intersects(SEARCHED) {
+            return;
         }
-        if self.shadow_styles.values().any(|s| s.host_has) {
-            return true;
-        }
-        let reads = |data: &style::stylist::CascadeData| {
-            let map = data.relative_selector_invalidation_map();
-            (unstyled && !map.state_affecting_selectors.is_empty() && names.iter().any(|&name| crate::dom::attribute_reads_state(name)))
-                || names.iter().any(|&name| match name {
-                    "class" => !map.class_to_selector.is_empty(),
-                    "id" => !map.id_to_selector.is_empty(),
-                    "lang" | "xml:lang" | "dir" => true,
-                    _ => {
-                        let local = name.rsplit(':').next().unwrap_or(name);
-                        map.other_attribute_affecting_selectors.contains_key(&LocalName::from(local))
+        let this: *const StyleEngine = self;
+        let snapshots = &mut self.snapshots;
+        in_arena(arena, this, || {
+            snapshot_attributes(snapshots, StyleNode::new(arena, id), node, names);
+        });
+        slot.has_snapshot.set(true);
+    }
+
+    // The `:has()` anchors whose match a change of `id` since its snapshot can have flipped, invalidated (Firefox's
+    // `Servo_StyleSet_MaybeInvalidateRelativeSelector{ID,Class,Attribute,State}Dependency`): the dependencies of the
+    // ids, the classes and the attributes that changed and of the states that moved, held against the snapshot on the way
+    // up the search path to each anchor — the relative selector invalidation, where a change a `:has()` can read restyled
+    // the whole document.
+    fn invalidate_relative_for_changes(&self, arena: &RealmArena, id: NodeId) {
+        in_arena(arena, self, || {
+            let el = StyleNode::new(arena, id);
+            let Some(snapshot) = self.snapshots.get(&el) else { return };
+            let moved = snapshot.state.map_or(ElementState::empty(), |was| was ^ el.state());
+            // (…the ids and the classes it gained or lost, and the attributes written)
+            let mut ids: Vec<Atom> = Vec::new();
+            let mut classes: Vec<Atom> = Vec::new();
+            if snapshot.has_attrs() {
+                let now = TElement::id(&el);
+                if snapshot.id_changed() && snapshot.id_attr() != now {
+                    ids.extend(snapshot.id_attr().cloned());
+                    ids.extend(now.cloned());
+                }
+                if snapshot.class_changed() {
+                    let (mut was, mut is) = (Vec::new(), Vec::new());
+                    snapshot.each_class(|c| was.push(c.0.clone()));
+                    TElement::each_class(&el, |c| is.push(c.0.clone()));
+                    classes.extend(was.iter().filter(|c| !is.contains(c)).cloned());
+                    classes.extend(is.iter().filter(|c| !was.contains(c)).cloned());
+                }
+            }
+            let attrs = &snapshot.changed_attrs;
+            if moved.is_empty() && ids.is_empty() && classes.is_empty() && attrs.is_empty() {
+                return;
+            }
+            relative_invalidator(el, self.stylist.quirks_mode(), Some(&self.snapshots), SiblingTraversalMap::default()).invalidate_relative_selectors_for_this(
+                &self.stylist,
+                |element, scope, data, quirks_mode, collector| {
+                    let map = data.relative_selector_invalidation_map();
+                    for id in &ids {
+                        for dependency in map.id_to_selector.get(id, quirks_mode).into_iter().flatten() {
+                            collector.add_dependency(dependency, *element, scope);
+                        }
                     }
-                })
-        };
-        self.stylist.iter_origins().any(|(data, _)| reads(data)) || self.shadow_styles.values().any(|s| reads(&s.styles.data))
+                    for class in &classes {
+                        for dependency in map.class_to_selector.get(class, quirks_mode).into_iter().flatten() {
+                            collector.add_dependency(dependency, *element, scope);
+                        }
+                    }
+                    for name in attrs {
+                        for dependency in map.other_attribute_affecting_selectors.get(name).into_iter().flatten() {
+                            collector.add_dependency(dependency, *element, scope);
+                        }
+                    }
+                    if !moved.is_empty() {
+                        map.state_affecting_selectors.lookup_with_additional(*element, quirks_mode, None, &[], moved, |dependency| {
+                            if dependency.state.intersects(moved) {
+                                collector.add_dependency(&dependency.dep, *element, scope);
+                            }
+                            true
+                        });
+                    }
+                },
+            );
+        });
+    }
+
+    // `id`, an element just inserted, and the `:has()` anchors its arrival can flip (Firefox's
+    // `Servo_StyleSet_MaybeInvalidateRelativeSelectorForInsertion`): none unless it landed on a search path — under an
+    // element a `:has()` searched the descendants of, after one it searched the siblings of; and where it landed between two
+    // siblings, what it parted (`.a:has(+ .b)` with `.a + new + .b`) as well.
+    fn invalidate_relative_for_insertion(&self, arena: &RealmArena, id: NodeId) {
+        in_arena(arena, self, || {
+            let el = StyleNode::new(arena, id);
+            let (prev, next) = (selectors::Element::prev_sibling_element(&el), selectors::Element::next_sibling_element(&el));
+            let inherited = inherited_search_path(selectors::Element::parent_element(&el), prev);
+            if inherited.is_empty() {
+                return;
+            }
+            if let (Some(prev), Some(next)) = (prev, next) {
+                if !prev.relative_selector_search_direction().is_empty() {
+                    selectors::Element::apply_selector_flags(&el, ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING);
+                    let before = selectors::Element::prev_sibling_element(&prev);
+                    self.invalidate_relative_side_effect(prev, SiblingTraversalMap::new(prev, before, Some(next)), DomMutationOperation::SideEffectPrevSibling);
+                    let after = selectors::Element::next_sibling_element(&next);
+                    self.invalidate_relative_side_effect(next, SiblingTraversalMap::new(next, Some(prev), after), DomMutationOperation::SideEffectNextSibling);
+                }
+            }
+            relative_invalidator(el, self.stylist.quirks_mode(), None, SiblingTraversalMap::default()).invalidate_relative_selectors_for_dom_mutation(
+                true,
+                &self.stylist,
+                inherited,
+                DomMutationOperation::Insert,
+            );
+        });
+    }
+
+    // `id`, an element about to leave its parent, and the `:has()` anchors its leaving can flip (Firefox's
+    // `Servo_StyleSet_MaybeInvalidateRelativeSelectorForRemoval`): none unless a `:has()` searched it; and the two
+    // siblings it parted, as an insertion's.
+    fn invalidate_relative_for_removal(&self, arena: &RealmArena, id: NodeId) {
+        in_arena(arena, self, || {
+            let el = StyleNode::new(arena, id);
+            let direction = el.relative_selector_search_direction();
+            if direction.is_empty() {
+                return;
+            }
+            let (prev, next) = (selectors::Element::prev_sibling_element(&el), selectors::Element::next_sibling_element(&el));
+            let inherited = inherited_search_path(selectors::Element::parent_element(&el), prev);
+            if inherited.is_empty() {
+                return;
+            }
+            // (…the next sibling takes up the search where it may have been the element that matched)
+            if let Some(next) = next {
+                selectors::Element::apply_selector_flags(&next, direction);
+            }
+            if let (Some(prev), Some(next)) = (prev, next) {
+                let before = selectors::Element::prev_sibling_element(&prev);
+                self.invalidate_relative_side_effect(prev, SiblingTraversalMap::new(prev, before, Some(next)), DomMutationOperation::SideEffectPrevSibling);
+                let after = selectors::Element::next_sibling_element(&next);
+                self.invalidate_relative_side_effect(next, SiblingTraversalMap::new(next, Some(prev), after), DomMutationOperation::SideEffectNextSibling);
+            }
+            relative_invalidator(el, self.stylist.quirks_mode(), None, SiblingTraversalMap::default()).invalidate_relative_selectors_for_dom_mutation(
+                true,
+                &self.stylist,
+                inherited,
+                DomMutationOperation::Remove,
+            );
+        });
+    }
+
+    // The changes in `id`'s subtree that wait for the next restyle — the attributes written and the states moved since the
+    // last — taken up while it still stands where a `:has()` searched it, before it leaves (their snapshots go with it,
+    // `node_left`): Firefox invalidates for each as it is made. Only those a `:has()` searched — none at all where no
+    // `:has()` searched `id`, and none under an element of the subtree no search reached: a search flags each element
+    // it passes, a parent before its children, and the anchors in the subtree leave with it.
+    fn invalidate_relative_for_pending(&mut self, arena: &RealmArena, id: NodeId) {
+        let this: *const StyleEngine = self;
+        let snapshots = &mut self.snapshots;
+        let pending = in_arena(arena, this, || {
+            if StyleNode::new(arena, id).relative_selector_search_direction().is_empty() {
+                return Vec::new();
+            }
+            let mut pending = Vec::new();
+            let mut stack = vec![id];
+            while let Some(n) = stack.pop() {
+                let Some(node) = arena.get(n) else { continue };
+                let Some(slot) = arena.existing_style_slot(n) else { continue };
+                if !slot.selector_flags.get().intersects(SEARCHED) {
+                    continue;
+                }
+                stack.extend(node.children.iter().copied());
+                if note_moved_state(snapshots, StyleNode::new(arena, n), slot) || slot.has_snapshot.get() {
+                    pending.push(n);
+                }
+            }
+            pending
+        });
+        for n in pending {
+            self.invalidate_relative_for_changes(arena, n);
+        }
+    }
+
+    // …the sibling `el` of one inserted or removed, as the siblings are with it gone (`map`).
+    fn invalidate_relative_side_effect<'a>(&'a self, el: StyleNode<'a>, map: SiblingTraversalMap<StyleNode<'a>>, operation: DomMutationOperation) {
+        relative_invalidator(el, self.stylist.quirks_mode(), None, map).invalidate_relative_selectors_for_dom_mutation(false, &self.stylist, ElementSelectorFlags::empty(), operation);
+    }
+
+    // The elements `nodes` were inserted (those of them still where they landed): the `:has()` anchors that can see them
+    // invalidated, or everything restyled where an anchor can see a child list as such (`relative_structure`).
+    pub(crate) fn nodes_inserted(&mut self, arena: &RealmArena, nodes: &[NodeId]) {
+        self.guarded(|engine| engine.nodes_inserted_unguarded(arena, nodes));
+    }
+    fn nodes_inserted_unguarded(&mut self, arena: &RealmArena, nodes: &[NodeId]) {
+        if !self.has_relative || self.restyle_all {
+            return;
+        }
+        if self.relative_structure {
+            self.restyle_all = true;
+            return;
+        }
+        for &n in nodes {
+            if arena.is_element(n) && arena.parent_of(n).is_some() {
+                self.invalidate_relative_for_insertion(arena, n);
+            }
+        }
     }
 
     // `parent`'s children changed (an insertion, a removal, a text node's data): what its children's selectors
@@ -1443,15 +1635,21 @@ impl StyleEngine {
                 unsafe { host.set_dirty_descendants() };
             }
         });
-        self.restyle_all |= self.has_relative;
+        // (…what a `:has()` sees of the elements that came or went is `nodes_inserted`'s and `node_left`'s)
+        self.restyle_all |= self.has_relative && self.relative_structure;
     }
 
     // `id` leaves where it was — out of the document, out of its slot, or on its way somewhere else — and its subtree's
-    // styles go with it (Firefox clears them on unbind): what it is styled as next is decided where it lands.
+    // styles go with it (Firefox clears them on unbind): what it is styled as next is decided where it lands. The
+    // `:has()` anchors that searched it see it go first, while it still stands where they searched it.
     pub(crate) fn node_left(&mut self, arena: &RealmArena, id: NodeId) {
         self.guarded(|engine| engine.node_left_unguarded(arena, id));
     }
     fn node_left_unguarded(&mut self, arena: &RealmArena, id: NodeId) {
+        if self.has_relative && !self.restyle_all && arena.is_element(id) && arena.parent_of(id).is_some() {
+            self.invalidate_relative_for_pending(arena, id);
+            self.invalidate_relative_for_removal(arena, id);
+        }
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             let Some(node) = arena.get(n) else { continue };
@@ -3113,6 +3311,66 @@ fn restyle_nth_of_siblings(el: StyleNode) {
     }
 }
 
+// The selector flags of an element a `:has()` searched, either way.
+const SEARCHED: ElementSelectorFlags = ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING;
+
+// A relative selector invalidation from `el` — of the changes `snapshots` hold, or of a DOM mutation, as `map` has the
+// siblings around it — whose anchors are told as `relative_invalidated` says.
+fn relative_invalidator<'a, 'b>(
+    el: StyleNode<'a>,
+    quirks_mode: QuirksMode,
+    snapshots: Option<&'b SnapshotMap>,
+    map: SiblingTraversalMap<StyleNode<'a>>,
+) -> RelativeSelectorInvalidator<'a, 'b, StyleNode<'a>> {
+    RelativeSelectorInvalidator {
+        element: el,
+        quirks_mode,
+        snapshot_table: snapshots,
+        invalidated: relative_invalidated,
+        sibling_traversal_map: map,
+        _marker: std::marker::PhantomData
+    }
+}
+
+// The search directions an element inserted under `parent` after `prev` takes up (Firefox's
+// `inherit_relative_selector_search_direction`): a `:has()` searching the parent's descendants searches it, and one
+// searching the previous sibling's later siblings — or their descendants — searches it too.
+fn inherited_search_path(parent: Option<StyleNode>, prev: Option<StyleNode>) -> ElementSelectorFlags {
+    let mut inherited = ElementSelectorFlags::empty();
+    if let Some(parent) = parent {
+        inherited |= parent.relative_selector_search_direction() & ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR;
+    }
+    if let Some(prev) = prev {
+        inherited |= prev.relative_selector_search_direction() & ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING;
+    }
+    inherited
+}
+
+// A `:has()` anchor `el` was invalidated as `result` says (Firefox's `process_relative_selector_invalidation_result`):
+// the traversal is told the way down to what it reaches, and an anchor an `:nth-child(… of S)` or a sibling combinator
+// reads from its siblings restyles them too.
+fn relative_invalidated(el: StyleNode, result: &InvalidationResult) {
+    if result.has_invalidated_siblings() {
+        if let Some(parent) = TElement::traversal_parent(&el) {
+            unsafe { parent.set_dirty_descendants() };
+            mark_ancestors_dirty(parent);
+        }
+        return;
+    }
+    if result.has_invalidated_descendants() {
+        unsafe { el.set_dirty_descendants() };
+    }
+    if result.has_invalidated_descendants() || result.has_invalidated_self() {
+        mark_ancestors_dirty(el);
+    }
+    if result.has_invalidated_self() && !result.has_invalidated_descendants() {
+        let slow = ElementSelectorFlags::HAS_SLOW_SELECTOR | ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS;
+        if let Some(parent) = selectors::Element::parent_element(&el).filter(|p| p.slot().selector_flags.get().intersects(slow)) {
+            hint_element(parent, RestyleHint::RESTYLE_DESCENDANTS);
+        }
+    }
+}
+
 // `el` is styled again as `hint` says, and the traversal is told the way down to it.
 fn hint_element(el: StyleNode, hint: RestyleHint) {
     if hint.is_empty() {
@@ -3160,6 +3418,39 @@ fn mark_ancestors_dirty(el: StyleNode) {
         unsafe { p.set_dirty_descendants() };
         cur = TElement::traversal_parent(&p);
     }
+}
+
+// `el` (`node`) snapshotted as it stands before its attributes `names` are written — unless it was since it was last
+// styled — and the names noted as written, by the local name a selector names them by (`[xlink|href]` is `href`'s),
+// once each.
+fn snapshot_attributes(snapshots: &mut SnapshotMap, el: StyleNode, node: &crate::dom::NodeData, names: &[&str]) {
+    let snapshot = snapshots.entry(TNode::opaque(&el)).or_default();
+    if snapshot.attrs.is_none() {
+        snapshot.attrs = Some(node.attributes.iter().map(|(k, v)| snapshot_attr(node, k, v)).collect());
+    }
+    for &name in names {
+        let local = LocalName::from(name.rsplit(':').next().unwrap_or(name));
+        if !snapshot.changed_attrs.contains(&local) {
+            snapshot.changed_attrs.push(local);
+        }
+        snapshot.id_changed |= name == "id";
+        snapshot.class_changed |= name == "class";
+        snapshot.other_attributes_changed |= name != "id" && name != "class";
+    }
+}
+
+// `el`'s state, snapshotted where it moved since `slot` last saw it — and the state it is now the one seen from here: the
+// restyle that follows may not reach the element itself (a `:checked ~ .panel` restyles its sibling alone), and a state
+// left at its old value reads as unmoved when it flips BACK. Whether it moved.
+fn note_moved_state(snapshots: &mut SnapshotMap, el: StyleNode, slot: &StyleSlot) -> bool {
+    let before = slot.styled_state.get();
+    if el.state() == before {
+        return false;
+    }
+    snapshots.entry(TNode::opaque(&el)).or_default().state.get_or_insert(before);
+    slot.styled_state.set(el.state());
+    slot.has_snapshot.set(true);
+    true
 }
 
 // One attribute of `node` as a snapshot holds it: its name and namespace, and its value — the id an atom and the
@@ -3806,6 +4097,11 @@ impl<'a> selectors::Element for StyleNode<'a> {
         let own = flags.for_self();
         if !own.is_empty() {
             let slot = self.slot();
+            // (…a `:has()` searching an element nothing styles is where its state starts being watched:
+            // `snapshot_moved_states` holds it against this one)
+            if own.intersects(SEARCHED) && !slot.selector_flags.get().intersects(SEARCHED) && unsafe { &*slot.data.get() }.is_none() {
+                slot.styled_state.set(self.state());
+            }
             slot.selector_flags.set(slot.selector_flags.get() | own);
         }
         // …on the parent NODE: a shadow tree's top-level children's go to the shadow root (`children_changed`).
@@ -4171,12 +4467,16 @@ impl<'a> TElement for StyleNode<'a> {
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
         self.slot().selector_flags.get().contains(flags)
     }
+    // The ways a `:has()` search passed the element — one that passed it as a descendant answered as a sibling's too.
+    // The relative selector invalidation's walk from a changed element up its ancestors to the earlier siblings of each
+    // (`:has(~ div .x)`) ends altogether at the first earlier sibling no sibling search passed, in the stylo this links,
+    // where servo/stylo goes on to the next ancestor: `.x` in the second child of the `div` reached nothing past its
+    // first child, which a search of the `div`'s subtree passed as a descendant alone. Each element the walk passes is
+    // asked only whether it anchors a `:has()`, which its flags answer.
     fn relative_selector_search_direction(&self) -> ElementSelectorFlags {
         let flags = self.slot().selector_flags.get();
-        if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING) {
+        if flags.intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR) {
             ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING
-        } else if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR) {
-            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR
         } else if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING) {
             ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING
         } else {

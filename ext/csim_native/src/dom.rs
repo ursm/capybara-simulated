@@ -4037,6 +4037,7 @@ fn import_node(
     );
     if let (Some(engine), Some(p)) = (engine, parent) {
         engine.children_changed(arena, p);
+        engine.nodes_inserted(arena, &[id]);
     }
     crate::node_handle::bind(scope, args.get(5), id, cid);
     set_nid(scope, &mut rv, id);
@@ -4207,6 +4208,7 @@ pub(crate) fn insert_nodes(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: N
                 engine.children_changed(arena, o);
             }
             engine.children_changed(arena, parent);
+            engine.nodes_inserted(arena, nodes);
         }
         if let Some(o) = old.filter(|&o| o != parent) {
             arena.children_removed(o);
@@ -4245,6 +4247,7 @@ pub(crate) fn insert_nodes(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: N
             engine.children_changed(arena, *o);
         }
         engine.children_changed(arena, parent);
+        engine.nodes_inserted(arena, &inserted);
     }
     for (o, _) in &left {
         arena.children_removed(*o);
