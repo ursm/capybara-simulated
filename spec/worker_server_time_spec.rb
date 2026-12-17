@@ -41,26 +41,30 @@ RSpec.describe "a worker's server time" do
   end
 
   # A nested worker's message its parent relays reaches the page at the time it was posted: the parent taking it as a
-  # message the window posts it is taken, its window's step waiting on it (Chrome `306@314`, rvmod `p_wrelT`).
+  # message the window posts it is taken, its window's step waiting on it (Chrome `306@314`, rvmod `p_wrelT`), not a poll
+  # interval later (csim was `316@416`) — each of them counting from the `Date` the child posted at, which none of the
+  # real time their scripts took before it is in.
   it "relays a nested worker's message as it was posted" do
-    files = {'/child.js' => "setTimeout(() => postMessage('ready'), 300);",
-             '/parent.js' => "new Worker('/child.js').onmessage = () => postMessage(String(performance.now() < 380));"}
+    files = {'/child.js' => 'setTimeout(() => postMessage(Date.now()), 300);',
+             '/parent.js' => "new Worker('/child.js').onmessage = (e) => postMessage([e.data, Date.now() - e.data < 50]);"}
     expect(log_of(<<~HTML, files)).to eq('t100 t300 true:true')
       <script>
-        new Worker('/parent.js').onmessage = (e) => { L.push(e.data + ':' + (performance.now() < 380)); setTimeout(done, 300); };
+        new Worker('/parent.js').onmessage = (e) => { L.push(e.data[1] + ':' + (Date.now() - e.data[0] < 50)); setTimeout(done, 300); };
       </script>
     HTML
   end
 
   # …and one its server answers at once runs at once, whatever task made it — a timer's, whose step ran on through the
-  # page's later timers before the worker was run (`ran` after `t100`, its `Date` 60 ms on), as Chrome's comes first.
+  # page's later timers before the worker was run (`ran` after `t100`, its `Date` 60 ms on), as Chrome's comes first. Its
+  # `Date` counted from the page's as `new Worker()` returned, where the worker's clock begins: none of the page's script
+  # before it, which a loaded machine stretched past 10 ms.
   it "runs at once a worker's script a timer's task made" do
     files = {'/w.js' => 'postMessage(Date.now());'}
     expect(log_of(<<~HTML, files)).to eq('ran:true t100 t300')
       <script>
         setTimeout(() => {
-          const made = Date.now();
-          new Worker('/w.js').onmessage = (e) => { L.push('ran:' + (e.data - made < 10)); setTimeout(done, 300); };
+          const w = new Worker('/w.js'), made = Date.now();
+          w.onmessage = (e) => { L.push('ran:' + (e.data - made < 10)); setTimeout(done, 300); };
         }, 40);
       </script>
     HTML
