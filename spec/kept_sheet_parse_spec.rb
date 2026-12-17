@@ -75,6 +75,19 @@ RSpec.describe 'Kept sheet parses across pages' do
     expect(styles(session)['background']).to eq('rgb(0, 255, 0)')
   end
 
+  it "resolves a URL CSSOM writes into a shared <style> against that page's own URL" do
+    session = simulated_session(app)
+    session.visit '/one/'
+    session.visit '/two/'
+    image = session.evaluate_script(<<~JS)
+      (() => {
+        document.styleSheets[1].insertRule('p { background-image: url(x.png) }', 1);
+        return getComputedStyle(document.getElementById('p')).backgroundImage;
+      })()
+    JS
+    expect(image).to end_with('/two/x.png")')
+  end
+
   # The import answering otherwise asks for one of its own, which lands a load task later — in place, in the rules of a
   # sheet that still shares the kept parse's: in the copy where CSSOM reached the sheet first, and never under rules
   # cached for that sheet before it landed.

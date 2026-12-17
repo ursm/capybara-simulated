@@ -70,6 +70,9 @@ pub(crate) struct StoredSheet {
     shared: bool,
     // …and, while its `@import`s are under way, what they answer, for the parse to be kept once they all have (`Track`).
     track: Option<Box<Track>>,
+    // …and the base URL it has where the parse it shares was made at another — a `<style>`'s that reads no URL, of
+    // another document's (`ParseKey::base`) — which the copy CSSOM takes is given (`own`).
+    rebase: Option<UrlExtraData>,
 }
 
 // A rule a CSSOM object names (cssom_rule.rs): one of a sheet's rules — the engine's own, its `Arc`s cloned in, so it
@@ -117,7 +120,8 @@ pub(crate) struct SheetStore {
 struct ParseKey {
     css_hash: u64,
     css_len: usize,
-    base: String,
+    // (…none for a `<style>`'s text that reads no URL, the same sheet whatever its document's URL: `reads_no_url`)
+    base: Option<String>,
     media: String,
     constructed: bool,
     quirks: bool,
@@ -241,6 +245,7 @@ impl SheetStore {
             located: false,
             shared: false,
             track: None,
+            rebase: None,
         };
         self.sheets.insert(id, stored);
         id
@@ -465,11 +470,12 @@ impl SheetStore {
         let key = ParseKey {
             css_hash: text_hash(&source.css),
             css_len: source.css.len(),
-            base: source.base.clone(),
+            base: (source.located || source.constructed || !reads_no_url(&source.css)).then(|| source.base.clone()),
             media: source.media.clone(),
             constructed: source.constructed,
             quirks,
         };
+        let key_base_free = key.base.is_none();
         let before = self.pending.borrow().len();
         let (sheet, asks, shared, track) = match self.parsed.get(&key) {
             Some(kept) if kept.imports.is_empty() => (kept.sheet.clone(), kept.asks, true, None),
@@ -518,6 +524,7 @@ impl SheetStore {
             }
         };
         self.asks_containers |= asks;
+        let rebase = key_base_free.then(|| UrlExtraData::from(url::Url::parse(&source.base).unwrap_or_else(|_| url::Url::parse("about:blank").unwrap())));
         StoredSheet {
             sheet,
             host_has: host_reads_descendants(&source.css),
@@ -534,6 +541,7 @@ impl SheetStore {
             located: false,
             shared,
             track,
+            rebase,
         }
     }
 
@@ -596,7 +604,7 @@ impl SheetStore {
         if !stored.shared {
             return None;
         }
-        let copy = DocumentStyleSheet(Arc::new((*stored.sheet.0).clone()));
+        let copy = DocumentStyleSheet(Arc::new(copy_of(&stored.sheet.0, stored.rebase.as_ref())));
         stored.shared = false;
         // (…the `@import`s under way, at any depth, land in the copy's rules: a sheet sharing a parse has fetched its own)
         let mut pending = self.pending.borrow_mut();
@@ -625,6 +633,29 @@ impl SheetStore {
     fn waiting_since(&self, before: usize) -> Vec<(String, Option<String>)> {
         self.pending.borrow()[before..].iter().map(|p| (p.url.clone(), p.referrer.clone())).collect()
     }
+}
+
+// A copy of `sheet` — a deep one, its `@import`s' sheets copied too — at `url` where given.
+fn copy_of(sheet: &Stylesheet, url: Option<&UrlExtraData>) -> Stylesheet {
+    let lock = sheet.shared_lock.clone();
+    let guard = lock.read();
+    let media = Arc::new(lock.wrap(sheet.media.read_with(&guard).clone()));
+    let contents = lock.wrap(sheet.contents.read_with(&guard).deep_clone(&lock, url, &guard));
+    let disabled = std::sync::atomic::AtomicBool::new(sheet.disabled.load(std::sync::atomic::Ordering::SeqCst));
+    drop(guard);
+    Stylesheet { contents, media, shared_lock: lock, disabled }
+}
+
+// Whether a sheet of `css` reads no URL: nothing in it that resolves against its base URL — no `url(` nor image
+// function (`image-set()`'s strings), no `@import`, no substitution (a `var()` or an `attr()`, whose value may be a
+// URL), and no escape, which could spell any of those — so that it is the same sheet whatever its base.
+fn reads_no_url(css: &str) -> bool {
+    const READS: [&[u8]; 6] = [b"url", b"image", b"var(", b"attr(", b"@import", b"\\"];
+    let bytes = css.as_bytes();
+    !(0..bytes.len()).any(|i| {
+        let first = bytes[i].to_ascii_lowercase();
+        READS.iter().any(|r| r[0] == first && bytes[i..].len() >= r.len() && bytes[i..i + r.len()].eq_ignore_ascii_case(r))
+    })
 }
 
 // `css` parsed as a sheet of `origin` at `url`, under `media`.
@@ -706,6 +737,9 @@ mod tests {
     fn link(css: &str) -> SheetSource {
         SheetSource { css: css.to_owned(), base: "http://h/a.css".to_owned(), media: String::new(), constructed: false, located: true }
     }
+    fn style(css: &str, base: &str) -> SheetSource {
+        SheetSource { css: css.to_owned(), base: base.to_owned(), media: String::new(), constructed: false, located: false }
+    }
     // The sheet of the store's sheet `id`, and its `@import` rule's sheet's rule count (None: none arrived).
     fn sheet_of(store: &SheetStore, id: u32) -> DocumentStyleSheet {
         store.get(id).unwrap().sheet.clone()
@@ -767,5 +801,25 @@ mod tests {
         assert_eq!(imported_rules(&store, &lock, b), Some(1));
         // (…and the parse kept before is as it was)
         assert_eq!(imported_rules(&store, &lock, a), Some(1));
+    }
+
+    // A `<style>` whose text reads no URL shares its parse across documents of other URLs; CSSOM's copy has its own.
+    #[test]
+    fn a_style_reading_no_url_shares_its_parse_across_documents() {
+        assert!(reads_no_url(":root { --a: 1, 2, 3 } p { color: red }"));
+        assert!(!reads_no_url("p { background: URL(x.png) }"));
+        assert!(!reads_no_url("p { background: image-set('x.png' 1x) }"));
+        assert!(!reads_no_url("p { color: var(--a) }"));
+        assert!(!reads_no_url("p { b\\61 ckground: u\\72l(x) }"));
+        let lock = SharedRwLock::new();
+        let mut store = SheetStore::default();
+        let (a, _) = store.make(&lock, &style("p { color: red }", "http://h/one"), false);
+        let (b, _) = store.make(&lock, &style("p { color: red }", "http://h/two"), false);
+        assert!(Arc::ptr_eq(&sheet_of(&store, a).0, &sheet_of(&store, b).0));
+        let (_, copy, _) = store.own(b).unwrap();
+        assert_eq!(copy.0.contents.read_with(&lock.read()).url_data.as_str(), "http://h/two");
+        let (c, _) = store.make(&lock, &style("p { color: var(--a) }", "http://h/one"), false);
+        let (d, _) = store.make(&lock, &style("p { color: var(--a) }", "http://h/two"), false);
+        assert!(!Arc::ptr_eq(&sheet_of(&store, c).0, &sheet_of(&store, d).0));
     }
 }
