@@ -815,22 +815,34 @@ impl StyleEngine {
         }
         // The same sheets again (a rebuild the rule set did not need) change nothing — but the sheets they are of, a
         // `<style>` given its text again (the same parse, another version), whose faces are new ones (`FaceIds`).
-        if sheets.len() == self.author.len() && sheets.iter().zip(&self.author).all(|(s, a)| Arc::ptr_eq(&s.sheet.0, &a.sheet.0)) {
+        let kept = self.author.len() <= sheets.len() && sheets.iter().zip(&self.author).all(|(s, a)| Arc::ptr_eq(&s.sheet.0, &a.sheet.0));
+        if kept {
             for (s, a) in sheets.iter().zip(&mut self.author) {
                 a.version = s.version;
             }
+        }
+        if kept && sheets.len() == self.author.len() {
             return;
         }
         let guard = self.lock.read();
-        for a in std::mem::take(&mut self.author) {
-            self.stylist.remove_stylesheet(a.sheet, &guard);
+        // (…sheets after the ones it has — a page's `<link>`s arriving one after another — are added to the rules it has,
+        // which stylo does without building those again, as Firefox's appended sheets are; any other change builds them
+        // all)
+        let added = if kept { self.author.len() } else { 0 };
+        if !kept {
+            for a in std::mem::take(&mut self.author) {
+                self.stylist.remove_stylesheet(a.sheet, &guard);
+            }
         }
-        for s in sheets {
+        for s in &sheets[added..] {
             self.stylist.append_stylesheet(s.sheet.clone(), &guard);
             self.author.push(AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located });
         }
         drop(guard);
-        self.sheets_changed();
+        match kept {
+            true => self.rules_moved(),
+            false => self.sheets_changed(),
+        }
     }
 
     // The engine cascades `new` where it cascaded `old` as the sheet of `version` (one CSSOM took a copy of its parse
@@ -884,11 +896,16 @@ impl StyleEngine {
             || self.shadow_styles.values().any(|shadow| shadow.sheets.iter().any(|a| Arc::ptr_eq(&a.sheet.0, &sheet.0)))
     }
 
-    // A sheet's rules moved under the engine — an `@import`ed one arrived, CSSOM edited one — so everything is styled
-    // again.
+    // A sheet's rules moved under the engine — an `@import`ed one arrived, CSSOM edited one — so the rules are built
+    // again, and everything is styled again.
     pub(crate) fn sheets_changed(&mut self) {
-        self.image_referrers = None;
         self.stylist.force_stylesheet_origins_dirty(OriginSet::all());
+        self.rules_moved();
+    }
+
+    // The rules the engine cascades are other ones now: everything is styled again.
+    fn rules_moved(&mut self) {
+        self.image_referrers = None;
         for shadow in self.shadow_styles.values_mut() {
             shadow.dirty = true;
         }

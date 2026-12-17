@@ -48,4 +48,42 @@ RSpec.describe 'author cascade' do
     JS
     expect(got).to eq(%w[55px 57px 58px 50px])
   end
+
+  # A sheet added after the ones the rules were built from is added to them, not built with them again: its rules come
+  # after theirs, its layers after theirs except a layer they named, its keyframes replace theirs — and a sheet taken
+  # out, or one put before them, builds them all again.
+  it 'cascades a sheet added after the others as if built with them' do
+    html = <<~HTML
+      <!DOCTYPE html>
+      <style>@layer base, top; @layer top { #t { width: 10px } } @layer base { #t { width: 20px; height: 1px } } @keyframes k { from { left: 1px } to { left: 1px } }</style>
+      <div id="t" style="animation: k 100s paused"></div>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const t = document.getElementById('t'), out = [];
+        const read = () => { const c = getComputedStyle(t); out.push([c.width, c.height, c.left].join(' ')); };
+        const add = (css, before) => {
+          const st = document.createElement('style');
+          st.textContent = css;
+          before ? document.head.insertBefore(st, document.head.firstChild) : document.head.appendChild(st);
+          return st;
+        };
+        read();
+        const a = add('@layer base { #t { width: 30px } } @layer extra { #t { height: 2px } }');
+        read();
+        const b = add('#t { height: 3px } @keyframes k { from { left: 4px } to { left: 4px } }');
+        read();
+        b.remove();
+        read();
+        add('#t { width: 50px }', true);
+        read();
+        a.remove();
+        read();
+        return out;
+      })()
+    JS
+    expect(got).to eq(['10px 1px 1px', '10px 2px 1px', '10px 3px 4px', '10px 2px 1px', '50px 2px 1px', '50px 1px 1px'])
+  end
 end
