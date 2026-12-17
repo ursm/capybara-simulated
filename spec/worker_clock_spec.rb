@@ -308,7 +308,7 @@ RSpec.describe 'Worker clock', engine_global: true do
 
   # …nor is its making any of its maker's time: the real time its spawn takes — its thread started, its isolate begun,
   # 10 ms at rest and 70 under load — is the host's, which a browser's `new Worker()` returns before. Counted as the
-  # page's script time, its `Date` read eight spawns' worth on (158 ms), and the timers it set before them ran that much
+  # page's script time, its clock read eight spawns' worth on (158 ms), and the timers it set before them ran that much
   # late, behind the clock its workers begin at: a worker's message posted past a 200 ms import ran ahead of the page's
   # 100 ms timer on a loaded machine.
   it "takes none of its maker's time to be made" do
@@ -319,6 +319,20 @@ RSpec.describe 'Worker clock', engine_global: true do
       window.spent = performance.now() - before;
     SCRIPT
     expect(session.evaluate_script('window.spent')).to be < 30
+  end
+
+  # …and nor is its terminating: the host joins its thread for a grace, then stops a busy one's script — a busy worker's
+  # read 51 ms on its terminator's clock.
+  it "takes none of its maker's time to be terminated" do
+    session = visit_page('postMessage(1); setTimeout(() => { for (;;) {} }, 0);', <<~SCRIPT)
+      w.onmessage = () => setTimeout(() => {
+        const before = performance.now();
+        w.terminate();
+        window.log.push(performance.now() - before);
+      }, 50);
+    SCRIPT
+    spent = poll_until { l = session.evaluate_script('window.log'); l.size >= 1 && l.last }
+    expect(spent).to be < 30
   end
 
   # What the host tells a worker of its own accord — the network going off line here, as a keepalive request's answer, a
