@@ -68736,6 +68736,17 @@ resource-timing/delivery-type.tentative.any.js:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+resource-timing/initiator-type/link.html:
+- name: The initiator type for <link manifest> must be 'link'
+  reason: 'The test asks for a fetch the spec does not: HTML `rel=manifest` says "When
+    a web application is not installed, the appropriate time to fetch and process the
+    linked resource for this link type is when the user agent deems it necessary. For
+    example, when the user chooses to install the web application." — the timing is the
+    user agent''s, and a test driver installs nothing, so it never fetches one (ursm
+    2026-12-17). Firefox 162 does not fetch it on load; Chrome 159 does, a `link` entry
+    in its Resource Timing (measured 2026-12-17). Where the spec leaves a behavior open
+    and the engines differ, the driver may take either (CLAUDE.md rule 1, its Caveat);
+    it takes Firefox''s. That no request is made: spec/link_manifest_spec.rb.'
 resource-timing/resource-timing-failed-fetch-web-bundle.tentative.html:
 - name: "[harness] ERROR"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

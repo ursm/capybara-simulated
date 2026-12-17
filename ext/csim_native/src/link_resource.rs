@@ -3,7 +3,7 @@
 // link_loads.rs's, its fetch subresource_obtain.rs's.
 
 use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena, STATE_LINK_MEDIA_SKIPPED};
-use crate::token_list::{link_types, LINK_ALTERNATE, LINK_MANIFEST, LINK_MODULEPRELOAD, LINK_PREFETCH, LINK_PRELOAD, LINK_STYLESHEET};
+use crate::token_list::{link_types, LINK_ALTERNATE, LINK_MODULEPRELOAD, LINK_PREFETCH, LINK_PRELOAD, LINK_STYLESHEET};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "linkMediaSkipped", link_media_skipped_op, context_id);
@@ -14,12 +14,14 @@ pub(crate) const PLAN_NONE: u32 = 0;
 pub(crate) const PLAN_FAIL: u32 = 1;
 pub(crate) const PLAN_FETCH: u32 = 2;
 // The resources a link obtains, by its link types (`link_plan`'s second answer): a style sheet, a prefetch, a module
-// preload, a preload — one that is none of the others — and a manifest.
+// preload, and a preload — one that is none of the others. A manifest none: HTML `rel=manifest` fetches it, for a web
+// application not installed, "when the user agent deems it necessary" (as the user installs it), which no test asks for
+// — Firefox 162 not on load, Chrome 159 on load, a `link` entry in its Resource Timing; and both preload a
+// `rel="manifest preload"` (measured 2026-12-17).
 pub(crate) const OBTAINS_STYLESHEET: u32 = 1;
 pub(crate) const OBTAINS_PREFETCH: u32 = 1 << 1;
 pub(crate) const OBTAINS_MODULEPRELOAD: u32 = 1 << 2;
 pub(crate) const OBTAINS_PRELOAD: u32 = 1 << 3;
-pub(crate) const OBTAINS_MANIFEST: u32 = 1 << 4;
 
 pub(crate) struct Plan {
     pub(crate) verdict: u32,
@@ -59,7 +61,7 @@ pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl 
     }
     let rel = link_types(n.plain_attr("rel").unwrap_or(""));
     let stylesheet = rel & LINK_STYLESHEET != 0 && crate::sheet_owners::style_is_css(n);
-    let preload = rel & LINK_PRELOAD != 0 && rel & (LINK_STYLESHEET | LINK_MODULEPRELOAD | LINK_PREFETCH | LINK_MANIFEST) == 0;
+    let preload = rel & LINK_PRELOAD != 0 && rel & (LINK_STYLESHEET | LINK_MODULEPRELOAD | LINK_PREFETCH) == 0;
     let media_matched = (rel & LINK_MODULEPRELOAD != 0 || preload) && n.plain_attr("media").is_none_or(media_matches);
     // (…a style sheet's modulepreload obtained where its media matches, the sheet whatever it is — headless Chrome one
     // `load` of a `rel="stylesheet modulepreload" media="not all"`, the sheet's)
@@ -67,8 +69,7 @@ pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl 
     let obtains = u32::from(stylesheet) * OBTAINS_STYLESHEET
         | u32::from(!stylesheet && rel & LINK_PREFETCH != 0) * OBTAINS_PREFETCH
         | u32::from(module) * OBTAINS_MODULEPRELOAD
-        | u32::from(preload) * OBTAINS_PRELOAD
-        | u32::from(rel & LINK_MANIFEST != 0) * OBTAINS_MANIFEST;
+        | u32::from(preload) * OBTAINS_PRELOAD;
     let as_value = n.plain_attr("as").unwrap_or("");
     let module_destination = if module { crate::script::modulepreload_destination(as_value) } else { None };
     let preload_destination = if preload { crate::script::preload_destination(as_value) } else { None };
@@ -163,6 +164,6 @@ mod tests {
         assert!(ok(OBTAINS_MODULEPRELOAD, "script", "", "text/javascript", "", true) && !ok(OBTAINS_MODULEPRELOAD, "style", "", "text/javascript", "", false));
         assert!(!ok(OBTAINS_PRELOAD, "", "style", "text/plain", "nosniff", false) && ok(OBTAINS_PRELOAD, "", "font", "text/plain", "nosniff", false));
         assert!(ok(OBTAINS_STYLESHEET | OBTAINS_MODULEPRELOAD, "script", "", "text/css", "", false));
-        assert!(ok(OBTAINS_PREFETCH | OBTAINS_MANIFEST, "", "", "text/html", "nosniff", false));
+        assert!(ok(OBTAINS_PREFETCH, "", "", "text/html", "nosniff", false));
     }
 }

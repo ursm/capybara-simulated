@@ -648,12 +648,10 @@ pub(crate) fn text_of(scope: &mut v8::PinScope<'_, '_>, answer: Option<v8::Globa
 // attribute its import map's), `module_destination` a modulepreload's `as` destination (empty for none):
 //   - a style sheet: the one its owner obtains, which the cascade and `.sheet` read too (`link_sheet`, sheet_fetch.rs);
 //   - a preload of no plan (its URL none the network answers): run as it is obtained, and committed (`run_preload`);
-//   - a modulepreload: a controlling service worker's answer, else the asset cache's that the module loader shares
-//     (HTML "fetch a modulepreload module script graph": a CORS request), else — a URL the cache does not take — the
-//     network's;
 //   - a prefetch: a controlling service worker's `fetch` event's, whose answer the engine takes later and fires the
 //     link's event for (none), else the network's;
-//   - any other (a manifest's): the network's;
+// (a modulepreload comes nowhere here: its fetch is its module map's, module_map.rs `preload_begin`, even of a link
+// that is a style sheet too, whose sheet's is this one's)
 // a `data:` or `blob:` URL carries its own body, judged by its MIME type — a style sheet's `text/css` — one that does not
 // parse, or names no blob, a network error (Fetch), the link's load an `error` whatever it obtains;
 // its verdict the engine's (`judge`: what the link obtains, its integrity) and its entry filed.
@@ -668,7 +666,7 @@ pub(crate) fn link_obtain(
     (plan, integrity): (u32, String),
     module_destination: &str,
 ) -> Result<Option<bool>, Terminated> {
-    use crate::link_resource::{OBTAINS_PREFETCH, OBTAINS_PRELOAD, OBTAINS_STYLESHEET};
+    use crate::link_resource::{OBTAINS_PRELOAD, OBTAINS_STYLESHEET};
     let obtains = kind >> 8;
     let started = now(scope, host)?;
     let client = realm(scope, cid).get(el).map(|n| n.realm);
@@ -686,13 +684,11 @@ pub(crate) fn link_obtain(
         let destination = crate::script::preload_destination(&preload_as(scope, el, cid)).unwrap_or("");
         let r = Request { preload: Some((destination, 0)), ..r };
         run_preload(scope, host, r).map(Some)
-    } else if obtains & OBTAINS_PREFETCH != 0 {
+    } else {
         match dispatch(scope, host, r)? {
             None => Ok(None),
             Some(r) => prefetch_verdict(scope, host, &r, None, false).map(Some),
         }
-    } else {
-        link_from_network(scope, host, &r, "").map(Some)
     }
 }
 
@@ -715,14 +711,14 @@ fn link_verdict_of(scope: &mut v8::PinScope<'_, '_>, r: &Request, facts: &crate:
 }
 
 // …a link's request answered by the network (its response's body's bytes with it): whether it loads, its entry filed.
-fn link_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, module_destination: &str) -> Result<bool, Terminated> {
+fn link_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<bool, Terminated> {
     use crate::subresource_judge::{facts_of, SRC_NETWORK};
     let args = request_args(scope, r);
     let resp = call(scope, host, H_FETCH, &args)?.map(|resp| v8::Local::new(scope, resp));
     let resp = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok());
     let facts = facts_of(scope, resp, r.kind & 0xff, SRC_NETWORK);
     let bytes = resp.and_then(|resp| member(scope, resp, "body_bytes"));
-    let ok = link_verdict(scope, r, &facts, SRC_NETWORK, bytes, "no-cors", (module_destination, ""));
+    let ok = link_verdict(scope, r, &facts, SRC_NETWORK, bytes, "no-cors", ("", ""));
     file(scope, host, r, Answered::Network(resp.map(|resp| v8::Global::new(scope, v8::Local::<v8::Value>::from(resp)))))?;
     Ok(ok)
 }
@@ -741,7 +737,7 @@ fn prefetch_answered(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::F
 // whose bytes match its integrity; its entry what answered, a refused answer's a network error.
 fn prefetch_verdict(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, answer: Option<v8::Local<'_, v8::Object>>, redirected: bool) -> Result<bool, Terminated> {
     use crate::subresource_judge::{facts_of, SRC_SW_EVENT};
-    let Some(answer) = answer else { return link_from_network(scope, host, r, "") };
+    let Some(answer) = answer else { return link_from_network(scope, host, r) };
     let mut facts = facts_of(scope, Some(answer), r.kind & 0xff, SRC_SW_EVENT);
     facts.redirected = redirected;
     let bytes = member(scope, answer, "bytes");
@@ -952,7 +948,7 @@ fn link_sheet(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function
         return Ok(ok);
     }
     if crate::fetch_rules::fetch_route(&r.url, 0, "") != crate::fetch_rules::ROUTE_NETWORK {
-        return link_from_network(scope, host, r, "");
+        return link_from_network(scope, host, r);
     }
     let Some(response) = crate::sheet_fetch::asset(scope, cid, host, &r.url, r.plan, Some(owner), None)? else {
         file(scope, host, r, Answered::Network(None))?;

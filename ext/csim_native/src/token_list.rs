@@ -53,24 +53,22 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // The link types a `rel` value names (HTML §4.6.7), ASCII case-insensitively, as `LINK_*` bits: what a `<link>`
-// obtains (a style sheet, a prefetch, a preload, a module preload, a manifest), whether a sheet is an alternate one,
+// obtains (a style sheet, a prefetch, a preload, a module preload), whether a sheet is an alternate one,
 // and what following a hyperlink does with its opener and its referrer.
 pub(crate) const LINK_STYLESHEET: u32 = 1;
 pub(crate) const LINK_ALTERNATE: u32 = 1 << 1;
 pub(crate) const LINK_PREFETCH: u32 = 1 << 2;
 pub(crate) const LINK_PRELOAD: u32 = 1 << 3;
 pub(crate) const LINK_MODULEPRELOAD: u32 = 1 << 4;
-pub(crate) const LINK_MANIFEST: u32 = 1 << 5;
-pub(crate) const LINK_OPENER: u32 = 1 << 6;
-pub(crate) const LINK_NOOPENER: u32 = 1 << 7;
-pub(crate) const LINK_NOREFERRER: u32 = 1 << 8;
-const LINK_TYPES: [(&str, u32); 9] = [
+pub(crate) const LINK_OPENER: u32 = 1 << 5;
+pub(crate) const LINK_NOOPENER: u32 = 1 << 6;
+pub(crate) const LINK_NOREFERRER: u32 = 1 << 7;
+const LINK_TYPES: [(&str, u32); 8] = [
     ("stylesheet", LINK_STYLESHEET),
     ("alternate", LINK_ALTERNATE),
     ("prefetch", LINK_PREFETCH),
     ("preload", LINK_PRELOAD),
     ("modulepreload", LINK_MODULEPRELOAD),
-    ("manifest", LINK_MANIFEST),
     ("opener", LINK_OPENER),
     ("noopener", LINK_NOOPENER),
     ("noreferrer", LINK_NOREFERRER),

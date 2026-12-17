@@ -875,17 +875,15 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     expect(got.map(&:first)).not_to include('i.png?id=src', 'i.png?id=highdpr')   # the unselected candidates
   end
 
-  it 'times <link> resources: manifest and prefetch as \'link\', modulepreload as \'other\'' do
+  it 'times <link> resources: a prefetch as \'link\', a modulepreload as \'other\'' do
     doc = <<~HTML
       <!DOCTYPE html><html><head>
-        <link rel="manifest" href="/m.json">
         <link rel="prefetch" href="/p.css">
         <link rel="modulepreload" href="/mod.js">
       </head><body>hi</body></html>
     HTML
     a = ->(env) {
       case env['PATH_INFO']
-      when '/m.json' then [200, {'content-type' => 'application/manifest+json'}, ['{}']]
       when '/p.css'  then [200, {'content-type' => 'text/css'}, ['p{}']]
       when '/mod.js' then [200, {'content-type' => 'text/javascript'}, ['export const x = 1;']]
       else [200, {'content-type' => 'text/html'}, [doc]]
@@ -895,9 +893,9 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     s.visit 'http://www.example.com/'
     got = poll_until do
       m = s.evaluate_script("performance.getEntriesByType('resource').map(function (e) { return [e.name.split('/').pop(), e.initiatorType]; })")
-      m.length >= 3 ? m : nil
+      m.length >= 2 ? m : nil
     end
-    expect(got).to include(['m.json', 'link'], ['p.css', 'link'], ['mod.js', 'other'])
+    expect(got).to include(['p.css', 'link'], ['mod.js', 'other'])
   end
 
   it 'times a module and the modules it imports as \'script\'' do
