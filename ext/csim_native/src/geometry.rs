@@ -1146,6 +1146,12 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     memo(arena).extents.insert(id, e);
     Some(e)
 }
+// How far `id`'s box and what it holds reach, `[left, top, right, bottom]` in document coordinates: its border box unioned
+// with its children's reach, a clipping child's taken at its box in the axes it clips (`extent`) — measured from its
+// deepest box up, so on a deep stack of the caller's (deep_stack.rs).
+pub(crate) fn reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    extent(arena, id).map(|e| e.outer)
+}
 // The boxes an element's box holds: its `::before`, its flat-tree children — a box-less one replaced by its own — and
 // its `::after`, each one the current layout gave a box or fragments.
 pub(crate) fn box_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {

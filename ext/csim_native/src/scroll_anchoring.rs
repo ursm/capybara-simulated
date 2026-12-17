@@ -1,0 +1,374 @@
+// SCROLL ANCHORING (CSS Scroll Anchoring 1): a scroller scrolled away from its block-start edge keeps one node of its
+// content — its ANCHOR NODE — where it is in its scrollport as the layout around it moves, by moving its own offset by as
+// much as the layout moved the anchor (§2.2). A lazy frame that grows above the fold, an image that loads above what
+// was scrolled to, no longer pushes it out of view; Chrome and Firefox both do it.
+//
+// The anchor is SELECTED on the boxes of the last layout, before the next one replaces them (§2.1, Chrome's
+// `NotifyBeforeLayout`), and kept from one layout to the next until it is INVALIDATED (§2.1.1): its scroller scrolled
+// by anything but anchoring (scroll_boxes.rs `scroll_move`), an adjustment SUPPRESSED, the anchor gone from the tree or
+// out of its scroller's reach. Each layout then measures where it put the anchor's block-start edge and moves the
+// offset by the difference (`adjust`) — unless a SUPPRESSION TRIGGER fired since the last (§2.2.2): a change to a
+// property that moves boxes on purpose, on the anchor or an ancestor of it up to the scroller, or an element of the
+// scroller's going out of flow or back in (`ScrollAnchors::restyled`), which content that repositions itself in a
+// `scroll` handler relies on.
+//
+// A layout is the suppression window here (§2.2.1): each pass ends one, and every geometry read runs a pass first, so
+// an adjustment is never seen half-made — `scrollY` read after a change above the anchor reads it adjusted. A layout
+// is made when something reads the geometry, not at every rendering update, so the adjustment — and the `scroll` event
+// the next rendering update fires for it — waits for that read.
+//
+// The anchor is an ELEMENT's box. Chrome also anchors to a TEXT node's line boxes, which no pass records unless asked
+// (text_geometry.rs): a scroller whose first visible content is bare text anchors to the block around it instead.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use style::computed_values::position::T as Position;
+use style::values::computed::Contain;
+use style::properties::ComputedValues;
+use style::values::computed::{Length, OverflowAnchor};
+
+use crate::dom::{NodeId, RealmArena};
+use crate::geometry::{box_children, box_style, flat_inclusive_ancestor, flat_parent, laid, placed_box, reach, scroll_shift};
+use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y, POSITION_ABSOLUTE, POSITION_FIXED, POSITION_STICKY};
+use crate::walk::Side;
+
+// A realm's scroll anchors, and the suppression triggers fired since its last layout.
+#[derive(Default)]
+pub(crate) struct ScrollAnchors {
+    held: HashMap<NodeId, Anchor>,
+    triggers: RefCell<Triggers>,
+}
+// A scroller's anchor node, and where the last layout put its block-start edge: from its scroller's padding edge on that
+// side, in the layout's coordinates — no scroll offset in it, its scroller's or another's, so a nested scroller's
+// scroll moves no anchor of the one around it — and the scroller's offset in its block axis as the layout began, which
+// the adjustment moves from: the layout's own clamp to a range the content shrank (geometry.rs `reclamp_scrolls`) is no
+// move of the anchor's.
+#[derive(Clone, Copy)]
+struct Anchor {
+    node: NodeId,
+    at: f64,
+    offset: f64,
+}
+// The elements a restyle changed a property of that §2.2.2 names, and those it took out of flow or put back in.
+#[derive(Default)]
+struct Triggers {
+    moved: HashSet<NodeId>,
+    out_of_flow: Vec<NodeId>,
+}
+
+impl ScrollAnchors {
+    // `scroller` scrolled by something other than anchoring: its anchor is selected again, on the boxes of the next layout.
+    pub(crate) fn forget(&mut self, scroller: NodeId) {
+        self.held.remove(&scroller);
+    }
+    // Element `id` restyled from `was` to `is`, where some box holds a scroll offset: a suppression trigger, where it
+    // changed one of the properties §2.2.2 lists (Chrome's `ScrollAnchorDisablingPropertyChanged`, its transform among
+    // them) or went from in flow to out of it, or back.
+    pub(crate) fn restyled(&self, id: NodeId, was: &ComputedValues, is: &ComputedValues) {
+        let out_of_flow = |s: &ComputedValues| matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed);
+        if out_of_flow(was) != out_of_flow(is) {
+            self.triggers.borrow_mut().out_of_flow.push(id);
+        }
+        if moves_boxes(was, is) {
+            self.triggers.borrow_mut().moved.insert(id);
+        }
+    }
+}
+
+// Whether a restyle from `was` to `is` changed a property whose change suppresses an adjustment: an inset, a margin, a
+// padding, a size or its min / max, `position`, or a transform.
+fn moves_boxes(was: &ComputedValues, is: &ComputedValues) -> bool {
+    let (wp, ip) = (was.get_position(), is.get_position());
+    let (wm, im) = (was.get_margin(), is.get_margin());
+    let (wd, id) = (was.get_padding(), is.get_padding());
+    let (wb, ib) = (was.get_box(), is.get_box());
+    wp.top != ip.top
+        || wp.right != ip.right
+        || wp.bottom != ip.bottom
+        || wp.left != ip.left
+        || wp.width != ip.width
+        || wp.height != ip.height
+        || wp.min_width != ip.min_width
+        || wp.min_height != ip.min_height
+        || wp.max_width != ip.max_width
+        || wp.max_height != ip.max_height
+        || wm.margin_top != im.margin_top
+        || wm.margin_right != im.margin_right
+        || wm.margin_bottom != im.margin_bottom
+        || wm.margin_left != im.margin_left
+        || wd.padding_top != id.padding_top
+        || wd.padding_right != id.padding_right
+        || wd.padding_bottom != id.padding_bottom
+        || wd.padding_left != id.padding_left
+        || wb.clone_position() != ib.clone_position()
+        || wb.transform != ib.transform
+        || wb.translate != ib.translate
+        || wb.rotate != ib.rotate
+        || wb.scale != ib.scale
+}
+
+// A scroller as the anchoring reads it: the axis its block flow runs in (`[x, y]` index) and whether its block-start
+// edge is that axis's far one (`vertical-rl`), where its padding edge on that side is in the layout's coordinates, and its
+// OPTIMAL VIEWING REGION — its scrollport less its `scroll-padding` (CSS Scroll Snap 1 §4) — where the page shows it, the
+// viewport for the root's.
+struct Scroller {
+    id: NodeId,
+    axis: usize,
+    far: bool,
+    edge: f64,
+    region: [f64; 4],
+}
+impl Scroller {
+    fn of(arena: &RealmArena, id: NodeId) -> Option<Scroller> {
+        let style = box_style(arena, id)?;
+        let block_start = crate::walk::flow_sides(&style)[0];
+        let (axis, far) = match block_start {
+            Side::Top => (1, false),
+            Side::Bottom => (1, true),
+            Side::Left => (0, false),
+            Side::Right => (0, true),
+        };
+        // (…its scrollport in the layout's coordinates, and the scroll shift that carries it to where the page shows it)
+        let (port, [sx, sy]) = if Some(id) == arena.layout_root {
+            let [w, h] = arena.viewport;
+            ([0.0, 0.0, w, h], [0.0; 2])
+        } else {
+            let b = laid(arena, arena.get(id)?)?;
+            let e = b.edges.unwrap_or([0.0; 12]);
+            ([b.x + e[7], b.y + e[4], b.w - e[5] - e[7], b.h - e[4] - e[6]], scroll_shift(arena, id))
+        };
+        let [x, y, w, h] = port;
+        let edge = if far { [x + w, y + h][axis] } else { [x, y][axis] };
+        let p = style.get_padding();
+        let pad = |v: &style::values::computed::NonNegativeLengthPercentageOrAuto, basis: f64| match v {
+            style::values::generics::length::GenericLengthPercentageOrAuto::LengthPercentage(lp) => f64::from(lp.0.resolve(Length::new(basis as f32)).px()),
+            style::values::generics::length::GenericLengthPercentageOrAuto::Auto => 0.0,
+        };
+        let [top, right, bottom, left] = [pad(&p.scroll_padding_top, h), pad(&p.scroll_padding_right, w), pad(&p.scroll_padding_bottom, h), pad(&p.scroll_padding_left, w)];
+        let region = [x - sx + left, y - sy + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
+        Some(Scroller { id, axis, far, edge, region })
+    }
+    // Its offset in its block axis.
+    fn offset(&self, arena: &RealmArena) -> f64 {
+        arena.get(self.id).map_or(0.0, |n| n.scroll[self.axis])
+    }
+    // Where the layout put `node`'s block-start edge, from this scroller's (`Anchor::at`).
+    fn at(&self, arena: &RealmArena, node: NodeId) -> Option<f64> {
+        let [x, y, w, h] = placed_box(arena, node)?;
+        let start = if self.far { [x + w, y + h][self.axis] } else { [x, y][self.axis] };
+        Some(start - self.edge)
+    }
+}
+
+// What examining a candidate came to (§2.1, Chrome's `ExamineResult`): not an anchor, nor anything in it; an anchor; an
+// anchor unless something in it is; or no anchor itself — a non-atomic inline — but its content may hold one.
+#[derive(PartialEq)]
+enum Examined {
+    Skip,
+    Select,
+    Constrain,
+    Descend,
+}
+
+// Before a layout replaces the boxes of the last: each scroller whose offset in its block axis is not 0, and whose
+// `overflow-anchor` is not `none`, holds its anchor — the one it kept, where that is still in its reach, else one selected
+// on these boxes. Every other scroller holds none.
+pub(crate) fn hold(arena: &mut RealmArena) {
+    if arena.scrolled_nodes.is_empty() && arena.scroll_anchors.held.is_empty() {
+        return;
+    }
+    let mut held = std::mem::take(&mut arena.scroll_anchors.held);
+    held.retain(|s, _| arena.scrolled_nodes.contains(s));
+    for &s in &arena.scrolled_nodes {
+        let anchored = Scroller::of(arena, s)
+            .filter(|sc| sc.offset(arena) != 0.0 && !opted_out(arena, s))
+            .and_then(|sc| {
+                let node = match held.get(&s) {
+                    Some(a) if reachable(arena, &sc, a.node) => a.node,
+                    _ => select(arena, &sc)?,
+                };
+                Some(Anchor { node, at: sc.at(arena, node)?, offset: sc.offset(arena) })
+            });
+        match anchored {
+            Some(a) => held.insert(s, a),
+            None => held.remove(&s),
+        };
+    }
+    arena.scroll_anchors.held = held;
+}
+
+// After the layout: the offset each scroller holding an anchor moves to, by as much as the layout moved the anchor's
+// block-start edge in its block axis — none where it did not move, or a suppression trigger fired, which invalidates the
+// anchor — clamped to the range its box has now. The triggers are spent.
+pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
+    let triggers = std::mem::take(&mut *arena.scroll_anchors.triggers.borrow_mut());
+    if arena.scroll_anchors.held.is_empty() {
+        return Vec::new();
+    }
+    let mut held = std::mem::take(&mut arena.scroll_anchors.held);
+    let mut moves = Vec::new();
+    held.retain(|&s, anchor| {
+        let Some(sc) = Scroller::of(arena, s) else { return false };
+        let Some(at) = sc.at(arena, anchor.node) else { return false };
+        let delta = at - anchor.at;
+        if delta == 0.0 {
+            return true;
+        }
+        if suppressed(arena, s, anchor.node, &triggers) {
+            return false;
+        }
+        anchor.at = at;
+        let Some(node) = arena.get(s) else { return false };
+        let mut to = node.scroll;
+        to[sc.axis] = anchor.offset + delta;
+        if let Some(range) = crate::geometry::scroll_range(arena, s) {
+            to[sc.axis] = to[sc.axis].clamp(range[sc.axis][0], range[sc.axis][1]);
+        }
+        moves.push((s, to));
+        true
+    });
+    arena.scroll_anchors.held = held;
+    moves
+}
+
+// Whether a suppression trigger fired for `scroller`'s adjustment to `anchor`: a property changed on the anchor or an
+// ancestor of it up to the scroller, or anything in the scroller went out of flow or back in.
+fn suppressed(arena: &RealmArena, scroller: NodeId, anchor: NodeId, triggers: &Triggers) -> bool {
+    std::iter::successors(Some(anchor), |&n| (n != scroller).then(|| flat_parent(arena, n)).flatten()).any(|n| triggers.moved.contains(&n))
+        || triggers.out_of_flow.iter().any(|&n| flat_inclusive_ancestor(arena, scroller, n))
+}
+
+// Whether `id` opts out of anchoring — `overflow-anchor: none` (§3): a scroller, for its own anchor; any other element,
+// for itself and its content.
+fn opted_out(arena: &RealmArena, id: NodeId) -> bool {
+    box_style(arena, id).is_some_and(|s| s.get_box().overflow_anchor == OverflowAnchor::None)
+}
+
+// Whether `node` is in an EXCLUDED SUBTREE of `sc`'s (§2.1) by its position: fixed or sticky, which no scroll of `sc`'s
+// moves as it moves the rest, or absolutely positioned in a block outside it — the viewport's scrolling moves a box
+// whose block is the initial one, so none of the root's is (Chrome's `CandidateMayMoveWithScroller`). Asked of the box
+// the last layout laid out as well as of the style now: an anchor is selected on that layout's boxes, and a box laid
+// out fixed is where no scroll moved it, whatever its style says since.
+fn stays_put(arena: &RealmArena, sc: &Scroller, node: NodeId, style: &ComputedValues) -> bool {
+    let laid_as = arena.get(node).and_then(|n| laid(arena, n)).map_or(0, |b| b.position);
+    let stays = |position: u8| match position {
+        POSITION_FIXED | POSITION_STICKY => true,
+        POSITION_ABSOLUTE if Some(sc.id) != arena.layout_root => {
+            !arena.get(node).and_then(|n| n.containing_block).is_some_and(|cb| flat_inclusive_ancestor(arena, sc.id, cb))
+        }
+        _ => false,
+    };
+    stays(laid_as) || stays(crate::walk::position_code(style.get_box().clone_position()))
+}
+
+// Whether the anchor `sc` kept is still one it may keep: a box of the last layout's, in `sc`, in no excluded subtree.
+fn reachable(arena: &RealmArena, sc: &Scroller, node: NodeId) -> bool {
+    let root = Some(sc.id) == arena.layout_root;
+    if (node == sc.id && !root) || !arena.get(node).is_some_and(|n| laid(arena, n).is_some()) || !flat_inclusive_ancestor(arena, sc.id, node) {
+        return false;
+    }
+    let mut at = Some(node);
+    while let Some(n) = at.filter(|&n| n != sc.id) {
+        if opted_out(arena, n) || box_style(arena, n).is_some_and(|s| stays_put(arena, sc, n, &s)) {
+            return false;
+        }
+        at = flat_parent(arena, n);
+    }
+    at.is_some()
+}
+
+// The anchor node §2.1 selects for `sc` on the boxes of the last layout: the focused element where it is editable and a
+// viable candidate (a PRIORITY CANDIDATE), else the first its content's candidates yield, in tree order — the root's
+// own box, for the viewport's: the viewport's scroller is no box of the page's, and the root a candidate in it.
+fn select(arena: &RealmArena, sc: &Scroller) -> Option<NodeId> {
+    if let Some(focused) = priority_candidate(arena, sc) {
+        return Some(focused);
+    }
+    let mut anchor = None;
+    let candidates = if Some(sc.id) == arena.layout_root { vec![sc.id] } else { box_children(arena, sc.id) };
+    // (…as deep as the tree it searches: deep_stack.rs)
+    crate::deep_stack::on_deep_stack(|| {
+        for c in candidates {
+            if find(arena, sc, c, &mut anchor) {
+                break;
+            }
+        }
+    });
+    anchor
+}
+
+// The focused element as a priority candidate (§2.1): where it is editable (Chrome: in an editing host), its box — or,
+// a non-atomic inline, its nearest ancestor's that is no inline — where that is `sc`'s content outside any scroller
+// inside it, in no excluded subtree, and visible in its region.
+fn priority_candidate(arena: &RealmArena, sc: &Scroller) -> Option<NodeId> {
+    let focused = arena.focus.filter(|&f| arena.is_editable(f))?;
+    let mut node = focused;
+    while arena.get(node).is_some_and(|n| laid(arena, n).is_none()) {
+        node = flat_parent(arena, node)?;
+    }
+    let mut at = flat_parent(arena, node);
+    while let Some(n) = at.filter(|&n| n != sc.id) {
+        let scrolls = arena.get(n).and_then(|nd| laid(arena, nd)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
+        if scrolls || opted_out(arena, n) || box_style(arena, n).is_some_and(|s| stays_put(arena, sc, n, &s)) {
+            return None;
+        }
+        at = flat_parent(arena, n);
+    }
+    let inside = at.is_some() && (node != sc.id || Some(sc.id) == arena.layout_root);
+    // (…its bounding rect reaching as deep as its content: deep_stack.rs)
+    let viable = || matches!(crate::deep_stack::on_deep_stack(|| examine(arena, sc, node)), Examined::Select | Examined::Constrain);
+    (inside && viable()).then_some(node)
+}
+
+// The CANDIDATE EXAMINATION of §2.1 from `c` down (Chrome's `FindAnchorRecursive`): `anchor` the deepest viable candidate
+// found so far; whether the search ends here.
+fn find(arena: &RealmArena, sc: &Scroller, c: NodeId, anchor: &mut Option<NodeId>) -> bool {
+    let examined = examine(arena, sc, c);
+    match examined {
+        Examined::Skip => return false,
+        Examined::Select => {
+            *anchor = Some(c);
+            return true;
+        }
+        Examined::Constrain => *anchor = Some(c),
+        Examined::Descend => {}
+    }
+    // (…deep content first: a descendant fully or partly visible is a better anchor than the box around it)
+    for child in box_children(arena, c) {
+        if find(arena, sc, child, anchor) {
+            return true;
+        }
+    }
+    examined == Examined::Constrain
+}
+
+// One candidate (§2.1): skipped in an excluded subtree, or where its box takes no room or lies wholly outside `sc`'s
+// region; selected where it lies wholly inside it; else an anchor unless its content holds a better one. A non-atomic
+// inline is no anchor, only the way to what it holds.
+fn examine(arena: &RealmArena, sc: &Scroller, c: NodeId) -> Examined {
+    let Some(style) = box_style(arena, c) else { return Examined::Skip };
+    if style.get_box().overflow_anchor == OverflowAnchor::None || stays_put(arena, sc, c, &style) {
+        return Examined::Skip;
+    }
+    let Some(b) = arena.get(c).and_then(|n| laid(arena, n)) else { return Examined::Descend };
+    // (…its SCROLL ANCHORING BOUNDING RECT: its border box, which a box that does not clip its content extends down to
+    // the end of its scrollable overflow — Chrome's `RelativeBounds`, which extends no other edge; paint containment clips)
+    let [mut x, mut y, w, mut h] = [b.x, b.y, b.w, b.h];
+    if b.clip & (CLIP_X | CLIP_Y) == 0 && !style.get_box().contain.contains(Contain::PAINT) {
+        if let Some([_, _, _, bottom]) = reach(arena, c) {
+            h = h.max(bottom - y);
+        }
+    }
+    let [sx, sy] = scroll_shift(arena, c);
+    (x, y) = (x - sx, y - sy);
+    let [rx, ry, rw, rh] = sc.region;
+    if w <= 0.0 || h <= 0.0 || x >= rx + rw || x + w <= rx || y >= ry + rh || y + h <= ry {
+        return Examined::Skip;
+    }
+    if x >= rx && y >= ry && x + w <= rx + rw && y + h <= ry + rh {
+        Examined::Select
+    } else {
+        Examined::Constrain
+    }
+}

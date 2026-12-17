@@ -209,6 +209,7 @@ mod resize_observation;
 mod resize_observers;
 mod resource_timing;
 mod resolved;
+mod scroll_anchoring;
 mod scroll_boxes;
 mod scroll_events;
 mod scroll_into_view;

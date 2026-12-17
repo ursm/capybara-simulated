@@ -3811,6 +3811,12 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 (None, None) => false,
                 _ => true,
             };
+            // (…and a change that suppresses a scroll anchoring adjustment, where some box holds an offset to adjust)
+            if let (Some(was), Some(is)) = (&before[0], &after[0]) {
+                if !Arc::ptr_eq(was, is) && !el.arena().scrolled_nodes.is_empty() {
+                    el.arena().scroll_anchors.restyled(el.id, was, is);
+                }
+            }
             if before.iter().zip(&after).any(|(o, n)| replaced(o, n)) {
                 let laid_out = before.iter().zip(&after).any(|(o, n)| match (o, n) {
                     (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && layout_relevant_change(o, n),

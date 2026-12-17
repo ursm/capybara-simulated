@@ -1397,6 +1397,9 @@ pub(crate) struct RealmState {
     // The nodes holding a scroll offset (`NodeData::scroll`), which every layout clamps to the range its box has then
     // (`geometry::reclamp_scrolls`) and a removal from the tree drops (`detach`).
     pub(crate) scrolled_nodes: Vec<NodeId>,
+    // …the anchor node each of them keeps in view as the layout moves, and the suppression triggers fired since the last
+    // layout (scroll_anchoring.rs).
+    pub(crate) scroll_anchors: crate::scroll_anchoring::ScrollAnchors,
     // The document's `@font-face`s, as the page side last listed them (font_faces.rs) — and the faces of the rules its
     // sheets hold, as the style engine last listed them (`current_rule_faces`), which that list begins with.
     pub(crate) font_faces: Vec<crate::font_faces::FaceRecord>,

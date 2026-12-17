@@ -143,6 +143,20 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // scrolled, and the observations a scroll owes noted (walk_ops.rs `note_scrolled`). Whether it moved. The realm laid out
 // first, by the caller.
 pub(crate) fn scroll_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2]) -> bool {
+    let moved = move_offset(scope, cid, id, to, true);
+    // (…by something other than anchoring: the anchor it kept is selected again, scroll_anchoring.rs)
+    if moved {
+        crate::dom::realm(scope, cid).scroll_anchors.forget(id);
+    }
+    moved
+}
+// …and the move a SCROLL ANCHORING adjustment makes (scroll_anchoring.rs `adjust`), after a layout moved the anchor: a
+// scroll as any other, its `scroll` event fired (CSS Scroll Anchoring 1 §2.2) — but no `scrollend`, as no scrolling the
+// page or the user began ends in it, and its anchor kept.
+pub(crate) fn anchoring_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [f64; 2]) {
+    move_offset(scope, cid, id, to.map(Some), false);
+}
+fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], ends: bool) -> bool {
     let arena = crate::dom::realm(scope, cid);
     let range = crate::geometry::scroll_range(arena, id);
     let Some(node) = arena.get(id) else { return false };
@@ -169,7 +183,9 @@ pub(crate) fn scroll_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId
     }
     let target = if viewport { doc } else { id };
     arena.queue_scroll_event(doc, target, false);
-    arena.queue_scroll_event(doc, target, true);
+    if ends {
+        arena.queue_scroll_event(doc, target, true);
+    }
     crate::timers::wake(scope);
     crate::walk_ops::note_scrolled(scope, cid);
     true

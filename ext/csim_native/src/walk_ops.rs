@@ -305,14 +305,19 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let crate::layout::Outcome::LaidOut(mut laid) = out else { return Pass::Declined("native declined".to_owned()) };
     // (…and each box's `position`, which the walk read off the same style: the writer's own question of it, answered
     // by the style engine here — and the root and the viewport the geometry reads the boxes against)
+    // (…each scroller's anchor held on the boxes this pass replaces, and the offsets it moved its scrollers to on them:
+    // scroll_anchoring.rs)
+    let mut anchored = Vec::new();
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
         for b in laid.boxes.iter_mut().filter(|b| b.nid >= 0.0) {
             b.position = NodeId::from_i64(b.nid as i64)
                 .and_then(|id| crate::geometry::box_style(arena, id))
                 .map_or(0, |s| walk::position_code(s.get_box().clone_position()));
         }
+        crate::scroll_anchoring::hold(arena);
         arena.begin_layout(root, [basis.w, basis.h]);
         crate::geometry::store_layout(arena, &laid, &inline_nids, &anon);
+        anchored = crate::scroll_anchoring::adjust(arena);
         // (…and where its text is, with the runs the walk kept: text_geometry.rs)
         if texts {
             *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts)));
@@ -321,6 +326,9 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
     if let (Some((rows, texts, steps)), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {
         arena.painted.replace(Some(crate::paint::Painted { rows, texts, steps }));
+    }
+    for (scroller, to) in anchored {
+        crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
     }
     Pass::Built
 }

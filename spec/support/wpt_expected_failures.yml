@@ -967,6 +967,44 @@ css/css-font-loading/idlharness.https.html:
 - 'FontFaceVariations interface: existence and properties of interface prototype object''s
   @@unscopables property'
 - 'FontFaceVariations interface: setlike<FontFaceVariationAxis>'
+css/css-scroll-anchoring/abspos-in-multicol-001.html:
+- Anchoring with text wrapping changes.
+css/css-scroll-anchoring/abspos-in-multicol-002.html:
+- Anchoring with text wrapping changes.
+css/css-scroll-anchoring/abspos-in-multicol-003.html:
+- Anchoring with text wrapping changes.
+css/css-scroll-anchoring/fragment-scrolling-anchors.html:
+- Verify scroll anchoring interaction with fragment scrolls
+css/css-scroll-anchoring/history-restore-anchors.html:
+- Verify scroll anchoring interaction with history restoration
+css/css-scroll-anchoring/multicol-fragmented-anchor.html:
+- An element in a fragmented div should be able to be selected as an anchor node.
+css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical.html:
+- "== css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical-ref.html"
+css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
+- Reading scroll position forces scroll anchoring adjustment.
+- "[harness] ERROR"
+css/css-scroll-anchoring/shadow-dom-subscroller.html:
+- Ensure there is no scroll anchoring adjustment in the main frame.
+- "[harness] TIMEOUT"
+css/css-scroll-anchoring/start-edge-in-block-layout-direction.html:
+- Horizontal RTL.
+- Sideways-LR LTR.
+- Sideways-LR RTL.
+- Sideways-RL LTR.
+- Sideways-RL RTL.
+- Vertical-LR LTR.
+- Vertical-LR RTL.
+- Vertical-RL LTR.
+- Vertical-RL RTL.
+css/css-scroll-anchoring/text-anchor-in-vertical-rl.html:
+- Line at edge of scrollport shouldn't jump visually when content is inserted before
+css/css-scroll-anchoring/vertical-rl-viewport-size-change-000.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-scroll-anchoring/vertical-rl-viewport-size-change-001.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-scroll-anchoring/wrapped-text.html:
+- Anchoring with text wrapping changes.
 css/css-shadow/part/exportparts-layered.html:
 - "== css/css-shadow/part/exportparts-layered.ref.html"
 css/css-shadow/part/multiple-scopes.html:

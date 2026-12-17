@@ -30016,6 +30016,35 @@ css/css-logical/animations/logical-shorthand-relative-prioritization-by-number-o
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-scroll-anchoring/contenteditable-insert-line-at-top.tentative.html:
+- name: The scroll position is unchanged when inserting a new line at the top of contenteditable
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-scroll-anchoring/contenteditable-near-cursor.tentative.html:
+- name: Ensure scroll is adjusted to keep element next to the cursor stable
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-scroll-anchoring/dirty-contents-reselect-anchor.tentative.html:
+- name: Scroll anchor is re-selected after adjustment if there are dirty descendants
+    at selection time
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-scroll-anchoring/ignore-adjustments-while-scrolling-to-anchor.tentative.html:
+- name: Ignore scroll position adjustments during smooth scrolling to anchor
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: "[harness] TIMEOUT"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 css/css-sizing/aspect-ratio/replaced-element-047.tentative.html:
 - name: "== css/reference/ref-filled-green-100px-square.xht"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -51852,10 +51881,10 @@ fetch/api/abort/serviceworker-intercepted.https.html:
   reason: 'The TEST contradicts the spec and every engine: it expects the name "error1"
     of the Error it aborts with to reach the worker, where HTML''s StructuredSerialize
     says "If name is not one of "Error", "EvalError", "RangeError", "ReferenceError",
-    "SyntaxError", "TypeError", or "URIError", then set name to "Error"" — Chrome 159
-    and Firefox 162 read "Error" back from `structuredClone` of it too (measured 2026-12-15;
-    neither aborts `event.request.signal` at all). That the reason is serialized as the abort
-    comes: spec/sw_fetch_abort_spec.rb.'
+    "SyntaxError", "TypeError", or "URIError", then set name to "Error"" — Chrome
+    159 and Firefox 162 read "Error" back from `structuredClone` of it too (measured
+    2026-12-15; neither aborts `event.request.signal` at all). That the reason is
+    serialized as the abort comes: spec/sw_fetch_abort_spec.rb.'
 fetch/api/basic/keepalive.any.js:
 - name: "[keepalive] simple GET request on 'pagehide' [no payload]"
   reason: The test sends its beacon from the frame's `unload` / `pagehide` handler
@@ -68739,14 +68768,14 @@ resource-timing/delivery-type.tentative.any.js:
 resource-timing/initiator-type/link.html:
 - name: The initiator type for <link manifest> must be 'link'
   reason: 'The test asks for a fetch the spec does not: HTML `rel=manifest` says "When
-    a web application is not installed, the appropriate time to fetch and process the
-    linked resource for this link type is when the user agent deems it necessary. For
-    example, when the user chooses to install the web application." — the timing is the
-    user agent''s, and a test driver installs nothing, so it never fetches one (ursm
-    2026-12-17). Firefox 162 does not fetch it on load; Chrome 159 does, a `link` entry
-    in its Resource Timing (measured 2026-12-17). Where the spec leaves a behavior open
-    and the engines differ, the driver may take either (CLAUDE.md rule 1, its Caveat);
-    it takes Firefox''s. That no request is made: spec/link_manifest_spec.rb.'
+    a web application is not installed, the appropriate time to fetch and process
+    the linked resource for this link type is when the user agent deems it necessary.
+    For example, when the user chooses to install the web application." — the timing
+    is the user agent''s, and a test driver installs nothing, so it never fetches
+    one (ursm 2026-12-17). Firefox 162 does not fetch it on load; Chrome 159 does,
+    a `link` entry in its Resource Timing (measured 2026-12-17). Where the spec leaves
+    a behavior open and the engines differ, the driver may take either (CLAUDE.md
+    rule 1, its Caveat); it takes Firefox''s. That no request is made: spec/link_manifest_spec.rb.'
 resource-timing/resource-timing-failed-fetch-web-bundle.tentative.html:
 - name: "[harness] ERROR"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
