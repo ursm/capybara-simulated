@@ -1129,13 +1129,16 @@ module Capybara
         @modal_handlers.push(entry)
         begin
           yield if block_given?
-          # Pump timers so a setTimeout-driven alert can land.
+          # Waited for as a matcher waits for what it looks for (`wait?`), so a setTimeout-driven alert can land: the
+          # page living through each sleep, for as long as it has work under way that could still raise one, up to the
+          # wait. A page with nothing left to run raises nothing however long it is watched, so `expect { accept_alert }
+          # .to raise_error(Capybara::ModalNotFound)` on an idle page answers at once, where it sat out the whole wait
+          # (Avo's app_spec, 5 s each). Asking spends what a matcher's waits are counted in — the grace an action armed,
+          # the polls of an idle page — as a matcher's own would; and an alert only a channel `wait?` does not see could
+          # bring is given up on with the rest, as a matcher looking for its dialog would give up on it.
           timeout = (wait || Capybara.default_max_wait_time).to_f
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-          while captured.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
-            sleep 0.01
-            current_browser.send(:tick_real_time)
-          end
+          sleep 0.01 while captured.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline && wait?
         ensure
           @modal_handlers.delete(entry)
         end

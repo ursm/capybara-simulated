@@ -5,7 +5,7 @@ require_relative 'support/session_teardown'
 
 # A matcher that failed sleeps before it tries again, and a browser's page lives through that sleep. Capybara asks the
 # driver whether to try again as it is about to sleep (`Driver#wait?`), so that is where the page's time passes for a try
-# that moved none of it (`Browser#retry_wait?`).
+# that moved none of it (`Browser#retry_wait?`) — and a modal is waited for the same way.
 RSpec.describe 'a failed matcher sleeping before its next try' do
   def page_app(body)
     html = "<!doctype html><html><head><meta charset=utf-8></head><body>#{body}</body></html>"
@@ -67,6 +67,27 @@ RSpec.describe 'a failed matcher sleeping before its next try' do
       expect(s.driver.browser.peek_script("document.getElementById('st').textContent")).to eq('Saving')
       sleep 0.02
       expect(s.driver.browser.peek_script("document.getElementById('st').textContent")).to eq('Saving')
+    end
+  end
+
+  context 'a modal' do
+    it 'is still taken when the page raises it later in the wait' do
+      s = simulated_session(page_app('<p>idle</p>'))
+      s.visit '/'
+
+      message = s.accept_alert(wait: 2) { s.execute_script("setTimeout(() => alert('late'), 300)") }
+      expect(message).to eq('late')
+    end
+
+    # A page with nothing left to run raises nothing however long it is watched (Avo's `expect { accept_alert }
+    # .to raise_error(Capybara::ModalNotFound)`, which sat out its whole wait).
+    it 'is given up on at once by a page with nothing left to run' do
+      s = simulated_session(page_app('<p>idle</p>'))
+      s.visit '/'
+
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      expect { s.accept_alert(wait: 3) }.to raise_error(Capybara::ModalNotFound)
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
     end
   end
 end
