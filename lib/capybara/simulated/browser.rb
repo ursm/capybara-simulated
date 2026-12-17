@@ -2037,14 +2037,18 @@ module Capybara
           # (…nor while a worker waits in place on another's answer — a dedicated worker's main script or sync XHR a service
           # worker answers, which owes a fetch: that answer comes as the window's time moves, a service worker's timer
           # running at it, which a window parked here would not move: `worker_awaits_worker?` — nor while every worker is
-          # parked on its inbox, a `respondWith` waiting on its own timer: `workers_parked?`)
-          if worker_reply_pending? && @worker_host.outbox_empty? && !worker_awaits_worker? && !workers_parked?
+          # parked on its inbox, a `respondWith` waiting on its own timer: `workers_parked?`) — asked again at each poll of
+          # the wait, not only as it begins: a worker answers the window's tick — and comes off its inbox at each quiet poll
+          # of it — before its thread is back there, and one the window found on its way back parked a moment later, the
+          # settle waiting out the whole budget for a reply that comes only as the window's time moves (a second of real
+          # time, worker_lockstep_spec on a loaded CI runner). One parked meanwhile ends the wait as one parked to begin
+          # with would have kept it from starting.
+          if worker_reply_awaited?
             worker_wait_deadline ||= Process.clock_gettime(Process::CLOCK_MONOTONIC) + WORKER_ROUND_TRIP_BUDGET
-            park_worker_reply(worker_wait_deadline) while worker_reply_pending? &&
-              @worker_host.outbox_empty? &&
+            park_worker_reply(worker_wait_deadline) while worker_reply_awaited? &&
               Process.clock_gettime(Process::CLOCK_MONOTONIC) < worker_wait_deadline
             next if !@worker_host.outbox_empty?
-            break
+            break if worker_reply_awaited?
           end
           # No progress this iter (no DOM/URL change observed) — the
           # remaining timers are queued for the future; bail and let
@@ -6172,6 +6176,9 @@ module Capybara
       # …whether a worker of this window's waits in place on another worker's answer (`await_worker_reply`) — one the
       # window's steps bring, the answering worker's timers running at the window's time.
       private def worker_awaits_worker? = @worker_host.awaits_worker?
+      # …and whether a settle waits on a reply a worker owes (`settle`): one is owed and not yet posted, and its worker may
+      # post it without the window's time moving.
+      private def worker_reply_awaited? = worker_reply_pending? && @worker_host.outbox_empty? && !worker_awaits_worker? && !workers_parked?
       # …the soonest time, on the window's clock, a live worker of this window's in the lockstep is due at (nil for none):
       # its next timer's — or now, where another worker asked it something it waits on in place that no tick of the
       # window's has followed yet (worker_records.rs `due_at`).

@@ -190,7 +190,8 @@ RSpec.describe 'a worker beside a page timer, on one virtual time', engine_globa
   # (…a reply a worker owes that it gives only as the window's time moves — a `respondWith` waiting on its timer — is
   # none a settle can wait for: the worker parked on its inbox, a frame's navigation meanwhile held a second of real time,
   # its window's clock stopped)
-  it "waits no real time on a fetch a service worker answers at a timer of its own" do
+  # A page whose frame has navigated beside a fetch its service worker answers at a 3 s timer of its own…
+  def beside_a_late_fetch
     sw = <<~JS
       onactivate = (e) => e.waitUntil(clients.claim());
       onfetch = (e) => { if (e.request.url.endsWith('/late')) e.respondWith(new Promise((r) => setTimeout(r, 3000, new Response('late')))); };
@@ -211,6 +212,11 @@ RSpec.describe 'a worker beside a page timer, on one virtual time', engine_globa
       f.src = '/framed';
       document.body.append(f);
     JS
+    session
+  end
+
+  # …and the real seconds its frame's next navigation takes.
+  def frame_navigation_seconds(session)
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     session.evaluate_async_script(<<~JS)
       const done = arguments[0];
@@ -218,7 +224,23 @@ RSpec.describe 'a worker beside a page timer, on one virtual time', engine_globa
       f.onload = () => done();
       f.contentWindow.location = '/framed?3';
     JS
-    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 0.5
+    Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+  end
+
+  it 'waits no real time on a fetch a service worker answers at a timer of its own' do
+    expect(frame_navigation_seconds(beside_a_late_fetch)).to be < 0.5
+  end
+
+  # …nor once the worker gets back to its inbox a little after answering the window's tick, as its thread does on a loaded
+  # machine: the settle found it on its way there and waited the whole second for the answer.
+  it 'waits no real time on it for a worker still on its way back to its inbox' do
+    session = beside_a_late_fetch
+    host    = session.driver.browser.instance_variable_get(:@worker_host)
+    allow(host).to receive(:worker_at_inbox).and_wrap_original {|original, handle|
+      sleep 0.03
+      original.call(handle)
+    }
+    expect(frame_navigation_seconds(session)).to be < 0.5
   end
 
   # A window's wait for its workers' ticks (worker_records.rs `lockstep_await`) runs with the GVL released; an interrupt of
