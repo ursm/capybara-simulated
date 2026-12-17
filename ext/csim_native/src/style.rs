@@ -1320,7 +1320,7 @@ impl StyleEngine {
         // (…a `:has()` reads it styled or not: an element nothing styles — under a `display: none`, or a host's light
         // child no slot takes — still decides the match of one above it)
         let styled = arena.existing_style_slot(id).is_some_and(|slot| unsafe { &*slot.data.get() }.is_some());
-        self.restyle_all |= self.relative_reads_attributes_unseen(names);
+        self.restyle_all |= self.relative_reads_attributes_unseen(arena, id, names);
         let Some(node) = arena.get(id) else { return };
         if node.is_html_named("source") {
             if let Some(picture) = arena.parent_of(id) {
@@ -1374,12 +1374,21 @@ impl StyleEngine {
         });
     }
 
-    // Whether an attribute write in `names` can move a `:has()`'s match where the relative selector invalidation cannot see
-    // it (`invalidate_relative_for_changes`): a `lang` / `dir` (`:lang()` and `:dir()` read them through no attribute
-    // selector, and reach every descendant), and anything under a `:host(:has(…))`, which no map records. Those restyle
-    // the whole document.
-    fn relative_reads_attributes_unseen(&self, names: &[&str]) -> bool {
-        self.has_relative && (self.relative_host || names.iter().any(|&n| matches!(n, "lang" | "xml:lang" | "dir")))
+    // Whether an attribute write in `names` to `id` can move a `:has()`'s match where the relative selector invalidation
+    // cannot see it (`invalidate_relative_for_changes`): a `lang` / `dir` (`:lang()` and `:dir()` read them through no
+    // attribute selector, and reach every descendant), and anything under a `:host(:has(…))`, which no map records —
+    // in a tree the engine styles (`styles_tree_of`). Those restyle the whole document.
+    fn relative_reads_attributes_unseen(&self, arena: &RealmArena, id: NodeId, names: &[&str]) -> bool {
+        self.has_relative
+            && (self.relative_host || names.iter().any(|&n| matches!(n, "lang" | "xml:lang" | "dir")))
+            && self.styles_tree_of(arena, id)
+    }
+
+    // Whether `node` is in a tree the engine styles — its document's, or a shadow tree in that. A change to a node of
+    // none — one a script made and has not inserted yet, one of a document it parsed (a router's next page) — reaches
+    // no `:has()` anchor of the document's: what one of those sees of it is its insertion (`nodes_inserted`).
+    fn styles_tree_of(&self, arena: &RealmArena, node: NodeId) -> bool {
+        self.doc == Some(arena.shadow_including_root(node))
     }
 
     // `id`, which nothing styles, snapshotted before its attributes `names` change as a styled one is, with no hint: the
@@ -1574,7 +1583,7 @@ impl StyleEngine {
             return;
         }
         if self.relative_structure {
-            self.restyle_all = true;
+            self.restyle_all = nodes.iter().any(|&n| self.styles_tree_of(arena, n));
             return;
         }
         for &n in nodes {
@@ -1653,7 +1662,7 @@ impl StyleEngine {
             }
         });
         // (…what a `:has()` sees of the elements that came or went is `nodes_inserted`'s and `node_left`'s)
-        self.restyle_all |= self.has_relative && self.relative_structure;
+        self.restyle_all |= self.has_relative && self.relative_structure && self.styles_tree_of(arena, parent);
     }
 
     // `id` leaves where it was — out of the document, out of its slot, or on its way somewhere else — and its subtree's
@@ -1696,7 +1705,7 @@ impl StyleEngine {
                 None => hint_element(el, RestyleHint::restyle_subtree()),
             }
         });
-        self.restyle_all |= self.has_relative;
+        self.restyle_all |= self.has_relative && self.styles_tree_of(arena, id);
     }
 
     // `host` has a shadow root now: its light children leave the flat tree (a slot may take them back, and style them
@@ -1716,7 +1725,7 @@ impl StyleEngine {
                 unsafe { h.set_dirty_descendants() };
             }
         });
-        self.restyle_all |= self.has_relative;
+        self.restyle_all |= self.has_relative && self.styles_tree_of(arena, host);
     }
 
     // `slot`'s assigned nodes changed (the ones that came or went have left where they were, `node_left`): its
@@ -1732,7 +1741,7 @@ impl StyleEngine {
                 unsafe { s.set_dirty_descendants() };
             }
         });
-        self.restyle_all |= self.has_relative;
+        self.restyle_all |= self.has_relative && self.styles_tree_of(arena, slot);
     }
 
     // The style of the box `id`'s box sits in: its flat-tree parent's, looking through any that is `display:

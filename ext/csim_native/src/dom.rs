@@ -540,6 +540,15 @@ impl NodeData {
             .map(|(_, v)| v.as_str())
     }
 
+    // Whether the attribute under `key` holds `value` already — its lossy UTF-8 and, where that lost a lone surrogate,
+    // its exact units — or (None) is absent: a write of it changes nothing a style reads.
+    fn holds_attr(&self, key: &str, value: Option<(&str, Option<&[u16]>)>) -> bool {
+        match value {
+            Some((lossy, exact)) => self.get_attr(key) == Some(lossy) && self.get_attr_u16(key) == exact,
+            None => self.get_attr(key).is_none(),
+        }
+    }
+
     // Set the lossy-UTF-8 value the matcher reads, plus (only when the write lost a lone surrogate) the
     // lossless UTF-16 units the getter needs (attrs_get / setAttr). A clean value clears any stale override.
     fn set_attr_full(&mut self, name: &str, value: String, u16: Option<Vec<u16>>) {
@@ -3168,6 +3177,20 @@ fn before_attribute_write(arena: &mut RealmArena, engine: Option<&mut crate::sty
         engine.attributes_will_change(arena, id, names);
     }
 }
+// …of the one attribute under `key`, to hold `value` (None: removed). Where it holds that already the engine hears of
+// no change, there being none for a style to read — as Gecko's restyle manager hears of no same-value set — so a
+// router writing the root's `lang` again on every render (Turbo) restyles nothing, where a `lang` reaches the whole
+// document.
+fn before_one_attribute_write(
+    arena: &mut RealmArena,
+    engine: Option<&mut crate::style::StyleEngine>,
+    id: NodeId,
+    key: &str,
+    value: Option<(&str, Option<&[u16]>)>,
+) {
+    let holds = arena.get(id).is_some_and(|n| n.holds_attr(key, value));
+    before_attribute_write(arena, engine.filter(|_| !holds), id, &[key]);
+}
 
 // Can an element's state read the attribute `name`? Any but a class, a style and data / ARIA attributes can — an id
 // included: `:target` names one, and `<input form=…>` finds its form owner by one.
@@ -4933,19 +4956,21 @@ pub(crate) fn rename_attribute(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     }
 }
 // The attribute stored under `key` of `id` written — `value` set, or (None) removed — and, for one new in a namespace, its
-// record (`ns`: the namespace and local name): the engine's steps before and after it (`before_attribute_write`,
+// record (`ns`: the namespace and local name): the engine's steps before and after it (`before_one_attribute_write`,
 // `attribute_steps`) run.
 pub(crate) fn store_attribute(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, key: &str, value: Option<&[u16]>, ns: Option<(&[u16], &[u16])>) {
     let (arena, engine) = arena_and_engine(scope, cid);
     let was_checked = arena.is_checked(id);
-    before_attribute_write(arena, engine, id, &[key]);
+    // (…its lossy UTF-8, and its exact units where that lost a lone surrogate)
+    let written = value.map(|units| {
+        let lossy = String::from_utf16_lossy(units);
+        let exact = (!lossy.encode_utf16().eq(units.iter().copied())).then(|| units.to_vec());
+        (lossy, exact)
+    });
+    before_one_attribute_write(arena, engine, id, key, written.as_ref().map(|(lossy, exact)| (lossy.as_str(), exact.as_deref())));
     if let Some(node) = arena.get_mut(id) {
-        match value {
-            Some(units) => {
-                let lossy = String::from_utf16_lossy(units);
-                let exact = (!lossy.encode_utf16().eq(units.iter().copied())).then(|| units.to_vec());
-                node.set_attr_full(key, lossy, exact);
-            }
+        match written {
+            Some((lossy, exact)) => node.set_attr_full(key, lossy, exact),
             None => node.remove_attr(key),
         }
         if ns.is_some() {
@@ -6408,7 +6433,7 @@ fn attr_set(
     let (utf8, u16) = read_v8_value(scope, value);
     let (arena, engine) = arena_and_engine(scope, cid);
     let was_checked = arena.is_checked(id);
-    before_attribute_write(arena, engine, id, &[name]);
+    before_one_attribute_write(arena, engine, id, name, Some((&utf8, u16.as_deref())));
     if let Some(node) = arena.get_mut(id) {
         node.set_attr_full(name, utf8, u16);
     }
@@ -6469,7 +6494,7 @@ fn attr_delete(
     let cid = holder_realm_id(scope, args);
     let (arena, engine) = arena_and_engine(scope, cid);
     let was_checked = arena.is_checked(id);
-    before_attribute_write(arena, engine, id, &[name]);
+    before_one_attribute_write(arena, engine, id, name, None);
     if let Some(node) = arena.get_mut(id) {
         node.remove_attr(name);
     }
