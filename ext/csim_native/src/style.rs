@@ -29,6 +29,7 @@ use style::invalidation::element::element_wrapper::ElementSnapshot;
 use style::invalidation::element::invalidator::{InvalidationResult, SiblingTraversalMap};
 use style::invalidation::element::relative_selector::{DomMutationOperation, RelativeSelectorInvalidator};
 use style::invalidation::element::restyle_hints::RestyleHint;
+use style::invalidation::stylesheets::StylesheetInvalidationSet;
 use style::parser::ParserContext;
 use style::properties::animated_properties::AnimationValue;
 use style::properties::{
@@ -445,6 +446,20 @@ fn all_face_rules(
     rules.filter_map(|rule| if let CssRule::FontFace(face) = rule { Some(face.clone()) } else { None }).collect()
 }
 
+// Whether `sheet` names a cascade layer — in a named `@layer` block or statement, or a named `@import … layer()` — in
+// any grouping rule or `@import`, whether it holds or not.
+fn names_layers(sheet: &DocumentStyleSheet, device: &Device, guard: &style::shared_lock::SharedRwLockReadGuard) -> bool {
+    use style::stylesheets::import_rule::ImportLayer;
+    use style::stylesheets::{AllRules, CssRule, StylesheetInDocument};
+    let mut rules = sheet.contents(guard).iter_rules::<AllRules, _>(device, &*NO_CUSTOM_MEDIA, guard);
+    rules.any(|rule| match rule {
+        CssRule::LayerBlock(block) => block.name.is_some(),
+        CssRule::LayerStatement(_) => true,
+        CssRule::Import(import) => matches!(import.read_with(guard).layer, ImportLayer::Named(_)),
+        _ => false,
+    })
+}
+
 // One shadow root's sheets, as the page last gave them, and the cascade data stylo built of them.
 struct ShadowStyles {
     sheets: Vec<AuthorSheet>,
@@ -813,36 +828,62 @@ impl StyleEngine {
             self.styled = None;
             self.restyle_all = true;
         }
+        let same = |a: &DocumentStyleSheet, b: &DocumentStyleSheet| Arc::ptr_eq(&a.0, &b.0);
         // The same sheets again (a rebuild the rule set did not need) change nothing — but the sheets they are of, a
         // `<style>` given its text again (the same parse, another version), whose faces are new ones (`FaceIds`).
-        let kept = self.author.len() <= sheets.len() && sheets.iter().zip(&self.author).all(|(s, a)| Arc::ptr_eq(&s.sheet.0, &a.sheet.0));
-        if kept {
+        if sheets.len() == self.author.len() && sheets.iter().zip(&self.author).all(|(s, a)| same(&s.sheet, &a.sheet)) {
             for (s, a) in sheets.iter().zip(&mut self.author) {
                 a.version = s.version;
             }
-        }
-        if kept && sheets.len() == self.author.len() {
             return;
         }
         let guard = self.lock.read();
-        // (…sheets after the ones it has — a page's `<link>`s arriving one after another — are added to the rules it has,
-        // which stylo does without building those again, as Firefox's appended sheets are; any other change builds them
-        // all)
-        let added = if kept { self.author.len() } else { 0 };
-        if !kept {
-            for a in std::mem::take(&mut self.author) {
-                self.stylist.remove_stylesheet(a.sheet, &guard);
+        let new = sheets.iter().map(|s| AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located }).collect();
+        let old = std::mem::replace(&mut self.author, new);
+        // The sheets that go are removed and the new ones put in where they go among those that stay — a page's `<link>`s
+        // arriving one after another, a `<style>` a script puts first in the head — which stylo does without building the
+        // rules again where the new ones come after all the others, and notes what their selectors can reach: the
+        // elements restyled at the next flush (`invalidate_for_sheets`), as Firefox's sheets added and removed are.
+        // (…where a parse is in either list twice, or those that stay are in another order, or a sheet put in before one
+        // that stays or taken out names a cascade layer — whose order is where each name first appears, so every rule of
+        // that layer can move, which no selector of the sheet's own says (`names_layers`) — all of them are put in
+        // again, and everything is styled again)
+        let unique = |list: &[AuthorSheet]| list.iter().enumerate().all(|(i, a)| !list[..i].iter().any(|b| same(&a.sheet, &b.sheet)));
+        let stays = |a: &AuthorSheet, list: &[AuthorSheet]| list.iter().any(|b| same(&a.sheet, &b.sheet));
+        let staying = |of: &[AuthorSheet], in_: &[AuthorSheet]| of.iter().filter(|a| stays(a, in_)).map(|a| a.sheet.clone()).collect::<Vec<_>>();
+        let ordered = staying(&old, &self.author).iter().zip(staying(&self.author, &old)).all(|(a, b)| same(a, &b));
+        let last_staying = self.author.iter().rposition(|a| stays(a, &old));
+        let mut put_before = self.author.iter().enumerate().filter(|&(i, a)| last_staying.is_some_and(|l| i < l) && !stays(a, &old));
+        let mut taken_out = old.iter().filter(|a| !stays(a, &self.author));
+        let device = self.stylist.device();
+        let moves_layers = put_before.any(|(_, a)| names_layers(&a.sheet, device, &guard)) || taken_out.any(|a| names_layers(&a.sheet, device, &guard));
+        if unique(&old) && unique(&self.author) && ordered && !moves_layers {
+            for a in old.iter().filter(|a| !stays(a, &self.author)) {
+                self.stylist.remove_stylesheet(a.sheet.clone(), &guard);
             }
+            // (…from the last one back, each put before the one after it that the rules have by then)
+            let mut next: Option<&DocumentStyleSheet> = None;
+            for a in self.author.iter().rev() {
+                if !stays(a, &old) {
+                    match next {
+                        Some(before) => self.stylist.insert_stylesheet_before(a.sheet.clone(), before.clone(), &guard),
+                        None => self.stylist.append_stylesheet(a.sheet.clone(), &guard),
+                    }
+                }
+                next = Some(&a.sheet);
+            }
+            drop(guard);
+            self.rules_moved();
+            return;
         }
-        for s in &sheets[added..] {
-            self.stylist.append_stylesheet(s.sheet.clone(), &guard);
-            self.author.push(AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located });
+        for a in old {
+            self.stylist.remove_stylesheet(a.sheet, &guard);
+        }
+        for a in &self.author {
+            self.stylist.append_stylesheet(a.sheet.clone(), &guard);
         }
         drop(guard);
-        match kept {
-            true => self.rules_moved(),
-            false => self.sheets_changed(),
-        }
+        self.sheets_changed();
     }
 
     // The engine cascades `new` where it cascaded `old` as the sheet of `version` (one CSSOM took a copy of its parse
@@ -900,17 +941,18 @@ impl StyleEngine {
     // again, and everything is styled again.
     pub(crate) fn sheets_changed(&mut self) {
         self.stylist.force_stylesheet_origins_dirty(OriginSet::all());
+        self.restyle_all = true;
         self.rules_moved();
     }
 
-    // The rules the engine cascades are other ones now: everything is styled again.
+    // The rules the engine cascades are other ones now: what they reach is styled again — what the sheets added and
+    // removed reach (`invalidate_for_sheets`), or everything.
     fn rules_moved(&mut self) {
         self.image_referrers = None;
         for shadow in self.shadow_styles.values_mut() {
             shadow.dirty = true;
         }
         self.styled = None;
-        self.restyle_all = true;
         self.rules_changed = true;
     }
 
@@ -1031,9 +1073,9 @@ impl StyleEngine {
         }
         let Some(doc) = self.doc else { return };
         let _layout = LayoutThreadState::enter();
-        {
+        let sheets_moved = {
             let guard = self.lock.read();
-            self.stylist.flush(&StylesheetGuards::same(&guard));
+            let sheets_moved = self.stylist.flush(&StylesheetGuards::same(&guard));
             self.shadow_styles.retain(|&root, _| arena.get(root).is_some());
             for shadow in self.shadow_styles.values_mut().filter(|s| s.dirty) {
                 shadow.styles.flush(&mut self.stylist, &guard);
@@ -1057,13 +1099,17 @@ impl StyleEngine {
                     data.iter().any(|d| d.normal_rules(pseudo).is_some() || d.slotted_rules(pseudo).is_some() || d.part_rules(pseudo).is_some())
                 })
                 .collect();
-        }
+            sheets_moved
+        };
         self.snapshot_moved_states(arena);
         if self.has_relative && !self.restyle_all {
             let changed: Vec<NodeId> = self.snapshots.keys().map(|opaque| node_of(opaque.0)).collect();
             for id in changed {
                 self.invalidate_relative_for_changes(arena, id);
             }
+        }
+        if !self.restyle_all {
+            self.invalidate_for_sheets(arena, doc, &sheets_moved);
         }
         let restyle_all = std::mem::take(&mut self.restyle_all);
         let flags = match std::mem::take(&mut self.rules_changed) {
@@ -1083,6 +1129,32 @@ impl StyleEngine {
             self.verify_against_restyling_everything(arena, doc);
         }
         self.styled = Some(arena.mutations);
+    }
+
+    // What the sheets added to the document's and removed from it since the last flush reach (`set_sheets`), hinted: the
+    // elements their selectors' classes, ids and local names can match — everything where one names none of them, or a
+    // rule of theirs reaches every element (`@keyframes`, `@property`, a `@layer` statement…) — as Firefox's `flush_stylesheets`
+    // does (StylesheetInvalidationSet); and everything where the `@position-try` rules moved, which the layout reads.
+    fn invalidate_for_sheets(&mut self, arena: &RealmArena, doc: NodeId, moved: &StylesheetInvalidationSet) {
+        if moved.is_empty() {
+            return;
+        }
+        if !moved.cascade_data_difference.is_empty() {
+            self.restyle_all = true;
+            return;
+        }
+        // (…the classes and the id of a changed element are read off its snapshot too, as it was: one that holds a moved
+        // state alone is given the attributes as they stand, which did not change)
+        for (opaque, snapshot) in self.snapshots.iter_mut().filter(|(_, s)| s.attrs.is_none()) {
+            if let Some(node) = arena.get(node_of(opaque.0)) {
+                snapshot.attrs = Some(node.attributes.iter().map(|(k, v)| snapshot_attr(node, k, v)).collect());
+            }
+        }
+        in_arena(arena, self, || {
+            if let Some(root) = StyleNode::new(arena, doc).first_child_element() {
+                moved.process_style(root, Some(&self.snapshots));
+            }
+        });
     }
 
     // Every element's computed values, as `getComputedStyle` serializes them, and then everything styled again from
@@ -1605,7 +1677,7 @@ impl StyleEngine {
         let Some(p) = arena.get(parent) else { return };
         self.restyle_picture_images(arena, parent);
         if p.kind == NodeKind::Document {
-            self.restyle_all = true;
+            self.restyle_all |= self.doc == Some(parent);
             return;
         }
         in_arena(arena, self, || {
@@ -3479,8 +3551,8 @@ fn note_moved_state(snapshots: &mut SnapshotMap, el: StyleNode, slot: &StyleSlot
     true
 }
 
-// One attribute of `node` as a snapshot holds it: its name and namespace, and its value — the id an atom and the
-// class list its tokens, as the matcher asks for them.
+// One attribute of `node` as a snapshot holds it: its name and namespace, and its value — the id an atom, and the class
+// list and the part names their tokens, as the matcher asks for them.
 fn snapshot_attr(node: &crate::dom::NodeData, key: &str, value: &str) -> (AttrIdentifier, SnapshotValue) {
     let (ns, local) = match node.attr_ns.iter().find(|(k, _, _)| k == key) {
         Some((_, ns, local)) => (web_atoms::Namespace::from(ns.as_str()), local.as_str()),
@@ -3494,7 +3566,7 @@ fn snapshot_attr(node: &crate::dom::NodeData, key: &str, value: &str) -> (AttrId
     };
     let value = match local {
         "id" => SnapshotValue::Atom(Atom::from(value)),
-        "class" => SnapshotValue::TokenList(
+        "class" | "part" => SnapshotValue::TokenList(
             std::sync::OnceLock::from(value.to_owned()),
             value.split_ascii_whitespace().map(Atom::from).collect(),
         ),
