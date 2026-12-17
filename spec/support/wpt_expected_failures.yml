@@ -1996,6 +1996,8 @@ css/selectors/focus-within-004.html:
 - "== css/selectors/focus-within-001-ref.html"
 css/selectors/focus-within-013.html:
 - "== css/selectors/focus-within-013-ref.html (a frame the painter never enters)"
+css/selectors/invalidation/has-pseudo-element.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
 custom-elements/form-associated/ElementInternals-reportValidity-bubble.html:
 - "!= custom-elements/form-associated/ElementInternals-reportValidity-bubble-notref.html"
 custom-elements/form-associated/ElementInternals-reportValidity-delegatesFocus.html:

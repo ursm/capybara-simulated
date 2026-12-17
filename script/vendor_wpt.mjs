@@ -101,7 +101,9 @@ const TREES = [
   'close-watcher',                     // CloseWatcher and the close watcher manager its groups, user activation and
                                        // close requests share with dialogs and popovers
   'css/selectors',                     // SELECTED files only (`SELECTED_FILES`): :focus-visible and :focus-within, the
-                                       // focus pseudo-classes HTML's focus model decides, and their support files
+                                       // focus pseudo-classes HTML's focus model decides, and their support files; and the
+                                       // `:has()` invalidation tests, what the style engine's relative selector
+                                       // invalidation is held to
   'html/interaction/focus',            // HTML §6.6 focus: the focusing / unfocusing / focus update steps across
                                        // shadow trees and navigables, focusable areas, sequential navigation,
                                        // tabindex, autofocus, the focus fixup, hasFocus / activeElement
@@ -472,9 +474,12 @@ async function resolveSha(ref) {
 
 // Trees vendored in part: the files a predicate keeps — the tree's own tests it names, and its top-level `support/`.
 // `css/selectors` is a thousand files of every selector; the ones the focus model decides are vendored with it
-// (html/interaction/focus), the rest a backlog to vendor deliberately.
+// (html/interaction/focus), and the `:has()` invalidation tests with the relative selector invalidation, the rest a
+// backlog to vendor deliberately.
 const SELECTED_FILES = {
-  'css/selectors': (path) => /^css\/selectors\/(focus-visible|focus-within)[^/]*$/.test(path) || path.startsWith('css/selectors/support/')
+  'css/selectors': (path) => /^css\/selectors\/(focus-visible|focus-within)[^/]*$/.test(path)
+    || /^css\/selectors\/invalidation\/has-[^/]*$/.test(path)
+    || path.startsWith('css/selectors/support/')
 };
 
 // Parts of a vendored tree left out for now, with what brings them back. html/cross-origin-opener-policy/reporting/ is
