@@ -625,6 +625,20 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "setScriptFlags", set_script_flags_op, context_id);
     crate::dom::register(scope, ns, "prepareScript", prepare_script_op, context_id);
     crate::dom::register(scope, ns, "runClassicScript", run_classic_script_op, context_id);
+    crate::dom::register(scope, ns, "scriptCompiledBefore", script_compiled_before_op, context_id);
+}
+
+// __dom.scriptCompiledBefore(label, length) — whether the classic script `label` of `length` code units was compiled in
+// this isolate before, by the host's bytecode cache (engine.js `runScript`), which compiles it now where it was not: V8's
+// compilation cache, the isolate's, holds the code of every script it compiled, keyed by its source and origin, so the
+// same script run again — the same bundle on the next page — compiles in the engine at the cost of a lookup, its text
+// never copied out to the host and back. A label and a length is a guess at the source, which only the cache's own
+// lookup is sure of: a script of the same length under the same URL and of another text is compiled in full, never run
+// as the other.
+fn script_compiled_before_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let label = args.get(0).to_rust_string_lossy(scope);
+    let length = args.get(1).uint32_value(scope).unwrap_or(0);
+    rv.set_bool(!crate::dom::dom(scope).host_compiled_scripts.insert((label, length)));
 }
 
 // __dom.runClassicScript(label, source, referring) — HTML "run a classic script": `source` compiled as a Script of the

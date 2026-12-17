@@ -2989,6 +2989,14 @@ pub(crate) struct Dom {
     pub(crate) media_query_lists: crate::media_query_lists::MediaQueryLists,
     // The real time the agent's scripts have run for, beside the virtual clocks (agent_clock.rs).
     pub(crate) agent_time: crate::agent_clock::AgentTime,
+    // The classic scripts the host's bytecode cache compiled in this isolate, by label and length (script.rs
+    // `scriptCompiledBefore`): every realm's, whichever document — the isolate's compilation cache has their code.
+    pub(crate) host_compiled_scripts: std::collections::HashSet<(String, u32)>,
+    // …and the texts of classic scripts the host answers by number, by it — the order they were held in beside them, with
+    // each one's length, and their code units all told (subresource_obtain.rs `held_text_in`).
+    pub(crate) held_texts: std::collections::HashMap<u32, v8::Global<v8::String>>,
+    pub(crate) held_text_order: std::collections::VecDeque<(u32, usize)>,
+    pub(crate) held_text_units: usize,
 }
 
 // The isolate's slots go BEFORE V8's teardown GC (`OwnedIsolate`'s drop: `prepare_annex_for_dispose`, then `dispose`), its

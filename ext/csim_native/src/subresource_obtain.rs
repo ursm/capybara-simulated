@@ -13,7 +13,8 @@ use crate::dom::{member, realm, realm_id, register, NodeId, RealmArena};
 use crate::font_files::Terminated;
 use crate::subresource_plan::{destination, fields, plan_in, J_CSS_IMAGE, J_EMBED, J_TIMED};
 
-// The host's steps (subresource-host.js `H_*`).
+// The host's steps (subresource-host.js `H_*`) — one series with module_map.rs's `H_MODULE_*`, which the same host
+// function answers (34 to 36).
 pub(crate) const H_NOW: u32 = 0;
 pub(crate) const H_SW_ANSWER: u32 = 2;
 const H_SW_DISPATCH: u32 = 3;
@@ -40,6 +41,7 @@ pub(crate) const H_SCRIPT_FORGET: u32 = 30;
 const H_FONT_START: u32 = 31;
 pub(crate) const H_FONT_LAND: u32 = 32;
 const H_FONT_KNOWN: u32 = 33;
+const H_HELD_TEXT: u32 = 37;
 
 // What processing a plugin element came to (`processPlugin`): it had a resource to process, an `<object>`'s that
 // failed, and its fallback content shown or no longer (constants.js `PLUGIN_*`).
@@ -129,6 +131,44 @@ pub(crate) fn call(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Fun
     }
     Ok(answer.filter(|v| !v.is_null_or_undefined()).map(|v| v8::Global::new(tc, v)))
 }
+// …the answer of the parser's classic script's request from the asset cache, `[text, facts, bytes]`, whose text the host
+// sent by its number (browser.rb `held_text_answer`): the text this isolate holds of that number put in its place — the
+// same bundle the cache answers every page with, made a V8 string once — else asked of the host (`H_HELD_TEXT`) and held
+// from then on, as many as `HELD_TEXTS` and `HELD_TEXT_UNITS` allow, the oldest let go of first. As it is answered,
+// before any other step asks the host again: the host keeps the text it numbered only so long.
+fn held_text_in(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, answer: Option<&v8::Global<v8::Value>>) -> Result<(), Terminated> {
+    let Some(answer) = answer.map(|a| v8::Local::new(scope, a)).and_then(|a| v8::Local::<v8::Array>::try_from(a).ok()) else { return Ok(()) };
+    let Some(number) = answer.get_index(scope, 0).filter(|n| n.is_number()).and_then(|n| n.uint32_value(scope)) else { return Ok(()) };
+    let held = crate::dom::dom(scope).held_texts.get(&number).cloned();
+    let text: v8::Local<v8::Value> = match held {
+        Some(text) => v8::Local::new(scope, text).into(),
+        None => {
+            let n = v8::Integer::new_from_unsigned(scope, number).into();
+            let asked = call(scope, host, H_HELD_TEXT, &[n])?.map(|t| v8::Local::new(scope, t));
+            let Some(text) = asked.and_then(|t| v8::Local::<v8::String>::try_from(t).ok()) else {
+                answer.set_index(scope, 0, v8::null(scope).into());
+                return Ok(());
+            };
+            let (global, units) = (v8::Global::new(scope, text), text.length());
+            let dom = crate::dom::dom(scope);
+            while dom.held_texts.len() >= HELD_TEXTS || (!dom.held_texts.is_empty() && dom.held_text_units + units > HELD_TEXT_UNITS) {
+                let Some((oldest, gone)) = dom.held_text_order.pop_front() else { break };
+                dom.held_texts.remove(&oldest);
+                dom.held_text_units -= gone;
+            }
+            dom.held_texts.insert(number, global);
+            dom.held_text_order.push_back((number, units));
+            dom.held_text_units += units;
+            text.into()
+        }
+    };
+    answer.set_index(scope, 0, text);
+    Ok(())
+}
+// How many classic scripts' texts an isolate holds — an app's bundles, its pages' scripts past the host's threshold — and
+// how many code units of them at most: 64 Mi, a few of Discourse's 19 MB chunk.
+const HELD_TEXTS: usize = 32;
+const HELD_TEXT_UNITS: usize = 64 << 20;
 // …the clock the bindings keep.
 pub(crate) fn now(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>) -> Result<f64, Terminated> {
     let t = call(scope, host, H_NOW, &[])?;
@@ -173,7 +213,7 @@ fn request_args<'s>(scope: &mut v8::PinScope<'s, '_>, r: &Request) -> [v8::Local
 enum Answered {
     Network(Option<v8::Global<v8::Value>>),
     Worker(v8::Global<v8::Value>),
-    Text(Option<String>),
+    Text(Option<v8::Global<v8::Value>>),
 }
 
 // The network's answer to `request`, and its entry filed: the facts of its response, none for a network error.
@@ -196,7 +236,7 @@ fn entry_desc(scope: &mut v8::PinScope<'_, '_>, r: &Request, answered: Answered)
         Answered::Network(Some(resp)) => ("resp", v8::Local::new(scope, resp)),
         Answered::Network(None) => ("resp", v8::null(scope).into()),
         Answered::Worker(answer) => ("answer", v8::Local::new(scope, answer)),
-        Answered::Text(Some(body)) => ("body", text(scope, &body)),
+        Answered::Text(Some(body)) => ("body", v8::Local::new(scope, body)),
         Answered::Text(None) => ("body", v8::undefined(scope).into()),
     };
     let status: v8::Local<v8::Value> = match field {
@@ -1114,7 +1154,12 @@ pub(crate) fn classic_script_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, h
     args.extend([parser_arg, began_arg, id_arg]);
     let leg = match call(scope, host, H_SCRIPT_START, &args)? {
         Some(slept) if v8::Local::new(scope, &slept).is_number() => Leg::Slot(id, slept_ms(scope, v8::Local::new(scope, &slept))),
-        answer => Leg::Host(answer),
+        answer => {
+            if parser {
+                held_text_in(scope, host, answer.as_ref())?;
+            }
+            Leg::Host(answer)
+        }
     };
     Ok(ClassicFetch { request: r, parser, leg })
 }
@@ -1162,7 +1207,11 @@ pub(crate) fn classic_script_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, ho
         Leg::Host(answer) => answer,
         Leg::Slot(id, _) => {
             let id = v8::Integer::new_from_unsigned(scope, id).into();
-            call(scope, host, H_SCRIPT_TAKE, &[id])?
+            let answer = call(scope, host, H_SCRIPT_TAKE, &[id])?;
+            if parser {
+                held_text_in(scope, host, answer.as_ref())?;
+            }
+            answer
         }
         Leg::Worker(dated) => {
             let mut sw_args = request_args(scope, &r).to_vec();
@@ -1219,7 +1268,7 @@ pub(crate) fn classic_script_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, ho
     let v = classic_verdict(scope, cid, &r, &facts, source | no_body, &bytes);
     let content_type = header_of(scope, meta, "content-type");
     let answered = match (source, meta) {
-        (SRC_ASSET, None) => Answered::Text(body.map(|b| b.to_rust_string_lossy(scope))),
+        (SRC_ASSET, None) => Answered::Text(body.map(|b| v8::Global::new(scope, b))),
         (_, meta) => Answered::Network(meta.map(|m| v8::Global::new(scope, v8::Local::<v8::Value>::from(m)))),
     };
     let host_text = body.map(|b| v8::Global::new(scope, b));

@@ -482,6 +482,8 @@ module Capybara
         @image_fetch_done    = ConditionVariable.new
         # Scripts' fetches (`script_fetch_start`): each one's slot, by number, until its realm takes it.
         @script_fetches     = {}
+        # The last texts of classic scripts this window answered by number (`held_text_answer`).
+        @held_texts         = {}
         # The memory cache of its documents, and the fetches of their requests under way (http_cache.rs `DocumentMemos`):
         # `asset_document_started`.
         @asset_memos        = Native::DocumentMemos.new
@@ -4035,7 +4037,8 @@ module Capybara
         bytes = fetched[:bytes] || (body.b if text.b != body.b)
         @asset_memos.keep(request.document, request.memo_key, [text, meta, bytes]) if request.document && !fetched[:no_store]
         # (…and by the cache, with the responses it stored for the fetch, where it stored every one: `durable_source`)
-        @http_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list]) unless fetched[:no_store]
+        kept = !fetched[:no_store] && @http_cache.keep_source(request.shared_key, text, meta, bytes, fetched[:url_list])
+        hold_text(text) if kept && request.dest == 'script'
         [text, meta, bytes]
       end
 
@@ -8191,7 +8194,7 @@ module Capybara
         if document
           mode, credentials, policy, dest = request_of_plan(plan)
           request = asset_request(url, document, realm, policy, referrer: referrer.to_s.empty? ? nil : referrer, dest: dest, mode: mode, credentials: credentials, joins: false)
-          return request unless request.is_a?(AssetRequest)
+          return held_text_answer(request, dest) unless request.is_a?(AssetRequest)
 
           slot, wait = asset_slot(request, document, began, id)
           return wait if wait
@@ -8387,8 +8390,38 @@ module Capybara
         result = slot[:result]
         return result unless (request = slot[:request]) && result
 
-        asset_answer(request, result)
+        held_text_answer(asset_answer(request, result), request.dest)
       end
+      # The answer of the parser's classic script's request from the asset cache, `[text, facts, bytes]` — its text sent by
+      # its number where the session's HTTP cache keeps it (`hold_text`), which the engine takes the text it holds of
+      # (subresource_obtain.rs `held_text_in`), asking for it (`held_text`) where it holds none: the cache answers every
+      # page with the same text, which this window's isolate outlives the page with — a 19 MB bundle made a V8 string once,
+      # not on every visit (~24 ms each). A text no cache keeps is sent as it is: the next page's is another, which the
+      # isolate would hold for nothing.
+      # (…one series of numbers for the process: an isolate's windows — a pop-up made in its opener's — share what it holds)
+      @@held_text_numbers = ObjectSpace::WeakMap.new
+      @@held_text_seq     = 0
+      @@held_text_lock    = Mutex.new
+      private def held_text_answer(answer, dest)
+        return answer unless dest == 'script' && answer.is_a?(Array) && answer[0].is_a?(String) && answer[0].bytesize >= V8Runtime::SCRIPT_CACHE_MIN_BYTES
+        return answer unless (number = @@held_text_lock.synchronize { @@held_text_numbers[answer[0]] })
+
+        # (…the text itself kept a while too, for the engine's ask that follows at once where it holds none)
+        @held_texts.delete(number)
+        @held_texts[number] = answer[0]
+        @held_texts.delete(@held_texts.each_key.first) while @held_texts.size > HELD_TEXTS_ASKABLE
+        [number, *answer.drop(1)]
+      end
+      # …a classic script's text the HTTP cache has just kept, numbered — one past the threshold a big script is compiled
+      # against the engine's own compilation cache from (V8Runtime::SCRIPT_CACHE_MIN_BYTES).
+      private def hold_text(text)
+        return unless text.bytesize >= V8Runtime::SCRIPT_CACHE_MIN_BYTES
+
+        @@held_text_lock.synchronize { @@held_text_numbers[text] ||= (@@held_text_seq += 1) }
+      end
+      HELD_TEXTS_ASKABLE = 4
+      # …and a text the engine asks for by its number: nil where it is no longer kept.
+      def held_text(number) = @held_texts[number.to_i]
       # …the cookies a script's fetch's responses set, kept (`store_set_cookies`), stored now and let go of.
       private def store_kept_cookies(kept)
         return if kept.nil? || kept.empty?

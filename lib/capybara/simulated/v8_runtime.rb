@@ -357,14 +357,13 @@ module Capybara
         # on the prior page) aborts iteration mid-fire and silently
         # drops every later callback — including the current page's.
         @snapshot = self.class.snapshot
-        # `@compiled_module_urls` / `@compiled_script_keys` track what this
-        # isolate has already compiled, for the no-cd paths in
-        # `compile_fetched_module` / `attach_run_script_with_cache`. They persist
-        # across warm realm resets (same isolate, warm in-memory compilation
-        # cache) and are cleared only on a true rebuild (different isolate,
-        # cold cache).
+        # `@compiled_module_urls` tracks the module URLs this isolate has
+        # already compiled, for the no-cd path in `compile_fetched_module`. It
+        # persists across warm realm resets (same isolate, warm in-memory
+        # compilation cache) and is cleared only on a true rebuild (different
+        # isolate, cold cache). (A classic script's twin is the isolate's own:
+        # script.rs `scriptCompiledBefore`.)
         @compiled_module_urls = {}
-        @compiled_script_keys = {}
         # The number of the last module record made (`module_record`), the map's for it: one series for every realm.
         @module_record_seq = 0
       end
@@ -922,7 +921,6 @@ module Capybara
         # compilation cache is cold — drop the no-cd tracking so the next
         # visit goes back through the on-disk bytecode-cache path.
         @compiled_module_urls.clear
-        @compiled_script_keys.clear
         # Tear the old isolate down synchronously, on this (the only) thread
         # that ever drove it. Each isolate is created, used, and disposed on
         # the main thread — never dispatched to from a second thread (see
@@ -1727,13 +1725,9 @@ module Capybara
           src = body.to_s
           # (…its record carrying the referring script its `import()`s name: script.rs `scriptEnter`)
           host_defined = referring.to_i.zero? ? nil : referring
-          # No-cd warm path, mirroring `compile_fetched_module`: once this
-          # isolate has compiled a (label, bytesize), re-visits compile
-          # straight against V8's source-keyed in-memory cache — skipping
-          # the SHA256 of a 140KB+ chunk per visit (rbspy: ~4.8% of the
-          # Discourse perf sample was Digest#update) AND the disk lookup.
-          # The key is a heuristic, but a false positive only costs a
-          # plain recompile of the true source — never wrong code.
+          # Only a script this isolate has not compiled before comes here: the dispatcher compiles one it has in the
+          # engine, against V8's source-keyed in-memory cache (script.rs `scriptCompiledBefore`) — none of a 19 MB
+          # chunk's text copied out of V8 and back (~30 ms a visit), nor its SHA256 taken, nor the disk read.
           #
           # No `safe_call`: a compile or
           # run error raises RustyRacer::ParseError / RuntimeError, which rusty
@@ -1742,22 +1736,16 @@ module Capybara
           # `try { runScript(…) } catch` reports it (`window.onerror`)
           # as it does a small script's. Swallowed here, a big bundle that
           # threw at load fired no ErrorEvent at all.
-          key = [label.to_s, src.bytesize]
-          if @compiled_script_keys.key?(key)
-            script = c.compile(src, filename: label.to_s, host_defined: host_defined)
-          else
-            sha    = Digest::SHA256.hexdigest(src)
-            cached = ScriptCache.lookup(sha, version_tag)
-            script = c.compile(src, filename: label.to_s, cached_data: cached, host_defined: host_defined)
-            $stderr.puts "[runScript] label=#{label.to_s[0,60]} hit=#{!cached.nil?} rejected=#{script.cache_rejected?}" if debug
-            # V8 forbids `produce_cache: true` from inside a host-fn
-            # callback so we queue misses + rejects for top-level
-            # produce via `ScriptCache.warm_pending!` after the
-            # current `V8Runtime#call` returns.
-            if cached.nil? || script.cache_rejected?
-              ScriptCache.queue_warm(c, sha, label, src, version_tag, stale: !cached.nil?)
-            end
-            @compiled_script_keys[key] = true
+          sha    = Digest::SHA256.hexdigest(src)
+          cached = ScriptCache.lookup(sha, version_tag)
+          script = c.compile(src, filename: label.to_s, cached_data: cached, host_defined: host_defined)
+          $stderr.puts "[runScript] label=#{label.to_s[0,60]} hit=#{!cached.nil?} rejected=#{script.cache_rejected?}" if debug
+          # V8 forbids `produce_cache: true` from inside a host-fn
+          # callback so we queue misses + rejects for top-level
+          # produce via `ScriptCache.warm_pending!` after the
+          # current `V8Runtime#call` returns.
+          if cached.nil? || script.cache_rejected?
+            ScriptCache.queue_warm(c, sha, label, src, version_tag, stale: !cached.nil?)
           end
           # (…its code's script id the referring script a frame of it is: module_map.rs `activeScript`)
           V8Runtime.engine_call(c, 'noteReferringScript', script.script_id, host_defined) if host_defined

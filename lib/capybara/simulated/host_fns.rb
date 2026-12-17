@@ -198,6 +198,7 @@ module Capybara
           b.script_fetch_start(r['url'], r['realm'], r['plan'], r['document'], r['referrer'], r['began'].to_f, r['id'], excuse: r['excuse'] == true)
         },
         'scriptFetchTake'              => ->(b, id) { b.script_fetch_take(id) },
+        'heldText'                     => ->(b, number) { b.held_text(number) },
         # …a module script's (Browser#module_fetch_start).
         'moduleFetchStart'             => lambda {|b, r|
           b.module_fetch_start(r['url'], r['realm'], r['plan'], r['document'], r['referrer'], r['type'], r['began'].to_f, r['id'], r['worker'])
