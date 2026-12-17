@@ -4059,7 +4059,7 @@ fn import_node(
         parent,
     );
     if let (Some(engine), Some(p)) = (engine, parent) {
-        engine.children_changed(arena, p);
+        engine.children_changed(arena, p, arena.child_index(id));
         engine.nodes_inserted(arena, &[id]);
     }
     crate::node_handle::bind(scope, args.get(5), id, cid);
@@ -4106,7 +4106,7 @@ fn create_node(
     let (arena, engine) = arena_and_engine(scope, cid);
     let id = arena.create(NodeData { local_name, cdata: node_type == CDATA_SECTION_NODE, doctype_ids, ..NodeData::of_kind(kind, data) }, parent);
     if let (Some(engine), Some(p)) = (engine, parent) {
-        engine.children_changed(arena, p);
+        engine.children_changed(arena, p, arena.child_index(id));
     }
     crate::node_handle::bind(scope, args.get(5), id, cid);
     set_nid(scope, &mut rv, id);
@@ -4139,7 +4139,7 @@ fn text_changed(arena: &mut RealmArena, engine: Option<&mut crate::style::StyleE
         return;
     }
     if let (Some(engine), Some(p)) = (engine, arena.parent_of(id)) {
-        engine.children_changed(arena, p);
+        engine.children_changed(arena, p, arena.child_index(id));
     }
 }
 
@@ -4222,15 +4222,21 @@ pub(crate) fn insert_nodes(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: N
     // (…one — the commonest insertion, a node at a time — allocating nothing)
     if let [node] = *nodes {
         let old = arena.parent_of(node);
+        let was_at = arena.child_index(node);
         if let (Some(engine), Some(_)) = (engine.as_deref_mut(), old) {
             engine.node_left(arena, node);
         }
         arena.insert_child(parent, node, before);
         if let Some(engine) = engine {
-            if let Some(o) = old.filter(|&o| o != parent) {
-                engine.children_changed(arena, o);
+            let at = arena.child_index(node);
+            match old {
+                Some(o) if o != parent => engine.children_changed(arena, o, was_at),
+                Some(_) => engine.children_changed(arena, parent, at.min(was_at)),
+                None => {}
             }
-            engine.children_changed(arena, parent);
+            if old != Some(parent) {
+                engine.children_changed(arena, parent, at);
+            }
             engine.nodes_inserted(arena, nodes);
         }
         if let Some(o) = old.filter(|&o| o != parent) {
@@ -4249,6 +4255,15 @@ pub(crate) fn insert_nodes(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: N
         return;
     }
     let old: Vec<(NodeId, NodeId)> = nodes.iter().filter_map(|&n| arena.parent_of(n).map(|p| (p, n))).collect();
+    // (…the first place each parent they leave loses one at)
+    let mut first_left: Vec<(NodeId, usize)> = Vec::new();
+    for &(o, n) in &old {
+        let at = arena.child_index(n);
+        match first_left.iter_mut().find(|(p, _)| *p == o) {
+            Some((_, first)) => *first = (*first).min(at),
+            None => first_left.push((o, at)),
+        }
+    }
     if let Some(engine) = engine.as_deref_mut() {
         for &n in nodes.iter().filter(|&&n| arena.parent_of(n).is_some()) {
             engine.node_left(arena, n);
@@ -4266,10 +4281,11 @@ pub(crate) fn insert_nodes(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: N
         }
     }
     if let Some(engine) = engine {
+        let from = |p: NodeId| first_left.iter().find(|&&(o, _)| o == p).map_or(usize::MAX, |&(_, at)| at);
         for (o, _) in &left {
-            engine.children_changed(arena, *o);
+            engine.children_changed(arena, *o, from(*o));
         }
-        engine.children_changed(arena, parent);
+        engine.children_changed(arena, parent, index.unwrap_or(usize::MAX).min(from(parent)));
         engine.nodes_inserted(arena, &inserted);
     }
     for (o, _) in &left {
@@ -4815,8 +4831,8 @@ pub(crate) fn take_out(scope: &mut v8::PinScope<'_, '_>, cid: i32, child: NodeId
         engine.node_left(arena, child);
     }
     arena.detach(child);
-    if let (Some(engine), Some(o)) = (engine, old) {
-        engine.children_changed(arena, o);
+    if let (Some(engine), Some((o, at))) = (engine, at) {
+        engine.children_changed(arena, o, at as usize);
     }
     if let Some(o) = old {
         arena.sheet_owners_moved(o, &[child]);
@@ -4855,7 +4871,7 @@ pub(crate) fn take_all(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeI
             arena.detach(child);
         }
         if let Some(engine) = engine {
-            engine.children_changed(arena, parent);
+            engine.children_changed(arena, parent, 0);
         }
         arena.sheet_owners_moved(parent, &kids);
         arena.clamp_text_entry_cursor(parent);

@@ -7,10 +7,12 @@ require_relative 'support/session_teardown'
 # classes, ids and local names they name, or everything (style.rs `invalidate_for_sheets`, Firefox's
 # StylesheetInvalidationSet) — and a change to a node of no tree the engine styles reaches no `:has()` of the
 # document's (`styles_tree_of`), nor does an attribute written to the value it holds (dom.rs
-# `before_one_attribute_write`). Each row: the markup put in `#host`, the script run after a first read, and what is
-# read after — `#a`'s colour, or the row's own read — as Chrome reads it. `sheet(css)` adds a `<style>` at the end of
-# the head, `first(css)` puts one first in it; `css` is the page's own sheet.
-RSpec.describe 'sheet and tree-scope invalidation' do
+# `before_one_attribute_write`); and a child put in or taken out restyles, where a selector reads only the earlier
+# siblings (`+`, `~`), the siblings from it on (`children_changed`). Each row: the markup put in `#host`, the script
+# run after a first read, and what is read after — `#a`'s colour, or the row's own read — as Chrome reads it.
+# `sheet(css)` adds a `<style>` at the end of the head, `first(css)` puts one first in it; `css` is the page's own
+# sheet.
+RSpec.describe 'sheet, tree-scope and sibling invalidation' do
   def self.cases
     [
       ['a sheet added after the others reaches the class it names',
@@ -81,6 +83,33 @@ RSpec.describe 'sheet and tree-scope invalidation' do
       ['a sheet that names a layer first taken out again',
        '<div id=a class=ly>x</div>',
        "const s = first('@layer la { }'); getComputedStyle(a).color; s.remove();", 'rgb(255, 0, 0)'],
+      ['an element put before one a + rule reads',
+       '<div class=ls><i></i><b id=a class=q>x</b></div>',
+       "const p = document.createElement('i'); p.className = 'p'; a.before(p);", 'rgb(255, 0, 0)'],
+      ['the element a + rule reads taken out',
+       '<div class=ls><i id=x class=p></i><b id=a class=q>x</b></div>',
+       "document.getElementById('x').remove();", 'rgb(0, 0, 0)'],
+      ['an element appended after one a + rule matches',
+       '<div class=ls><i class=p></i><b id=a class=q>x</b></div>',
+       "a.parentNode.append(document.createElement('s'));", 'rgb(255, 0, 0)'],
+      ['an element a ~ rule reads moved before one in the same parent',
+       '<div class=ls><b id=a class=r>x</b><i id=x class=p></i></div>',
+       "a.before(document.getElementById('x'));", 'rgb(255, 0, 0)'],
+      ['the element a + rule reads moved to the end of its parent',
+       '<div class=ls><i id=x class=p></i><b id=a class=q>x</b><s></s></div>',
+       "document.getElementById('x').parentNode.append(document.getElementById('x'));", 'rgb(0, 0, 0)'],
+      ['two nodes put before one a + rule reads',
+       '<div class=ls><b id=a class=q>x</b></div>',
+       "const p = document.createElement('i'); p.className = 'p'; a.before(document.createElement('s'), p);", 'rgb(255, 0, 0)'],
+      ['two elements a ~ rule reads moved out of their parent together',
+       '<div class=ls><i id=x class=p></i><i id=y></i><b id=a class=r>x</b></div>',
+       "document.getElementById('host').append(document.getElementById('x'), document.getElementById('y'));", 'rgb(0, 0, 0)'],
+      ["a parent's children replaced by the one a + rule matched",
+       '<div class=ls id=l><i class=p></i><b id=a class=q>x</b></div>',
+       "document.getElementById('l').replaceChildren(a);", 'rgb(0, 0, 0)'],
+      ['a text node put between the two a + rule reads',
+       '<div class=ls><i id=x class=p></i><b id=a class=q>x</b></div>',
+       "document.getElementById('x').after('t');", 'rgb(255, 0, 0)'],
       ['the root given its lang again, then another',
        '<div id=a>x</div>',
        "const l = document.documentElement.lang; document.documentElement.lang = l; getComputedStyle(a).color; " \
@@ -108,6 +137,7 @@ RSpec.describe 'sheet and tree-scope invalidation' do
       .v { color: var(--c, rgb(0, 0, 0)) }
       :lang(fr) #a { color: rgb(255, 0, 0) }
       .hl:has(:lang(de)), .hd:has(:dir(rtl)) { color: rgb(255, 0, 0) }
+      .ls > .p + .q, .ls > .p ~ .r { color: rgb(255, 0, 0) }
       @layer lb { .ly { color: rgb(0, 128, 0) } } @layer la { .ly { color: rgb(255, 0, 0) } }
     CSS
   end

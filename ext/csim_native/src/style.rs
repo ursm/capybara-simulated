@@ -1670,10 +1670,10 @@ impl StyleEngine {
     // restyles the children, `:empty` the parent itself — and a child that has never been styled is styled when the
     // parent is next visited. A shadow root's are its host's flat-tree children; a document's is the root, which
     // restyles everything.
-    pub(crate) fn children_changed(&mut self, arena: &RealmArena, parent: NodeId) {
-        self.guarded(|engine| engine.children_changed_unguarded(arena, parent));
+    pub(crate) fn children_changed(&mut self, arena: &RealmArena, parent: NodeId, from: usize) {
+        self.guarded(|engine| engine.children_changed_unguarded(arena, parent, from));
     }
-    fn children_changed_unguarded(&mut self, arena: &RealmArena, parent: NodeId) {
+    fn children_changed_unguarded(&mut self, arena: &RealmArena, parent: NodeId, from: usize) {
         let Some(p) = arena.get(parent) else { return };
         self.restyle_picture_images(arena, parent);
         if p.kind == NodeKind::Document {
@@ -1682,36 +1682,44 @@ impl StyleEngine {
         }
         in_arena(arena, self, || {
             let flags = arena.existing_style_slot(parent).or_else(|| p.style.get().map(|b| &**b)).map(|s| s.selector_flags.get());
-            let restyle_children = flags.is_some_and(|f| {
-                f.intersects(
-                    ElementSelectorFlags::HAS_SLOW_SELECTOR
-                        | ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS
-                        | ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH
-                        | ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH_OF
-                        | ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR,
-                )
-            });
+            // The children a selector that read their place among their siblings matches otherwise now, styled again with
+            // their subtrees: every one, where a selector counted them or read the first or the last (`:nth-child()`,
+            // `:last-child`…), or the ones from the change on, where one read only their earlier siblings (`+`, `~`) —
+            // as Firefox's `RestyleForInsertOrChange` and `RestyleForRemove` restyle the siblings after the change.
+            let flags = flags.unwrap_or_else(ElementSelectorFlags::empty);
+            let every = flags.intersects(
+                ElementSelectorFlags::HAS_SLOW_SELECTOR
+                    | ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH
+                    | ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH_OF
+                    | ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR,
+            );
+            let restyled = match (every, flags.contains(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS)) {
+                (true, _) => &p.children[..],
+                (false, true) => &p.children[from.min(p.children.len())..],
+                (false, false) => &[][..],
+            };
+            let restyle_children = || {
+                for &c in restyled.iter().filter(|&&c| arena.is_element(c)) {
+                    hint_element(StyleNode::new(arena, c), RestyleHint::restyle_subtree());
+                }
+            };
             // (…an `:empty` read of it restyles only where the change FLIPPED what it read: a row appended to a list that
             // already had rows changes nothing an `:empty` selector saw — Firefox's `RestyleForEmptyChange` is posted
             // on a flip alone. One never seen empty or not is taken as flipped.)
-            let restyle_self = flags.is_some_and(|f| f.contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR))
+            let restyle_self = flags.contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR)
                 && arena.existing_style_slot(parent).is_none_or(|s| s.styled_empty.get() != Some(arena.is_empty(parent)));
             if p.kind == NodeKind::Element {
                 let Some(slot) = arena.existing_style_slot(parent) else { return };
                 if unsafe { &*slot.data.get() }.is_none() {
                     return;
                 }
+                restyle_children();
                 let el = StyleNode::new(arena, parent);
-                let mut hint = RestyleHint::empty();
-                if restyle_children {
-                    hint |= RestyleHint::RESTYLE_DESCENDANTS;
-                }
                 // …an emptiness a DESCENDANT's selector read too (`:empty p`, and a shadow tree's `:host(:empty) p`): its
                 // whole subtree, as Firefox's `RestyleForEmptyChange` posts it.
                 if restyle_self {
-                    hint |= RestyleHint::restyle_subtree();
+                    hint_element(el, RestyleHint::restyle_subtree());
                 }
-                hint_element(el, hint);
                 mark_ancestors_dirty(el);
                 unsafe { el.set_dirty_descendants() };
                 // …and when its emptiness can have changed under a sibling combinator (`.e:empty + .t`), the siblings
@@ -1721,14 +1729,8 @@ impl StyleEngine {
                 }
             } else if let Some(host) = p.host.filter(|&h| arena.existing_style_slot(h).is_some()) {
                 // A shadow root: its top-level children are the host's flat-tree children.
+                restyle_children();
                 let host = StyleNode::new(arena, host);
-                if restyle_children {
-                    for &c in &p.children {
-                        if arena.is_element(c) {
-                            hint_element(StyleNode::new(arena, c), RestyleHint::restyle_subtree());
-                        }
-                    }
-                }
                 mark_ancestors_dirty(host);
                 unsafe { host.set_dirty_descendants() };
             }
