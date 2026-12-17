@@ -83,7 +83,8 @@ RSpec.describe 'media queries' do
       matchMedia('(max-width: 300px)').addEventListener('change', (e) => __heard.push(['once', e.matches]), {once: true});
       window.__dropped = new WeakRef(matchMedia('(max-width: 300px)'));
     JS
-    collect_garbage(s) { s.evaluate_script('__dropped.deref() === undefined') }
+    s.evaluate_script('0')
+    collect_garbage(s)
     s.current_window.resize_to(280, 600)
     s.current_window.resize_to(290, 600)
     s.current_window.resize_to(1024, 768)

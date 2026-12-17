@@ -45,6 +45,7 @@ unsafe extern "C" {
     fn csim_install_roots_handler(isolate: v8::UnsafeRawIsolatePtr, tag: u16);
     fn csim_traced_clear(this: *mut v8::TracedReference<v8::Object>);
     fn csim_node_branded(obj: *const v8::Object, brand: *const v8::External) -> bool;
+    fn csim_collect_garbage_precisely(isolate: v8::UnsafeRawIsolatePtr);
 }
 // V8 dropped the wrapper of the handle `wrappable` (filed under TAG): its reference goes, and it holds its object no more.
 #[unsafe(no_mangle)]
@@ -293,6 +294,23 @@ pub(crate) fn reclaim(dom: &mut crate::dom::Dom) {
     for nid in slots {
         dom.arena.free_node(nid);
     }
+}
+
+// `__dom.collectGarbage()` — a host step (engine.js `HOST_OPS`), for a spec that counts what a collection let go of
+// (spec/support/garbage.rb): a full collection, a forced one's — sweeping before it returns, the slots it queued freed
+// at the next node made — that takes no word of the native stack for a pointer into the C++ heap. An ordinary one
+// scans the stack conservatively, and a stale word an earlier, deeper call left in a frame the collection runs under
+// holds whatever handle it points at alive, collection after collection. Only the host's request, with no op of the
+// engine beneath it: no frame then holds a handle by a pointer the collector must see. Nothing enforces that but where
+// it is installed — a host step, out of every page's reach — so a caller from inside an op, a callback or a collection
+// (cppgc refuses a second declaration while one stands, and aborts) is a bug.
+fn collect_garbage(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    // (…an isolate with no C++ heap holds no handle for a collection to free)
+    if scope.get_cpp_heap().is_none() {
+        return;
+    }
+    // SAFETY: the isolate is the scope's own, entered on this thread, and has a C++ heap.
+    unsafe { csim_collect_garbage_precisely(scope.as_raw_isolate_ptr()) };
 }
 
 // The constructor `Node` makes its objects with (`__dom.NodeBase`): each one branded, and a wrapper of a fresh handle
@@ -551,6 +569,7 @@ pub(crate) fn install_listeners(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<
     crate::dom::register(scope, ns, "listenerTypeKnown", listener_type_known, context_id);
     crate::dom::register(scope, ns, "rareData", rare_data, context_id);
     crate::dom::register(scope, ns, "nidOf", nid_of_op, context_id);
+    crate::dom::register(scope, ns, "collectGarbage", collect_garbage, context_id);
     crate::dom::register(scope, ns, "nodeData", node_data, context_id);
     crate::dom::register(scope, ns, "liveValue", live_value, context_id);
     crate::dom::register(scope, ns, "setLiveValue", set_live_value, context_id);

@@ -19,7 +19,8 @@ RSpec.describe 'NodeIterator registry', engine_global: true do
       window.__it = document.createNodeIterator(r, NodeFilter.SHOW_ELEMENT);
       __it.nextNode(); __it.nextNode();   // r, then a: the reference is #a, the pointer after it
     JS
-    collect_garbage(session) { session.evaluate_script('__dom.iteratorsLive()') <= 1 }
+    session.evaluate_script('0')
+    collect_garbage(session)
     got = session.evaluate_script(<<~JS)
       (() => {
         const live = __dom.iteratorsLive();
@@ -41,6 +42,7 @@ RSpec.describe 'NodeIterator registry', engine_global: true do
       __it.nextNode();
       frag.firstChild.firstChild.marker = 'kept';
     JS
+    session.evaluate_script('0')
     collect_garbage(session)
     expect(session.evaluate_script('[__it.referenceNode.localName, __it.referenceNode.marker]')).to eq(%w[i kept])
   end

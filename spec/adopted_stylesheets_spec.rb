@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/garbage'
 
 # `adoptedStyleSheets` is a live ObservableArray<CSSStyleSheet>: in-place mutation
 # (push / splice / index write) validates each new member and re-runs the cascade, and
@@ -217,8 +218,7 @@ RSpec.describe 'adoptedStyleSheets ObservableArray + shadow encapsulation' do
         return out;
       })()
     JS
-    runtime = session.driver.browser.instance_variable_get(:@runtime)
-    3.times { runtime.ctx.low_memory_notification }
+    collect_garbage(session)
     out += session.evaluate_script(<<~JS)
       (() => {
         const list = document.adoptedStyleSheets;

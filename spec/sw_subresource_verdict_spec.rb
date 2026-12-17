@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/garbage'
 require_relative 'support/poll_until'
 require_relative 'support/engine_global'
 require_relative 'support/every_host_local'
@@ -449,7 +450,7 @@ RSpec.describe 'Service Worker subresource verdict', :app_answers_every_host do
         audio.addEventListener('error', () => { globalThis.__heard = 'error'; });
       })();
     JS
-    session.driver.browser.instance_variable_get(:@runtime).instance_variable_get(:@ctx).low_memory_notification
+    collect_garbage(session)
     expect(poll_until { session.evaluate_script('globalThis.__heard') }).to eq('canplaythrough')
   end
 

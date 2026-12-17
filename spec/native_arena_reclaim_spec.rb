@@ -17,6 +17,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/garbage'
 require_relative 'support/engine_global'
 
 RSpec.describe 'native arena reclamation (generational)', engine_global: true do
@@ -35,15 +36,10 @@ RSpec.describe 'native arena reclamation (generational)', engine_global: true do
   let(:session) { simulated_session(app) }
 
   # Force a full GC (with weak processing), which queues the collected nodes' slots to be freed at the
-  # next node made (twice, GC being best-effort), then pump the foreground message loop as the browser
-  # does at settle.
+  # next node made, then pump the foreground message loop as the browser does at settle.
   def gc_and_pump
-    runtime = session.driver.browser.instance_variable_get(:@runtime)
-    ctx     = runtime.instance_variable_get(:@ctx)
-    2.times do
-      ctx.low_memory_notification
-      runtime.pump_message_loop
-    end
+    collect_garbage(session)
+    session.driver.browser.instance_variable_get(:@runtime).pump_message_loop
   end
 
   # The slot index packed into a nid (idx = nid mod 2^INDEX_BITS). Test-only introspection — production

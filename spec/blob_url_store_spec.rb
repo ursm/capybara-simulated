@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/garbage'
 require_relative 'support/poll_until'
 require_relative 'support/engine_global'
 
@@ -53,9 +54,8 @@ RSpec.describe 'the blob URL store', engine_global: true do
     s.visit '/'
     expect(urls.map {|u| s.evaluate_script("[RustyRacer.steps.blobForHost(#{u.to_json}), RustyRacer.steps.resolveBlobBytes(#{u.to_json})]") })
       .to all(eq([nil, nil]))
-    ctx = s.driver.browser.instance_variable_get(:@runtime).instance_variable_get(:@ctx)
-    ctx.low_memory_notification
-    expect(ctx.heap_statistics[:number_of_native_contexts]).to eq(2)   # (…the page's and its frame's)
+    collect_garbage(s)
+    expect(s.driver.browser.instance_variable_get(:@runtime).ctx.heap_statistics[:number_of_native_contexts]).to eq(2)   # (…the page's and its frame's)
   end
 
   # A window opened at a blob URL another window made loads that window's blob whatever the fragment — the entry a URL

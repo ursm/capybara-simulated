@@ -19,7 +19,8 @@ RSpec.describe 'live range registry', engine_global: true do
       window.__held = document.createRange();
       __held.setStart(p, 2);
     JS
-    collect_garbage(s) { s.evaluate_script('__dom.rangesLive()') <= 1 }
+    s.evaluate_script('0')
+    collect_garbage(s)
     got = s.evaluate_script(<<~JS)
       (() => {
         const p = document.getElementById('p');
@@ -43,7 +44,8 @@ RSpec.describe 'live range registry', engine_global: true do
         d.range.setStart(t, 1);
       }
     JS
-    collect_garbage(s) { s.evaluate_script('__dom.rangesLive()').zero? }
+    s.evaluate_script('0')
+    collect_garbage(s)
     got = s.evaluate_script(<<~JS)
       (() => {
         const live = __dom.rangesLive();

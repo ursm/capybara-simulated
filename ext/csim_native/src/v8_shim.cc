@@ -199,3 +199,13 @@ extern "C" void csim_key_generated_code(v8::Isolate* isolate, const v8::Context*
   isolate->SetAllowWasmCodeGenerationCallback(wasm_code);
   ctx->AllowCodeGenerationFromStrings(false);
 }
+
+#include "cppgc/testing.h"
+#include "v8-cppgc.h"
+
+// A full collection of `isolate`'s heaps — LowMemoryNotification's, a forced one — with the native stack declared to hold
+// no pointer into the C++ heap, which it then does not scan (node_handle.rs `collectGarbage`).
+extern "C" void csim_collect_garbage_precisely(v8::Isolate* isolate) {
+  cppgc::testing::OverrideEmbedderStackStateScope precise(isolate->GetCppHeap()->GetHeapHandle(), cppgc::EmbedderStackState::kNoHeapPointers);
+  isolate->LowMemoryNotification();
+}

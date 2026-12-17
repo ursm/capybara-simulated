@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/garbage'
 require_relative 'support/poll_until'
 
 # A message posted on a BroadcastChannel reaches each channel as a task of its own (HTML "queue a global task on the DOM
@@ -176,7 +177,7 @@ RSpec.describe 'BroadcastChannel delivery' do
   # this one is not: broadcast-channel.js `listenedChannels`)
   it 'delivers to a channel only its listener holds, through a collection' do
     session.execute_script("new BroadcastChannel('held').onmessage = (e) => { window.got = e.data; }")
-    session.driver.browser.instance_variable_get(:@runtime).instance_variable_get(:@ctx).low_memory_notification
+    collect_garbage(session)
     session.execute_script("new BroadcastChannel('held').postMessage('through')")
     expect(poll_until { session.evaluate_script('window.got') }).to eq('through')
   end

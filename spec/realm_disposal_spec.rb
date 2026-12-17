@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/garbage'
 
 # A frame realm the page is done with is disposed once no host request is under way (V8Runtime#retire_realm): a frame its
 # container's `load` listener removes — inside a microtask checkpoint, where V8 refuses to dispose a context — goes all
@@ -29,13 +30,10 @@ RSpec.describe 'disposing a removed frame realm' do
     }
   }
 
-  def native_contexts(session, collections: 1)
-    ctx = session.driver.browser.instance_variable_get(:@runtime).instance_variable_get(:@ctx)
-    Array.new(collections) {
-      session.evaluate_script('1')
-      ctx.low_memory_notification
-      ctx.heap_statistics[:number_of_native_contexts]
-    }.min
+  def native_contexts(session)
+    session.evaluate_script('1')
+    collect_garbage(session)
+    session.driver.browser.instance_variable_get(:@runtime).ctx.heap_statistics[:number_of_native_contexts]
   end
 
   def remove_frames(session)
@@ -48,7 +46,7 @@ RSpec.describe 'disposing a removed frame realm' do
     session.visit '/'
     before = native_contexts(session)
     remove_frames(session)
-    expect(native_contexts(session, collections: 5)).to be <= before + 1
+    expect(native_contexts(session)).to be <= before + 1
   end
 
   # …and where the drain raises (a terminated runaway, a host function raising), the request's own result stands and the
@@ -62,6 +60,6 @@ RSpec.describe 'disposing a removed frame realm' do
     session.execute_script('round(20)')
     expect(session.evaluate_script('1 + 1')).to eq(2)
     runtime.singleton_class.send(:remove_method, :drain_microtasks)
-    expect(native_contexts(session, collections: 5)).to be <= before + 1
+    expect(native_contexts(session)).to be <= before + 1
   end
 end

@@ -23,6 +23,7 @@ RSpec.describe 'a custom element definition' do
       window.__log = [];
       customElements.define('x-kept', class extends HTMLElement { connectedCallback() { __log.push('connected'); } });
     JS
+    s.evaluate_script('0')
     collect_garbage(s)
     got = s.evaluate_script(<<~JS)
       (() => {

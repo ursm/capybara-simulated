@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/garbage'
 require_relative 'support/engine_global'
 
 # A node's object is a wrapper of a handle on V8's C++ heap (node_handle.rs): when V8 collects the object it collects the
@@ -31,8 +32,7 @@ RSpec.describe 'node handles', engine_global: true do
       window.__kept = document.getElementById('keep');
     JS
     s.evaluate_script('0')   # (…the script's task over: what it left for the settle is let go)
-    runtime = s.driver.browser.instance_variable_get(:@runtime)
-    2.times { runtime.ctx.low_memory_notification }
+    collect_garbage(s)
     got = s.evaluate_script(<<~JS)
       (() => {
         document.createElement('span');   // (…which frees what was collected)
@@ -127,8 +127,7 @@ RSpec.describe 'node handles', engine_global: true do
       g.remove();
     JS
     s.evaluate_script('0')
-    runtime = s.driver.browser.instance_variable_get(:@runtime)
-    2.times { runtime.ctx.low_memory_notification }
+    collect_garbage(s)
     expect(s.evaluate_script('(document.createElement("i"), [__live, __dom.inspectNode(__box) == null])')).to eq([true, true])
   end
 
@@ -170,8 +169,7 @@ RSpec.describe 'node handles', engine_global: true do
       h.remove();
     JS
     s.evaluate_script('0')
-    runtime = s.driver.browser.instance_variable_get(:@runtime)
-    2.times { runtime.ctx.low_memory_notification }
+    collect_garbage(s)
     expect(s.evaluate_script('(document.createElement("i"), __dom.inspectNode(__nid) == null)')).to be(true)
   end
 
@@ -242,8 +240,7 @@ RSpec.describe 'node handles', engine_global: true do
       box.textContent = '';
     JS
     s.evaluate_script('0')
-    runtime = s.driver.browser.instance_variable_get(:@runtime)
-    2.times { runtime.ctx.low_memory_notification }
+    collect_garbage(s)
     freed = s.evaluate_script(<<~JS)
       (() => {
         document.createElement('span');   // (…which frees what was collected)

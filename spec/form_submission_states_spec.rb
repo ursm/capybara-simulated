@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/garbage'
 
 # How a form submits is the engine's (form_entries.rs `formSubmission`): its `method` and `enctype` are enumerated
 # attributes — ASCII case-insensitive, an invalid value GET and urlencoded — a submitter's `formmethod` / `formenctype`
@@ -155,7 +156,7 @@ RSpec.describe 'Form submission states' do
         f.remove();
       })();
     JS
-    3.times { runtime.ctx.low_memory_notification }
+    collect_garbage(s)
     runtime.eval_void('for (let i = 0; i < 100; i++) document.createElement("span");')
     s.evaluate_script('1')
     expect(received.map {|r| r.first(2) }).to eq([%w[POST /gc]])
