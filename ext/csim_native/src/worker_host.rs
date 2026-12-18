@@ -344,9 +344,9 @@ impl WorkerHost {
     // #await_reply(fetch_id, seconds) -> the reply to `fetch_id` once it is handed over, waiting at most `seconds` for it
     // with the GVL released (the worker's thread runs meanwhile) — nil where it is not in by then. The wait is let go of
     // as it is answered; a caller that gives up lets go of it (`forget_reply`).
-    fn await_reply(&self, fetch_id: i64, seconds: f64) -> Option<String> {
+    fn await_reply(&self, fetch_id: i64, seconds: f64) -> Result<Option<String>, magnus::Error> {
         let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
-        crate::image_decode::without_gvl(|| {
+        crate::gvl::without_gvl(|| {
             let mut state = self.lock();
             loop {
                 match state.replies.get_mut(&fetch_id) {

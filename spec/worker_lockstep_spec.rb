@@ -261,6 +261,29 @@ RSpec.describe 'a worker beside a page timer, on one virtual time', engine_globa
     expect(waiter.value).to eq(:interrupted)
     expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - began).to be < 1
   end
+
+  # …and the timer's flag on that thread is no interrupt: Ruby sets it every 10 ms on the thread that holds the GVL while
+  # another waits for it, to count its time slice, and `rb_thread_call_without_gvl2` runs nothing while any flag is set
+  # (gvl.rs). The thread that waits for the GVL is the worker's, just woken by what it was asked — so the wait for its
+  # answer was skipped, the GVL never released, and the window went on to its later timers before the worker had fired
+  # the `install` or `activate` event its step asked it for (sw_clock_spec's lifecycle order, once in ten thousand runs on
+  # a loaded machine). Here the call's own arguments take longer to read than the timer's period, with a thread waiting.
+  it "waits for a tick though the timer flagged its thread's time slice as the wait began" do
+    host = Capybara::Simulated::Native::WorkerHost.new('')
+    host.worker_new(1, 'dedicated', nil, 0, 'https://a.test/w.js', 0.0, 0.0, 0.0, 0.0, 0.0)
+    expect(host.lockstep_due(0.0)).to eq([1])
+    handles  = [1, *Array.new(4_000_000, 0)]
+    answered = false
+    # (…a time slice of its own from here: one spent would hand the GVL over at the first flag, before the wait)
+    sleep 0.001
+    answerer = Thread.new do
+      answered = true
+      host.worker_timers_left(1, -1.0, 1)
+    end
+    host.lockstep_await(handles, 0.0)
+    expect(answered).to be(true)
+    answerer.join
+  end
   # A worker is made at once or not at all: a spawn that raises at any of its steps — an interrupt landing there, a
   # raising helper — leaves no host record, agent record, identity or boot owed (a record with no thread made a window's
   # step wait a booting worker's 10 s guard). Each step raised at in turn.

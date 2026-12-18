@@ -405,7 +405,7 @@ pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString, max_w
     // SAFETY: the bytes are copied out before the GVL is released, and nothing else reads the string meanwhile.
     let bytes = unsafe { bytes.as_slice() }.to_vec();
     let fit = (max_w > 0 && max_h > 0).then_some((max_w, max_h));
-    let decoded = without_gvl(|| std::panic::catch_unwind(|| decode(&bytes, fit)).unwrap_or(Decoded::Broken));
+    let decoded = crate::gvl::without_gvl(|| std::panic::catch_unwind(|| decode(&bytes, fit)).unwrap_or(Decoded::Broken))?;
     let Decoded::Bitmap(b) = decoded else { return Ok(ruby.qnil().into_value_with(ruby)) };
     let hash = ruby.hash_new();
     hash.aset("width", b.width)?;
@@ -423,31 +423,6 @@ pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString, max_w
     }
     Ok(hash.into_value_with(ruby))
 }
-// `f` run with the GVL released, so other Ruby threads go on meanwhile. (…`rb_thread_call_without_gvl2`, which never
-// raises: an interrupt pending as it begins leaves `f` not run — run here then, the GVL held — and one that comes during
-// it is Ruby's to raise once back in Ruby code, never by a longjmp across these frames.)
-pub(crate) fn without_gvl<F: FnOnce() -> R, R>(f: F) -> R {
-    struct Job<F, R> {
-        f: Option<F>,
-        r: Option<R>,
-    }
-    unsafe extern "C" fn run<F: FnOnce() -> R, R>(data: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
-        // SAFETY: `data` is the `Job` below, alive for the call.
-        let job = unsafe { &mut *data.cast::<Job<F, R>>() };
-        job.r = Some((job.f.take().expect("run once"))());
-        std::ptr::null_mut()
-    }
-    let mut job = Job { f: Some(f), r: None };
-    // SAFETY: `run` is handed its own `Job`, and touches no Ruby object.
-    unsafe {
-        rb_sys::rb_thread_call_without_gvl2(Some(run::<F, R>), (&raw mut job).cast(), None, std::ptr::null_mut());
-    }
-    match job.r {
-        Some(r) => r,
-        None => (job.f.take().expect("not run"))(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

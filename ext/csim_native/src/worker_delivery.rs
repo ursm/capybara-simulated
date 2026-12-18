@@ -310,13 +310,13 @@ impl WorkerHost {
     }
     // #outbox_wait(seconds) -> whether something is posted, waiting for it at most `seconds` with the GVL released (an
     // interrupt of the thread ending the wait at once).
-    fn outbox_wait(&self, seconds: f64) -> bool {
+    fn outbox_wait(&self, seconds: f64) -> Result<bool, magnus::Error> {
         if !self.outbox_empty() {
-            return true;
+            return Ok(true);
         }
         let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
         let cancel = std::sync::atomic::AtomicBool::new(false);
-        let posted = self.without_gvl_interruptibly(&cancel, || {
+        crate::gvl::without_gvl_interruptibly(&|| self.interrupted(&cancel), || {
             let mut outbox = self.outbox();
             loop {
                 if !outbox.posted.is_empty() {
@@ -328,8 +328,7 @@ impl WorkerHost {
                 }
                 outbox = self.outbox_posted.wait_timeout(outbox, left).unwrap_or_else(PoisonError::into_inner).0;
             }
-        });
-        posted.unwrap_or_else(|| !self.outbox_empty())
+        })
     }
     // #outbox_take(partition) -> `[taken, commands]`: how many posts a drain of the outbox took, and what the window's host
     // does with them, in order (`delivery_plan`) — each `[verb, …]`:

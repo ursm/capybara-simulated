@@ -618,11 +618,11 @@ pub(crate) fn sfnt(bytes: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
     unwrapped.ok().map(Into::into)
 }
 // Capybara::Simulated::Native.font_sfnt(bytes) -> the SFNT `bytes` holds (`sfnt`), or nil.
-pub(crate) fn sfnt_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString) -> Option<magnus::RString> {
+pub(crate) fn sfnt_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString) -> Result<Option<magnus::RString>, magnus::Error> {
     // SAFETY: the bytes are copied out before the GVL is released, and nothing else reads the string meanwhile.
     let bytes = unsafe { bytes.as_slice() }.to_vec();
-    let out = crate::image_decode::without_gvl(|| std::panic::catch_unwind(|| sfnt(&bytes).map(|s| s.into_owned())).ok().flatten());
-    out.map(|s| ruby.str_from_slice(&s))
+    let out = crate::gvl::without_gvl(|| std::panic::catch_unwind(|| sfnt(&bytes).map(|s| s.into_owned())).ok().flatten())?;
+    Ok(out.map(|s| ruby.str_from_slice(&s)))
 }
 
 // A face as the host names it — fontconfig.rs answers it, `register_path` takes it: its file's path, then, for a

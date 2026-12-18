@@ -489,9 +489,9 @@ impl WorkerHost {
     fn worker_thread_started(&self, handle: i64) {
         self.stir(handle, (), |r| r.thread_started = true);
     }
-    fn await_thread_started(&self, handle: i64, seconds: f64) {
+    fn await_thread_started(&self, handle: i64, seconds: f64) -> Result<(), magnus::Error> {
         let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
-        crate::image_decode::without_gvl(|| {
+        crate::gvl::without_gvl(|| {
             let mut records = self.records();
             while records.map.get(&handle).is_some_and(|r| !r.thread_started) {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -500,7 +500,7 @@ impl WorkerHost {
                 }
                 records = self.stirred.wait_timeout(records, left).unwrap_or_else(PoisonError::into_inner).0;
             }
-        });
+        })
     }
     // #worker_script_began(handle) — booted: its script runs from now, what a window's wait on it is counted against.
     fn worker_script_began(&self, handle: i64) {
@@ -642,47 +642,21 @@ impl WorkerHost {
     // another worker's answer, which waits on the window, counted as answered — then every worker an answer let go on
     // (`resuming`) waited for, until it waits again. With the GVL released: the workers' threads run meanwhile.
     // An interrupt of the waiting thread (Thread#raise, Timeout, a signal) ends the wait at once: Ruby's unblocking function
-    // flags it and wakes the condition variable (`without_gvl_interruptibly`), the ticks not answered by then left as they
-    // are.
-    fn lockstep_await(&self, handles: Vec<i64>, ago: f64) {
+    // flags it and wakes the condition variable (`interrupted`), the ticks not answered by then left as they are.
+    fn lockstep_await(&self, handles: Vec<i64>, ago: f64) -> Result<(), magnus::Error> {
         let start = Instant::now().checked_sub(Duration::from_secs_f64(ago.max(0.0))).unwrap_or_else(Instant::now);
         let cancel = AtomicBool::new(false);
-        // (…none run where an interrupt was pending: the window's thread is Ruby's to raise in)
-        let _ = self.without_gvl_interruptibly(&cancel, || self.lockstep_wait(handles, start, &cancel));
+        crate::gvl::without_gvl_interruptibly(&|| self.interrupted(&cancel), || self.lockstep_wait(handles, start, &cancel))
     }
-    // `f` run with the GVL released, `cancel` set and every wait on the records woken where Ruby interrupts the thread —
-    // none where an interrupt was pending already, `f` not run (`rb_thread_call_without_gvl2`: it never raises across
-    // these frames; the interrupt is Ruby's to raise once back in Ruby code).
-    pub(crate) fn without_gvl_interruptibly<F: FnOnce() -> R, R>(&self, cancel: &AtomicBool, f: F) -> Option<R> {
-        struct Job<'a, F, R> {
-            f: Option<F>,
-            r: Option<R>,
-            host: &'a WorkerHost,
-            cancel: &'a AtomicBool,
-        }
-        unsafe extern "C" fn run<F: FnOnce() -> R, R>(data: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
-            // SAFETY: `data` is the `Job` below, alive for the call.
-            let job = unsafe { &mut *data.cast::<Job<'_, F, R>>() };
-            job.r = Some((job.f.take().expect("run once"))());
-            std::ptr::null_mut()
-        }
-        unsafe extern "C" fn unblock<F, R>(data: *mut std::ffi::c_void) {
-            // SAFETY: the same `Job`, alive while the call it unblocks runs; only its shared parts are touched.
-            let job = unsafe { &*data.cast::<Job<'_, F, R>>() };
-            job.cancel.store(true, Ordering::Release);
-            // (…under each lock, so a waiter between its check and its wait cannot miss the wakeup)
-            drop(job.host.records());
-            job.host.stirred.notify_all();
-            drop(job.host.outbox.lock());
-            job.host.outbox_posted.notify_all();
-        }
-        let mut job = Job { f: Some(f), r: None, host: self, cancel };
-        let data = (&raw mut job).cast();
-        // SAFETY: `run` and `unblock` are handed their own `Job`, and touch no Ruby object.
-        unsafe {
-            rb_sys::rb_thread_call_without_gvl2(Some(run::<F, R>), data, Some(unblock::<F, R>), data);
-        }
-        job.r
+    // Ruby interrupts a thread that waits with the GVL released (gvl.rs `without_gvl_interruptibly`): `cancel` set, and
+    // every wait on the records or the outbox woken to read it.
+    pub(crate) fn interrupted(&self, cancel: &AtomicBool) {
+        cancel.store(true, Ordering::Release);
+        // (…under each lock, so a waiter between its check and its wait cannot miss the wakeup)
+        drop(self.records());
+        self.stirred.notify_all();
+        drop(self.outbox.lock());
+        self.outbox_posted.notify_all();
     }
     fn lockstep_wait(&self, handles: Vec<i64>, start: Instant, cancel: &AtomicBool) {
         let cancelled = || cancel.load(Ordering::Acquire);
@@ -779,9 +753,9 @@ impl WorkerHost {
     }
     // #await_resumed(handle, seconds) -> whether worker `handle` was let go on (`resuming`), its thread waiting at most
     // `seconds` for it with the GVL released.
-    fn await_resumed(&self, handle: i64, seconds: f64) -> bool {
+    fn await_resumed(&self, handle: i64, seconds: f64) -> Result<bool, magnus::Error> {
         let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
-        crate::image_decode::without_gvl(|| {
+        crate::gvl::without_gvl(|| {
             let mut records = self.records();
             loop {
                 if records.map.get(&handle).is_none_or(|r| r.resuming) {

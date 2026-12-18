@@ -92,6 +92,7 @@ mod form_state;
 mod fontconfig;
 mod system_fonts;
 mod geolocation;
+mod gvl;
 mod geometry;
 // HTML's presentational hints: the declarations an element's attributes add to the cascade.
 mod hints;
