@@ -9,17 +9,18 @@ require_relative 'node'
 
 module Capybara
   module Simulated
-    # User-intent `sleep(n)` from a test forwards to the active driver
-    # so any `setTimeout(n')` callbacks the user is waiting on fire on
-    # the next tick. The JS clock is otherwise wall-clock-independent
-    # for determinism; this is the bridge that lets `reload`-style
-    # specs still pace via `sleep`.
+    # A test's `sleep(n)` is time its page lives through, as a browser's
+    # does: it forwards to the driver, so any `setTimeout(n')` callbacks
+    # the test is waiting on fire. The JS clock is otherwise
+    # wall-clock-independent for determinism; this is the bridge that
+    # lets a test pace itself via `sleep`, whatever the length — a helper's
+    # `sleep(0.05)` between two looks is 50 ms of the page's.
     #
-    # Capybara's internal `sleep(retry_interval)` is 10–50 ms and
-    # doesn't represent test-author intent; forwarding it would add
-    # per-poll drain overhead. Test pacing sleeps (e.g. `sleep(0.3)`)
-    # land above the threshold.
-    USER_SLEEP_THRESHOLD_S = 0.1
+    # Capybara's own sleep between two tries of a matcher
+    # (its session's `default_retry_interval`) is not that: the page gets the
+    # step its failed try owed it (`Driver#retry_slept`) — a sleep of that
+    # length right after the matcher asked whether to try again
+    # (`Driver#wait?`), and no other.
     module SleepHook
       def sleep(seconds = nil)
         return super if seconds.nil?
@@ -44,19 +45,16 @@ module Capybara
         # slept passes for its page's `Date` — a step with nothing due, so the broadcast is cheap.
         # (…the app's own, called on this thread in the middle of a fetch of that driver's, whatever its length — the server's
         # time, which a counted fetch counts the same: Browser#server_slept_ms; to another session's, and a
-        # test's own above the threshold, any time passing)
+        # test's own, any time passing)
         # (…to the microsecond, as the count is: `sleep(0.03)` is 30 ms on both)
-        # (…and a matcher's retry interval, below it, the step its failed try owed its page: Driver#retry_slept)
+        # (…and a matcher's retry interval the step its failed try owed its page: Driver#retry_slept)
         ms = (seconds.to_f * 1000).round(3)
-        pacing = seconds.to_f >= Capybara::Simulated::USER_SLEEP_THRESHOLD_S
         if ms.positive?
           Capybara::Simulated::Driver.each_live_on_thread(Thread.current) {|d|
             if Capybara::Simulated::Browser.in_app_call?(d)
               d.browser.server_slept_ms(ms)
-            elsif pacing
-              d.browser.advance_virtual_clock_ms(ms.to_i)
-            else
-              d.retry_slept
+            elsif !d.retry_slept(seconds == d.retry_interval)
+              d.browser.slept_ms(ms)
             end
           }
         end
@@ -403,16 +401,26 @@ module Capybara
       # polling changes nothing, so it fails fast via the `wait? = false`
       # synchronize path — the sleep before the next try owing the page the
       # time it stands for (`Browser#retry_wait?`, `#retry_slept`).
-      def wait?               = (@retry_asked = current_browser.retry_wait?)
+      def wait?               = retry_asked(current_browser, :retry_wait?)
       # …and whether a modal not raised yet still may be (`Browser#modal_wait?`), the sleep before the next look owing the
       # page as a matcher's does.
-      private def modal_wait? = (@retry_asked = current_browser.modal_wait?)
-      # A sleep on this driver's thread over: what a matcher's owed its page — any window's, the one that asked.
-      def retry_slept
-        return unless @retry_asked
-
-        @retry_asked = false
-        window_browsers.each(&:retry_slept)
+      private def modal_wait? = retry_asked(current_browser, :modal_wait?)
+      # (…the window asked, whose page the sleep to come may owe)
+      private def retry_asked(window, question)
+        @retry_asked_of = window
+        window.public_send(question)
+      end
+      # What Capybara sleeps between two tries of a matcher: its session's `default_retry_interval`, or the 10 ms a
+      # Capybara older than the option (3.40) sleeps.
+      def retry_interval
+        options = session_options
+        options.respond_to?(:default_retry_interval) ? options.default_retry_interval : 0.01
+      end
+      # A sleep on this driver's thread over, `matcher` one of a retry interval's length: whether it was a matcher's —
+      # of the window asked last, if it is open still — which got its page what the matcher owed it.
+      def retry_slept(matcher)
+        window, @retry_asked_of = @retry_asked_of, nil
+        window && window_browsers.include?(host_of(window)) ? window.retry_slept(matcher) : false
       end
 
       # Run one real-cadence event-loop frame and return the loop's observable
@@ -1141,7 +1149,7 @@ module Capybara
           # idle page, as a matcher's own would.
           timeout = (wait || Capybara.default_max_wait_time).to_f
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-          sleep 0.01 while captured.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline && modal_wait?
+          sleep retry_interval while captured.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline && modal_wait?
         ensure
           @modal_handlers.delete(entry)
         end

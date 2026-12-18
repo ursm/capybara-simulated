@@ -173,8 +173,8 @@ RSpec.describe 'a task one window asks of another', :app_answers_every_host do
     end
   end
 
-  # (…by the elapsed-time throttle a read of the page's own timers is under: an `all(…).map` of attribute reads walks no
-  # pop-up's clock forward per read — Browser#timer_wait_elapsed?)
+  # (…a read's time owed to the next query, the page's own timers' too: an `all(…).map` of attribute reads walks no
+  # pop-up's clock forward per read — Browser#read_round_trip)
   it "advances no pop-up's clock per attribute read of one query" do
     session.execute_script("document.body.innerHTML = Array.from({length: 200}, (_, i) => `<a href='#' data-x='${i}'>${i}</a>`).join('')")
     open_window('/ticks')

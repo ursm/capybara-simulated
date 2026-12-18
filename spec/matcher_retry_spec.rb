@@ -23,8 +23,8 @@ RSpec.describe 'a failed matcher sleeping before its next try' do
   end
 
   # The match is there but filtered out — hidden until the page's timer shows it — so the find that fails moves no
-  # time, and every later try read the same hidden element until the wall clock let a find step the page
-  # (`timer_wait_elapsed?`): about five tries for a 50 ms timer set just before.
+  # time but its round trip's, and every later try would read the same hidden element a few ms on: about seventeen
+  # tries for a 50 ms timer set just before.
   it 'lets the page live through the sleep after a try that moved no time' do
     s = simulated_session(page_app('<div id="menu" style="display: none">menu</div>'))
     s.visit '/'

@@ -19,7 +19,7 @@ module PollUntil
       value = yield
       return value if value
       break if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-      sleep 0.02
+      Capybara::Simulated.pause 0.02
     end
     yield
   end

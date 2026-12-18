@@ -27,12 +27,10 @@ module Capybara
 
       attr_reader :handle_id, :context_gen, :realm_id
 
-      # The text readers advance the virtual clock, unlike `Node#[]`
-      # (attribute reads) which sit behind a `find_css` that already
-      # ticked: `have_text` / `assert_text` polls `.text` directly against
-      # an already-found, cached scope node, so the find loop
-      # short-circuits without re-ticking and a page waiting on a timer
-      # would never make progress. `tick_for_read` decides WHEN: a read
+      # The text readers advance the virtual clock: `have_text` / `assert_text`
+      # polls `.text` directly against an already-found, cached scope node, so
+      # the find loop short-circuits without re-ticking and a page waiting on a
+      # timer would never make progress. `tick_for_read` decides WHEN: a read
       # leaves the clock where it is and the next query pays the step, so
       # a walk over one query's results can't be stranded mid-way.
       def all_text
@@ -46,11 +44,13 @@ module Capybara
       end
 
       def value
+        browser.read_round_trip handle_id, :value
         check_stale
         browser.value(handle_id)
       end
 
       def visible?
+        browser.read_round_trip handle_id, :visible
         check_stale
         browser.visible?(handle_id)
       end
@@ -72,28 +72,17 @@ module Capybara
       end
 
       def [](name)
-        # Tick the virtual clock so Capybara's helpers that poll an
-        # attribute in a tight `sleep(0.1) until` loop (e.g. Avo's
-        # `wait_for_body_class_missing`) actually see the JS chain
-        # progress. Without this the body class never transitions
-        # because we only advance time during `find`, and the helper
-        # caches the body node before its poll loop.
-        #
-        # Gated behind the same wall-clock throttle `find_css` uses
-        # (`timer_wait_elapsed?`): on framework-runloop pages that keep
-        # `@timers_active` permanently true, an ungated tick here would
-        # drain timers on every per-result attribute filter / poll
-        # iteration. The throttle still ticks the first time and once
-        # per ~50 ms window thereafter, so poll loops that wait for a
-        # timer to fire between reads still make progress.
-        #
-        # `tick_real_time` also drains the Worker / EventSource / hijacked
-        # -fetch outboxes, so an attribute poll whose value is delivered
-        # only by one of those channels (with no active timer) would
-        # otherwise never see it. `async_io_pending?` is an O(1) gate
-        # (three empty? checks) that lets those cases drain without paying
-        # an unconditional tick on timer-driven runloop pages.
-        browser.tick_real_time if browser.timer_wait_elapsed? || browser.async_io_pending?
+        # An attribute poll whose value is delivered only by a Worker /
+        # EventSource / hijacked-fetch message (with no active timer) drains
+        # that channel as it reads: `tick_real_time` pulls their outboxes, and
+        # `async_io_pending?` is an O(1) gate (three empty? checks), so a
+        # timer-driven runloop page pays no tick per attribute filter. A read
+        # otherwise moves no time itself (`Browser#read_round_trip`): a helper
+        # that polls one in a `sleep(0.01) until` loop (Avo's
+        # `wait_for_body_class_missing`) sees the JS chain progress by its
+        # sleeps and its finds.
+        browser.tick_real_time if browser.async_io_pending?
+        browser.read_round_trip handle_id, name.to_s
         check_stale
         browser.attr(handle_id, name.to_s)
       end
@@ -213,8 +202,16 @@ module Capybara
         h = browser.shadow_root_handle(handle_id)
         h && self.class.new(driver, h)
       end
-      def disabled?        = browser.disabled?(handle_id)
-      def selected?        = browser.option_selected?(handle_id)
+      def disabled?
+        browser.read_round_trip handle_id, :disabled
+        browser.disabled?(handle_id)
+      end
+
+      def selected?
+        browser.read_round_trip handle_id, :selected
+        browser.option_selected?(handle_id)
+      end
+
       def checked?         = !!self['checked']
       def readonly?        = !!self['readonly']
       def obscured?(*)

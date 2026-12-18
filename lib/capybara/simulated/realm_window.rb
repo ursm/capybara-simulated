@@ -21,7 +21,7 @@ module Capybara
         execute_script find_css find_xpath hover html inner_html lookup_node node_path obscured? option_selected?
         outer_html peek_script rect right_click screenshot_png scroll_by scroll_to select_option send_keys
         send_session_keys set_geolocation set_header set_value_with_events shadow_root_handle submit_form
-        switch_to_frame tag_name tick_for_read tick_real_time timer_wait_elapsed? trace_screenshot unselect_option value
+        switch_to_frame tag_name tick_for_read tick_real_time trace_screenshot unselect_option value
         visible? visible_text visible_text_if_alive retry_wait? modal_wait?
       ].freeze
 
@@ -39,6 +39,11 @@ module Capybara
           host.in_window(self) { host.public_send(name, *args, **opts, &block) }
         end
       end
+
+      # (…the time a read's round trip owes the page: its host's event loop's, one clock — Browser#read_round_trip — as
+      # is what a matcher's sleep owes it, which a window closed since is owed none of: Browser#retry_slept)
+      def read_round_trip(...) = host.read_round_trip(...)
+      def retry_slept(matcher) = host.retry_slept(matcher && !realm.nil?)
 
       # The realm of the document it shows now — none once it is gone — and whether its close was asked or ran: asked of
       # its host again only once a window of the host's was made, navigated, closed or let go of since (its generation,

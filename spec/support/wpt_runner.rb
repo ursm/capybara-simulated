@@ -1546,7 +1546,7 @@ module WptRunner
         # otherwise spins holding the GVL, starving that thread; yield briefly so
         # it makes progress deterministically (otherwise its first postMessage
         # lands non-deterministically — a flaky SharedWorker connect, etc.).
-        sleep(0.001) if frame['async']
+        Capybara::Simulated.pause 0.001 if frame['async']
         if active
           advance      = true
           wait_started = nil
@@ -1604,7 +1604,7 @@ module WptRunner
           grace_worthy = s.driver.browser.cross_thread_actors?
           DRAIN_GRACE_ROUNDS.times do
             break unless grace_worthy
-            sleep 0.01
+            Capybara::Simulated.pause 0.01
             frame = s.driver.run_event_loop_frame(FRAME_MS)
             res   = s.driver.peek_script('globalThis.__wptResults')
             break if res
