@@ -328,6 +328,37 @@ Per visit, `<script src>`-referenced libraries (jQuery, Stimulus, …) re-evalua
 - **DOM ops stay inside the JS engine** — find / has_? / event dispatch never cross the Ruby ↔ JS boundary for the actual tree walk; only the resulting handle ids do. Modify-heavy tests (SortableJS dragging thousands of items) run at JS-engine speed, not at host-call-IPC speed.
 - **Polling** (Capybara `default_max_wait_time`) advances a *virtual* JS clock — timers fire as polling steps the clock forward, not in real time. A page that schedules `setTimeout(2000, x)` doesn't block for 2 s; the callback fires once polling has advanced the clock past it.
 
+### Memory with many parallel workers
+
+A test worker's memory is mostly your app's (Rails and the test's own objects), then V8's heap. Where the number of
+parallel workers is bounded by RAM rather than by cores, two settings trade a little CPU for memory. Neither is a
+default: both are the host's to choose.
+
+- `CSIM_V8_FLAGS=--heap-growing-percent=50` — `CSIM_V8_FLAGS` hands V8 flags (whitespace-separated, with or without the
+  leading `--`) to the engine before its first isolate. This one caps how far V8 lets its heap grow between two major
+  collections, so garbage is collected sooner: less memory, more GC work.
+- `MALLOC_ARENA_MAX=2` — glibc's own setting (Linux), read by every process of the run: fewer malloc arenas for the
+  process's threads to spread freed memory over.
+
+Measured on 2026-12-18 (Linux x86-64, 32 CPUs, one worker; PSS of the test process sampled every 2 s; difference from
+the default):
+
+| Suite | Setting | Median PSS | Peak PSS | Instructions | Wall |
+| --- | --- | --- | --- | --- | --- |
+| [Avo](https://github.com/avo-hq/avo) system specs (396 examples, 3 runs each) — 1014 MB median, 1194 MB peak, 176 s | `heap-growing-percent=50` | −91 MB | −171 MB | +1.2% | within noise |
+| | `MALLOC_ARENA_MAX=2` | −31 MB | −68 MB | −0.5% | within noise |
+| | both | −162 MB | −221 MB | +1.2% | within noise |
+| [Redmine](https://www.redmine.org) system tests (122 runs, 1 run each) — 547 MB median, 599 MB peak, 43 s | `heap-growing-percent=50` | −63 MB | −103 MB | +1.9% | equal |
+| | `MALLOC_ARENA_MAX=2` | −9 MB | −48 MB | +0.5% | +1.4 s |
+| | both | −74 MB | −117 MB | +2.3% | equal |
+| [Discourse](https://github.com/discourse/discourse) system specs (98 examples, 1 run each) — 1810 MB median, 2237 MB peak, 68 s | `heap-growing-percent=50` | ±0 | −275 MB | +7.8% | (run disturbed) |
+| | `MALLOC_ARENA_MAX=2` | −279 MB | −392 MB | −0.3% | (run disturbed) |
+| | both | −409 MB | −719 MB | +7.1% | +1.2 s |
+
+The memory comes back at every size; what it costs depends on how much JavaScript the app runs — about 1% of the
+run's instructions on Avo, 7–8% on Discourse, whose pages are a large single-page app. Measure your own suite before
+keeping either.
+
 ## Capabilities & limits
 
 Most features run in-process; the notes below are mostly "works, but…", followed by the short list of things that need a real browser **by design**.
