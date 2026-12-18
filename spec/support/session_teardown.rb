@@ -40,7 +40,7 @@ module SimulatedSessionTeardown
   # its root alone, which a spec reading a box at the root would never notice, so every session a spec built is asked at
   # its end (an example that declines on purpose says so: `rust_declines: true`).
   def rust_declines(session)
-    return unless session.instance_variable_defined?(:@driver)
+    return unless open_driver?(session)
 
     runtime = session.driver.browser.instance_variable_get(:@runtime)
     all = Hash.new(0)
@@ -50,21 +50,27 @@ module SimulatedSessionTeardown
     end
     all.empty? ? nil : all.to_h.to_json
   rescue StandardError => e
-    # (…a session the example already closed cannot answer; one that cannot for another reason says so)
-    warn "[spec] asking a session for the Rust walk's declines failed: #{e.class}: #{e.message}" unless e.message.include?('disposed')
+    warn "[spec] asking a session for the Rust walk's declines failed: #{e.class}: #{e.message}"
     nil
+  end
+
+  # Whether `session` has a driver whose browser is open: one never built, quit or disposed by its example has no page
+  # to ask about — and asking would launch it a browser.
+  def open_driver?(session)
+    driver = session.instance_variable_get(:@driver)
+    driver && !(driver.respond_to?(:disposed?) && driver.disposed?)
   end
 
   # The differences CSIM_ARENA_VERIFY=1 found between a session's trees and their arena copies, in every realm it ran —
   # or nil. Asked at the end because a verify throw inside a rendering step or an event handler is swallowed where it
   # happens.
   def arena_verify_failures(session)
-    return unless ENV['CSIM_ARENA_VERIFY'] == '1' && session.instance_variable_defined?(:@driver)
+    return unless ENV['CSIM_ARENA_VERIFY'] == '1' && open_driver?(session)
 
     failures = session.driver.browser.take_arena_verify_failures
     failures.empty? ? nil : failures.uniq.join('; ')
   rescue StandardError => e
-    warn "[spec] asking a session for its arena verify failures failed: #{e.class}: #{e.message}" unless e.message.include?('disposed')
+    warn "[spec] asking a session for its arena verify failures failed: #{e.class}: #{e.message}"
     nil
   end
 

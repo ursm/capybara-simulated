@@ -456,9 +456,9 @@ module PerfGate
     begin
       yield session
     ensure
-      # `dispose` (not `quit` — the driver has none) is the eager isolate-drop path
-      # the driver header prescribes; without it each capture leaks its V8 isolate
-      # (heap + workers) into the process-wide live set until at_exit. Idempotent.
+      # `dispose` is the eager isolate-drop path the driver header prescribes; without
+      # it each capture leaks its V8 isolate (heap + workers) into the process-wide
+      # live set until at_exit. Idempotent.
       session.driver.dispose if session.driver.respond_to?(:dispose)
     end
   end

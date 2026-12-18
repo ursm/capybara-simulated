@@ -128,6 +128,32 @@ module Capybara
         # run sees, or every `await`-on-animation close path (FloatKit's menu) parks
         # on a full-length animation-fallback timer no user action waits for.
         @app             = Capybara.disable_animation ? Capybara::Server::AnimationDisabler.new(app) : app
+        # Capture the universal-server flag ONCE, at session construction — the WPT
+        # runner sets CSIM_LOCAL_ALL_HOSTS only while building the session, then
+        # restores it. Every window (incl. aux windows opened later) inherits this so
+        # another host's request is served by the app consistently across the whole session.
+        @all_hosts_local = ENV['CSIM_LOCAL_ALL_HOSTS'] == '1'
+        # …and the session's device, every window's: its viewport, its user agent and whether its pointer is a
+        # touchscreen.
+        @viewport        = viewport
+        @user_agent      = user_agent
+        @touch           = touch
+        @autoplay        = autoplay
+        @popup_blocking  = popup_blocking
+        # …and whether its requests may go to hosts the app does not serve (Browser#dispatched).
+        @external_network = external_network
+        # …and how many windows it has opened, each one's handle its number: no handle names two windows, a browser
+        # launched after a `quit` counting on.
+        @next_window_seq = 0
+        launch
+      end
+
+      # The session's browser, launched: its profile — cookies, caches, storage, service workers — empty, and its one
+      # window, whose isolate is built as its first page is (V8Runtime#ctx). A driver's first, and the one a driver
+      # whose browser closed is asked for next (`browser`).
+      private def launch
+        # The thread its isolates are built on and stepped from (`each_live_on_thread`) — the one that launches it.
+        @owner_thread    = Thread.current
         # The modal handlers of the `accept_*` / `dismiss_*` blocks open, the innermost last, each with the window it is for
         # — the current one as its block opened, by its traversable's number — the session's: whichever Browser hosts the
         # window that raises the dialog (Browser#handle_modal, `take_modal_handler`).
@@ -153,20 +179,6 @@ module Capybara
         # registry (sw_registry.rs), every window's — and the workers themselves, which one window's Browser hosts
         # (`sw_host`).
         @sw_partition      = Native.sw_partition_new
-        # Capture the universal-server flag ONCE, at session construction — the WPT
-        # runner sets CSIM_LOCAL_ALL_HOSTS only while building the session, then
-        # restores it. Every window (incl. aux windows opened later) inherits this so
-        # another host's request is served by the app consistently across the whole session.
-        @all_hosts_local = ENV['CSIM_LOCAL_ALL_HOSTS'] == '1'
-        # …and the session's device, every window's: its viewport, its user agent and whether its pointer is a
-        # touchscreen.
-        @viewport        = viewport
-        @user_agent      = user_agent
-        @touch           = touch
-        @autoplay        = autoplay
-        @popup_blocking  = popup_blocking
-        # …and whether its requests may go to hosts the app does not serve (Browser#dispatched).
-        @external_network = external_network
         # …and how many windows it has made: each mints its contexts' ids in a space of its own (worker_host.rs `client_id`),
         # and is known by its number (Browser#window_number: what the engine's registries keep a realm of it by), each
         # window's Browser by its number as long as it is open (`browser_of_window`), and the number of the one with the
@@ -184,8 +196,8 @@ module Capybara
         # windows' hosts, stepped with them, retired with the last (`reap_closed_windows`).
         @hosts           = []
         @active_handle   = nil
-        @next_window_seq = 0
-        @owner_thread    = Thread.current
+        @reaped_gens     = nil
+        @disposed        = false
         @@live_lock.synchronize { @@live << WeakRef.new(self) }
       end
 
@@ -229,10 +241,22 @@ module Capybara
       # window it was not looking at. (…the primary's where the active window closed: the test ended on none)
       def trace_screenshot = (active_browser || @browser).trace_screenshot
 
+      # (…none of a closed browser's: asked of every live driver as each test ends, which launches none to answer)
       def tracing?      = !current_trace.nil?
-      def current_trace = browser.trace || browser.pending_trace
+      def current_trace = (@browser.trace || @browser.pending_trace unless @disposed)
 
-      attr_reader :browser
+      # The session's primary window's Browser — launched anew where the last one closed (`quit`, `dispose`), as
+      # Selenium's and Cuprite's drivers launch theirs when next asked for one: a closed browser stays closed, no window,
+      # isolate or clock of its own, until a command needs one — every one that addresses a page or a window (`browser`,
+      # `current_browser`, `window_browser!`, `window_handles`, `open_new_window`, `run_event_loop_frame`), none that only
+      # ends something (`reset!`, a switch back to the top frame, `close_window`) or asks what a closed browser answers
+      # as well (`tracing?`, `trace_screenshot`). The steps a Browser asks of its driver (`window_browsers`, `window_browser`,
+      # `sw_host`, `window_gone`) launch none: they run as it closes.
+      def browser
+        relaunch_closed
+        @browser
+      end
+      private def relaunch_closed = (launch if @disposed)
 
       # Active window's Browser. Primary by default; switches when the
       # test calls `switch_to_window(aux_handle)`. Every DOM / URL /
@@ -242,6 +266,7 @@ module Capybara
       # `no_such_window_error` until another window is switched to (Capybara::Window#close), as WebDriver's "no such
       # window": none falls back to the primary, nor reaches the unloaded document.
       def current_browser
+        relaunch_closed
         reap_changed_windows
         active_browser or raise Capybara::WindowError, "Window #{@active_handle} is closed; switch to another window"
       end
@@ -437,6 +462,7 @@ module Capybara
       # the caller keeps pumping while any window works. The windows a `close()` closed
       # are discarded after (`reap_closed_windows`), none of theirs on the stack.
       def run_event_loop_frame(frame_ms)
+        relaunch_closed
         reap_closed_windows
         # (…the primary's where the active window closed: no command of the test's, which alone are refused then)
         current = host_of(active_browser || @browser)
@@ -492,9 +518,13 @@ module Capybara
 
       def visit(path)          = current_browser.visit(path)
       def refresh              = current_browser.refresh
+      # (…a closed browser has nothing to reset — Capybara resets a session whose suite quit its driver all the same — and
+      # is launched for no reset, as Selenium's driver starts none for one)
       def reset!
+        return if @disposed
+
         reset_windows!
-        browser.reset!
+        @browser.reset!
       end
 
       # Start the next fetches from a cold HTTP cache: the session's RFC 9111 store behind `rack_fetch`, with what it keeps
@@ -572,10 +602,21 @@ module Capybara
         }
         reset_windows!
         @browser.dispose rescue nil
-        # …and the session's IndexedDB databases, caches and localStorage, which outlive every window but not the session.
+        # …and the session's IndexedDB databases, caches and localStorage, its cookies and its HTTP authentication entries,
+        # which outlive every window but not the session.
         Native.session_partition_clear(@session_partition)
         Native.storage_clear(@local_storage)
+        Native.cookie_jar_clear(@cookie_jar)
+        Native.http_auth_clear(@auth_cache)
       end
+
+      # The browser closed — what Capybara's `Session#quit` asks of a driver that has one, and a suite's own
+      # `page.driver.quit`: every window, worker and isolate of the session's, and its profile with them, as a real
+      # driver's `quit` ends its browser's process. Capybara drops the driver it quit and builds the next; one a suite
+      # keeps launches a browser anew as it is next asked for one (`browser`). Without it `Session#quit` dropped the
+      # driver as it was: its isolate, heap and all, lived on beside the next one's until a collection happened to
+      # reach it (an Avo helper quits between examples: five isolates at a time).
+      alias quit dispose
 
       # Whether the session has a window besides the primary (Browser#background_windows) — the common session's none.
       # (…a Browser of its own: a window `window.open` made in this one's isolate is stepped with it)
@@ -588,8 +629,8 @@ module Capybara
       # …the one whose event loop window `window` is stepped by: its own, or its host's.
       private def host_of(window) = window.is_a?(RealmWindow) ? window.host : window
 
-      # Has this driver been permanently dropped? (A `reset!` between examples does NOT set this —
-      # that rebuilds the page on a live runtime.)
+      # Whether this driver's browser is closed. (A `reset!` between examples does NOT close it — that rebuilds the page
+      # on a live runtime.)
       def disposed? = @disposed == true
       def go_back              = current_browser.go_back
       def go_forward           = current_browser.go_forward
@@ -618,7 +659,10 @@ module Capybara
       # `Capybara::Node::Element` (its `.native` is our driver Node), or the
       # `:parent` / `:top` symbols. The block's finds + actions then route into
       # the frame's own V8 realm via the Browser's `@current_realm_id`.
+      # (…`:top` and `:parent` of a closed browser's nothing to do: it has no frame entered, and Capybara's reset asks)
       def switch_to_frame(frame)
+        return if @disposed && frame.is_a?(Symbol)
+
         target = frame.is_a?(Symbol) ? frame : frame.native.handle_id
         current_browser.switch_to_frame(target)
       end
@@ -635,6 +679,7 @@ module Capybara
       def primary_window?(browser) = browser.equal?(@browser)
       def current_window_handle    = @active_handle || PRIMARY_HANDLE
       def window_handles
+        relaunch_closed
         # (…a pop-up a navigation every window's documents left planned opens — `window_opened_by` polls here:
         # Browser#take_plans_left)
         window_browsers.each(&:take_plans_left)
@@ -656,6 +701,7 @@ module Capybara
       # Same, but for the operations that ADDRESS a window rather than probe for one: a closed or
       # unknown handle is Capybara's `WindowError`, never a silent fall back to the current window.
       def window_browser!(handle)
+        relaunch_closed
         window_browser(handle) or raise Capybara::WindowError, "Unknown window handle: #{handle}"
       end
 
@@ -925,6 +971,7 @@ module Capybara
       # test then `switch_to_window` + `visit`s the real URL. We don't
       # distinguish `:tab` from `:window` (no window-chrome semantics here).
       def open_new_window(_kind = :tab)
+        relaunch_closed
         open_aux_window('about:blank', made: {'opener' => false, 'name' => '', 'sandbox' => 0}, by_script: false)
       end
       # Every window has its own viewport, so these address the window the
@@ -1011,6 +1058,7 @@ module Capybara
       end
 
       def switch_to_window(h)
+        relaunch_closed
         reap_closed_windows
         target = window_browser!(h)   # unknown / already-closed handle → WindowError
         @active_handle = (h == PRIMARY_HANDLE ? nil : h)
