@@ -364,6 +364,8 @@ module Capybara
         # isolate, cold cache). (A classic script's twin is the isolate's own:
         # script.rs `scriptCompiledBefore`.)
         @compiled_module_urls = {}
+        # The used heap (bytes) the last collection `relieve_heap_pressure` made left.
+        @heap_after_gc = 0
         # The number of the last module record made (`module_record`), the map's for it: one series for every realm.
         @module_record_seq = 0
       end
@@ -890,18 +892,14 @@ module Capybara
         if @ctx
           begin
             @ctx.reset
-            # `@ctx.reset` swaps in a snapshot-fresh realm and `dispose_frame_realms`
-            # above tore down the visit's iframe realms — but V8 keeps those dead
-            # contexts as RECLAIMABLE GARBAGE: a per-frame realm (within_frame /
-            # `Isolate#create_context`) is a large GC root that V8's incremental
-            # GC won't collect between visits. Over a long run (esp. iframe-heavy
-            # pages) they pile toward the old-space cap, where the near-heap-limit
-            # GC thrashes instead of reclaiming. A full GC under pressure drops the
-            # used heap back to baseline (measured: ~450 MB -> ~150 MB, native
-            # contexts N -> 1). See `relieve_heap_pressure`.
-            relieve_heap_pressure
             attach_host_fns(@ctx)
             init_page_realm(@ctx)
+            # `@ctx.reset` swapped in a snapshot-fresh realm and `dispose_frame_realms`
+            # above tore down the visit's iframe realms — but V8 keeps those dead
+            # contexts as RECLAIMABLE GARBAGE until its next full GC, which its
+            # allocation limit starts only once the heap is a few times its live
+            # size. See `relieve_heap_pressure`.
+            relieve_heap_pressure(session_reset: !keep_windows)
             # (…the WindowProxies of the page's navigable the windows it kept hold — their `opener` — over its new
             # document's window, as a navigable's are over each document it goes on to; none where the page left their
             # browsing context group for another, its new document a new browsing context's, whose WindowProxy no window
@@ -925,6 +923,8 @@ module Capybara
         # compilation cache is cold — drop the no-cd tracking so the next
         # visit goes back through the on-disk bytecode-cache path.
         @compiled_module_urls.clear
+        # (…and its heap one `relieve_heap_pressure` has collected nothing of yet)
+        @heap_after_gc = 0
         # Tear the old isolate down synchronously, on this (the only) thread
         # that ever drove it. Each isolate is created, used, and disposed on
         # the main thread — never dispatched to from a second thread (see
@@ -946,7 +946,7 @@ module Capybara
       end
 
       # Memory-pressure threshold (MB) above which `rebuild_ctx` forces a full
-      # GC to reclaim dead per-frame realms (see the call site). Measured
+      # GC, compilation cache and all. Measured
       # against used heap **+ external** (ArrayBuffer backing stores, image
       # pixel buffers) — `used_heap_size` alone misses the external component,
       # which on image-heavy specs is the bulk of the footprint. Default 1 GB:
@@ -955,36 +955,59 @@ module Capybara
       # reclaims long before the near-heap-limit GC would thrash. `0` disables.
       GC_PRESSURE_MB = (ENV['CSIM_V8_GC_PRESSURE_MB'] || '1024').to_i
 
+      # How far (MB) the used heap may have grown, since the last collection
+      # `relieve_heap_pressure` made, before a session's reset makes one. `0`
+      # disables.
+      RESET_GC_MB = (ENV['CSIM_V8_RESET_GC_MB'] || '64').to_i
+
       # Opt-in heap accounting on every rebuild (CSIM_HEAP_DIAG). Resolved once
       # at load (rule 3: don't re-read env per call); zero cost when off.
       HEAP_DIAG = !ENV['CSIM_HEAP_DIAG'].nil?
 
-      # Forced full GC when V8-managed memory (used heap + external) crosses
-      # GC_PRESSURE_MB. The stat read is cheap (a counter snapshot every visit);
-      # the GC itself only fires once a multi-visit spec has actually piled up
-      # dead realms — measured at ~once per 25-50 iframe-heavy visits, reclaiming
-      # native contexts back to 1 and the heap to baseline — so the amortized
-      # cost is negligible while memory stays bounded. No-op when disabled
-      # (GC_PRESSURE_MB <= 0).
-      def relieve_heap_pressure
-        return unless GC_PRESSURE_MB.positive?
+      # A full GC where the host knows the heap holds garbage V8 has not looked
+      # for. The stat read is cheap (a counter snapshot every visit).
+      #
+      # At a session's reset (`session_reset`) every document of the isolate has
+      # just been discarded — each page's realm a context of several megabytes,
+      # which V8 alone leaves until the heap is a few times its live size, and
+      # then keeps the pages it freed for the next round: the resident heap is
+      # the peak before a GC, not what is live (measured 2026-12-18 on Avo: 60-75
+      # MB live, 230-330 MB before each of V8's own). So once the used heap has
+      # grown RESET_GC_MB past what the last collection here left, the reset makes
+      # one of its own (node_handle.rs `collectDiscarded`), which keeps the
+      # compilation cache the next page's scripts hit. No realm of the session's
+      # is left to see what it frees: its WeakRefs and FinalizationRegistries
+      # went with their documents. (The used heap alone: external memory has a
+      # limit of its own in V8, which collects by it, and a collection may
+      # free backing stores after it returns — a figure read here still counts
+      # the dead ones.)
+      #
+      # Past GC_PRESSURE_MB (used heap + external), at any rebuild, the last
+      # resort: a multi-visit spec that piled up dead per-frame realms — measured
+      # at ~once per 25-50 iframe-heavy visits, reclaiming native contexts back
+      # to 1 and the heap to baseline — whose GC frees the caches too.
+      def relieve_heap_pressure(session_reset:)
         s    = @ctx.heap_statistics
-        over = (s[:used_heap_size].to_i + s[:external_memory].to_i) > GC_PRESSURE_MB * 1_048_576
+        used = s[:used_heap_size].to_i
+        over = GC_PRESSURE_MB.positive? && used + s[:external_memory].to_i > GC_PRESSURE_MB * 1_048_576
+        grew = session_reset && RESET_GC_MB.positive? && used - @heap_after_gc >= RESET_GC_MB * 1_048_576
         if HEAP_DIAG
-          warn(format('[csim heap] used=%dMB ext=%dMB native_ctx=%d over=%s',
-                      s[:used_heap_size].to_i >> 20, s[:external_memory].to_i >> 20,
-                      s[:number_of_native_contexts].to_i, over))
+          warn(format('[csim heap] used=%dMB ext=%dMB native_ctx=%d over=%s grew=%s',
+                      used >> 20, s[:external_memory].to_i >> 20,
+                      s[:number_of_native_contexts].to_i, over, grew))
         end
-        return unless over
-        @ctx.low_memory_notification
+        return unless over || grew
+        if over
+          @ctx.low_memory_notification
+        else
+          V8Runtime.engine_call(@ctx, 'collectDiscarded')
+        end
+        a              = @ctx.heap_statistics
+        @heap_after_gc = a[:used_heap_size].to_i
         if HEAP_DIAG
-          a = @ctx.heap_statistics
           warn(format('[csim heap]   -> after GC used=%dMB native_ctx=%d',
-                      a[:used_heap_size].to_i >> 20, a[:number_of_native_contexts].to_i))
+                      @heap_after_gc >> 20, a[:number_of_native_contexts].to_i))
         end
-      rescue StandardError
-        # A transient read failure — heap relief is best-effort, never fail a
-        # visit over it.
       end
 
       # Built lazily on first use, on the calling (main) thread. There is no

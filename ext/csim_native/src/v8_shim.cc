@@ -209,3 +209,11 @@ extern "C" void csim_collect_garbage_precisely(v8::Isolate* isolate) {
   cppgc::testing::OverrideEmbedderStackStateScope precise(isolate->GetCppHeap()->GetHeapHandle(), cppgc::EmbedderStackState::kNoHeapPointers);
   isolate->LowMemoryNotification();
 }
+
+#include "v8-profiler.h"
+
+// `isolate`'s heap profiler, which V8's internal one is (api.cc `Isolate::GetHeapProfiler`) and its heap is reached
+// through (node_handle.rs `collect_discarded`).
+extern "C" const void* csim_heap_profiler(v8::Isolate* isolate) {
+  return isolate->GetHeapProfiler();
+}

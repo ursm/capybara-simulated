@@ -5,7 +5,7 @@
 // shim's inline code is V8's as the crate builds it: without pointer compression or the sandbox, which change what
 // `Object::Unwrap` and a handle's layout are — a v8 feature turning either on refuses to build rather than miscompile.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // The v8 crate's include directory, and the features it is built with.
@@ -32,6 +32,25 @@ fn resolved_v8() -> (PathBuf, Vec<String>) {
     (manifest_path.parent().expect("v8's crate directory").join("v8/include"), features)
 }
 
+// The enumerators node_handle.rs `collect_discarded` passes V8's internal collection, which no symbol's name carries:
+// held to the source of the v8 crate the build resolved, internal headers and all — `resolved` — where a
+// `CSIM_V8_INCLUDE` may name the public ones alone, and is then held to those.
+fn assert_enumerators(include: &Path, resolved: bool) {
+    let src = include.with_file_name("src");
+    for (file, enumerator) in [
+        (include.join("v8-callbacks.h"), "kNoGCCallbackFlags = 0,"),
+        (src.join("heap/heap.h"), "kNoFlags = 0,"),
+        (src.join("common/globals.h"), "kContextDisposal = 3,"),
+    ] {
+        if !resolved && !file.exists() {
+            continue;
+        }
+        println!("cargo:rerun-if-changed={}", file.display());
+        let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        assert!(text.contains(enumerator), "{} no longer has `{enumerator}`: see node_handle.rs `collect_discarded`", file.display());
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=src/v8_shim.cc");
     println!("cargo:rerun-if-env-changed=CSIM_V8_INCLUDE");
@@ -48,6 +67,7 @@ fn main() {
         }
     };
     assert!(include.join("v8-traced-handle.h").exists(), "V8's headers are not in {}: set CSIM_V8_INCLUDE", include.display());
+    assert_enumerators(&include, std::env::var_os("CSIM_V8_INCLUDE").is_none());
     cc::Build::new()
         .cpp(true)
         .std("c++20")

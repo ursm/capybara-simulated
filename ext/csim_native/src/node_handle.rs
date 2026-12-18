@@ -22,6 +22,7 @@
 // come). None does while a node object carries state of its own (measured 2026-10-11: not once across the spec suite).
 
 use std::cell::{Cell, RefCell, UnsafeCell};
+use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -313,6 +314,49 @@ fn collect_garbage(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallback
     unsafe { csim_collect_garbage_precisely(scope.as_raw_isolate_ptr()) };
 }
 
+// V8's own full collection, `Heap::PreciseCollectAllGarbage` — the heap's limit's, but for finishing a marking under way
+// first — which no public API asks for alone: `LowMemoryNotification` and `MemoryPressureNotification`, at either
+// level, clear the isolate's compilation cache first, so the next page compiles every script of its own again (measured
+// 2026-12-18: a visit of Avo's 7 MB bundle 32 ms → 220 ms), `ContextDisposedNotification` starts none, and
+// `RequestGarbageCollectionForTesting` is refused without `--expose-gc`, which defines a `gc` on every global that no
+// page can delete. So it is named by its symbol in the v8 crate's archive, as rusty_racer names `Heap::SetStackStart`
+// (its stack.rs), and its heap reached through the isolate's heap profiler, the public object V8's internal one is
+// (api.cc `Isolate::GetHeapProfiler`) — both functions V8 defines out of line, in every archive. A mangled name carries
+// its parameter types: a V8 that changed them fails the extension's LOAD, not the call. What no symbol carries are the
+// enumerators below, which build.rs holds to the crate's source.
+unsafe extern "C" {
+    fn csim_heap_profiler(isolate: v8::UnsafeRawIsolatePtr) -> *const c_void;
+    #[link_name = "_ZNK2v88internal12HeapProfiler4heapEv"]
+    fn v8_internal_heap_profiler_heap(profiler: *const c_void) -> *mut c_void;
+    #[link_name = "_ZN2v88internal4Heap24PreciseCollectAllGarbageENS_4base5FlagsINS0_6GCFlagEhhEENS0_23GarbageCollectionReasonENS_15GCCallbackFlagsE"]
+    fn v8_internal_heap_precise_collect_all_garbage(heap: *mut c_void, gc_flags: GcFlags, gc_reason: c_int, gc_callback_flags: c_int);
+}
+// V8's `base::Flags<GCFlag, uint8_t>`, a class of one byte, passed by value as one.
+#[repr(C)]
+struct GcFlags {
+    mask: u8,
+}
+const GC_FLAG_NO_FLAGS: GcFlags = GcFlags { mask: 0 };
+const GC_REASON_CONTEXT_DISPOSAL: c_int = 3;
+// (…not a forced collection's, `gc()`'s: one leaves the age of the code it keeps as it was, and the time the next
+// collection ages it by begins anew — with one at a reset in every few, a script no page runs again would never leave the
+// compilation cache. Measured 2026-12-19 on Avo: neither costs wall time.)
+const NO_GC_CALLBACK_FLAGS: c_int = 0;
+
+// `__dom.collectDiscarded()` — a host step (engine.js `HOST_OPS`), the host's as a session's reset has discarded every
+// document of its isolate (v8_runtime.rb `relieve_heap_pressure`): what the heap's limit cannot know — that all of the
+// last pages' realms are garbage at once, a context of several megabytes each, where V8 alone lets the heap grow to a
+// few times its live size before it looks. The native stack is scanned for what it may hold, as in any collection of
+// V8's own; no realm of the session's is left to observe what it frees.
+fn collect_discarded(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    // SAFETY: the isolate is the scope's own, entered on this thread, and a function a script called may collect: V8's
+    // `gc()` under `--expose-gc` calls the same function from one, as a forced collection where this is none.
+    unsafe {
+        let heap = v8_internal_heap_profiler_heap(csim_heap_profiler(scope.as_raw_isolate_ptr()));
+        v8_internal_heap_precise_collect_all_garbage(heap, GC_FLAG_NO_FLAGS, GC_REASON_CONTEXT_DISPOSAL, NO_GC_CALLBACK_FLAGS);
+    }
+}
+
 // The constructor `Node` makes its objects with (`__dom.NodeBase`): each one branded, and a wrapper of a fresh handle
 // that holds no slot yet — or, where a node the engine made waits for its object (`wrap_pending`, `object_of`), of that
 // node's handle, its slot its own.
@@ -570,6 +614,7 @@ pub(crate) fn install_listeners(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<
     crate::dom::register(scope, ns, "rareData", rare_data, context_id);
     crate::dom::register(scope, ns, "nidOf", nid_of_op, context_id);
     crate::dom::register(scope, ns, "collectGarbage", collect_garbage, context_id);
+    crate::dom::register(scope, ns, "collectDiscarded", collect_discarded, context_id);
     crate::dom::register(scope, ns, "nodeData", node_data, context_id);
     crate::dom::register(scope, ns, "liveValue", live_value, context_id);
     crate::dom::register(scope, ns, "setLiveValue", set_live_value, context_id);
