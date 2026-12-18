@@ -15,12 +15,12 @@ use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::canvas_path::Ring;
-use crate::font::Synthesis;
+use crate::font::{FileBytes, Synthesis};
 
 // A face text is shaped and drawn in: its file's bytes, the index of the face in them (a collection — a `.ttc` — holds
-// several), and its shaping tables, parsed once. Read once per process (`face`).
+// several), and its shaping tables, parsed once. Mapped once per process (`face`).
 struct Face {
-    data: Arc<[u8]>,
+    data: FileBytes,
     index: u32,
     shaper: ShaperData,
     // The features its GSUB has (a feature record of any script).
@@ -58,7 +58,7 @@ impl Face {
     }
 }
 
-// The face fontconfig named (`font::face_name`), read the first time it is asked for — None where it is none skrifa
+// The face fontconfig named (`font::face_name`), mapped the first time it is asked for — None where it is none skrifa
 // parses.
 fn face(name: &str) -> Option<Arc<Face>> {
     static FACES: OnceLock<Mutex<HashMap<String, Option<Arc<Face>>>>> = OnceLock::new();
@@ -67,7 +67,7 @@ fn face(name: &str) -> Option<Arc<Face>> {
         .entry(name.to_owned())
         .or_insert_with(|| {
             let (path, index) = crate::font::face_file(name);
-            let data: Arc<[u8]> = std::fs::read(path).ok()?.into();
+            let data = crate::font::file_bytes(path)?;
             let (shaper, features) = {
                 let font = FontRef::from_index(&data, index).ok()?;
                 (ShaperData::new(&font), gsub_features(&font))

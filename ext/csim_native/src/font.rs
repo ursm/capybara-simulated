@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use memmap2::Mmap;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::GlyphMetrics;
 use skrifa::{FontRef, MetadataProvider};
@@ -639,7 +640,37 @@ pub(crate) fn face_file(name: &str) -> (&str, u32) {
     }
 }
 
-// Register a face the host resolved through fontconfig (`face_name`); reads + parses its file. `-1` when it can't be
+// A font file's bytes, mapped rather than read: a face is kept for the process (text.rs `face`), and the pages of a
+// mapping are the page cache's — shared by every process that maps the file, as a browser's are, and the kernel's to
+// drop — where a copy read into the heap is this process's own for good: a CJK collection is 20 MB, a colour emoji
+// face 10 MB. Read where the file cannot be mapped (a filesystem with no mmap), as FreeType reads it.
+pub(crate) enum FileBytes {
+    Mapped(Mmap),
+    Read(Vec<u8>),
+}
+impl std::ops::Deref for FileBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            FileBytes::Mapped(map) => map,
+            FileBytes::Read(bytes) => bytes,
+        }
+    }
+}
+pub(crate) fn file_bytes(path: &str) -> Option<FileBytes> {
+    let file = std::fs::File::open(path).ok()?;
+    // SAFETY: a private read-only mapping, sound as long as the file is not rewritten in place while it is mapped. An
+    // `@font-face`'s is written whole before its path is handed on (Browser#font_file_of), then kept for the process
+    // (http_cache.rs `FontFiles`); an installed font a package manager replaces by a rename, which leaves the mapped
+    // file as it was. One overwritten in place under a running process (a `cp` over it) changes or truncates the bytes
+    // under the mapping — a wrong glyph or a SIGBUS — the risk FreeType's and a browser's mapped fonts run too.
+    match unsafe { Mmap::map(&file) } {
+        Ok(map) => Some(FileBytes::Mapped(map)),
+        Err(_) => std::fs::read(path).ok().map(FileBytes::Read),
+    }
+}
+
+// Register a face the host resolved through fontconfig (`face_name`); maps + parses its file. `-1` when it can't be
 // read/parsed. Idempotent per face (parsed once, handle reused, a `-1` cached too).
 pub(crate) fn register_path(name: &str) -> i32 {
     let key = format!("p:{name}");
@@ -647,8 +678,8 @@ pub(crate) fn register_path(name: &str) -> i32 {
         return h;
     }
     let (path, index) = face_file(name);
-    let h = match std::fs::read(path) {
-        Ok(bytes) => {
+    let h = match file_bytes(path) {
+        Some(bytes) => {
             let metrics = FontMetrics::from_bytes(&bytes, index).map(|fm| FontMetrics { path: name.into(), ..fm });
             let ok = metrics.is_some();
             let handle = FONTS.with(|f| {
@@ -658,7 +689,7 @@ pub(crate) fn register_path(name: &str) -> i32 {
             });
             if ok { handle } else { -1 }
         }
-        Err(_) => -1,
+        None => -1,
     };
     FONT_IDX.with(|m| m.borrow_mut().insert(key, h));
     h

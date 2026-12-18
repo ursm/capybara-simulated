@@ -137,6 +137,8 @@ rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8", "
 zune-jpeg = "0.5"
 roxmltree = "0.21"
 libc = "0.2"
+# A font file's bytes as a mapping of the file (font.rs `file_bytes`): the crate resvg's fontdb already brings.
+memmap2 = "0.9"
 # A video's first frame (video.rs: what `drawImage(video)` draws, its size and duration): MP4 demuxed by video.rs's own
 # box reader, WebM by matroska-demuxer, H.264 by OpenH264 (its C built from source by cargo, so nothing is needed at run time), VP8 by image-webp's decoder,
 # VP9 by rusty_vp9, AV1 by rav1d (above).

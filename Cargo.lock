@@ -425,6 +425,7 @@ dependencies = [
  "libloading",
  "magnus",
  "matroska-demuxer",
+ "memmap2",
  "moxcms 0.9.1",
  "num-bigint-dig",
  "openh264",
