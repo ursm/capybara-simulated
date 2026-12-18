@@ -13,9 +13,13 @@ use magnus::{gc, prelude::*, DataTypeFunctions, Error, RArray, RHash, RString, R
 use crate::civil::{civil_from_days, days_from_civil};
 
 // RFC 9111 §3 / §4.2.2: the statuses stored. 302 and 307 only with explicit freshness or a validator (no heuristic
-// lifetime: a temporary redirect served stale is a redirect that has moved on).
-const CACHEABLE: [u32; 14] = [200, 203, 204, 206, 300, 301, 302, 307, 308, 404, 405, 410, 414, 501];
-const HEURISTIC: [u32; 12] = [200, 203, 204, 206, 300, 301, 308, 404, 405, 410, 414, 501];
+// lifetime: a temporary redirect served stale is a redirect that has moved on). No 206: the store keeps whole responses
+// and combines no ranges, and §3.3 has it that "a cache MUST NOT store incomplete or partial-content responses if it does
+// not support the Range and Content-Range header fields" — one stored by its URL answered the next request of the whole.
+const CACHEABLE: [u32; 13] = [200, 203, 204, 300, 301, 302, 307, 308, 404, 405, 410, 414, 501];
+const HEURISTIC: [u32; 11] = [200, 203, 204, 300, 301, 308, 404, 405, 410, 414, 501];
+// RFC 9110 §9.2.1: the methods that are safe; a request of any other is unsafe.
+const SAFE_METHODS: [&str; 4] = ["GET", "HEAD", "OPTIONS", "TRACE"];
 // The heuristic lifetime: a tenth of the time since the response's Last-Modified (§4.2.2's suggestion, as browsers use
 // it), at most a day.
 const HEURISTIC_CAP: f64 = 24.0 * 60.0 * 60.0;
@@ -29,6 +33,7 @@ const SAFE_VARY: [&str; 1] = ["accept-encoding"];
 #[derive(Default)]
 pub(crate) struct Fields<'a> {
     pub(crate) cache_control: Option<&'a str>,
+    pub(crate) pragma: Option<&'a str>,
     pub(crate) expires: Option<&'a str>,
     pub(crate) date: Option<&'a str>,
     pub(crate) last_modified: Option<&'a str>,
@@ -191,7 +196,22 @@ fn kept(status: u32, f: &Fields<'_>, now: f64) -> Option<Policy> {
     if d.no_store || nominated(f.vary).iter().any(|name| name == "*") {
         return None;
     }
-    Some(Policy { max_age: lifetime(&d, f, HEURISTIC.contains(&status), now), no_cache: d.no_cache })
+    Some(Policy { max_age: lifetime(&d, f, HEURISTIC.contains(&status), now), no_cache: d.no_cache || pragma_no_cache(f.pragma) })
+}
+// A response's `Pragma: no-cache`: its Cache-Control's `no-cache`, whatever that field says beside it. §5.4 specifies the
+// field for requests alone ("the meaning of 'Pragma: no-cache' in responses was never specified"); Chrome and Firefox
+// both read a response's so — a member of its list, in any case, with a `max-age` or an Expires or neither — and
+// revalidate what they stored of it at every use (measured 2026-12-18, Chrome 159 and Firefox).
+fn pragma_no_cache(value: Option<&str>) -> bool {
+    list_members(value.unwrap_or("")).any(|member| member.trim().eq_ignore_ascii_case("no-cache"))
+}
+// §4.4 "Invalidating Stored Responses": whether a response of `status` to a request of `method` invalidates what is
+// stored for the request's URL — "a cache MUST invalidate the target URI when it receives a non-error status code in
+// response to an unsafe request method", a non-error status one of 200 to 399 (Fetch "HTTP-network-or-cache fetch":
+// "in the range 200 to 399, inclusive"). The URLs its Location and Content-Location name a cache MAY invalidate too:
+// Firefox does, Chrome does not, and neither does this one.
+pub(crate) fn invalidates(method: &str, status: u32) -> bool {
+    !SAFE_METHODS.contains(&method) && (200..400).contains(&status)
 }
 // §4.2: whether a response stored at `stored_at` with `policy`'s fields is fresh at `now` — never one every use
 // revalidates.
@@ -207,7 +227,7 @@ pub(crate) fn unrefreshed(name: &str) -> bool {
 // — the store —
 
 // The fields a stored response's policy reads, by name (`Fields`).
-const POLICY_FIELDS: [&str; 7] = ["cache-control", "expires", "date", "last-modified", "etag", "vary", "age"];
+const POLICY_FIELDS: [&str; 8] = ["cache-control", "pragma", "expires", "date", "last-modified", "etag", "vary", "age"];
 // What it keeps at most — a session's store outlives every reset, and a long app suite mints fresh URLs per example
 // (Discourse's per-test themes and colour schemes, a JSON per record): so many responses, and so many bytes of them
 // (their bodies, URLs and fields, and the sources made of them: `Stored::size`), as a browser's disk cache keeps a size. Past either, the least recently used go —
@@ -271,10 +291,11 @@ impl Kept {
     }
     // …the fields its policy reads.
     fn policy_of(headers: &[(String, Vec<u8>)], rule: impl FnOnce(&Fields<'_>) -> Option<Policy>) -> Option<Policy> {
-        let [cache_control, expires, date, last_modified, etag, vary, age] =
+        let [cache_control, pragma, expires, date, last_modified, etag, vary, age] =
             POLICY_FIELDS.map(|name| headers.iter().find(|(k, _)| k == name).map(|(_, v)| String::from_utf8_lossy(v).into_owned()));
         rule(&Fields {
             cache_control: cache_control.as_deref(),
+            pragma: pragma.as_deref(),
             expires: expires.as_deref(),
             date: date.as_deref(),
             last_modified: last_modified.as_deref(),
@@ -691,6 +712,26 @@ impl HttpCache {
             self.bytes.store(self.bytes.load(Ordering::Relaxed) - stored.size(), Ordering::Relaxed);
         }
     }
+    // #invalidate(url, method, status): the response stored for `url` let go, and what was made of it, where a response
+    // of `status` to a request of `method` for it invalidates it (`invalidates`) — the next request of it the network's.
+    fn invalidate(&self, url: RString, method: RString, status: u32) -> Result<(), Error> {
+        if !invalidates(method.to_string()?.as_str(), status) {
+            return Ok(());
+        }
+        let url = crate::fetch_rules::ruby_bytes(url);
+        let gone = {
+            let mut entries = self.lock();
+            let gone = entries.remove(&url);
+            if let Some(gone) = &gone {
+                self.bytes.store(self.bytes.load(Ordering::Relaxed) - gone.size(), Ordering::Relaxed);
+            }
+            gone
+        };
+        if gone.is_some() {
+            self.prune();
+        }
+        Ok(())
+    }
     // #refresh(url, entry, headers, request): RFC 9111 §4.3.4 — a 304 that revalidates the response stored for `url`
     // refreshes it without replacing its body: its header fields updated with the ones the 304 carries — a rotated ETag
     // or Last-Modified what the next revalidation sends — but for those it does not update (`unrefreshed`), its
@@ -980,6 +1021,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     class.define_method("font", method!(HttpCache::font, 1))?;
     class.define_method("keep_font", method!(HttpCache::keep_font, 4))?;
     class.define_method("store", method!(HttpCache::store, 7))?;
+    class.define_method("invalidate", method!(HttpCache::invalidate, 3))?;
     class.define_method("refresh", method!(HttpCache::refresh, 4))?;
     let font_files = native.define_class("FontFiles", ruby.class_object())?;
     font_files.define_singleton_method("new", function!(FontFiles::new, 0))?;
@@ -1068,6 +1110,37 @@ mod tests {
         assert!(directives(Some("no-cache, No-Store")).no_store);
         assert!(!directives(Some(r#"no-cache="a, no-store", max-age=5"#)).no_store);
         assert_eq!(directives(Some(r#"private="x\", no-store", max-age=5"#)).max_age, Some(5.0));
+    }
+
+    #[test]
+    fn a_partial_response_is_not_stored() {
+        let f = Fields { cache_control: Some("max-age=60"), ..Default::default() };
+        assert_eq!(storable(206, &f, 1_000_000.0), None);
+        assert!(storable(200, &f, 1_000_000.0).is_some());
+    }
+
+    #[test]
+    fn a_response_pragma_no_cache_is_revalidated_at_every_use() {
+        let now = 1_000_000.0;
+        let f = |pragma| Fields { cache_control: Some("max-age=60"), pragma: Some(pragma), ..Default::default() };
+        assert_eq!(storable(200, &f("no-cache"), now), Some(Policy { max_age: Some(60.0), no_cache: true }));
+        assert_eq!(storable(200, &f("foo, No-Cache"), now), Some(Policy { max_age: Some(60.0), no_cache: true }));
+        assert_eq!(storable(200, &f("foo"), now), Some(Policy { max_age: Some(60.0), no_cache: false }));
+        assert_eq!(storable(200, &f(r#"foo="no-cache""#), now), Some(Policy { max_age: Some(60.0), no_cache: false }));
+        // (…and what a 304 makes of a stored one, by the fields as they then are)
+        assert_eq!(refreshed(200, &f("no-cache"), now), Some(Policy { max_age: Some(60.0), no_cache: true }));
+    }
+
+    #[test]
+    fn an_unsafe_request_answered_without_error_invalidates() {
+        for method in ["POST", "PUT", "PATCH", "DELETE", "get", "FOO"] {
+            assert!(invalidates(method, 200), "{method}");
+        }
+        for method in ["GET", "HEAD", "OPTIONS", "TRACE"] {
+            assert!(!invalidates(method, 200), "{method}");
+        }
+        assert!(invalidates("POST", 204) && invalidates("POST", 303) && invalidates("POST", 399));
+        assert!(!invalidates("POST", 199) && !invalidates("POST", 400) && !invalidates("POST", 404) && !invalidates("POST", 500));
     }
 
     #[test]

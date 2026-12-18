@@ -119,6 +119,58 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect([entry.fresh?, entry.revalidation_headers]).to eq([false, {'If-None-Match' => 'W/"1"'}])
   end
 
+  # (…a 206 never: the store keeps whole responses and combines no ranges — RFC 9111 §3.3, "a cache MUST NOT store
+  # incomplete or partial-content responses if it does not support the Range and Content-Range header fields")
+  it 'stores no partial response' do
+    cache = described_class.new
+    fields = {'cache-control' => 'max-age=60', 'content-range' => 'bytes 0-3/10'}
+    expect(cache.store('http://app/a.bin', 206, nil, fields, '0123', nil, {})).to be(false)
+    expect(cache.lookup('http://app/a.bin')).to be_nil
+  end
+
+  # (…a response's `Pragma: no-cache` its Cache-Control's `no-cache`, as Chrome and Firefox both read it — a member of
+  # its list, in any case, whatever freshness the response claims beside it)
+  it 'revalidates at every use a response that came with Pragma: no-cache' do
+    cache = described_class.new
+    put   = lambda {|url, pragma|
+      cache.store(url, 200, nil, {'cache-control' => 'max-age=60', 'pragma' => pragma, 'etag' => '"1"'}, 'body', nil, {})
+      entry = cache.lookup(url)
+      [entry.fresh?, entry.no_cache?]
+    }
+    expect(put.call('http://app/a', 'no-cache')).to eq([false, true])
+    expect(put.call('http://app/b', 'x, No-Cache')).to eq([false, true])
+    expect(put.call('http://app/c', 'x')).to eq([true, false])
+    # (…and what a 304 that brings one makes of a stored response)
+    entry = cache.lookup('http://app/c')
+    cache.refresh('http://app/c', entry, {'pragma' => 'no-cache'}, {})
+    expect([entry.fresh?, entry.no_cache?]).to eq([false, true])
+  end
+
+  # RFC 9111 §4.4: "a cache MUST invalidate the target URI when it receives a non-error status code in response to an
+  # unsafe request method" — a 2xx or a 3xx (Fetch "HTTP-network-or-cache fetch"), and what was made of the response
+  # goes with it.
+  it 'lets go of the response stored for a URL that an unsafe request was answered for without error' do
+    cache = described_class.new
+    keep  = lambda {
+      store(cache, 'http://app/a.js', 'max-age=60')
+      cache.keep_source('k', 'text', nil, nil, ['http://app/a.js'])
+    }
+    [['GET', 200], ['HEAD', 200], ['OPTIONS', 204], ['TRACE', 200], ['POST', 404], ['DELETE', 500], ['PUT', 199]].each do |method, status|
+      keep.call
+      cache.invalidate('http://app/a.js', method, status)
+      expect([method, status, cache.lookup('http://app/a.js').nil?, cache.source('k').nil?]).to eq([method, status, false, false])
+    end
+    [['POST', 200], ['PUT', 204], ['PATCH', 200], ['DELETE', 200], ['POST', 303], ['MKCOL', 201]].each do |method, status|
+      keep.call
+      cache.invalidate('http://app/a.js', method, status)
+      expect([method, status, cache.lookup('http://app/a.js'), cache.source('k')]).to eq([method, status, nil, nil])
+    end
+    # (…of that URL alone, and nothing where none is stored)
+    store(cache, 'http://app/b.js', 'max-age=60')
+    cache.invalidate('http://app/a.js', 'POST', 200)
+    expect(cache.lookup('http://app/b.js')).not_to be_nil
+  end
+
   it 'drops everything on a full clear' do
     cache = described_class.new
     store(cache, 'http://app/a.js', 'max-age=31556952, public, immutable')
@@ -542,5 +594,102 @@ RSpec.describe 'one fetch per asset per document' do
     s.visit '/'
     expect(s).to have_title('tmi')
     expect(hits['/m.js']).to eq(1)
+  end
+end
+
+# What a browser's cache hands to the network however fresh the response it has stored. Each as Chrome 159 and Firefox
+# answer the same requests (measured 2026-12-18, ~/.local/share/csim-bench/misc81/reuse_probe.rb), but where noted.
+RSpec.describe 'what the HTTP cache lets go of' do
+  let(:hits) { Hash.new(0) }
+  let(:app) {
+    lambda {|env|
+      path   = env['PATH_INFO']
+      method = env['REQUEST_METHOD']
+      n      = (hits["#{method} #{path}"] += 1)
+      fresh  = {'content-type' => 'text/plain', 'cache-control' => 'public, max-age=31536000'}
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><form method=post action=/form><button>send</button></form><p>ok</p>']] if path == '/'
+      next [200, fresh, ["#{path} #{n}"]] if method == 'GET' && !path.start_with?('/part', '/pragma')
+
+      case path
+      when '/gone', '/failed' then [path == '/gone' ? 404 : 500, {'content-type' => 'text/plain'}, ['no']]
+      when '/moved'           then [302, {'location' => '/'}, []]
+      when '/form'            then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><p>sent</p>']]
+      when '/part'
+        if env['HTTP_RANGE']
+          [206, fresh.merge('content-range' => 'bytes 0-3/10'), ['0123']]
+        else
+          [200, fresh, ['0123456789']]
+        end
+      when '/pragma'          then [200, fresh.merge('pragma' => 'no-cache'), ["pragma #{n}"]]
+      when '/pragma-etag'
+        fields = fresh.merge('pragma' => 'no-cache', 'etag' => '"1"')
+        env['HTTP_IF_NONE_MATCH'] == '"1"' ? [304, fields, []] : [200, fields, ["pragma #{n}"]]
+      else [200, {'content-type' => 'text/plain'}, ['done']]
+      end
+    }
+  }
+  let(:session) { simulated_session(app).tap { _1.visit '/' } }
+
+  def get(path, options = '{}')
+    session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      fetch(#{path.inspect}, #{options}).then(r => r.text().then(text => `${r.status} ${text}`), () => 'error').then(done);
+    JS
+  end
+
+  # RFC 9111 §4.4 "Invalidating Stored Responses", which Fetch's "HTTP-network-or-cache fetch" applies to an unsafe
+  # request answered with a status of 200 to 399. (Chrome keeps the response a PUT was answered for, and Firefox lets go
+  # of one whatever the status — a 404's and a 500's too: the specifications' rule is neither's alone.)
+  it 'asks the network again for a URL an unsafe request of it was answered for without error' do
+    %w[POST PUT PATCH DELETE].each do |method|
+      path = "/#{method.downcase}"
+      expect([get(path), get(path)]).to eq(["200 #{path} 1", "200 #{path} 1"])
+      expect(get(path, "{method: '#{method}'}")).to eq('200 done')
+      expect([get(path), get(path)]).to eq(["200 #{path} 2", "200 #{path} 2"])
+    end
+    # (…a redirect a non-error status too, whether or not it is followed)
+    expect(get('/moved')).to eq('200 /moved 1')
+    get('/moved', "{method: 'POST', redirect: 'manual'}")
+    expect(get('/moved')).to eq('200 /moved 2')
+  end
+
+  it 'keeps what it stored for a URL whose unsafe request failed, and one a safe request was made of' do
+    %w[/gone /failed].each do |path|
+      expect(get(path)).to eq("200 #{path} 1")
+      expect(get(path, "{method: 'POST'}")).to match(/\A(404|500) no\z/)
+      expect(get(path)).to eq("200 #{path} 1")
+    end
+    expect(get('/safe')).to eq('200 /safe 1')
+    get('/safe', "{method: 'HEAD'}")
+    expect(get('/safe')).to eq('200 /safe 1')
+  end
+
+  # (…a form's POST, a navigation's request, as a script's)
+  it 'asks the network again for a URL a form was posted to' do
+    expect([get('/form'), get('/form')]).to eq(['200 /form 1', '200 /form 1'])
+    session.click_button 'send'
+    expect(session).to have_text('sent')
+    expect(get('/form')).to eq('200 /form 2')
+  end
+
+  # A request of a range is the network's, whatever the cache has of the resource, and what answers it is not stored:
+  # the next request of the whole resource is answered with all of it (RFC 9111 §3.3 — "a cache MUST NOT use an
+  # incomplete response to answer requests unless the response has been made complete", §3.4). Firefox sends every such
+  # request to the network too; Chrome answers the later ones a 206 it cuts from the whole response it stored.
+  it 'sends a request of a range to the network, and answers no request of the whole with what came of it' do
+    ranged = "{headers: {Range: 'bytes=0-3'}}"
+    expect(get('/part', ranged)).to eq('206 0123')
+    expect([get('/part'), get('/part')]).to eq(['200 0123456789', '200 0123456789'])
+    expect(get('/part', ranged)).to eq('206 0123')
+    expect(hits['GET /part']).to eq(3)
+  end
+
+  # A response's `Pragma: no-cache`: RFC 9111 §5.4 leaves it unspecified ("the meaning of 'Pragma: no-cache' in
+  # responses was never specified"), and Chrome and Firefox both revalidate such a response at every use, its
+  # `max-age` notwithstanding.
+  it 'revalidates a response that came with Pragma: no-cache' do
+    expect([get('/pragma'), get('/pragma')]).to eq(['200 pragma 1', '200 pragma 2'])
+    expect([get('/pragma-etag'), get('/pragma-etag')]).to eq(['200 pragma 1', '200 pragma 1'])
+    expect(hits['GET /pragma-etag']).to eq(2)
   end
 end

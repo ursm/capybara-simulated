@@ -10225,6 +10225,9 @@ module Capybara
           # (…its Set-Cookie stored in the hop's cookie context — not at all where it includes no credentials: Fetch
           # "HTTP-network fetch", a cross-origin `same-origin` request's like an `omit` one's)
           store_set_cookies(resp_headers, target, cookie_context)
+          # (…and what the cache stored for its URL let go where it is an unsafe request's, answered without error:
+          # RFC 9111 §4.4, http_cache.rs `invalidates`)
+          @http_cache.invalidate(target, method, status.to_i)
           case step
           when 'revalidated'
             trace_network(method, target, cache_entry.status, hop_headers, body, cache_headers, nil, t0, false)
@@ -12384,6 +12387,9 @@ module Capybara
         extra_headers&.each {|k, v| env[k] = v }
         response = dispatch_rack_or_http(url, env, method: method, body: body) or return nil
         response[0] = response[0].to_i
+        # (…a form's POST, answered without error, the end of what the cache stored for its URL, as a script's is:
+        # `rack_fetch`)
+        @http_cache.invalidate(url.to_s, method, response[0])
         response
       end
 

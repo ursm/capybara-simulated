@@ -21,6 +21,11 @@ const SERVE_STALE: [&str; 2] = ["force-cache", "only-if-cached"];
 // whatever its mode, and a request of the default cache mode is a no-store one (Fetch "HTTP-network-or-cache fetch";
 // request-cache-default-conditional: "treated similarly to no-store").
 const CONDITIONAL: [&str; 5] = ["if-none-match", "if-modified-since", "if-match", "if-unmodified-since", "if-range"];
+// A request of a range of the resource: the network's to answer, a 206 of the bytes it asked for — the HTTP cache keeps
+// whole responses and combines no ranges (http_cache.rs `CACHEABLE`), so it neither answers one with the whole response
+// it has nor stores what comes of it (RFC 9111 §3.3; Firefox sends each to the network too, Chrome answers a 206 cut from
+// what it stored).
+const RANGE: &str = "range";
 // The statuses whose response has no body (Fetch "null body status"), and a HEAD's response has none either.
 const NULL_BODY: [u32; 3] = [204, 205, 304];
 // What a redirect error raises as — the message the host has always warned a `redirect: "error"` fetch with.
@@ -61,6 +66,7 @@ pub(crate) struct FetchPlan {
     redirect_mode: String,
     cache_mode: String,
     conditional: bool,
+    ranged: bool,
     // The credentials an XHR's `open()` brought, as an `Authorization` value, answering a Basic challenge.
     challenge: Option<String>,
     // The headers the user agent set itself where a CORS-preflight would not ask about them (lowercased names): an
@@ -189,6 +195,7 @@ impl FetchPlan {
             .position(|(k, _)| k.eq_ignore_ascii_case(b"x-csim-auth-challenge"))
             .map(|i| format!("Basic {}", String::from_utf8_lossy(&headers.remove(i).1)));
         let conditional = headers.iter().any(|(k, _)| CONDITIONAL.contains(&lower(k).as_str()));
+        let ranged = headers.iter().any(|(k, _)| lower(k) == RANGE);
         let mut cache_mode = named("cache")?.unwrap_or_else(|| "default".to_owned());
         if conditional && cache_mode == "default" {
             cache_mode = "no-store".to_owned();
@@ -224,6 +231,7 @@ impl FetchPlan {
             redirect_mode: named("redirect")?.unwrap_or_else(|| "follow".to_owned()),
             cache_mode,
             conditional,
+            ranged,
             challenge,
             ua_headers,
             followed: flag("redirected")?,
@@ -271,14 +279,15 @@ impl FetchPlan {
     fn url_list(&self) -> Vec<String> {
         self.st.borrow().chain.url_list()
     }
-    // Whether the HTTP cache may be read for this hop: a GET, no author conditional, a mode that reads it, and the chain
-    // at its client's origin still (a cross-origin hop always goes to the network, so the mode filtering runs).
+    // Whether the HTTP cache may be read for this hop: a GET of the whole resource, no author conditional, a mode that
+    // reads it, and the chain at its client's origin still (a cross-origin hop always goes to the network, so the mode
+    // filtering runs).
     fn reads_cache(st: &State, plan: &FetchPlan) -> bool {
-        st.chain.method == "GET" && !plan.conditional && !st.crossed && !SKIP_READ.contains(&plan.cache_mode.as_str())
+        st.chain.method == "GET" && !plan.conditional && !plan.ranged && !st.crossed && !SKIP_READ.contains(&plan.cache_mode.as_str())
     }
-    // …and written with its response: a GET, not `no-store`, no author conditional.
+    // …and written with its response: a GET of the whole resource, not `no-store`, no author conditional.
     fn writes_cache(&self, method: &str) -> bool {
-        method == "GET" && self.cache_mode != "no-store" && !self.conditional
+        method == "GET" && self.cache_mode != "no-store" && !self.conditional && !self.ranged
     }
     // The header list a hop sends: the request's, and what its cache mode appends where the request has none of its own
     // (Fetch "HTTP-network-or-cache fetch", to the hop's copy alone — the request's own is what a CORS-preflight is
