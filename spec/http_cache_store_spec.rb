@@ -171,6 +171,20 @@ RSpec.describe Capybara::Simulated::Native::HttpCache do
     expect(cache.lookup('http://app/b.js')).not_to be_nil
   end
 
+  # (…by its target URI: a URL's fragment is no part of the request, RFC 9110 §7.1 — Chrome and Firefox answer
+  # `/a.svg#two` from what `/a.svg#one` stored)
+  it 'stores a response by its URL without the fragment' do
+    cache = described_class.new
+    store(cache, 'http://app/a.svg#one', 'max-age=60')
+    expect([cache.lookup('http://app/a.svg'), cache.lookup('http://app/a.svg#two')]).to all(be_fresh)
+    expect(cache.keep_source('k', 'text', nil, nil, ['http://app/a.svg#two'])).to be(true)
+    entry = cache.lookup('http://app/a.svg#two')
+    cache.refresh('http://app/a.svg#three', entry, {'cache-control' => 'max-age=0'}, {})
+    expect(cache.lookup('http://app/a.svg')).not_to be_fresh
+    cache.invalidate('http://app/a.svg#four', 'POST', 200)
+    expect(cache.lookup('http://app/a.svg#one')).to be_nil
+  end
+
   it 'drops everything on a full clear' do
     cache = described_class.new
     store(cache, 'http://app/a.js', 'max-age=31556952, public, immutable')
@@ -609,6 +623,7 @@ RSpec.describe 'what the HTTP cache lets go of' do
       fresh  = {'content-type' => 'text/plain', 'cache-control' => 'public, max-age=31536000'}
       next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><form method=post action=/form><button>send</button></form><p>ok</p>']] if path == '/'
       next [200, fresh, ["#{path} #{n}"]] if method == 'GET' && !path.start_with?('/part', '/pragma')
+      next [path == '/temporary' ? 307 : 303, {'location' => '/landing'}, []] if %w[/temporary /other].include?(path)
 
       case path
       when '/gone', '/failed' then [path == '/gone' ? 404 : 500, {'content-type' => 'text/plain'}, ['no']]
@@ -651,6 +666,19 @@ RSpec.describe 'what the HTTP cache lets go of' do
     expect(get('/moved')).to eq('200 /moved 1')
     get('/moved', "{method: 'POST', redirect: 'manual'}")
     expect(get('/moved')).to eq('200 /moved 2')
+    # (…and each URL the unsafe request is sent to: a 307's next hop, a POST still, but not a 303's, a GET)
+    expect([get('/temporary'), get('/other'), get('/landing')]).to eq(['200 /temporary 1', '200 /other 1', '200 /landing 1'])
+    expect(get('/other', "{method: 'POST'}")).to eq('200 /landing 1')
+    expect(get('/other')).to eq('200 /other 2')
+    expect(get('/temporary', "{method: 'POST'}")).to eq('200 done')
+    expect([get('/temporary'), get('/landing')]).to eq(['200 /temporary 2', '200 /landing 2'])
+  end
+
+  # (…by its target URI, whatever fragment the request's URL carries)
+  it 'asks the network again for a URL an unsafe request of it with a fragment was answered for' do
+    expect([get('/frag'), get('/frag#a')]).to eq(['200 /frag 1', '200 /frag 1'])
+    expect(get('/frag#b', "{method: 'POST'}")).to eq('200 done')
+    expect(get('/frag')).to eq('200 /frag 2')
   end
 
   it 'keeps what it stored for a URL whose unsafe request failed, and one a safe request was made of' do
@@ -674,7 +702,8 @@ RSpec.describe 'what the HTTP cache lets go of' do
 
   # A request of a range is the network's, whatever the cache has of the resource, and what answers it is not stored:
   # the next request of the whole resource is answered with all of it (RFC 9111 §3.3 — "a cache MUST NOT use an
-  # incomplete response to answer requests unless the response has been made complete", §3.4). Firefox sends every such
+  # incomplete response to answer requests unless the response has been made complete, or the request is partial and
+  # specifies a range wholly within the incomplete response", §3.4). Firefox sends every such
   # request to the network too; Chrome answers the later ones a 206 it cuts from the whole response it stored.
   it 'sends a request of a range to the network, and answers no request of the whole with what came of it' do
     ranged = "{headers: {Range: 'bytes=0-3'}}"

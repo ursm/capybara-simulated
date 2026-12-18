@@ -19,7 +19,7 @@ use crate::civil::{civil_from_days, days_from_civil};
 const CACHEABLE: [u32; 13] = [200, 203, 204, 300, 301, 302, 307, 308, 404, 405, 410, 414, 501];
 const HEURISTIC: [u32; 11] = [200, 203, 204, 300, 301, 308, 404, 405, 410, 414, 501];
 // RFC 9110 §9.2.1: the methods that are safe; a request of any other is unsafe.
-const SAFE_METHODS: [&str; 4] = ["GET", "HEAD", "OPTIONS", "TRACE"];
+const SAFE_METHODS: [&[u8]; 4] = [b"GET", b"HEAD", b"OPTIONS", b"TRACE"];
 // The heuristic lifetime: a tenth of the time since the response's Last-Modified (§4.2.2's suggestion, as browsers use
 // it), at most a day.
 const HEURISTIC_CAP: f64 = 24.0 * 60.0 * 60.0;
@@ -210,7 +210,7 @@ fn pragma_no_cache(value: Option<&str>) -> bool {
 // response to an unsafe request method", a non-error status one of 200 to 399 (Fetch "HTTP-network-or-cache fetch":
 // "in the range 200 to 399, inclusive"). The URLs its Location and Content-Location name a cache MAY invalidate too:
 // Firefox does, Chrome does not, and neither does this one.
-pub(crate) fn invalidates(method: &str, status: u32) -> bool {
+pub(crate) fn invalidates(method: &[u8], status: u32) -> bool {
     !SAFE_METHODS.contains(&method) && (200..400).contains(&status)
 }
 // §4.2: whether a response stored at `stored_at` with `policy`'s fields is fresh at `now` — never one every use
@@ -225,6 +225,16 @@ pub(crate) fn unrefreshed(name: &str) -> bool {
 }
 
 // — the store —
+
+// What a response is stored by: its request's target URI — the URL without its fragment, which no request sends (RFC 9110
+// §7.1), so `/a.svg#one` and `/a.svg#two` are one resource's, and an unsafe request of either invalidates it.
+fn target_uri(url: RString) -> Vec<u8> {
+    let mut uri = crate::fetch_rules::ruby_bytes(url);
+    if let Some(fragment) = uri.iter().position(|&b| b == b'#') {
+        uri.truncate(fragment);
+    }
+    uri
+}
 
 // The fields a stored response's policy reads, by name (`Fields`).
 const POLICY_FIELDS: [&str; 8] = ["cache-control", "pragma", "expires", "date", "last-modified", "etag", "vary", "age"];
@@ -523,7 +533,7 @@ impl HttpCache {
     // #lookup(url) -> its stored response, or nil: one that varies (`Entry#varies?`) the host's to ask whether it
     // answers the request (`Entry#answers?`).
     fn lookup(&self, url: RString) -> Option<Entry> {
-        let url = crate::fetch_rules::ruby_bytes(url);
+        let url = target_uri(url);
         let stored = self.lock().get(&url).cloned()?;
         self.touch(&stored);
         Some(Entry(stored))
@@ -532,7 +542,7 @@ impl HttpCache {
     // (`derivable`) — the hops what is derived from that fetch is kept with. None where one is not: an uncacheable
     // redirect, a response with no lifetime, one varying on a field the host sends.
     fn hops(&self, url_list: RArray) -> Result<Option<Hops>, Error> {
-        let urls = url_list.into_iter().map(|u| RString::try_convert(u).map(crate::fetch_rules::ruby_bytes)).collect::<Result<Vec<_>, _>>()?;
+        let urls = url_list.into_iter().map(|u| RString::try_convert(u).map(target_uri)).collect::<Result<Vec<_>, _>>()?;
         let entries = self.lock();
         let at = now();
         Ok(urls.into_iter().map(|url| entries.get(&url).filter(|stored| derivable(stored, at)).cloned().map(|stored| (url, stored))).collect())
@@ -637,7 +647,7 @@ impl HttpCache {
     // (`storable`); `encoded` its body's size on the wire, `request` the Rack env of the request it answers.
     #[allow(clippy::too_many_arguments)]
     fn store(&self, url: RString, status: u32, status_text: Option<RString>, headers: RHash, body: RString, encoded: Option<u64>, request: RHash) -> Result<bool, Error> {
-        let url = crate::fetch_rules::ruby_bytes(url);
+        let url = target_uri(url);
         let mut headers = header_fields(headers)?;
         headers.retain(|(k, _)| k != "set-cookie");
         let stored_at = now();
@@ -714,11 +724,11 @@ impl HttpCache {
     }
     // #invalidate(url, method, status): the response stored for `url` let go, and what was made of it, where a response
     // of `status` to a request of `method` for it invalidates it (`invalidates`) — the next request of it the network's.
-    fn invalidate(&self, url: RString, method: RString, status: u32) -> Result<(), Error> {
-        if !invalidates(method.to_string()?.as_str(), status) {
-            return Ok(());
+    fn invalidate(&self, url: RString, method: RString, status: u32) {
+        if !invalidates(&crate::fetch_rules::ruby_bytes(method), status) {
+            return;
         }
-        let url = crate::fetch_rules::ruby_bytes(url);
+        let url = target_uri(url);
         let gone = {
             let mut entries = self.lock();
             let gone = entries.remove(&url);
@@ -730,7 +740,6 @@ impl HttpCache {
         if gone.is_some() {
             self.prune();
         }
-        Ok(())
     }
     // #refresh(url, entry, headers, request): RFC 9111 §4.3.4 — a 304 that revalidates the response stored for `url`
     // refreshes it without replacing its body: its header fields updated with the ones the 304 carries — a rotated ETag
@@ -742,7 +751,7 @@ impl HttpCache {
     // (…the 304's fields read before the entry is locked, so two refreshing it at once each merge into the other's — and
     // the request's, read off the fields as they stand then)
     fn refresh(&self, url: RString, entry: &Entry, headers: RHash, request: RHash) -> Result<(), Error> {
-        let url = crate::fetch_rules::ruby_bytes(url);
+        let url = target_uri(url);
         let fresh_fields = header_fields(headers)?;
         let (dropped, grown) = loop {
             // (…what it varies on as the merge below makes it — the 304's Vary where it carries one — read again where a
@@ -1134,13 +1143,13 @@ mod tests {
     #[test]
     fn an_unsafe_request_answered_without_error_invalidates() {
         for method in ["POST", "PUT", "PATCH", "DELETE", "get", "FOO"] {
-            assert!(invalidates(method, 200), "{method}");
+            assert!(invalidates(method.as_bytes(), 200), "{method}");
         }
         for method in ["GET", "HEAD", "OPTIONS", "TRACE"] {
-            assert!(!invalidates(method, 200), "{method}");
+            assert!(!invalidates(method.as_bytes(), 200), "{method}");
         }
-        assert!(invalidates("POST", 204) && invalidates("POST", 303) && invalidates("POST", 399));
-        assert!(!invalidates("POST", 199) && !invalidates("POST", 400) && !invalidates("POST", 404) && !invalidates("POST", 500));
+        assert!(invalidates(b"POST", 204) && invalidates(b"POST", 303) && invalidates(b"POST", 399));
+        assert!(!invalidates(b"POST", 199) && !invalidates(b"POST", 400) && !invalidates(b"POST", 404) && !invalidates(b"POST", 500));
     }
 
     #[test]

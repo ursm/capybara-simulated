@@ -24,7 +24,8 @@ const CONDITIONAL: [&str; 5] = ["if-none-match", "if-modified-since", "if-match"
 // A request of a range of the resource: the network's to answer, a 206 of the bytes it asked for — the HTTP cache keeps
 // whole responses and combines no ranges (http_cache.rs `CACHEABLE`), so it neither answers one with the whole response
 // it has nor stores what comes of it (RFC 9111 §3.3; Firefox sends each to the network too, Chrome answers a 206 cut from
-// what it stored).
+// what it stored) — not the whole resource a server answered one with either, which a cache may store: the one rule for
+// a request of a range, whatever answers it.
 const RANGE: &str = "range";
 // The statuses whose response has no body (Fetch "null body status"), and a HEAD's response has none either.
 const NULL_BODY: [u32; 3] = [204, 205, 304];
