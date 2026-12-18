@@ -3,7 +3,7 @@
 // path from style to layout. `build` walks the flat tree from the pass root and `layout.rs` lays the records out.
 //
 // The VALUES come from the style engine; the MODEL rules are the walk's own — a line height rounded to whole px, a
-// baseline floored within its line box, a face bucketed to regular / bold × italic and resolved by the JS side
+// baseline floored within its line box, a face matched by its weight, slant and stretch (font_faces.rs `Styling`) and resolved by the JS side
 // (`Outcome::NeedsFaces`), a generated box given a slot before its record can name it (`Outcome::NeedsBoxes`).
 //
 // A pass that built a subtree's records exactly as the last one did reuses them: an unchanged subtree is spliced back
@@ -71,7 +71,7 @@ use crate::rendered::Skips;
 use crate::layout::{MATH_LINE, MATH_MAX, MATH_MIN, MATH_NEG, MATH_SCALE, MATH_SUM};
 use crate::layout::{InlineBox, Input, Run, RunText, DISPLAY_BLOCK, DISPLAY_TEXT_BLOCK, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, RUN_WBR};
 
-// A face the walk measures a run in, as the JS side resolves it for the family and the weight / style bucket: the
+// A face the walk measures a run in, as the JS side resolves it for the family and the weight, slant and stretch: the
 // layout's font handle and the metrics the model rules read off it (per em — ascent, descent, line gap, and the
 // advance of a space, or the face's average where it has none).
 #[derive(Clone, Copy, Debug)]
@@ -107,9 +107,8 @@ fn same_face(a: Option<Face>, b: Option<Face>) -> bool {
     }
 }
 
-// Which face: the family list as the computed value serializes it, and the bucket its weight, style and stretch fall
-// in.
-pub(crate) type FaceKey = (String, crate::font_faces::Bucket);
+// Which face: the family list as the computed value serializes it, and its weight, slant and stretch.
+pub(crate) type FaceKey = (String, crate::font_faces::Styling);
 
 // The faces a realm has been told of — ONE table, which the walk and the style engine's font metrics (`ex`, `ch`, `lh`) both
 // read — and the ones asked for and not told: the walk's, which it names by declining with `Outcome::NeedsFaces` for the
@@ -161,12 +160,12 @@ impl SharedFaces {
     }
 }
 
-// A style's face key: its family list as it serializes, and the bucket its weight, style and stretch fall in.
+// A style's face key: its family list as it serializes, and its weight, slant and stretch.
 pub(crate) fn face_key(f: &style::properties::style_structs::Font) -> FaceKey {
+    use crate::font_faces::{Slant, Styling};
     use style_traits::ToCss;
-    let italic = f.font_style != style::values::computed::font::FontStyle::NORMAL;
     let stretch = f64::from(f.font_stretch.to_percentage().0) * 100.0;
-    (f.font_family.to_css_string(), crate::font_faces::Bucket::of(f64::from(f.font_weight.value()), italic, stretch))
+    (f.font_family.to_css_string(), Styling::of(f64::from(f.font_weight.value()), Slant::of(f.font_style), stretch))
 }
 
 impl Faces {
@@ -4714,7 +4713,7 @@ impl<'a> Walk<'a> {
         Ok(crate::font::with_font(font.face, |m| m.run_vmax(text, font.size, fixed, primary)).flatten())
     }
 
-    // The face `style`'s font resolves to, as the JS side resolved it for its family and bucket.
+    // The face `style`'s font resolves to, as the JS side resolved it for its family and styling.
     fn face(&mut self, style: &ComputedValues) -> Result<Face, &'static str> {
         let font = style.get_font();
         match self.faces.with(|faces| faces.for_walk(face_key(font))) {
@@ -5988,7 +5987,7 @@ mod tests {
     #[test]
     fn the_root_line_height_is_noted_only_once_read() {
         use super::{Face, Faces};
-        let key = || ("serif".to_string(), crate::font_faces::Bucket::REGULAR);
+        let key = || ("serif".to_string(), crate::font_faces::Styling::REGULAR);
         let face = Face { handle: 1, asc: 0.9, desc: 0.2, gap: 0.0, space: 0.25, xh: 0.5 };
 
         let mut faces = Faces::default();
@@ -6023,7 +6022,7 @@ mod tests {
         let mut faces = Faces::default();
         faces.styling_root();
         faces.for_line_height(key());
-        faces.styled_root(Some(("Arial".to_string(), crate::font_faces::Bucket::REGULAR)), false);
+        faces.styled_root(Some(("Arial".to_string(), crate::font_faces::Styling::REGULAR)), false);
         assert_eq!(faces.metrics_missing(), [key()]);
         assert!(!faces.learn(key(), Some(face)).root_line);
 

@@ -67,7 +67,7 @@ impl Setting {
             k => Caps::ALL.get(usize::from(k)).copied().unwrap_or_default(),
         };
         // (…as a page's text draws them, by its style's own angle — a canvas `font` has no `font-synthesis`)
-        let synthesis = Synthesis { bold: s.font.weight >= 600.0, skew: s.font.slope.to_radians().tan() };
+        let synthesis = Synthesis { bold: s.font.weight >= 600.0, skew: s.font.slant.degrees().to_radians().tan() };
         Setting {
             face: crate::font::register_setting(face, caps, synthesis),
             size: s.font.px,

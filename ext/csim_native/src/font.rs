@@ -71,17 +71,17 @@ impl Synthesis {
     // the slant of its `font-style` — an `italic` sloped by the 14° of `oblique`, as Chrome and Firefox slope one — each
     // as `font-synthesis-weight` / `-style` allow it.
     pub(crate) fn wanted(font: &style::properties::style_structs::Font) -> Synthesis {
-        use style::values::computed::font::{FontStyle, FontSynthesis, FontSynthesisStyle};
-        let italic = font.font_style == FontStyle::ITALIC;
-        let degrees = if italic { f32::from(FontStyle::DEFAULT_OBLIQUE_DEGREES) } else { font.font_style.oblique_degrees() };
+        use crate::font_faces::Slant;
+        use style::values::computed::font::{FontSynthesis, FontSynthesisStyle};
+        let slant = Slant::of(font.font_style);
         let slants = match font.font_synthesis_style {
             FontSynthesisStyle::Auto => true,
             FontSynthesisStyle::None => false,
-            FontSynthesisStyle::ObliqueOnly => !italic,
+            FontSynthesisStyle::ObliqueOnly => slant != Slant::Italic,
         };
         Synthesis {
             bold: font.font_weight.value() >= 600.0 && font.font_synthesis_weight == FontSynthesis::Auto,
-            skew: if slants && font.font_style != FontStyle::NORMAL { f64::from(degrees).to_radians().tan() } else { 0.0 },
+            skew: if slants { slant.degrees().to_radians().tan() } else { 0.0 },
         }
     }
 }

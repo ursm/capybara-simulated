@@ -30,7 +30,6 @@ struct Fc {
     object_set_add: unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int,
     object_set_destroy: unsafe extern "C" fn(*mut c_void),
     font_list: unsafe extern "C" fn(*mut c_void, *mut Pattern, *mut c_void) -> *mut FontSet,
-    font_set_match: unsafe extern "C" fn(*mut c_void, *mut *mut FontSet, c_int, *mut Pattern, *mut c_int) -> *mut Pattern,
     font_set_destroy: unsafe extern "C" fn(*mut FontSet),
     destroy: unsafe extern "C" fn(*mut Pattern),
 }
@@ -71,7 +70,6 @@ impl Fc {
                 object_set_add: sym!("FcObjectSetAdd"),
                 object_set_destroy: sym!("FcObjectSetDestroy"),
                 font_list: sym!("FcFontList"),
-                font_set_match: sym!("FcFontSetMatch"),
                 font_set_destroy: sym!("FcFontSetDestroy"),
                 destroy: sym!("FcPatternDestroy"),
                 _lib: lib,
@@ -141,11 +139,14 @@ fn strings(fc: &Fc, p: *const Pattern, object: &CStr) -> Vec<String> {
 }
 
 // The face a pattern fontconfig answered with is: its file, and its index there where the file is a collection
-// (`font::face_name`). None where the file is not there.
+// (`font::face_name`). None where the file is not there. A named INSTANCE of a variable font — fontconfig's answer for
+// its bold — is indexed past its face, in the index's high half: the face it is an instance of is the low half's, set at
+// its default instance, the font's axes not being applied. (Read as a collection's member, the whole index named no
+// face of the file, and the family's bold text fell to the standard font.)
 fn face_of(fc: &Fc, p: *const Pattern) -> Option<String> {
     let file = strings(fc, p, c"file").into_iter().next().filter(|f| std::path::Path::new(f).exists())?;
     let index = integer(fc, p, c"index").unwrap_or(0);
-    Some(crate::font::face_name(&file, index.max(0) as u32))
+    Some(crate::font::face_name(&file, (index.max(0) & 0xffff) as u32))
 }
 
 // The face `pattern` matches, as fc-match answers it, and its family names (a face may declare several).
@@ -172,52 +173,96 @@ pub(crate) fn first_family(pattern: &str) -> Option<String> {
 
 // The first face fontconfig LISTS for `pattern` (fc-list's question, no substitution and no fallback: `:fullname=Noto
 // Sans Bold` is the fonts of that full name, none where there is none — a listing compares a name without its case).
+// A named instance of a variable font is none: its face at its default instance is not the font the name is, and a
+// `local()` that names it goes on to the source after it.
 pub(crate) fn font_listed(pattern: &str) -> Option<String> {
     let fc = fc().ok()?;
-    listing(fc, pattern, &[c"file", c"index"], |fonts| fonts.iter().find_map(|&font| face_of(fc, font)))?
+    let face = |&font: &*mut Pattern| integer(fc, font, c"index").is_none_or(|index| index >> 16 == 0).then(|| face_of(fc, font)).flatten();
+    listing(fc, pattern, &[c"file", c"index"], |fonts| fonts.iter().find_map(face))?
 }
 
-// The families a face (`font::face_name`) is listed under, its first family first, and its width.
-pub(crate) fn face_family(face: &str) -> Option<(Vec<String>, i32)> {
+// The families a face (`font::face_name`) is listed under, its first family first.
+pub(crate) fn face_families(face: &str) -> Option<Vec<String>> {
     let fc = fc().ok()?;
     let (file, index) = crate::font::face_file(face);
-    listing(fc, &format!(":file={}:index={index}", escaped(file)), &[c"family", c"width"], |fonts| {
-        let font = *fonts.first()?;
-        let families = strings(fc, font, c"family");
-        (!families.is_empty()).then_some(())?;
-        Some((families, integer(fc, font, c"width")?))
-    })?
+    listing(fc, &format!(":file={}:index={index}", escaped(file)), &[c"family"], |fonts| Some(strings(fc, *fonts.first()?, c"family")).filter(|families| !families.is_empty()))?
 }
 
-// The widths (fontconfig's: CSS Fonts' percentages, `87` for 87.5%) of the faces of the family `family`.
-pub(crate) fn family_widths(family: &str) -> Vec<i32> {
-    let Ok(fc) = fc() else { return Vec::new() };
-    let mut widths: Vec<i32> = listing(fc, &format!(":family={}", escaped(family)), &[c"width"], |fonts| fonts.iter().filter_map(|&font| integer(fc, font, c"width")).collect()).unwrap_or_default();
-    widths.sort_unstable();
-    widths.dedup();
-    widths
+// A face of a family as fontconfig lists it: the face (`font::face_name`) and its width, slant and weight, fontconfig's
+// (`percent_of_width`, `SLANT_*`, `css_weight`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Listed {
+    pub(crate) face: String,
+    pub(crate) width: i32,
+    pub(crate) slant: i32,
+    pub(crate) weight: i32,
+}
+pub(crate) const SLANT_ROMAN: i32 = 0;
+pub(crate) const SLANT_ITALIC: i32 = 100;
+pub(crate) const SLANT_OBLIQUE: i32 = 110;
+
+// The faces of the family `family` a browser sets text in — the scalable ones of an SFNT's outlines — each with the
+// width, the slant and the weight it has ONE of. A variable font's file lists none: fontconfig has it as the face with
+// its ranges, as each named instance (indexed past the face, in the index's high half) and as its default instance
+// besides — a row like a static face's, of one weight, which is no face of that weight alone. Such a font is what
+// fontconfig matches it as: the second list, the variable fonts' files.
+pub(crate) fn family_faces(family: &str) -> (Vec<Listed>, Vec<String>) {
+    let Ok(fc) = fc() else { return Default::default() };
+    let objects = [c"file", c"index", c"width", c"slant", c"weight", c"fontformat"];
+    let read = |fonts: &[*mut Pattern]| {
+        let file = |font: *mut Pattern| strings(fc, font, c"file").into_iter().next();
+        let fixed = |font: *mut Pattern| Some((integer(fc, font, c"width")?, integer(fc, font, c"slant")?, integer(fc, font, c"weight")?));
+        let varies = |&font: &*mut Pattern| fixed(font).is_none() || integer(fc, font, c"index").is_some_and(|index| index >> 16 != 0);
+        let variable: std::collections::HashSet<String> = fonts.iter().filter(|font| varies(font)).filter_map(|&font| file(font)).collect();
+        let listed = |&font: &*mut Pattern| {
+            strings(fc, font, c"fontformat").iter().any(|format| format == "TrueType" || format == "CFF").then_some(())?;
+            (!variable.contains(&file(font)?)).then_some(())?;
+            let (width, slant, weight) = fixed(font)?;
+            Some(Listed { face: face_of(fc, font)?, width, slant, weight })
+        };
+        let faces = fonts.iter().filter_map(listed).collect();
+        (faces, variable.into_iter().collect())
+    };
+    listing(fc, &format!(":family={}:scalable=True", escaped(family)), &objects, read).unwrap_or_default()
 }
 
-// The face fontconfig matches `pattern` to among the faces of `family` that are `width` wide alone — its weight and slant
-// chosen there, as fc-match chooses them, where a match among all of the family's faces would cross to another width for
-// a nearer one.
-pub(crate) fn match_of_width(family: &str, width: i32, pattern: &str) -> Option<String> {
-    let fc = fc().ok()?;
-    let p = substituted(fc, pattern)?;
-    let objects = [c"family", c"style", c"weight", c"slant", c"width", c"fontformat", c"scalable", c"file", c"index"];
-    let set = list(fc, &format!(":family={}:width={width}", escaped(family)), &objects)?;
-    // SAFETY: the pattern we own, its defaults added, matched against the listing's set — ours, destroyed once — whose
-    // answer we then own.
-    unsafe {
-        (fc.default_substitute)(p.0);
-        let mut sets = [set];
-        let mut result = 0;
-        let matched = Owned((fc.font_set_match)(std::ptr::null_mut(), sets.as_mut_ptr(), 1, p.0, &mut result));
-        (fc.font_set_destroy)(set);
-        if matched.0.is_null() || result != RESULT_MATCH {
-            return None;
-        }
-        face_of(fc, matched.0)
+// fontconfig's weights and the CSS (OpenType) weights they stand for, ascending — `FcWeightFromOpenTypeDouble`'s table,
+// a weight between two of its entries as far between theirs.
+const WEIGHTS: [(f64, f64); 12] = [
+    (0.0, 100.0),
+    (40.0, 200.0),
+    (50.0, 300.0),
+    (55.0, 350.0),
+    (75.0, 380.0),
+    (80.0, 400.0),
+    (100.0, 500.0),
+    (180.0, 600.0),
+    (200.0, 700.0),
+    (205.0, 800.0),
+    (210.0, 900.0),
+    (215.0, 1000.0),
+];
+// The CSS weight a fontconfig weight stands for…
+pub(crate) fn css_weight(weight: f64) -> f64 {
+    interpolated(weight, WEIGHTS)
+}
+// …and the fontconfig weight a CSS one is asked as.
+pub(crate) fn weight_of_css(weight: f64) -> f64 {
+    interpolated(weight, WEIGHTS.map(|(fc, css)| (css, fc)))
+}
+fn interpolated(x: f64, table: [(f64, f64); 12]) -> f64 {
+    let x = x.clamp(table[0].0, table[11].0);
+    let above = table.iter().position(|&(from, _)| from >= x).unwrap_or(11).max(1);
+    let ((x0, y0), (x1, y1)) = (table[above - 1], table[above]);
+    y0 + (x - x0) * (y1 - y0) / (x1 - x0)
+}
+// A fontconfig width as the CSS percentage it stands for (fontconfig rounds the half ones down: 62.5% is its 63).
+pub(crate) fn percent_of_width(width: i32) -> f64 {
+    match width {
+        63 => 62.5,
+        87 => 87.5,
+        113 => 112.5,
+        w => f64::from(w),
     }
 }
 
@@ -231,20 +276,9 @@ fn integer(fc: &Fc, p: *const Pattern, object: &CStr) -> Option<i32> {
 // The fonts fontconfig lists for `pattern` with the `objects` named, read by `read` — None where the pattern does not
 // parse.
 fn listing<R>(fc: &Fc, pattern: &str, objects: &[&CStr], read: impl FnOnce(&[*mut Pattern]) -> R) -> Option<R> {
-    // SAFETY: the set is ours, its patterns live until it is destroyed, read before that.
-    unsafe {
-        let set = list(fc, pattern, objects)?;
-        let fonts = if (*set).fonts.is_null() { &[][..] } else { std::slice::from_raw_parts((*set).fonts, (*set).count.max(0) as usize) };
-        let out = read(fonts);
-        (fc.font_set_destroy)(set);
-        Some(out)
-    }
-}
-// …the listing's set itself, which the caller destroys.
-fn list(fc: &Fc, pattern: &str, objects: &[&CStr]) -> Option<*mut FontSet> {
     let c = CString::new(pattern).ok()?;
     // SAFETY: a NUL-terminated pattern parsed into one we own; an object set we own, naming what is read; the listing's
-    // set handed to the caller.
+    // set ours, its patterns live until it is destroyed, read before that.
     unsafe {
         let p = (fc.name_parse)(c.as_ptr());
         if p.is_null() {
@@ -260,7 +294,13 @@ fn list(fc: &Fc, pattern: &str, objects: &[&CStr]) -> Option<*mut FontSet> {
         }
         let set = (fc.font_list)(std::ptr::null_mut(), p.0, set_of);
         (fc.object_set_destroy)(set_of);
-        (!set.is_null()).then_some(set)
+        if set.is_null() {
+            return None;
+        }
+        let fonts = if (*set).fonts.is_null() { &[][..] } else { std::slice::from_raw_parts((*set).fonts, (*set).count.max(0) as usize) };
+        let out = read(fonts);
+        (fc.font_set_destroy)(set);
+        Some(out)
     }
 }
 
@@ -291,5 +331,13 @@ mod tests {
         // (…and a listing answers nothing for a name no font has, where a match never fails)
         assert_eq!(font_listed(":fullname=No Such Font Anywhere"), None);
         assert_eq!(font_listed(":family=No Such Family Anywhere"), None);
+        assert_eq!(family_faces("No Such Family Anywhere"), Default::default());
+    }
+
+    #[test]
+    fn a_weight_is_fontconfig_s_or_css_s_as_its_own_table_maps_them() {
+        assert_eq!([0.0, 80.0, 100.0, 180.0, 200.0, 210.0].map(css_weight), [100.0, 400.0, 500.0, 600.0, 700.0, 900.0]);
+        assert_eq!([1.0, 100.0, 400.0, 450.0, 500.0, 550.0, 700.0, 1000.0].map(weight_of_css), [0.0, 0.0, 80.0, 90.0, 100.0, 140.0, 200.0, 215.0]);
+        assert_eq!(css_weight(weight_of_css(375.0)), 375.0);
     }
 }

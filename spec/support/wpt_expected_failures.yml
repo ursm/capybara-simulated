@@ -967,6 +967,25 @@ css/css-font-loading/idlharness.https.html:
 - 'FontFaceVariations interface: existence and properties of interface prototype object''s
   @@unscopables property'
 - 'FontFaceVariations interface: setlike<FontFaceVariationAxis>'
+css/css-fonts/matching/fixed-stretch-style-over-weight.html:
+- "== css/css-fonts/matching/fixed-stretch-style-over-weight-ref.html"
+css/css-fonts/matching/font-unicode-PUA.html:
+- PUA character U+F000 is rendered with a non-generic font.
+- PUA character U+F001 is rendered with a non-generic font.
+- PUA character U+F002 is rendered with a non-generic font.
+css/css-fonts/matching/range-descriptor-reversed.html:
+- "== css/css-fonts/matching/range-descriptor-reversed-ref.html"
+css/css-fonts/matching/stretch-distance-over-weight-distance.html:
+- "== css/css-fonts/matching/stretch-distance-over-weight-distance-ref.html"
+css/css-fonts/matching/style-ranges-over-weight-direction.html:
+- "== css/css-fonts/matching/style-ranges-over-weight-direction-ref.html"
+css/css-fonts/variations/at-font-face-descriptors.html:
+- 'font-stretch(valid): ''auto'' keyword inside @font-face: auto'
+- 'font-style(valid): ''auto'' keyword inside @font-face: auto'
+- 'font-style(valid): ''oblique'' followed by angle in radians: oblique 0rad'
+- 'font-style(valid): Simple range with former default angle for both bounds: oblique
+  20deg 20deg'
+- 'font-weight(valid): ''auto'' keyword inside @font-face: auto'
 css/css-scroll-anchoring/abspos-in-multicol-001.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-002.html:

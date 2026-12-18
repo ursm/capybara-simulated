@@ -333,9 +333,9 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     Pass::Built
 }
 
-// A face learnt for a family and a bucket, laid out by the metrics its file has (`FontMetrics::face`) or the
+// A face learnt for a family and a styling, laid out by the metrics its file has (`FontMetrics::face`) or the
 // `@font-face` overrides of them — none the layout can measure with where it has no handle.
-pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: String, bucket: crate::font_faces::Bucket, (handle, overrides): crate::font_resolve::Resolved) {
+pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: String, styling: crate::font_faces::Styling, (handle, overrides): crate::font_resolve::Resolved) {
     let metrics = crate::font::with_font(handle, |fm| fm.face(overrides)).flatten();
     let face = match metrics {
         Some((v, space, xh)) => Face { handle, asc: v.asc, desc: v.desc, gap: v.gap, space, xh: if xh > 0.0 { xh } else { 0.5 } },
@@ -345,7 +345,7 @@ pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: Str
     // (…a face the style engine computed a font metric without: its styles are computed again, `ex` and `ch` from it)
     let d = dom(scope);
     let Some(arena) = d.arena.enter_known(cid) else { return };
-    let told = arena.faces.with(|faces| faces.learn((family, bucket), usable.then_some(face)));
+    let told = arena.faces.with(|faces| faces.learn((family, styling), usable.then_some(face)));
     if told.root_line {
         if let Some(engine) = d.styles.get(&cid) {
             engine.root_line_told(arena);

@@ -522,8 +522,8 @@ pub(crate) struct CanvasFont {
     pub(crate) css: String,
     pub(crate) px: f64,
     pub(crate) weight: f64,
-    // The angle its style slopes text by, in degrees clockwise: 0 upright, an `italic` the 14 of `oblique`.
-    pub(crate) slope: f64,
+    // Its style's slant: `italic`, or the angle of an `oblique` — none, upright.
+    pub(crate) slant: crate::font_faces::Slant,
     pub(crate) small_caps: bool,
     // The family stack, serialized: what a page's `font-family` resolves to a face by (font-metrics.js).
     pub(crate) family: String,
@@ -553,11 +553,7 @@ pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Opti
     use style::values::specified::length::LengthUnit;
     use style::values::specified::{FontSize, FontWeight, LengthPercentage};
     let font = font_shorthand(text)?;
-    let slope = match font.style.as_str() {
-        "normal" => 0.0,
-        "italic" | "oblique" => 14.0,
-        oblique => oblique.strip_prefix("oblique ").and_then(|a| a.strip_suffix("deg")).and_then(|a| a.parse().ok()).unwrap_or(14.0),
-    };
+    let slant = slant_of(&font.style);
     let small_caps = font.variant_caps == "small-caps";
     let mut parts: Vec<String> = [font.style, font.variant_caps].into_iter().filter(|p| p != "normal").collect();
     let weight = match font.weight {
@@ -632,7 +628,7 @@ pub(crate) fn canvas_font(text: &str, bases: impl FnOnce() -> FontBases) -> Opti
     parts.push(format!("{}px", crate::numbers::to_js_string(px)));
     let family = font.family.iter().map(|f| f.to_css_string()).collect::<Vec<_>>().join(", ");
     parts.push(family.clone());
-    Some(CanvasFont { css: parts.join(" "), px, weight, slope, small_caps, family })
+    Some(CanvasFont { css: parts.join(" "), px, weight, slant, small_caps, family })
 }
 // A family as a name: a family name as written, a generic family's keyword.
 fn family_name(f: &style::values::computed::font::SingleFontFamily) -> String {
@@ -676,9 +672,9 @@ pub(crate) fn canvas_spacing(text: &str, em: f64, rem: f64) -> Option<(String, f
 }
 
 // …and what CSS Font Loading's "find the matching font faces" (§2.4, `document.fonts.check()` / `load()`) reads of it:
-// the families it names, as names, its stretch as a percentage, its weight — a relative one against the initial
-// `normal` — and whether its style is slanted. None where it is no `font` value.
-pub(crate) fn font_shorthand_match(text: &str) -> Option<(Vec<String>, f64, f64, bool)> {
+// the families it names, as names, and the styling its faces are matched by — its weight (a relative one against the
+// initial `normal`), its slant and its stretch. None where it is no `font` value.
+pub(crate) fn font_shorthand_match(text: &str) -> Option<(Vec<String>, crate::font_faces::Styling)> {
     use style::values::specified::FontWeight;
     let font = font_shorthand(text)?;
     let weight = match &font.weight {
@@ -687,7 +683,6 @@ pub(crate) fn font_shorthand_match(text: &str) -> Option<(Vec<String>, f64, f64,
         FontWeight::Lighter => 100.0,
         _ => 400.0,
     };
-    let slanted = font.style != "normal" && font.style != "oblique 0deg";
     // (…a `font` shorthand's stretch is one of the CSS3 keywords, CSS Fonts 4 §2.2's percentages)
     let stretch = match font.stretch.as_str() {
         "ultra-condensed" => 50.0,
@@ -700,7 +695,17 @@ pub(crate) fn font_shorthand_match(text: &str) -> Option<(Vec<String>, f64, f64,
         "ultra-expanded" => 200.0,
         other => other.strip_suffix('%').and_then(|p| p.parse().ok()).unwrap_or(100.0),
     };
-    Some((font.family.iter().map(family_name).collect(), stretch, weight, slanted))
+    Some((font.family.iter().map(family_name).collect(), crate::font_faces::Styling::of(weight, slant_of(&font.style), stretch)))
+}
+// The slant of a specified `font-style`, as it serializes: `normal` an oblique of no angle, a bare `oblique` one of 14deg
+// (CSS Fonts 4 §2.4).
+fn slant_of(style: &str) -> crate::font_faces::Slant {
+    use crate::font_faces::Slant;
+    match style {
+        "normal" => Slant::NORMAL,
+        "italic" => Slant::Italic,
+        oblique => Slant::Oblique(oblique.strip_prefix("oblique ").and_then(|a| a.strip_suffix("deg")).and_then(|a| a.parse().ok()).unwrap_or(Slant::DEFAULT_OBLIQUE)),
+    }
 }
 
 // `CSS.supports(conditionText)`: a `<supports-condition>`, or a bare declaration (`display: grid`), as the engine

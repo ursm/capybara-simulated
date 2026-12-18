@@ -23,6 +23,7 @@ SUBSETS = {
   'NotoSansMono-Regular.ttf'       => LATIN,
   'NotoSansMono-Bold.ttf'          => LATIN,
   'NotoSerif-Regular.ttf'          => LATIN,
+  'NotoSerif-Medium.ttf'           => LATIN,
   'NotoSerif-Bold.ttf'             => LATIN,
   'NotoSerif-SemiCondensed.ttf'    => LATIN,
   'NotoSerif-Condensed.ttf'        => LATIN,

@@ -1,8 +1,8 @@
 // The document's `@font-face`s (CSS Fonts 4 §4) and the face a family takes from them (§5.2, font matching): each
-// face's descriptors parsed by the engine — its sources in order, its weight range, whether it is slanted, its
-// `unicode-range`, its `size-adjust` and metric overrides — and, for a family stack and a weight / style bucket, the
-// face (or the ordered faces a `unicode-range` split picks from) that matches. Which of a face's sources loads is the
-// page side's to find out (it fetches); everything about WHICH face is native's.
+// face's descriptors parsed by the engine — its sources in order, its weight, stretch and slant ranges, its
+// `unicode-range`, its `size-adjust` and metric overrides — and, for a family stack and the weight, slant and stretch a
+// style asks for (`Styling`), the face (or the ordered faces a `unicode-range` split picks from) that matches. Which of a
+// face's sources loads is the page side's to find out (it fetches); everything about WHICH face is native's.
 
 use crate::dom::RealmArena;
 
@@ -21,7 +21,7 @@ pub(crate) struct FaceRecord {
     weight: (f64, f64),
     // Its `font-stretch` range, in percent.
     stretch: (f64, f64),
-    slanted: bool,
+    slant: FaceSlant,
     // The code points it covers, None for every one.
     pub(crate) ranges: Option<Vec<(u32, u32)>>,
     // Its `size-adjust` (1 for none) and its `ascent-override` / `descent-override` / `line-gap-override`, em fractions.
@@ -41,44 +41,91 @@ pub(crate) struct FaceRecord {
 
 // How far a face is from a style, each of §5.2's steps in turn: stretch, slant, weight — compared in that order.
 #[derive(Clone, Copy, PartialEq)]
-struct Distance([f64; 3]);
+pub(crate) struct Distance([f64; 3]);
 impl Distance {
-    fn cmp(&self, other: &Distance) -> std::cmp::Ordering {
+    pub(crate) fn cmp(&self, other: &Distance) -> std::cmp::Ordering {
         self.0.iter().zip(&other.0).map(|(a, b)| a.total_cmp(b)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal)
     }
 }
 
-// What a face is resolved and measured for: the weight's bucket — bold at 600 or more — whether it is slanted, and its
-// `font-stretch` in percent (CSS Fonts 4 §5.2 matches the stretch first), which a page's text, a canvas's and a
-// `local()` name all take. Kept as the stretch's bits, so the bucket is a key.
+// The slant a style asks for: `italic`, or `oblique` by an angle in degrees — `normal` an oblique of none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Slant {
+    Italic,
+    Oblique(f64),
+}
+impl Slant {
+    pub(crate) const NORMAL: Slant = Slant::Oblique(0.0);
+    // The angle of an `oblique` that names none (CSS Fonts 4 §2.4).
+    pub(crate) const DEFAULT_OBLIQUE: f64 = 14.0;
+    // The angle it slopes text by where the slant is synthesized, in degrees clockwise: an `italic` by the default
+    // oblique's, as Chrome and Firefox slope one.
+    pub(crate) fn degrees(self) -> f64 {
+        match self {
+            Slant::Italic => Slant::DEFAULT_OBLIQUE,
+            Slant::Oblique(degrees) => degrees,
+        }
+    }
+    // A computed `font-style`'s.
+    pub(crate) fn of(style: style::values::computed::font::FontStyle) -> Slant {
+        if style == style::values::computed::font::FontStyle::ITALIC { Slant::Italic } else { Slant::Oblique(f64::from(style.oblique_degrees())) }
+    }
+}
+// …and the slant a face has: italic, or a range of oblique angles — an upright face's, of 0 alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FaceSlant {
+    Italic,
+    Oblique(f64, f64),
+}
+impl FaceSlant {
+    pub(crate) const UPRIGHT: FaceSlant = FaceSlant::Oblique(0.0, 0.0);
+    // Whether it leans at all: what an oblique is not synthesized over.
+    pub(crate) fn slanted(self) -> bool {
+        self != FaceSlant::UPRIGHT
+    }
+}
+
+// What a face is resolved and measured for — the weight, the slant and the `font-stretch` (in percent) of a computed
+// style, which CSS Fonts 4 §5.2 matches a family's faces by, a page's text, a canvas's and a `local()` name alike. Kept
+// as bits (the oblique's angle; none for `italic`), so it is a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Bucket {
-    pub(crate) bold: bool,
-    pub(crate) italic: bool,
+pub(crate) struct Styling {
+    weight: u32,
+    oblique: Option<u32>,
     stretch: u32,
 }
 
-impl Bucket {
-    pub(crate) fn of(weight: f64, slanted: bool, stretch: f64) -> Bucket {
-        Bucket { bold: weight >= 600.0, italic: slanted, stretch: (stretch as f32).to_bits() }
+impl Styling {
+    pub(crate) fn of(weight: f64, slant: Slant, stretch: f64) -> Styling {
+        let oblique = match slant {
+            Slant::Italic => None,
+            // (…`-0deg` the angle `0deg` is)
+            Slant::Oblique(degrees) => Some((degrees as f32 + 0.0).to_bits()),
+        };
+        Styling { weight: (weight as f32).to_bits(), oblique, stretch: (stretch as f32).to_bits() }
     }
     // The regular face's: 400, upright, normal width.
-    pub(crate) const REGULAR: Bucket = Bucket { bold: false, italic: false, stretch: 0x42c8_0000 };
+    pub(crate) const REGULAR: Styling = Styling { weight: 0x43c8_0000, oblique: Some(0), stretch: 0x42c8_0000 };
+    pub(crate) fn weight(self) -> f64 {
+        f64::from(f32::from_bits(self.weight))
+    }
+    pub(crate) fn slant(self) -> Slant {
+        self.oblique.map_or(Slant::Italic, |degrees| Slant::Oblique(f64::from(f32::from_bits(degrees))))
+    }
     pub(crate) fn stretch(self) -> f64 {
         f64::from(f32::from_bits(self.stretch))
     }
-    // The weight it stands for in font matching.
-    fn weight(self) -> f64 {
-        if self.bold { 700.0 } else { 400.0 }
-    }
-    // Its weight and slant as fontconfig's pattern properties, in the colon form `fc_match` expects: '' for neither.
-    pub(crate) fn traits(self) -> &'static str {
-        match (self.bold, self.italic) {
-            (true, true) => "bold:italic",
-            (true, false) => "bold",
-            (false, true) => "italic",
-            (false, false) => "",
+    // …with an oblique style's slant asked as an italic one's (system_fonts.rs `plain`).
+    pub(crate) fn italic_for_oblique(self) -> Styling {
+        match self.slant() {
+            Slant::Oblique(degrees) if degrees != 0.0 => Styling::of(self.weight(), Slant::Italic, self.stretch()),
+            _ => self,
         }
+    }
+    // How far a face of these ranges is from it (CSS Fonts 4 §5.2 step 4): the nearest stretch first, then the nearest
+    // slant, then the nearest weight.
+    pub(crate) fn distance(self, stretch: (f64, f64), slant: FaceSlant, weight: (f64, f64)) -> Distance {
+        Distance([stretch_distance(self.stretch(), stretch), slant_distance(self.slant(), slant), weight_distance(self.weight(), weight)])
     }
 }
 
@@ -92,18 +139,17 @@ impl Default for FaceRecord {
 impl FaceRecord {
     // A face of `family` with every descriptor at its initial value.
     fn of(family: String) -> FaceRecord {
-        FaceRecord { family, sources: Vec::new(), weight: (400.0, 400.0), stretch: (100.0, 100.0), slanted: false, ranges: None, size_adjust: 1.0, overrides: [None; 3], file: None, referrer: None, usable_for: f64::INFINITY }
+        FaceRecord { family, sources: Vec::new(), weight: (400.0, 400.0), stretch: (100.0, 100.0), slant: FaceSlant::UPRIGHT, ranges: None, size_adjust: 1.0, overrides: [None; 3], file: None, referrer: None, usable_for: f64::INFINITY }
     }
     // Its file's face (font.rs `handle`) as the rule sets it: at its `size-adjust`, and of the weight and the slant its
     // descriptors give it — the most of its weight range — which decide what is synthesized for it, as Chrome and Firefox
     // decide a web font's.
     pub(crate) fn set(&self, handle: i32) -> i32 {
-        crate::font::register_described(crate::font::register_scaled(handle, self.size_adjust), self.weight.1, self.slanted)
+        crate::font::register_described(crate::font::register_scaled(handle, self.size_adjust), self.weight.1, self.slant.slanted())
     }
-    // How far it is from what a style asks for (CSS Fonts 4 §5.2): the nearest stretch first, then the same slant, then
-    // the nearest weight.
-    fn distance(&self, stretch: f64, weight: f64, slanted: bool) -> Distance {
-        Distance([stretch_distance(stretch, self.stretch), f64::from(u8::from(self.slanted != slanted)), weight_distance(weight, self.weight)])
+    // How far it is from what a style asks for.
+    fn distance(&self, styling: Styling) -> Distance {
+        styling.distance(self.stretch, self.slant, self.weight)
     }
     // Whether its `unicode-range` covers `c`.
     fn covers(&self, c: u32) -> bool {
@@ -138,10 +184,13 @@ pub(crate) fn record(d: &style::properties::font_face::Descriptors, referrer: Op
         .as_ref()
         .and_then(|w| w.compute())
         .map_or((400.0, 400.0), |w| (f64::from(w.0.value()), f64::from(w.1.value())));
-    let slanted = match &d.font_style {
-        Some(FontStyleRange::Italic) => true,
-        Some(FontStyleRange::Oblique(a, b)) => a.degrees().unwrap_or(0.0) != 0.0 || b.degrees().unwrap_or(0.0) != 0.0,
-        None => false,
+    let slant = match &d.font_style {
+        Some(FontStyleRange::Italic) => FaceSlant::Italic,
+        Some(FontStyleRange::Oblique(a, b)) => {
+            let (a, b) = (f64::from(a.degrees().unwrap_or(0.0)), f64::from(b.degrees().unwrap_or(0.0)));
+            FaceSlant::Oblique(a.min(b), a.max(b))
+        }
+        None => FaceSlant::UPRIGHT,
     };
     let ranges = d.unicode_range.as_ref().map(|r| r.iter().map(|u| (u.start, u.end)).collect::<Vec<_>>());
     let ranges = ranges.filter(|r| !r.iter().any(|&(lo, hi)| lo == 0 && hi >= 0x10ffff));
@@ -153,7 +202,7 @@ pub(crate) fn record(d: &style::properties::font_face::Descriptors, referrer: Op
         sources,
         weight,
         stretch,
-        slanted,
+        slant,
         ranges,
         size_adjust,
         overrides: [over(&d.ascent_override), over(&d.descent_override), over(&d.line_gap_override)],
@@ -214,21 +263,16 @@ fn unreadable_format(u: &style::font_face::UrlSource) -> bool {
     }
 }
 
-// The faces of a family stack (a computed `font-family`, as its value serializes) at a `bucket`, as indices into
+// The faces of a family stack (a computed `font-family`, as its value serializes) for a `styling`, as indices into
 // `faces`: every face of every family of the stack in the order a character picks from them — family by family, each
-// family's best match first (a tie to the later rule). CSS Fonts 4 §5.2: the nearest stretch first, then the same
-// style, then the nearest weight.
-pub(crate) fn pick(faces: &[FaceRecord], stack: &str, bucket: Bucket) -> Vec<usize> {
-    families(stack).iter().flat_map(|family| family_pick(faces, family, bucket)).collect()
+// family's best match first (a tie to the later rule). CSS Fonts 4 §5.2: the nearest stretch first, then the nearest
+// slant, then the nearest weight.
+pub(crate) fn pick(faces: &[FaceRecord], stack: &str, styling: Styling) -> Vec<usize> {
+    families(stack).iter().flat_map(|family| family_pick(faces, family, styling)).collect()
 }
 // …one family's (lowercased) faces, best first.
-fn family_pick(faces: &[FaceRecord], family: &str, bucket: Bucket) -> Vec<usize> {
-    let mut scored: Vec<(Distance, usize)> = faces
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.family == family)
-        .map(|(i, f)| (f.distance(bucket.stretch(), bucket.weight(), bucket.italic), i))
-        .collect();
+fn family_pick(faces: &[FaceRecord], family: &str, styling: Styling) -> Vec<usize> {
+    let mut scored: Vec<(Distance, usize)> = faces.iter().enumerate().filter(|(_, f)| f.family == family).map(|(i, f)| (f.distance(styling), i)).collect();
     // (…best first, and of equal ones the LATER rule)
     scored.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
     scored.into_iter().map(|(_, i)| i).collect()
@@ -242,9 +286,9 @@ fn family_pick(faces: &[FaceRecord], family: &str, bucket: Bucket) -> Vec<usize>
 // Chrome and Firefox `fa1`: `U, serif, B` lays its lines out by `serif`, `U, NoSuchFont, B` by B, and a generic that
 // names nothing on the machine is passed over as that name is: system_fonts.rs). `installed` is asked of a family's
 // name as written, and whether it was written as a string, for a family of no faces.
-pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, bucket: Bucket, mut installed: impl FnMut(&str, bool) -> bool) -> Option<usize> {
+pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, styling: Styling, mut installed: impl FnMut(&str, bool) -> bool) -> Option<usize> {
     for (family, quoted) in family_list(stack) {
-        let picked = family_pick(faces, &family.to_ascii_lowercase(), bucket);
+        let picked = family_pick(faces, &family.to_ascii_lowercase(), styling);
         if picked.is_empty() {
             if installed(&family, quoted) {
                 return None;
@@ -259,9 +303,9 @@ pub(crate) fn first_available(faces: &[FaceRecord], stack: &str, bucket: Bucket,
 }
 // …the families it would ask `installed` about: of no faces, before the first family that has a face not excluding the
 // space.
-pub(crate) fn unknown_families(faces: &[FaceRecord], stack: &str, bucket: Bucket) -> Vec<(String, bool)> {
+pub(crate) fn unknown_families(faces: &[FaceRecord], stack: &str, styling: Styling) -> Vec<(String, bool)> {
     let mut asked = Vec::new();
-    first_available(faces, stack, bucket, |f, quoted| {
+    first_available(faces, stack, styling, |f, quoted| {
         asked.push((f.to_owned(), quoted));
         false
     });
@@ -276,16 +320,15 @@ pub(crate) fn is_generic(family: &str) -> bool {
     GENERIC_FAMILIES.iter().any(|g| family.eq_ignore_ascii_case(g))
 }
 // CSS Font Loading's "find the matching font faces" (§2.4) among `faces`: for each family the `font` shorthand names,
-// the faces font matching picks (CSS Fonts 4 §5.2) — its style and weight decide among ALL the family's faces first
+// the faces font matching picks (CSS Fonts 4 §5.2) — its stretch, slant and weight decide among ALL the family's faces first
 // (`distance`), and only of the faces that match best, a `unicode-range` split, are the ones covering a character of
 // `text` taken (a character none of them covers is the next family's) — each once, in the order picked. None where
 // `font` is no `font` value.
 pub(crate) fn matching(faces: &[FaceRecord], font: &str, text: &str) -> Option<Vec<usize>> {
-    let (families, stretch, weight, slanted) = crate::cssom_decl::font_shorthand_match(font)?;
+    let (families, styling) = crate::cssom_decl::font_shorthand_match(font)?;
     let mut out = Vec::new();
     for family in families.iter().map(|f| f.to_ascii_lowercase()) {
-        let of_family: Vec<(Distance, usize)> =
-            faces.iter().enumerate().filter(|(_, f)| f.family == family).map(|(i, f)| (f.distance(stretch, weight, slanted), i)).collect();
+        let of_family: Vec<(Distance, usize)> = faces.iter().enumerate().filter(|(_, f)| f.family == family).map(|(i, f)| (f.distance(styling), i)).collect();
         let Some(best) = of_family.iter().map(|&(d, _)| d).min_by(Distance::cmp) else { continue };
         for c in text.chars().map(u32::from) {
             // (…of the best ones covering it, the later rule)
@@ -481,6 +524,41 @@ fn weight_distance(want: f64, (lo, hi): (f64, f64)) -> f64 {
         50_000.0 + below
     }
 }
+// How far a face's slant is from the slant wanted, in the order CSS Fonts 4 §5.2 prefers them, an upright face an oblique
+// one of 0deg and `normal` an oblique of 0deg asked for. For `italic`: an italic face, then the oblique ones of 11deg or
+// more, the least first, then the ones under it, the most first — down through the upright and the ones leaning
+// backwards. For an oblique angle: a face whose range holds it; then, for one of 11deg or more, the steeper ones
+// ascending and the shallower descending, through the upright to the backward ones; for one under 11deg, the shallower
+// forward ones descending, the steeper ascending, then the upright and the backward ones; a backward angle likewise,
+// mirrored; and an italic face last of all — no oblique, and no `normal`, is answered by an italic while any oblique or
+// upright face is there (the CSSWG's resolution of w3c/csswg-drafts#9389, which the draft's steps 4 and 6, and its
+// `normal` steps, predate: WPT at-font-face-font-matching.html expects it and Firefox does it, Chrome 159 the draft's —
+// the file's rows are this file's tests).
+fn slant_distance(want: Slant, face: FaceSlant) -> f64 {
+    const THRESHOLD: f64 = 11.0;
+    match (want, face) {
+        (Slant::Italic, FaceSlant::Italic) => 0.0,
+        (Slant::Italic, FaceSlant::Oblique(lo, hi)) => {
+            if hi >= THRESHOLD { 1000.0 + (lo.max(THRESHOLD) - THRESHOLD) } else { 2000.0 + (THRESHOLD - hi) }
+        }
+        (Slant::Oblique(_), FaceSlant::Italic) => 4000.0,
+        (Slant::Oblique(want), FaceSlant::Oblique(lo, hi)) => {
+            // (…a backward angle mirrored)
+            let (want, lo, hi) = if want < 0.0 { (-want, -hi, -lo) } else { (want, lo, hi) };
+            if (lo..=hi).contains(&want) {
+                0.0
+            } else if want >= THRESHOLD {
+                if lo > want { 1000.0 + (lo - want) } else { 2000.0 + (want - hi) }
+            } else if hi < want && hi > 0.0 {
+                1000.0 + (want - hi)
+            } else if lo > want {
+                2000.0 + (lo - want)
+            } else {
+                3000.0 - hi
+            }
+        }
+    }
+}
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     crate::dom::register(scope, ns, "fontFacesMatching", font_faces_matching, context_id);
@@ -583,6 +661,58 @@ pub(crate) fn face_sources(src: &str, base: &str) -> Option<Vec<FaceSource>> {
 mod tests {
     use super::*;
 
+    // The orders WPT's css/css-fonts/variations/at-font-face-font-matching.html holds a style's value to: each face of a
+    // row nearer than the next. (The file itself tells its faces apart by a kerning pair, which the layout, unshaped,
+    // does not see: it passes whatever is matched.)
+    #[test]
+    fn a_weight_orders_the_faces_as_font_matching_does() {
+        let rows: [(f64, &[(f64, f64)]); 5] = [
+            (400.0, &[(400.0, 400.0), (450.0, 460.0), (500.0, 500.0), (350.0, 399.0), (351.0, 398.0), (501.0, 550.0), (502.0, 560.0)]),
+            (430.0, &[(420.0, 440.0), (450.0, 460.0), (500.0, 500.0), (400.0, 425.0), (350.0, 399.0), (340.0, 398.0), (501.0, 550.0), (502.0, 560.0)]),
+            (500.0, &[(500.0, 500.0), (450.0, 460.0), (400.0, 400.0), (350.0, 399.0), (351.0, 398.0), (501.0, 550.0), (502.0, 560.0)]),
+            (501.0, &[(501.0, 501.0), (502.0, 510.0), (503.0, 520.0), (500.0, 500.0), (450.0, 460.0), (390.0, 410.0), (300.0, 350.0)]),
+            (399.0, &[(350.0, 399.0), (340.0, 360.0), (200.0, 300.0), (400.0, 400.0), (450.0, 460.0), (500.0, 501.0), (502.0, 510.0)]),
+        ];
+        for (want, faces) in rows {
+            for pair in faces.windows(2) {
+                assert!(weight_distance(want, pair[0]) < weight_distance(want, pair[1]), "{want}: {:?} before {:?}", pair[0], pair[1]);
+            }
+        }
+    }
+    #[test]
+    fn a_stretch_orders_the_faces_as_font_matching_does() {
+        let rows: [(f64, &[(f64, f64)]); 3] = [
+            (100.0, &[(100.0, 100.0), (110.0, 120.0), (115.0, 116.0)]),
+            (110.0, &[(110.0, 120.0), (115.0, 116.0), (105.0, 105.0), (100.0, 100.0), (50.0, 80.0), (60.0, 70.0)]),
+            (90.0, &[(90.0, 100.0), (50.0, 80.0), (60.0, 70.0), (110.0, 140.0), (120.0, 130.0)]),
+        ];
+        for (want, faces) in rows {
+            for pair in faces.windows(2) {
+                assert!(stretch_distance(want, pair[0]) < stretch_distance(want, pair[1]), "{want}: {:?} before {:?}", pair[0], pair[1]);
+            }
+        }
+    }
+    #[test]
+    fn a_slant_orders_the_faces_as_font_matching_does() {
+        const ITALIC: FaceSlant = FaceSlant::Italic;
+        let o = FaceSlant::Oblique;
+        let rows: [(Slant, &[FaceSlant]); 9] = [
+            (Slant::NORMAL, &[FaceSlant::UPRIGHT, o(10.0, 40.0), o(20.0, 30.0), o(-50.0, -20.0), o(-40.0, -30.0)]),
+            (Slant::Italic, &[ITALIC, o(20.0, 20.0), o(30.0, 60.0), o(40.0, 50.0), o(5.0, 10.0), o(5.0, 5.0), FaceSlant::UPRIGHT, o(-60.0, -30.0), o(-50.0, -40.0)]),
+            (Slant::Oblique(20.0), &[o(20.0, 20.0), o(30.0, 60.0), o(40.0, 50.0), o(10.0, 10.0), o(0.0, 0.0), o(-50.0, -20.0), o(-40.0, -30.0), ITALIC]),
+            (Slant::Oblique(21.0), &[o(21.0, 21.0), o(30.0, 60.0), o(40.0, 50.0), o(20.0, 20.0), o(10.0, 10.0), o(0.0, 0.0), o(-50.0, -20.0), o(-40.0, -30.0), ITALIC]),
+            (Slant::Oblique(10.0), &[o(10.0, 10.0), o(5.0, 5.0), o(15.0, 20.0), o(30.0, 60.0), o(40.0, 50.0), o(0.0, 0.0), o(-50.0, -20.0), o(-40.0, -30.0), ITALIC]),
+            (Slant::Oblique(0.0), &[o(0.0, 0.0), o(5.0, 5.0), o(15.0, 20.0), o(30.0, 60.0), o(40.0, 50.0), o(-50.0, -20.0), o(-40.0, -30.0), ITALIC]),
+            (Slant::Oblique(-10.0), &[o(-10.0, -10.0), o(-5.0, -5.0), o(-1.0, 0.0), o(-20.0, -15.0), o(-60.0, -30.0), o(-50.0, -40.0), o(0.0, 10.0), o(40.0, 50.0), ITALIC]),
+            (Slant::Oblique(-20.0), &[o(-20.0, -20.0), o(-60.0, -40.0), o(-10.0, -10.0), o(0.0, 0.0), o(30.0, 60.0), o(40.0, 50.0), ITALIC]),
+            (Slant::Oblique(-21.0), &[o(-21.0, -21.0), o(-60.0, -40.0), o(-10.0, -10.0), o(0.0, 0.0), o(30.0, 60.0), o(40.0, 50.0), ITALIC]),
+        ];
+        for (want, faces) in rows {
+            for pair in faces.windows(2) {
+                assert!(slant_distance(want, pair[0]) < slant_distance(want, pair[1]), "{want:?}: {:?} before {:?}", pair[0], pair[1]);
+            }
+        }
+    }
     #[test]
     fn a_face_source_list_is_one_src_value() {
         assert_eq!(face_sources("url(a.woff), local(B)", "http://x/").map(|s| s.len()), Some(2));
@@ -595,7 +725,7 @@ mod tests {
 
     #[test]
     fn weight_and_slant_read_the_descriptors() {
-        let style_of = |weight: &str, style: &str| parse(&format!("font-family: a; font-weight: {weight}; font-style: {style}"), "about:blank").map(|f| (f.weight, f.slanted));
+        let style_of = |weight: &str, style: &str| parse(&format!("font-family: a; font-weight: {weight}; font-style: {style}"), "about:blank").map(|f| (f.weight, f.slant.slanted()));
         assert_eq!(style_of("bold", "normal"), Some(((700.0, 700.0), false)));
         assert_eq!(style_of("700 400", "normal"), Some(((400.0, 700.0), false)));
         assert_eq!(style_of("650.5", "italic"), Some(((650.5, 650.5), true)));
@@ -648,14 +778,14 @@ mod tests {
     }
 
     fn face(family: &str, weight: (f64, f64), slanted: bool) -> FaceRecord {
-        FaceRecord { weight, slanted, ..FaceRecord::of(family.to_owned()) }
+        FaceRecord { weight, slant: if slanted { FaceSlant::Italic } else { FaceSlant::UPRIGHT }, ..FaceRecord::of(family.to_owned()) }
     }
 
     #[test]
     fn picks_by_style_then_weight() {
         let faces = [face("a", (400.0, 400.0), false), face("a", (700.0, 700.0), false), face("a", (400.0, 400.0), true), face("b", (300.0, 300.0), false)];
-        let first = |faces: &[FaceRecord], stack: &str, bucket: Bucket| first_available(faces, stack, bucket, |f, quoted| f == "Installed" || !quoted && is_generic(f));
-        let [regular, bold, italic] = [(400.0, false), (700.0, false), (400.0, true)].map(|(w, s)| Bucket::of(w, s, 100.0));
+        let first = |faces: &[FaceRecord], stack: &str, styling: Styling| first_available(faces, stack, styling, |f, quoted| f == "Installed" || !quoted && is_generic(f));
+        let [regular, bold, italic] = [(400.0, Slant::NORMAL), (700.0, Slant::NORMAL), (400.0, Slant::Italic)].map(|(w, s)| Styling::of(w, s, 100.0));
         assert_eq!(first(&faces, "A, b", regular), Some(0));
         assert_eq!(first(&faces, "\"A\"", bold), Some(1));
         assert_eq!(first(&faces, "a", italic), Some(2));
@@ -688,7 +818,7 @@ mod tests {
         assert_eq!(f.family, "my face");
         assert_eq!(f.sources, vec![FaceSource::Local("Foo".to_owned()), FaceSource::Url("https://example.com/css/b.woff2".to_owned())]);
         assert_eq!(f.weight, (300.0, 600.0));
-        assert!(f.slanted);
+        assert_eq!(f.slant, FaceSlant::Oblique(10.0, 10.0));
         assert_eq!(f.ranges, Some(vec![(0x41, 0x5a)]));
         assert_eq!(f.size_adjust, 1.5);
         assert_eq!(f.overrides[0], Some(0.9));

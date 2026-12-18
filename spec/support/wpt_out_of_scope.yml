@@ -30005,6 +30005,105 @@ css/css-flexbox/flex-container-min-content-002.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-fonts/variations/font-weight-matching.html:
+- name: Test @font-face matching for weight 100
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 1000
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 249
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 250
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 399
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 400
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 420
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 470
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 500
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 600
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 750
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 751
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 900
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
+- name: Test @font-face matching for weight 99
+  reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
+    in which ''A'' and one digit kern into a single glyph of 90px and nothing else
+    tells the faces apart — the test sets ''font-feature-settings: "kern" 1'' and
+    reads the kerned width. The layout measures a run by its glyphs'' hmtx advances,
+    unshaped (180px for any of the faces). The matching itself is held by font_matching_spec.rb
+    and by the tests in font_faces.rs of the orders at-font-face-font-matching.html expects. CLAUDE.md rule 1.'
 css/css-logical/animation-003.tentative.html:
 - name: Logical properties are represented as physical properties in keyframes
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

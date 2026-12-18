@@ -1,15 +1,15 @@
-// The face a family stack is measured with, at a weight / style / stretch bucket — what the layout measures a run with and a canvas
+// The face a family stack is measured with, at a weight, a slant and a stretch (font_faces.rs `Styling`) — what the layout measures a run with and a canvas
 // shapes its text with: the document's `@font-face` the stack takes (font_faces.rs `pick`) under its `size-adjust`, read
 // from the first of its sources that gives a file (font_files.rs `face_file`), else the family's system face — or,
 // where the document's faces split a run's characters by `unicode-range`, the stack of them registered as one face
-// (`font::register_stack`). Kept per (stack, bucket) until the document's face list moves (font_faces.rs `hand`) or a
+// (`font::register_stack`). Kept per (stack, styling) until the document's face list moves (font_faces.rs `hand`) or a
 // download lands (`fontFetchLand`). A face whose download is under way has no file yet: the stack falls back past it, as text is
 // laid out with the fallback through a face's block and swap periods (CSS Fonts 4 §4.9). The page side fetches what a
 // source names and takes a face through its FontFaceSet's loading cycle; a family's system face is fontconfig's
 // (system_fonts.rs).
 
 use crate::dom::{dom, realm, realm_id, register};
-use crate::font_faces::Bucket;
+use crate::font_faces::Styling;
 use crate::font_files::{face_file, FaceFile, Terminated};
 
 // A face as the layout takes it: its handle (-1 for none it can measure with) and the `@font-face` overrides of the
@@ -126,12 +126,12 @@ fn call(scope: &mut v8::PinScope<'_, '_>, f: v8::Local<'_, v8::Function>, args: 
     Ok(())
 }
 
-// The face `family` takes at `bucket` in realm `cid` (see the top of the file), its face list made current first
+// The face `family` takes at `styling` in realm `cid` (see the top of the file), its face list made current first
 // (font_faces.rs `hand`) — `in_pass` a layout pass's ask. (…one a pass took its own face of tentatively not handed to an
 // ask of no pass's, which asks for that face itself; none where the realm's bindings have no steps to fetch by)
-pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, bucket: Bucket, in_pass: bool) -> Result<Resolved, Terminated> {
+pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, styling: Styling, in_pass: bool) -> Result<Resolved, Terminated> {
     crate::font_faces::hand(scope, cid);
-    if let Some(&(known, tentative)) = realm(scope, cid).family_faces.get(family).and_then(|by_bucket| by_bucket.get(&bucket)) {
+    if let Some(&(known, tentative)) = realm(scope, cid).family_faces.get(family).and_then(|by_styling| by_styling.get(&styling)) {
         if in_pass || !tentative {
             return Ok(known);
         }
@@ -156,9 +156,9 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
     // character of the pass asks for it, refused and the pass laid out again where none does (`fontFacesWanted`). An ask
     // of no pass's — the style engine's metrics, a canvas's text — asks for it outright (`Host::in_pass`).)
     // (…a family of no faces before its own face answered by whether it is installed: `installed_before`)
-    let installed = installed_before(&faces, family, bucket);
+    let installed = installed_before(&faces, family, styling);
     let mut tentative = false;
-    let own = match crate::font_faces::first_available(&faces, family, bucket, |f, quoted| installed.iter().any(|(i, q)| i == f && *q == quoted)) {
+    let own = match crate::font_faces::first_available(&faces, family, styling, |f, quoted| installed.iter().any(|(i, q)| i == f && *q == quoted)) {
         Some(k) if !host.in_pass || !unasked(realm(scope, cid), k) => indexed_file(scope, cid, k, host)?.file().map(|path| (k, path)),
         Some(k) if !realm(scope, cid).own_refused.contains(&k) => {
             let path = known(scope, k)?;
@@ -178,7 +178,7 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
         // resort: Chrome never renders a code point through a face that excludes it.
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut restricted = false;
-        for k in crate::font_faces::pick(&faces, family, bucket) {
+        for k in crate::font_faces::pick(&faces, family, styling) {
             if unasked(realm(scope, cid), k) {
                 restricted = true;
                 candidates.push((Some(k), known(scope, k)?, true));
@@ -189,7 +189,7 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
             candidates.push((Some(k), Some(path), false));
         }
         if restricted {
-            if let Some(path) = crate::system_fonts::stack(family, bucket).filter(|p| crate::font::register_path(p) >= 0) {
+            if let Some(path) = crate::system_fonts::stack(family, styling).filter(|p| crate::font::register_path(p) >= 0) {
                 candidates.push((None, Some(path), false));
             }
             let wanted = (cid, realm(scope, cid).face_list_gen);
@@ -201,24 +201,24 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
         None => {
             let path = match &own {
                 Some((_, path)) => Some(path.clone()),
-                None => crate::system_fonts::stack(family, bucket),
+                None => crate::system_fonts::stack(family, styling),
             };
             let h = path.map_or(-1, |p| crate::font::register_path(&p));
             own.as_ref().map_or(h, |&(k, _)| faces[k].set(h))
         }
     };
     let resolved = (handle, overrides);
-    realm(scope, cid).family_faces.entry(family.to_owned()).or_default().insert(bucket, (resolved, tentative));
+    realm(scope, cid).family_faces.entry(family.to_owned()).or_default().insert(styling, (resolved, tentative));
     Ok(resolved)
 }
 
 // The families of the stack `family` that `font_faces::first_available` asks about (`unknown_families`) that are installed
 // — none asked where the realm has no faces.
-fn installed_before(faces: &[crate::font_faces::FaceRecord], family: &str, bucket: Bucket) -> Vec<(String, bool)> {
+fn installed_before(faces: &[crate::font_faces::FaceRecord], family: &str, styling: Styling) -> Vec<(String, bool)> {
     if faces.is_empty() {
         return Vec::new();
     }
-    crate::font_faces::unknown_families(faces, family, bucket).into_iter().filter(|(name, quoted)| crate::font_files::installed(name, *quoted, bucket.traits())).collect()
+    crate::font_faces::unknown_families(faces, family, styling).into_iter().filter(|(name, quoted)| crate::font_files::installed(name, *quoted, styling)).collect()
 }
 
 // A `unicode-range` split registered as one face: each candidate its own registered face — a downloaded one under its
@@ -262,13 +262,13 @@ fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: 
 // in monospace, `emoji` alone in serif, around the emoji face's space and on its line box). One no native file
 // can read is learnt as that fallback outright. The walk lays it out with either rather than declining the page.
 pub(crate) fn teach(scope: &mut v8::PinScope<'_, '_>, cid: i32, wanted: &[crate::walk::FaceKey], in_pass: bool) -> Result<(), Terminated> {
-    for &(ref family, bucket) in wanted {
-        let mut face = family_face(scope, cid, family, bucket, in_pass)?;
+    for &(ref family, styling) in wanted {
+        let mut face = family_face(scope, cid, family, styling, in_pass)?;
         if !measures(face) {
             let own = face.0;
             let fallbacks = crate::font_faces::serialized_family_list(family).into_iter().skip(1).chain(std::iter::once("serif".to_owned()));
             for next in fallbacks {
-                let fallback = family_face(scope, cid, &next, bucket, in_pass)?;
+                let fallback = family_face(scope, cid, &next, styling, in_pass)?;
                 if measures(fallback) {
                     let composite = crate::font::register_fallback(own, fallback.0);
                     face = if measures((composite, face.1)) { (composite, face.1) } else { fallback };
@@ -276,7 +276,7 @@ pub(crate) fn teach(scope: &mut v8::PinScope<'_, '_>, cid: i32, wanted: &[crate:
                 }
             }
         }
-        crate::walk_ops::learn_face(scope, cid, family.clone(), bucket, face);
+        crate::walk_ops::learn_face(scope, cid, family.clone(), styling, face);
     }
     Ok(())
 }
@@ -313,16 +313,16 @@ pub(crate) fn teach_style_faces_of(scope: &mut v8::PinScope<'_, '_>, el: crate::
     }
 }
 
-// The handle of the face `family` takes at `bucket` in realm `cid` (`family_face`) — what a canvas's text op shapes with,
+// The handle of the face `family` takes at `styling` in realm `cid` (`family_face`) — what a canvas's text op shapes with,
 // asked on every one (canvas_state.rs `canvasFontFace`) — the realm's sheets handed its engine first, as a style read has
 // them (sheet_feed.rs `fresh`). It asks for a stack's own face.
-pub(crate) fn handle(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, bucket: Bucket) -> i32 {
+pub(crate) fn handle(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, styling: Styling) -> i32 {
     if let Some(host) = page_host(scope) {
         if crate::sheet_feed::fresh(scope, cid, host.subresources).is_err() {
             return -1;
         }
     }
-    family_face(scope, cid, family, bucket, false).map_or(-1, |(handle, _)| handle)
+    family_face(scope, cid, family, styling, false).map_or(-1, |(handle, _)| handle)
 }
 
 // The place in the realm's face list of the face of the `@font-face` rule `rule` (its identity), the list made current

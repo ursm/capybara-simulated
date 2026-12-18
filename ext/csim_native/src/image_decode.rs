@@ -303,16 +303,16 @@ impl TextFonts {
         usvg::FontResolver {
             select_font: Box::new(|font, db| {
                 use crate::system_fonts::{generic, named, standard};
-                let traits = format!("weight={}:slant={}", fc_weight(font.weight()), fc_slant(font.style()));
+                let styling = styling(font);
                 let face = font.families().iter().find_map(|family| match family {
-                    usvg::FontFamily::Serif => generic("serif", &traits),
-                    usvg::FontFamily::SansSerif => generic("sans-serif", &traits),
-                    usvg::FontFamily::Cursive => generic("cursive", &traits),
-                    usvg::FontFamily::Fantasy => generic("fantasy", &traits),
-                    usvg::FontFamily::Monospace => generic("monospace", &traits),
-                    usvg::FontFamily::Named(name) => named(name, &traits),
+                    usvg::FontFamily::Serif => generic("serif", styling),
+                    usvg::FontFamily::SansSerif => generic("sans-serif", styling),
+                    usvg::FontFamily::Cursive => generic("cursive", styling),
+                    usvg::FontFamily::Fantasy => generic("fantasy", styling),
+                    usvg::FontFamily::Monospace => generic("monospace", styling),
+                    usvg::FontFamily::Named(name) => named(name, styling),
                 });
-                face_of(db, &face.or_else(|| standard(&traits))?)
+                face_of(db, &face.or_else(|| standard(styling))?)
             }),
             select_fallback: Box::new(|c, used, db| {
                 let (face, _) = crate::fontconfig::font_match(&format!(":charset={:x}", u32::from(c)))?;
@@ -332,26 +332,26 @@ fn face_of(db: &mut Arc<usvg::fontdb::Database>, name: &str) -> Option<usvg::fon
     Arc::make_mut(db).load_font_file(path).ok()?;
     find(db)
 }
-// A CSS weight on fontconfig's scale (FcWeightFromOpenType's breakpoints).
-fn fc_weight(css: u16) -> u32 {
-    match css {
-        ..=150 => 0,
-        151..=250 => 40,
-        251..=350 => 50,
-        351..=450 => 80,
-        451..=550 => 100,
-        551..=650 => 180,
-        651..=750 => 200,
-        751..=850 => 205,
-        _ => 210,
-    }
-}
-fn fc_slant(style: usvg::FontStyle) -> u32 {
-    match style {
-        usvg::FontStyle::Normal => 0,
-        usvg::FontStyle::Italic => 100,
-        usvg::FontStyle::Oblique => 110,
-    }
+// The weight, slant and stretch an SVG text's font asks a family's face by.
+fn styling(font: &usvg::Font) -> crate::font_faces::Styling {
+    use crate::font_faces::Slant;
+    let slant = match font.style() {
+        usvg::FontStyle::Normal => Slant::NORMAL,
+        usvg::FontStyle::Italic => Slant::Italic,
+        usvg::FontStyle::Oblique => Slant::Oblique(Slant::DEFAULT_OBLIQUE),
+    };
+    let stretch = match font.stretch() {
+        usvg::FontStretch::UltraCondensed => 50.0,
+        usvg::FontStretch::ExtraCondensed => 62.5,
+        usvg::FontStretch::Condensed => 75.0,
+        usvg::FontStretch::SemiCondensed => 87.5,
+        usvg::FontStretch::Normal => 100.0,
+        usvg::FontStretch::SemiExpanded => 112.5,
+        usvg::FontStretch::Expanded => 125.0,
+        usvg::FontStretch::ExtraExpanded => 150.0,
+        usvg::FontStretch::UltraExpanded => 200.0,
+    };
+    crate::font_faces::Styling::of(f64::from(font.weight()), slant, stretch)
 }
 
 // `b` scaled down (Lanczos3) to fit inside `max_w` × `max_h`, its aspect ratio kept.

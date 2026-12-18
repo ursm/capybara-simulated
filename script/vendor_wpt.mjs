@@ -78,6 +78,10 @@ const TREES = [
   'css/css-font-loading',              // FontFace / FontFaceSet: CSS-connected faces, load(), ready, events
                                        // XHR / <link> / <script> / <img> …), sizes, initiatorType, the buffer
                                        // monotonicity + timeOrigin — the gate for the sub-ms clock
+  'css/css-fonts',                     // SELECTED files only (`SELECTED_FILES`): the font matching algorithm
+                                       // (CSS Fonts 4 §5.2) — which of a family's faces a weight, a slant and a
+                                       // stretch take, by `@font-face` ranges and in what order — and the range
+                                       // descriptors it reads. Reftests and testharness tests both.
   'FileAPI',                           // Blob / File / FileReader / createObjectURL — data API, no layout
   'html/dom',                          // IDL attribute REFLECTION (content attr <-> IDL prop) — the IDL
                                        // coverage gate only checks member EXISTENCE; this checks behaviour
@@ -380,10 +384,6 @@ const SUPPORT_FILES = [
   'html/cross-origin-embedder-policy/credentialless/resources/common.js',
   'html/cross-origin-embedder-policy/resources/script-factory.js',
   'html/anonymous-iframe/resources/common.js',
-  // css/cssom's font-family-serialization test pulls the <generic-family> /
-  // <family-name> keyword lists from the css-fonts tree, which we don't vendor;
-  // the file is a plain array of keyword strings (no further includes).
-  'css/css-fonts/support/font-family-keywords.js',
   // The CSS value-test helpers: `test_valid_value` / `test_computed_value` /
   // `test_shorthand_value` / `test_interpolation` / `assert_inherited`. The css-flexbox
   // parsing/ + animation/ + balance/ slices are written entirely in terms of them (41 files,
@@ -479,11 +479,19 @@ async function resolveSha(ref) {
 // Trees vendored in part: the files a predicate keeps — the tree's own tests it names, and its top-level `support/`.
 // `css/selectors` is a thousand files of every selector; the ones the focus model decides are vendored with it
 // (html/interaction/focus), and the `:has()` invalidation tests with the relative selector invalidation, the rest a
-// backlog to vendor deliberately.
+// backlog to vendor deliberately. `css/css-fonts` is 2500 files, most of them reftests of glyph rendering: the font
+// matching tests (`matching/`, and the ones of `variations/` and the top level that hold a family's faces against a
+// weight, a slant or a stretch) with the fonts they load, and the keyword lists css/cssom's font-family-serialization
+// test reads from its `support/`.
 const SELECTED_FILES = {
   'css/selectors': (path) => /^css\/selectors\/(focus-visible|focus-within)[^/]*$/.test(path)
     || /^css\/selectors\/invalidation\/has-[^/]*$/.test(path)
-    || path.startsWith('css/selectors/support/')
+    || path.startsWith('css/selectors/support/'),
+  'css/css-fonts': (path) => path.startsWith('css/css-fonts/matching/')
+    || /^css\/css-fonts\/variations\/(at-font-face-font-matching|at-font-face-descriptors|font-weight-matching)\.html$/.test(path)
+    || /^css\/css-fonts\/variations\/resources\/csstest-weights-[^/]*\.ttf$/.test(path)
+    || /^css\/css-fonts\/font-face-(range-order|style-normal)\.html$/.test(path)
+    || path === 'css/css-fonts/support/font-family-keywords.js'
 };
 
 // Parts of a vendored tree left out for now, with what brings them back. html/cross-origin-opener-policy/reporting/ is

@@ -137,7 +137,7 @@ pub(crate) struct Font {
     pub(crate) css: String,
     pub(crate) px: f64,
     pub(crate) weight: f64,
-    pub(crate) slope: f64,
+    pub(crate) slant: crate::font_faces::Slant,
     pub(crate) small_caps: bool,
     pub(crate) family: String,
 }
@@ -247,8 +247,8 @@ impl Default for State {
 
 fn default_font() -> Font {
     match crate::cssom_decl::canvas_font("10px sans-serif", || unreachable!("an absolute size asks no bases")) {
-        Some(f) => Font { css: f.css, px: f.px, weight: f.weight, slope: f.slope, small_caps: f.small_caps, family: f.family },
-        None => Font { css: "10px sans-serif".into(), px: 10.0, weight: 400.0, slope: 0.0, small_caps: false, family: "sans-serif".into() },
+        Some(f) => Font { css: f.css, px: f.px, weight: f.weight, slant: f.slant, small_caps: f.small_caps, family: f.family },
+        None => Font { css: "10px sans-serif".into(), px: 10.0, weight: 400.0, slant: crate::font_faces::Slant::NORMAL, small_caps: false, family: "sans-serif".into() },
     }
 }
 
@@ -730,7 +730,7 @@ fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>,
 // Values' assumptions where no face can be had (`ex` and `ch` 0.5em, `ic` 1em, a line 1.2em, no cap height).
 fn default_font_base(scope: &mut v8::PinScope<'_, '_>) -> FontBase {
     const SIZE: f64 = 10.0;
-    let handle = crate::dom::current_realm(scope).map_or(-1, |cid| crate::font_resolve::handle(scope, cid, "sans-serif", crate::font_faces::Bucket::REGULAR));
+    let handle = crate::dom::current_realm(scope).map_or(-1, |cid| crate::font_resolve::handle(scope, cid, "sans-serif", crate::font_faces::Styling::REGULAR));
     let measured = crate::font::with_font(handle, |m| {
         let (vertical, _, xh) = m.face([None; 3])?;
         Some(FontBase {
@@ -837,7 +837,7 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
                 root: font_base(scope, canvas, true),
             });
             if let Some(f) = parsed {
-                h.state.borrow_mut().font = Font { css: f.css, px: f.px, weight: f.weight, slope: f.slope, small_caps: f.small_caps, family: f.family };
+                h.state.borrow_mut().font = Font { css: f.css, px: f.px, weight: f.weight, slant: f.slant, small_caps: f.small_caps, family: f.family };
             }
         }
         LETTER_SPACING | WORD_SPACING => {
@@ -982,7 +982,7 @@ fn canvas_line_dash(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 }
 
 // __dom.canvasFontFace(state) -> the face a text op is drawn with: the face the computed font's family stack resolves to
-// in the bucket its weight, slant and the state's `fontStretch` fall in (font_resolve.rs `handle`; canvas.js `_face`).
+// at its weight, its slant and the state's `fontStretch` (font_resolve.rs `handle`; canvas.js `_face`).
 fn canvas_font_face(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
     let (font, stretch) = {
@@ -990,7 +990,7 @@ fn canvas_font_face(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         (s.font.clone(), STRETCH_PERCENTS[s.stretch as usize])
     };
     let cid = crate::dom::realm_id(scope, &args);
-    rv.set_int32(crate::font_resolve::handle(scope, cid, &font.family, crate::font_faces::Bucket::of(font.weight, font.slope != 0.0, stretch)));
+    rv.set_int32(crate::font_resolve::handle(scope, cid, &font.family, crate::font_faces::Styling::of(font.weight, font.slant, stretch)));
 }
 
 #[cfg(test)]

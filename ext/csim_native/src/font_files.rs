@@ -113,9 +113,9 @@ fn source_file(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &FaceSource, 
     Ok(path.filter(|p| crate::font::register_path(p) >= 0).map_or(Got::None(took), |p| Got::File(p, took)))
 }
 // Whether the family `name` of a stack (`quoted`: written as a string) is set in a system font native reads, with the
-// weight / style `traits` — where it is not, the stack goes on to its next family.
-pub(crate) fn installed(name: &str, quoted: bool, traits: &str) -> bool {
-    crate::system_fonts::family(name, quoted, traits).is_some_and(|path| crate::font::register_path(&path) >= 0)
+// weight, slant and stretch of `styling` — where it is not, the stack goes on to its next family.
+pub(crate) fn installed(name: &str, quoted: bool, styling: crate::font_faces::Styling) -> bool {
+    crate::system_fonts::family(name, quoted, styling).is_some_and(|path| crate::font::register_path(&path) >= 0)
 }
 // …and what a face's sources come to: a buffer face's own `file`, else the first of its `sources` that gives one — a
 // browser tries each in turn: a `src` listing woff2, then woff, then ttf takes the first that comes — the face read
