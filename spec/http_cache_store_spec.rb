@@ -621,7 +621,7 @@ RSpec.describe 'what the HTTP cache lets go of' do
       method = env['REQUEST_METHOD']
       n      = (hits["#{method} #{path}"] += 1)
       fresh  = {'content-type' => 'text/plain', 'cache-control' => 'public, max-age=31536000'}
-      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><form method=post action=/form><button>send</button></form><p>ok</p>']] if path == '/'
+      next [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><form method=post action=/form#sent><button>send</button></form><p>ok</p>']] if path == '/'
       next [200, fresh, ["#{path} #{n}"]] if method == 'GET' && !path.start_with?('/part', '/pragma')
       next [path == '/temporary' ? 307 : 303, {'location' => '/landing'}, []] if %w[/temporary /other].include?(path)
 
@@ -692,7 +692,7 @@ RSpec.describe 'what the HTTP cache lets go of' do
     expect(get('/safe')).to eq('200 /safe 1')
   end
 
-  # (…a form's POST, a navigation's request, as a script's)
+  # (…a form's POST, a navigation's request, as a script's — to its action's URL, less the fragment)
   it 'asks the network again for a URL a form was posted to' do
     expect([get('/form'), get('/form')]).to eq(['200 /form 1', '200 /form 1'])
     session.click_button 'send'
