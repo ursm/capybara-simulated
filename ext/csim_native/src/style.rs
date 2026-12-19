@@ -124,10 +124,10 @@ impl StyleLock {
 pub(crate) struct StyleSlot {
     id: Option<Atom>,
     // (…the atoms a rule lookup, the bloom filter and the sharing cache ask for each time they meet the element, as
-    // Gecko keeps them on its attributes: interning a name is a lookup in the process-wide atom table)
+    // Gecko keeps them on its attributes: interning a name is a lookup in the process-wide atom table) — these two and the
+    // two below each in an UnsafeCell: the verify pass empties them through a shared reference, between traversals.
     classes: UnsafeCell<OnceCell<Box<[Atom]>>>,
     attr_names: UnsafeCell<OnceCell<Box<[LocalName]>>>,
-    // (Both in an UnsafeCell: the verify pass empties them through a shared reference, between traversals.)
     style_attr: UnsafeCell<OnceCell<Option<Arc<Locked<PropertyDeclarationBlock>>>>>,
     // The presentational hints its own attributes give it, parsed on first read after any of them changes.
     hints: UnsafeCell<OnceCell<Option<Arc<Locked<PropertyDeclarationBlock>>>>>,
@@ -188,7 +188,7 @@ impl StyleSlot {
 
     // Forget what was parsed and derived of the node, so the next read makes it again (the verify mode's full pass).
     fn clear_caches(&self) {
-        // SAFETY: called between traversals — nothing holds a borrow of either cell's contents.
+        // SAFETY: called between traversals — nothing holds a borrow of any cell's contents.
         unsafe {
             *self.classes.get() = OnceCell::new();
             *self.attr_names.get() = OnceCell::new();
@@ -221,10 +221,12 @@ impl StyleSlot {
         // SAFETY: no traversal writes the cell while a read of it is held — it is emptied only between traversals.
         unsafe { &*self.classes.get() }.get_or_init(|| node.get_attr("class").unwrap_or("").split_ascii_whitespace().map(Atom::from).collect())
     }
-    // …and its attributes' names.
+    // …and its attributes' local names — not the keys they are stored under, which carry a prefix (`xlink:href`) or a
+    // suffix that keeps two of one name apart: an attribute selector is filed in the rule hash and the bloom filter by
+    // its local name, whatever its namespace, as Gecko gives it.
     fn attr_names(&self, node: &crate::dom::NodeData) -> &[LocalName] {
         // SAFETY: as `classes`.
-        unsafe { &*self.attr_names.get() }.get_or_init(|| node.attributes.iter().map(|(name, _)| LocalName::from(name.as_str())).collect())
+        unsafe { &*self.attr_names.get() }.get_or_init(|| node.attributes.iter().map(|(key, _)| LocalName::from(node.attribute_name(key).1)).collect())
     }
 }
 
@@ -1233,8 +1235,8 @@ impl StyleEngine {
                 }
             }
         });
-        // …and what the element caches of its own (its parsed `style` attribute and hints, its state bits) is made
-        // again for the comparison, so a stale cache cannot agree with itself.
+        // …and what the element caches of its own (its class and attribute names, its parsed `style` attribute and hints,
+        // its state bits) is made again for the comparison, so a stale cache cannot agree with itself.
         for id in arena.element_ids() {
             if let Some(slot) = arena.existing_style_slot(id) {
                 slot.clear_caches();
@@ -4192,7 +4194,10 @@ impl<'a> selectors::Element for StyleNode<'a> {
         let value = match ns {
             NamespaceConstraint::Specific(url) if !url.0.is_empty() => node.ns_attr(&url.0, &local_name.0),
             NamespaceConstraint::Specific(_) => node.plain_attr(&local_name.0),
-            NamespaceConstraint::Any => node.get_attr(&local_name.0),
+            // (…`[*|name]`: any attribute of that local name, in any namespace or none, whose value matches)
+            NamespaceConstraint::Any => {
+                return node.attributes.iter().any(|(key, v)| node.attribute_name(key).1 == &*local_name.0 && operation.eval_str(v));
+            }
         };
         value.is_some_and(|v| operation.eval_str(v))
     }
