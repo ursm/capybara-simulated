@@ -1179,6 +1179,10 @@ pub(crate) struct RealmArena {
     // Whether an element has ever carried an `inert` attribute (`notes_inert`): until one has, only a modal dialog makes
     // a node inert, and `is_inert` — asked of every box the hit test passes — need walk no ancestors.
     pub(crate) inert_sources: bool,
+    // Whether an element has ever carried a `contenteditable` attribute or a document been put in design mode
+    // (`notes_editing`): until then nothing is in an editing host, and `editing_host` — `:read-write` of every element the
+    // state scan reads — need walk no ancestors.
+    pub(crate) editing_sources: bool,
     // The layout walks' clock: a walk moves it on as it begins, and a change is stamped with where it stands
     // (`NodeData::stamp`), so a stamp past the epoch a walk began at is a change since that walk — one clock for every
     // realm's walks, as a node carries its stamp into another realm's tree.
@@ -1539,6 +1543,7 @@ impl RealmArena {
             self.has_shadow_hosts = false;
             self.direction_sources = false;
             self.inert_sources = false;
+            self.editing_sources = false;
             self.forget_foreign_observations(None);
             // (…and the selects whose `<selectedcontent>` waited for a microtask a navigation dropped: one stuck in the list
             // would keep the next from being queued)
@@ -2159,6 +2164,7 @@ impl RealmArena {
     pub(crate) fn create(&mut self, data: NodeData, parent: Option<NodeId>) -> NodeId {
         self.direction_sources |= notes_direction(&data);
         self.inert_sources |= notes_inert(&data);
+        self.editing_sources |= notes_editing(&data);
         if data.kind == NodeKind::Element && data.plain_attr("autofocus").is_some() {
             self.autofocus.note_source();
         }
@@ -2261,6 +2267,7 @@ impl RealmArena {
         let had = node.state;
         let was_modal = had & STATE_MODAL != 0;
         node.state = bits;
+        self.editing_sources |= bits & STATE_DESIGN_MODE != 0;
         // (…what a dynamic pseudo-class reads moved: the style-state generation the memos of what it shows key on —
         // whoever wrote it, a click's activation, a script's `.checked`, the selectedness algorithm, focus — and where it
         // is a control's checkedness or an option's selectedness, what a form submits and a select shows: an observable
@@ -3163,6 +3170,9 @@ fn arena_and_engine<'s>(
 fn notes_inert(n: &NodeData) -> bool {
     n.kind == NodeKind::Element && n.plain_attr("inert").is_some()
 }
+fn notes_editing(n: &NodeData) -> bool {
+    n.kind == NodeKind::Element && n.plain_attr("contenteditable").is_some()
+}
 fn notes_direction(n: &NodeData) -> bool {
     n.kind == NodeKind::Element
         && (n.plain_attr("dir").is_some() || n.is_html_named("bdi") || (n.is_html_named("input") && n.input_type() == "tel"))
@@ -3174,6 +3184,7 @@ fn before_attribute_write(arena: &mut RealmArena, engine: Option<&mut crate::sty
     // (…and a `type` written may make an input a telephone one: latched on the write, as the value lands after this)
     arena.direction_sources |= names.contains(&"dir") || (names.contains(&"type") && arena.get(id).is_some_and(|n| n.is_html_named("input")));
     arena.inert_sources |= names.contains(&"inert");
+    arena.editing_sources |= names.contains(&"contenteditable");
     if names.contains(&"autofocus") {
         arena.autofocus.note_source();
     }
@@ -4946,9 +4957,11 @@ pub(crate) fn replace_attributes(
         }
         node.attr_changed(None);
         // (…with or without an engine to hear of it: the parser's `dir` is what `is_rtl` must not miss)
-        let (direction, inert, autofocus) = (notes_direction(node), notes_inert(node), node.plain_attr("autofocus").is_some());
+        let (direction, inert, editing) = (notes_direction(node), notes_inert(node), notes_editing(node));
+        let autofocus = node.plain_attr("autofocus").is_some();
         arena.direction_sources |= direction;
         arena.inert_sources |= inert;
+        arena.editing_sources |= editing;
         if autofocus {
             arena.autofocus.note_source();
         }

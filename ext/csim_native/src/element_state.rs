@@ -1358,6 +1358,9 @@ impl RealmArena {
     // true or plaintext-only state, or that is the document element of a document in design mode — or none, where the
     // nearest one that says is in the false state, or none says.
     pub(crate) fn editing_host(&self, id: NodeId) -> Option<NodeId> {
+        if !self.editing_sources {
+            return None;
+        }
         // (…the HTML element the walk last left, for the document it reaches)
         let mut child = None;
         let mut cur = Some(id);
