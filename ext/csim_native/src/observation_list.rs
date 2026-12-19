@@ -3,19 +3,20 @@
 // end and taken out wherever it is — each in O(log n), however many targets an observer has (a lazy-loading observer
 // of a long list unobserves each one as it comes into view), and visited in order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::NodeId;
 
 pub(crate) struct ObservationList<T> {
     by_serial: BTreeMap<u64, (NodeId, T)>,
-    serial_of: HashMap<NodeId, u64>,
+    serial_of: FxHashMap<NodeId, u64>,
     next: u64,
 }
 
 impl<T> Default for ObservationList<T> {
     fn default() -> Self {
-        ObservationList { by_serial: BTreeMap::new(), serial_of: HashMap::new(), next: 0 }
+        ObservationList { by_serial: BTreeMap::new(), serial_of: FxHashMap::default(), next: 0 }
     }
 }
 

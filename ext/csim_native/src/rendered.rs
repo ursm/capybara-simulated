@@ -2,7 +2,7 @@
 // filter, geometry read and `checkVisibility()` asks), and HTML's rendered text collection — `innerText`, and the visible
 // text a driver reads off a node. Both read the style engine's values over the arena; neither lays anything out.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::{primary_style, StyleEngine};
@@ -81,7 +81,7 @@ fn ua_not_rendered(n: &NodeData) -> bool {
 // among them), and those of a closed `<details>` but its summary (HTML's `::details-content`, which its UA style
 // skips). Chrome paints none of either and measures both. Each node's answer kept for as long as one pass asks.
 #[derive(Default)]
-pub(crate) struct Skipped(HashMap<NodeId, bool>, HashMap<NodeId, bool>);
+pub(crate) struct Skipped(FxHashMap<NodeId, bool>, FxHashMap<NodeId, bool>);
 
 impl Skipped {
     // Whether `id` — an element, a generated box, a text — is in skipped contents.
@@ -357,7 +357,7 @@ struct Walk<'a> {
     // `user-select: none` holds — Chrome and Firefox — whatever range it reads)
     copy: bool,
     // (…each element's used `user-select` none, as the copy walk has found it)
-    selectable: std::collections::HashMap<NodeId, bool>,
+    selectable: rustc_hash::FxHashMap<NodeId, bool>,
     // Nothing rendered yet: a leading collapsible space is dropped.
     at_start: bool,
     // The last thing rendered was a collapsible space.
@@ -373,7 +373,7 @@ struct Walk<'a> {
     last_leading: u32,
     last_owed: u32,
     // Whether a host's light child renders, and hidden, per slot: 0 not rendered, 1 visible, 2 visibility-hidden.
-    slots: std::collections::HashMap<NodeId, u8>,
+    slots: rustc_hash::FxHashMap<NodeId, u8>,
     // Whether the text collected last ends inside a word, which `capitalize` goes on with (`continues_word`).
     in_word: bool,
 }
@@ -771,7 +771,7 @@ pub(crate) fn visible_text(engine: &mut StyleEngine, arena: &RealmArena, id: Nod
 // Whether `id`'s used `user-select` is `none` (CSS UI 4 §6.1): its own computed `none`; an `auto` one's the parent's used value
 // — an editable element's `contain` — and an explicit `text`, `all` or `contain` stands. Asked of each element as the walk
 // reaches it, its parent's answer kept (`selectable`), so a deep tree asks each once.
-fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut std::collections::HashMap<NodeId, bool>) -> bool {
+fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap<NodeId, bool>) -> bool {
     use style::values::computed::UserSelect;
     if let Some(&known) = kept.get(&id) {
         return known;
@@ -821,7 +821,7 @@ fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (Nod
 pub(crate) fn range_text(engine: &mut StyleEngine, arena: &RealmArena, start: (NodeId, u32), end: (NodeId, u32), now: f64) -> Vec<u16> {
     let common = crate::ranges::common_ancestor(arena, start.0, end.0);
     let root = if arena.is_element(common) || arena.get(common).is_some_and(|n| n.kind == NodeKind::Document) { common } else { arena.parent_of(common).unwrap_or(common) };
-    if arena.is_element(root) && unselectable(arena, root, &mut std::collections::HashMap::new()) && !has_selectable_descendant(arena, root) {
+    if arena.is_element(root) && unselectable(arena, root, &mut rustc_hash::FxHashMap::default()) && !has_selectable_descendant(arena, root) {
         return Vec::new();
     }
     let mut text = visible_text_in(engine, arena, root, Some((start, end)), true, now);
@@ -869,7 +869,7 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         clip,
         clip_root: clip.map(|((start, _), _)| tree_root(arena, start)),
         copy,
-        selectable: std::collections::HashMap::new(),
+        selectable: rustc_hash::FxHashMap::default(),
         at_start: true,
         ends_collapsible: false,
         break_pending: false,
@@ -877,7 +877,7 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         last_collapsible_only: true,
         last_leading: 0,
         last_owed: 0,
-        slots: std::collections::HashMap::new(),
+        slots: rustc_hash::FxHashMap::default(),
         in_word: false,
     };
     let mut out = walk.collect(id, text_transform(arena, parent), inherited_ws(arena, parent), hidden);
@@ -1100,8 +1100,8 @@ pub(crate) const ANSWER_KEY: [usize; 6] = [
 #[derive(Default)]
 pub(crate) struct Answered {
     key: Option<[u32; 6]>,
-    rendered: HashMap<NodeId, [Option<bool>; 4]>,
-    texts: HashMap<(NodeId, bool), std::rc::Rc<[u16]>>,
+    rendered: FxHashMap<NodeId, [Option<bool>; 4]>,
+    texts: FxHashMap<(NodeId, bool), std::rc::Rc<[u16]>>,
 }
 impl Answered {
     // The answers of realm `cid` — the one `arena` holds the state of — as its generations stand, where `id` is its own.

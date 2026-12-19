@@ -7,7 +7,7 @@
 //
 // The host keeps the time (the app's clock, which a test may travel): every call is told "now", in ms since the epoch.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,7 +40,7 @@ struct Jar {
 
 #[derive(Default)]
 struct Registry {
-    jars: HashMap<u64, Jar>,
+    jars: FxHashMap<u64, Jar>,
     next: u64,
 }
 

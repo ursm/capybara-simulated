@@ -312,7 +312,7 @@ fn feed_shadows(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, 
     let hosts = arena.shadow_including_elements(doc, |n| n.shadow_root.is_some());
     let roots: Vec<NodeId> = hosts.iter().filter_map(|&h| arena.get(h).and_then(|n| n.shadow_root)).collect();
     // (…a root no longer in it forgotten)
-    let present: std::collections::HashSet<NodeId> = roots.iter().copied().collect();
+    let present: rustc_hash::FxHashSet<NodeId> = roots.iter().copied().collect();
     arena.shadow_sheets_fed.retain(|root, _| present.contains(root));
     for root in roots {
         if realm(scope, cid).shadow_sheets_fed.insert(root, version) == Some(version) {

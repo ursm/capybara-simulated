@@ -16,6 +16,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
@@ -845,8 +846,8 @@ struct Eval<'a> {
     html: bool,
     root: XNode,
     namespaces: &'a HashMap<String, String>,
-    string_values: RefCell<HashMap<XNode, Rc<Str>>>,
-    absolute: RefCell<HashMap<*const Expr, Rc<Vec<XNode>>>>,
+    string_values: RefCell<FxHashMap<XNode, Rc<Str>>>,
+    absolute: RefCell<FxHashMap<*const Expr, Rc<Vec<XNode>>>>,
 }
 
 struct Ctx {
@@ -1096,7 +1097,7 @@ impl<'a> Eval<'a> {
                 if a.nodes.is_empty() {
                     return Ok(Value::Nodes(NodeSet::new(b.nodes, b.sorted)));
                 }
-                let mut seen: HashSet<XNode> = a.nodes.iter().copied().collect();
+                let mut seen: FxHashSet<XNode> = a.nodes.iter().copied().collect();
                 let mut nodes = a.nodes;
                 nodes.extend(b.nodes.into_iter().filter(|x| seen.insert(*x)));
                 Ok(Value::Nodes(NodeSet::new(nodes, false)))
@@ -1236,7 +1237,7 @@ impl<'a> Eval<'a> {
         if input.is_empty() {
             return Ok(out);
         }
-        let mut seen: Option<HashSet<XNode>> = (input.len() > 1 && !step.axis.disjoint()).then(HashSet::new);
+        let mut seen: Option<FxHashSet<XNode>> = (input.len() > 1 && !step.axis.disjoint()).then(FxHashSet::default);
         for &node in input {
             let mut candidates = Vec::new();
             match step.axis {
@@ -1801,8 +1802,8 @@ pub(crate) fn evaluate(
         html,
         root,
         namespaces,
-        string_values: RefCell::new(HashMap::new()),
-        absolute: RefCell::new(HashMap::new()),
+        string_values: RefCell::new(FxHashMap::default()),
+        absolute: RefCell::new(FxHashMap::default()),
     };
     let value = eval.eval(expr, &Ctx { node: context, position: 1, size: 1 })?;
     Ok(match (result_type, value) {

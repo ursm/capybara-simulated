@@ -24,7 +24,7 @@
 // long fast-forward the next document's `Date` falls back to the wall clock, behind where the last one's had gone: a
 // page's `Date` minutes ahead of its server misreads every "x minutes ago" and every expiry. Its `performance.now()`
 // begins at 0, and neither goes back within it.
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -789,7 +789,7 @@ impl WindowClock {
 #[derive(Default)]
 struct Clocks {
     next: u64,
-    of: HashMap<u64, Weak<WindowClock>>,
+    of: FxHashMap<u64, Weak<WindowClock>>,
 }
 static CLOCKS: LazyLock<Mutex<Clocks>> = LazyLock::new(Default::default);
 fn clocks() -> MutexGuard<'static, Clocks> {

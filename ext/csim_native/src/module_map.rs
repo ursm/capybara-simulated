@@ -17,6 +17,7 @@
 // script that made it named by the referring script its record carries (`classic_referring`).
 
 use std::collections::{HashMap, HashSet};
+use rustc_hash::FxHashMap;
 
 use crate::dom::{realm, realm_id, register};
 use crate::font_files::Terminated;
@@ -126,7 +127,7 @@ pub(crate) struct ModuleMap {
     // code by — a classic one's the engine compiled (script.rs `runClassicScript`) or the host did (`runScriptCached`, its
     // `Script#script_id`), a module's (its record's `Module#script_id`): what a string a timer of it compiles is compiled
     // with (`activeScript`).
-    referring_scripts: HashMap<i32, i64>,
+    referring_scripts: FxHashMap<i32, i64>,
     // The realm's host steps (subresource-host.js), which a graph's fetches go on through as they are asked about.
     host: Option<v8::Global<v8::Function>>,
 }

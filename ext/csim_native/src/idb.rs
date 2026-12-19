@@ -6,7 +6,8 @@
 // evaluated on its clone and a generated key injected into it here, and it reaches here serialized (clone.rs): its bytes.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use rustc_hash::FxHashMap;
 use std::ops::Bound;
 use std::sync::Arc;
 
@@ -153,7 +154,7 @@ pub(crate) struct Store {
     key_path: KeyPath,
     records: BTreeMap<Key, Record>,
     current: Option<f64>,
-    indexes: HashMap<u32, Index>,
+    indexes: FxHashMap<u32, Index>,
     index_names: BTreeMap<Name, u32>,
     journal: Option<Journal>,
 }
@@ -166,7 +167,7 @@ impl Store {
             key_path,
             records: BTreeMap::new(),
             current: auto_increment.then_some(1.0),
-            indexes: HashMap::new(),
+            indexes: FxHashMap::default(),
             index_names: BTreeMap::new(),
             journal: None,
         }

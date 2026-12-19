@@ -12,6 +12,7 @@
 // and no edit — `styleWithCSS` and `defaultParagraphSeparator`, which the engine does not carry out.
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
@@ -82,8 +83,8 @@ struct Query<'a> {
 #[derive(Default)]
 pub(crate) struct Kept {
     key: Option<([u32; 5], Range)>,
-    displays: HashMap<NodeId, String>,
-    hidden: HashMap<NodeId, bool>,
+    displays: FxHashMap<NodeId, String>,
+    hidden: FxHashMap<NodeId, bool>,
     formattable: Option<Vec<NodeId>>,
     answers: HashMap<(Reads, u32), Answer>,
 }

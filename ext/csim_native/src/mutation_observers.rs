@@ -5,7 +5,7 @@
 // MutationRecord of each record as it is taken; the lists live with the nodes, so the ancestor walks a record and a
 // removal make are the arena's.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 use crate::dom::{nid_arg, realm_id, utf16_arg, NodeId, NodeKind, RealmArena};
@@ -34,18 +34,18 @@ struct Registered {
 
 #[derive(Default)]
 pub(crate) struct Observers {
-    lists: HashMap<NodeId, Vec<Registered>>,
+    lists: FxHashMap<NodeId, Vec<Registered>>,
     // Each observer's node list — where it is registered — and transient node set.
-    nodes: HashMap<u32, Vec<NodeId>>,
-    transient: HashMap<u32, Vec<NodeId>>,
+    nodes: FxHashMap<u32, Vec<NodeId>>,
+    transient: FxHashMap<u32, Vec<NodeId>>,
     // Each observer's realm — the one whose bindings made it, and hold its callback and record queue — by its number,
     // the isolate's: a change one realm's script makes may interest an observer another's made.
-    realms: HashMap<u32, i32>,
+    realms: FxHashMap<u32, i32>,
     next: u32,
     // Each observer's record queue: each record as the bindings make a MutationRecord of it (`record`) — `[type, target,
     // addedNodes, removedNodes, previousSibling, nextSibling, attributeName, attributeNamespace, oldValue]`, one array
     // for every observer it was queued for — and whether the observer takes its old value.
-    records: HashMap<u32, Vec<(v8::Global<v8::Array>, bool)>>,
+    records: FxHashMap<u32, Vec<(v8::Global<v8::Array>, bool)>>,
     // The agent's pending mutation observers: those with records or transient registrations since they were notified…
     notify: Vec<u32>,
     // …and its signal slots (DOM "signal a slot change"): each slot, in the order signaled — held, as a removed one may be
@@ -519,7 +519,7 @@ fn take_records(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 #[derive(Default)]
 pub(crate) struct ParsedMarks {
     layout_ran: bool,
-    parents: std::collections::HashSet<NodeId>,
+    parents: rustc_hash::FxHashSet<NodeId>,
 }
 impl ParsedMarks {
     // Whether the next pass owes any.

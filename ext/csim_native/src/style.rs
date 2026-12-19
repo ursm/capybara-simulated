@@ -246,7 +246,7 @@ pub(crate) struct StyleEngine {
     doc: Option<NodeId>,
     // The properties the animations on each element set as of the last look (`reconcile_animated`) — an element whose
     // animations set none has no entry — and how many entries there were when the freed ones were last let go of.
-    animated: std::collections::HashMap<NodeId, Vec<String>>,
+    animated: rustc_hash::FxHashMap<NodeId, Vec<String>>,
     animated_pruned: usize,
     // The page's sheets as last set (the realm's `SheetStore` holds them; a set that keeps one keeps its parse).
     author: Vec<AuthorSheet>,
@@ -254,7 +254,7 @@ pub(crate) struct StyleEngine {
     face_ids: FaceIds,
     // The image URLs of the located ones and of those the sheets import, by identity (`image_referrer`), worked out when
     // first asked after they change.
-    image_referrers: Option<std::collections::HashMap<usize, (style::servo_arc::Arc<url::Url>, String)>>,
+    image_referrers: Option<rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>>,
     // The arena's `mutations` when it was last styled; None while it has to be styled again whatever they are.
     styled: Option<u64>,
     // Each element changed since then, as it was before the first change: its attributes (and its state, which a
@@ -267,7 +267,7 @@ pub(crate) struct StyleEngine {
     rules_changed: bool,
     // Each shadow root's own sheets (its `<style>` elements and adopted sheets), and whether they changed since
     // their cascade data was built.
-    shadow_styles: std::collections::HashMap<NodeId, ShadowStyles>,
+    shadow_styles: rustc_hash::FxHashMap<NodeId, ShadowStyles>,
     // Whether any sheet (a shadow root's included) has a `:has()`, as of the last flush — and whether one is a
     // `:host(:has(…))`, or one's argument has an `:empty`, an edge or an `:nth-*()` (`ts_state_to_selector`): what the
     // relative selector invalidation does not take up, so a change it would have to see restyles the whole document.
@@ -300,7 +300,7 @@ pub(crate) struct StyleEngine {
     // What it answered the document's container queries (container_queries.rs).
     pub(crate) containers: crate::container_queries::Containers,
     // The pseudo-elements whose style has animated values in it, as it was last made (`pseudo_animation_declarations`).
-    animated_pseudos: RefCell<std::collections::HashSet<waapi::Target>>,
+    animated_pseudos: RefCell<rustc_hash::FxHashSet<waapi::Target>>,
     // The lazy pseudo-elements a rule of the page's names, of those its style can animate (`STYLE_ANIMATED`), as of the last
     // flush; the elements the traversal came to while any could be animated, with the style each had before it; and the
     // style of each that can be (`style_lazy_pseudos`).
@@ -309,7 +309,7 @@ pub(crate) struct StyleEngine {
     lazy_styles: LazyStyles,
     // The elements the traversal found rendered that were `display: none`: their pseudo-elements' styles before it are no
     // before-change styles, there having been none to see.
-    redisplayed: RefCell<std::collections::HashSet<NodeId>>,
+    redisplayed: RefCell<rustc_hash::FxHashSet<NodeId>>,
     // Whether a traversal left the root another font or line height since the keyframes in `rem` and `rlh` were last
     // computed (`compute_effects`).
     root_font_moved: Cell<bool>,
@@ -372,13 +372,13 @@ fn sheet_image_urls(
     location: Option<&str>,
     device: &Device,
     guard: &style::shared_lock::SharedRwLockReadGuard<'_>,
-    out: &mut std::collections::HashMap<usize, (style::servo_arc::Arc<url::Url>, String)>,
+    out: &mut rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>,
 ) {
     use style::properties::PropertyDeclaration;
     use style::stylesheets::{CssRule, StylesheetInDocument};
     use style::values::generics::counters::{GenericContent, GenericContentItem};
     use style::values::generics::image::{CrossFadeImage, GenericImage};
-    fn image(img: &style::values::specified::Image, at: &str, out: &mut std::collections::HashMap<usize, (style::servo_arc::Arc<url::Url>, String)>) {
+    fn image(img: &style::values::specified::Image, at: &str, out: &mut rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>) {
         match img {
             GenericImage::Url(u) => {
                 if let Some(url) = u.url() {
@@ -400,7 +400,7 @@ fn sheet_image_urls(
             _ => {}
         }
     }
-    let block = |block: &style::properties::PropertyDeclarationBlock, at: &str, out: &mut std::collections::HashMap<usize, (style::servo_arc::Arc<url::Url>, String)>| {
+    let block = |block: &style::properties::PropertyDeclarationBlock, at: &str, out: &mut rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>| {
         for decl in block.declarations() {
             match decl {
                 PropertyDeclaration::BackgroundImage(v) => v.0.iter().for_each(|i| image(i, at, out)),
@@ -456,7 +456,7 @@ fn sheet_image_urls(
 // own).
 #[derive(Default)]
 struct FaceIds {
-    by_rule: std::collections::HashMap<(u32, usize), (Arc<Locked<style::stylesheets::FontFaceRule>>, u32)>,
+    by_rule: rustc_hash::FxHashMap<(u32, usize), (Arc<Locked<style::stylesheets::FontFaceRule>>, u32)>,
 }
 
 // …a rule's address, which its `FaceIds` entry keeps it at.
@@ -658,7 +658,7 @@ impl StyleEngine {
             html_document,
             screen,
             doc: None,
-            animated: std::collections::HashMap::new(),
+            animated: rustc_hash::FxHashMap::default(),
             animated_pruned: 0,
             author: Vec::new(),
             face_ids: FaceIds::default(),
@@ -1063,9 +1063,9 @@ impl StyleEngine {
             use style::stylesheets::StylesheetInDocument;
             let guard = self.lock.read();
             let device = self.stylist.device();
-            let mut map = std::collections::HashMap::new();
+            let mut map = rustc_hash::FxHashMap::default();
             // (…a parse many shadow roots share walked once)
-            let mut walked = std::collections::HashSet::new();
+            let mut walked = rustc_hash::FxHashSet::default();
             for a in self.author.iter().chain(self.shadow_styles.values().flat_map(|shadow| &shadow.sheets)) {
                 if !walked.insert(&*a.sheet.0 as *const _ as usize) {
                     continue;
@@ -1261,7 +1261,7 @@ impl StyleEngine {
             }
         }
         *self.animation_tasks.borrow_mut() = tasks;
-        let after: std::collections::HashMap<NodeId, Vec<String>> = values(arena).into_iter().collect();
+        let after: rustc_hash::FxHashMap<NodeId, Vec<String>> = values(arena).into_iter().collect();
         let names: Vec<LonghandId> =
             ShorthandId::All.longhands().chain([LonghandId::Direction, LonghandId::UnicodeBidi]).collect();
         for (id, old) in before {
@@ -2633,7 +2633,7 @@ impl StyleEngine {
             }
         }
         if css.len() > 1 {
-            let mut paths = std::collections::HashMap::new();
+            let mut paths = rustc_hash::FxHashMap::default();
             for e in &css {
                 paths.entry(e.owner.node).or_insert_with(|| tree_path(arena, e.owner.node));
             }
@@ -2714,7 +2714,7 @@ impl StyleEngine {
                 .collect();
             // (…in the order of their keys, each placed after those of its class placed before it)
             placing.sort_by(|a, b| a.2.cmp(&b.2));
-            let mut placed: std::collections::HashMap<waapi::AnimationId, (bool, _)> = std::collections::HashMap::new();
+            let mut placed: rustc_hash::FxHashMap<waapi::AnimationId, (bool, _)> = rustc_hash::FxHashMap::default();
             for (id, transition, key) in placing {
                 let Some(at) = ordered.iter().position(|x| *x == id) else { continue };
                 ordered.remove(at);
@@ -2738,7 +2738,7 @@ impl StyleEngine {
                     placed.insert(id, (transition, own));
                 }
             }
-            let rank: std::collections::HashMap<waapi::AnimationId, usize> = ordered.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
+            let rank: rustc_hash::FxHashMap<waapi::AnimationId, usize> = ordered.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
             let keys: Vec<_> = events.iter().map(|e| (e.scheduled, e.animation, e.class, e.node.is_none())).collect();
             let mut slots: Vec<Option<AnimationEvent>> = events.into_iter().map(Some).collect();
             events = crate::animation_ops::event_order(&keys, &rank).into_iter().filter_map(|i| slots[i].take()).collect();
@@ -3302,7 +3302,7 @@ fn tree_order(arena: &RealmArena, a: NodeId, b: NodeId) -> std::cmp::Ordering {
 }
 
 // The styles the lazy pseudo-elements that can be animated were last given (`StyleEngine::style_lazy_pseudos`), by element.
-type LazyStyles = std::collections::HashMap<NodeId, Vec<(PseudoElement, Arc<ComputedValues>)>>;
+type LazyStyles = rustc_hash::FxHashMap<NodeId, Vec<(PseudoElement, Arc<ComputedValues>)>>;
 
 fn lazy_style<'a>(lazy: &'a LazyStyles, node: NodeId, pseudo: &PseudoElement) -> Option<&'a Arc<ComputedValues>> {
     lazy.get(&node)?.iter().find(|(of, _)| of == pseudo).map(|(_, style)| style)

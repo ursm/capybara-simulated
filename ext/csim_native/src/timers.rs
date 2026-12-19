@@ -18,6 +18,7 @@
 // and a task cancelled from another realm's code (a toggle task a frame's prototype cancels) is the one it names.
 
 use std::collections::{BTreeSet, HashMap};
+use rustc_hash::FxHashMap;
 
 use crate::dom::{dom, realm_id, register, RealmArena};
 
@@ -55,7 +56,7 @@ fn clamped(timeout: f64, nesting: u32) -> f64 {
 
 #[derive(Default)]
 pub(crate) struct Timers {
-    by_key: HashMap<i64, Timer>,
+    by_key: FxHashMap<i64, Timer>,
     // The keys in the order they run: by when they are due, then by their turn (`AHEAD` before `IN_TURN`), then by when
     // they were scheduled.
     order: BTreeSet<(Due, u8, u64, i64)>,
@@ -86,7 +87,7 @@ pub(crate) struct Timers {
     // (`EventLoop::steps`). A frame another realm's task removes runs nothing more, as in a browser.
     in_task: bool,
     // …and the platform tasks of a source of their own (`Source`), by key: none, most of them.
-    sources: HashMap<i64, Source>,
+    sources: FxHashMap<i64, Source>,
     // The place in the event loop's sequence kept for this document's load as a frame's load, which delays it, began to
     // fire (`keep_load_place_for`) — with the event loop's clock then, its for as long as that stands: where that load
     // lets this one go, its task is queued there (`LOAD`) — after the tasks queued before the frame's load, before what
@@ -172,7 +173,7 @@ pub(crate) struct EventLoop {
     first: std::cell::Cell<Option<Option<((Due, u8, u64, i64), i32)>>>,
     // The settle generation of each realm as last read (`agentSettleGen`), and those of the realms since gone from it, or
     // begun anew, summed: what a realm's leaving adds rather than takes from the event loop's.
-    settle_seen: HashMap<i32, u32>,
+    settle_seen: FxHashMap<i32, u32>,
     settle_retired: u64,
     // When its last rendering update ran (`renderBegins`) — none since its main realm's context, which its steps run
     // in, was made (`install`).
@@ -226,8 +227,8 @@ impl EventLoop {
 #[derive(Default)]
 pub(crate) struct TaskKeys {
     last: i64,
-    realms: HashMap<i64, i32>,
-    pub(crate) discarded: std::collections::HashSet<i32>,
+    realms: FxHashMap<i64, i32>,
+    pub(crate) discarded: rustc_hash::FxHashSet<i32>,
 }
 
 // A due time, ordered as the number it is — `total_cmp`, which every comparison of it goes through.
@@ -1369,7 +1370,7 @@ pub(crate) struct Crossings {
     keys: HashMap<std::rc::Rc<str>, std::rc::Rc<CrossingKey>>,
     turn: bool,
     turn_delay: f64,
-    asked: HashMap<u32, f64>,
+    asked: FxHashMap<u32, f64>,
 }
 
 // A key with crossings waiting: its name, its last one's time and how many there are. (…each waiting crossing holding it,
@@ -1816,7 +1817,7 @@ fn agent_realms(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArg
 // as its parent changed took as much from a plain sum as the change added to it).
 fn agent_settle_gen(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let arena = &mut dom(scope).arena;
-    let mut now: HashMap<i32, u32> = HashMap::new();
+    let mut now: FxHashMap<i32, u32> = FxHashMap::default();
     for realm in arena.event_loop_realms() {
         if let Some(state) = arena.realm_state(realm) {
             now.insert(realm, state.generations.get(crate::dom::GEN_SETTLE));

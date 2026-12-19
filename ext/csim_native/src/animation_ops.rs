@@ -896,7 +896,7 @@ fn anim_reconcile(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // then those due together by class and the animations' composite order (`rank`: one the engine no longer has — a
 // completed transition nothing holds — ahead of the ranked ones of its class), and an animation's playback event before
 // its CSS one; otherwise as queued. Answers the events' indices.
-pub(crate) fn event_order(events: &[(f64, AnimationId, u8, bool)], rank: &std::collections::HashMap<AnimationId, usize>) -> Vec<usize> {
+pub(crate) fn event_order(events: &[(f64, AnimationId, u8, bool)], rank: &rustc_hash::FxHashMap<AnimationId, usize>) -> Vec<usize> {
     // (…a -0 rounded to the microsecond the 0 it ties with)
     let at = |t: f64| if t.is_finite() { (t * 1000.0).round() + 0.0 } else { t };
     let mut order: Vec<usize> = (0..events.len()).collect();

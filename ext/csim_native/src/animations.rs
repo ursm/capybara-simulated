@@ -7,7 +7,7 @@
 // and handed to the handles as `Signal`s: a promise is settled, or an event dispatched, by whoever holds the handle.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use style::properties::animated_properties::{AnimationValue, AnimationValueMap};
 use style::properties::{ComputedValues, OwnedPropertyDeclarationId, PropertyDeclarationBlock};
@@ -417,10 +417,10 @@ pub(crate) struct Animation {
 // The document's animations and effects, and its timeline's time.
 #[derive(Default)]
 pub(crate) struct Animations {
-    pub(crate) animations: HashMap<AnimationId, Animation>,
-    pub(crate) effects: HashMap<EffectId, Effect>,
+    pub(crate) animations: FxHashMap<AnimationId, Animation>,
+    pub(crate) effects: FxHashMap<EffectId, Effect>,
     // Each element's effects, and the elements an op touched since the last flush.
-    by_target: HashMap<NodeId, Vec<EffectId>>,
+    by_target: FxHashMap<NodeId, Vec<EffectId>>,
     dirty_targets: Vec<NodeId>,
     // Whether a rendering update has begun and not yet reached its "update animations and send events": a CSS animation
     // or transition its earlier steps' style flush made — the resize steps', which lay out a frame's container — is the
@@ -436,18 +436,18 @@ pub(crate) struct Animations {
     // The playback events queued since the last rendering update took them (`take_playback_events`), and the animations
     // they are of…
     playback_events: Vec<PlaybackEvent>,
-    queued: std::collections::HashSet<AnimationId>,
+    queued: rustc_hash::FxHashSet<AnimationId>,
     // …and the events the CSS animations owe.
     pub(crate) css_events: Vec<CssEvent>,
     // The elements whose animations' properties changed — an effect came or went, or its keyframes changed — since a
     // flush last took them (`take_retargeted`) to look again at what they set (`StyleEngine::reconcile_animated`).
     retargeted: Vec<NodeId>,
     // The CSS animations each element owns (its pseudo-elements' included), which style asks about every restyle.
-    pub(crate) css_by_owner: HashMap<NodeId, Vec<AnimationId>>,
+    pub(crate) css_by_owner: FxHashMap<NodeId, Vec<AnimationId>>,
     // Style change events that started transitions, counted: a transition's place among its owner's.
     pub(crate) style_changes: u64,
     // The transitions that ran to their end with nothing holding them, by owning element (css_transitions.rs).
-    pub(crate) completed_transitions: HashMap<NodeId, Vec<crate::css_transitions::CompletedTransition>>,
+    pub(crate) completed_transitions: FxHashMap<NodeId, Vec<crate::css_transitions::CompletedTransition>>,
 }
 
 impl Animations {
@@ -1471,7 +1471,7 @@ impl Animations {
     pub(crate) fn remove_replaced(&mut self, tree_order: &impl Fn(NodeId, NodeId) -> Ordering) -> bool {
         // (…by target: only one with two or more replaceable animations can lose one — the common "fade in, then hold"
         // page has one each, and is asked nothing more)
-        let mut by_target: HashMap<NodeId, Vec<AnimationId>> = HashMap::new();
+        let mut by_target: FxHashMap<NodeId, Vec<AnimationId>> = FxHashMap::default();
         for &id in self.animations.keys() {
             if self.replaceable(id) {
                 let target = self.animations[&id].effect.and_then(|e| self.effects.get(&e)).and_then(|e| e.target.as_ref());

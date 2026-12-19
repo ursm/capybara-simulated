@@ -5,7 +5,7 @@
 // registry for the process, by the session's partition (lib.rs `session_partition_new`). The counts are the process's:
 // one a session's clipboard had is never another's, nor the same session's after a clear.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -17,13 +17,13 @@ struct Clipboard {
     count: u32,
 }
 
-static REGISTRY: LazyLock<Mutex<HashMap<u64, Clipboard>>> = LazyLock::new(Default::default);
+static REGISTRY: LazyLock<Mutex<FxHashMap<u64, Clipboard>>> = LazyLock::new(Default::default);
 // What a session's driver or `test_driver.set_permission` says of `clipboard-read` and `clipboard-write`: `true` granted,
 // `false` denied; none, the UA's default.
-static PERMISSIONS: LazyLock<Mutex<HashMap<(u64, bool), bool>>> = LazyLock::new(Default::default);
+static PERMISSIONS: LazyLock<Mutex<FxHashMap<(u64, bool), bool>>> = LazyLock::new(Default::default);
 static LAST_COUNT: AtomicU32 = AtomicU32::new(0);
 
-fn lock() -> MutexGuard<'static, HashMap<u64, Clipboard>> {
+fn lock() -> MutexGuard<'static, FxHashMap<u64, Clipboard>> {
     REGISTRY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -32,7 +32,7 @@ pub(crate) fn clear(partition: u64) {
     lock().remove(&partition);
     permissions().retain(|&(p, _), _| p != partition);
 }
-fn permissions() -> MutexGuard<'static, HashMap<(u64, bool), bool>> {
+fn permissions() -> MutexGuard<'static, FxHashMap<(u64, bool), bool>> {
     PERMISSIONS.lock().unwrap_or_else(|e| e.into_inner())
 }
 // The permission a session says of writing (else reading) the clipboard.

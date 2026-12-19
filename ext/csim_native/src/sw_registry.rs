@@ -18,7 +18,7 @@
 // The host reads it to route a navigation to its controller and to settle claims, every realm's registration and
 // ServiceWorker objects read it — one registration seen alike wherever a client looks at it.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use magnus::{IntoValue, IntoValueFromNative, Ruby, Value};
@@ -258,18 +258,18 @@ pub(crate) struct Client {
 struct Partition {
     registrations: Vec<Registration>,
     // (…the settings of one cleared, by its number: a realm's object of it outlives it)
-    cleared: HashMap<u32, Settings>,
-    workers: HashMap<u32, Worker>,
+    cleared: FxHashMap<u32, Settings>,
+    workers: FxHashMap<u32, Worker>,
     jobs: Vec<Job>,
     // (…in the order they were made: Query Service Worker Client Objects lists them so)
     clients: Vec<Client>,
     // (…what counts as focused: the realms of each window's focus chain — navigables.rs `focus_chain`, by session
     // number — and the window that has the system focus, the session's active one)
-    focus: HashMap<u32, Vec<i64>>,
+    focus: FxHashMap<u32, Vec<i64>>,
     active_window: u32,
     // `WindowClient.navigate()`s a worker asked of a window's client, each `[worker, client, URL, its number]`, for
     // that window to take as its next navigation intent (it rebuilds the realm, which the delivery cannot do mid-drain).
-    client_navs: HashMap<u32, Vec<(u32, String, String, i64)>>,
+    client_navs: FxHashMap<u32, Vec<(u32, String, String, i64)>>,
     // The registrations unregistered whose Clear Registration waits — until no client is using one and none of its
     // versions has an event pending — and whether a frame's navigation parked on an activating registration (the
     // engine keeps the frames: frame_navigation.rs `takeSwDeferredFrames`), which a settled registration replays.
@@ -334,7 +334,7 @@ impl Partition {
 
 #[derive(Default)]
 struct Registry {
-    partitions: HashMap<u64, Partition>,
+    partitions: FxHashMap<u64, Partition>,
     next_partition: u64,
     next_registration: u32,
     next_job: u32,

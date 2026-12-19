@@ -4,7 +4,7 @@
 // the headers a CORS response exposes. The host sends the preflight and the requests; these say what they carry and
 // what comes of them.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use magnus::TryConvert;
@@ -122,8 +122,8 @@ struct CacheEntry {
     header: Option<String>,
     expires: f64,
 }
-static CACHES: LazyLock<Mutex<(u64, HashMap<u64, PreflightCache>)>> = LazyLock::new(Default::default);
-fn caches() -> MutexGuard<'static, (u64, HashMap<u64, PreflightCache>)> {
+static CACHES: LazyLock<Mutex<(u64, FxHashMap<u64, PreflightCache>)>> = LazyLock::new(Default::default);
+fn caches() -> MutexGuard<'static, (u64, FxHashMap<u64, PreflightCache>)> {
     CACHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 

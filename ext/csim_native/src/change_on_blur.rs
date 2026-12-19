@@ -5,12 +5,12 @@
 // `change` before `submit`, the focus kept). A focused control taken out of its document loses focus with no blur, and
 // what it had armed with it (`removing_steps`).
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, NodeData, NodeId, RealmArena};
 
 // The controls armed, by element: the value each had as it was focused, and whether the user edited it since.
-pub(crate) type ChangeBaselines = HashMap<NodeId, (Vec<u16>, bool)>;
+pub(crate) type ChangeBaselines = FxHashMap<NodeId, (Vec<u16>, bool)>;
 
 // A control whose `change` waits for the blur: a `<textarea>`, or an `<input>` in the value mode (not a button, a
 // checkbox or radio, a file or hidden one — whose `change` the interaction itself fires).

@@ -5,7 +5,7 @@
 // starts a request (`reserve`) and ends it on whatever thread it ran (`release`), whose client, if it is there still,
 // takes its answer.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 // The quota of a fetch group (Fetch: 64 kibibytes).
@@ -23,7 +23,7 @@ struct Request {
 struct Registry {
     // (…one counter for sessions and requests alike: each only needs to be unique)
     next: u64,
-    requests: HashMap<u64, Request>,
+    requests: FxHashMap<u64, Request>,
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);

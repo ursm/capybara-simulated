@@ -563,7 +563,7 @@ impl Parse {
 #[derive(Default)]
 struct Parses {
     next: u32,
-    live: std::collections::HashMap<u32, Parse>,
+    live: rustc_hash::FxHashMap<u32, Parse>,
 }
 
 // The highest number a parse is given: the bindings are answered a document's active parser packed with a step's flags
@@ -1265,7 +1265,7 @@ pub(crate) struct Build<'s> {
     template_doc: Option<v8::Local<'s, v8::Object>>,
     nodes: Vec<Option<crate::dom::NodeId>>,
     held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
-    in_contents: std::collections::HashSet<crate::dom::NodeId>,
+    in_contents: rustc_hash::FxHashSet<crate::dom::NodeId>,
     // …the template contents it made, roots of trees no later insertion runs steps over
     contents: Vec<crate::dom::NodeId>,
     // …the declarative shadow roots it attached, whose slots no insertion into them assigned (one out of a live document)
@@ -1334,7 +1334,7 @@ struct Live {
     // (…whether its document has a browsing context, whose connection sets a select's options up)
     browsing_context: bool,
     skeleton: [Option<crate::dom::NodeId>; 3],
-    made: std::collections::HashSet<crate::dom::NodeId>,
+    made: rustc_hash::FxHashSet<crate::dom::NodeId>,
     inserted: Vec<crate::dom::NodeId>,
     reused: Vec<crate::dom::NodeId>,
 }
@@ -2092,7 +2092,7 @@ impl<'s> Build<'s> {
             template_doc: None,
             nodes,
             held: Vec::new(),
-            in_contents: std::collections::HashSet::new(),
+            in_contents: rustc_hash::FxHashSet::default(),
             contents: Vec::new(),
             shadows: Vec::new(),
             steps: Vec::new(),
@@ -2144,7 +2144,7 @@ impl<'s> Build<'s> {
             let arena = crate::dom::realm(scope, self.cid);
             let images: Vec<crate::dom::NodeId> = tops.iter().flat_map(|&t| arena.shadow_including_elements(t, crate::image_requests::is_image_element)).collect();
             // (…each the last entry it has, as `flag` finds it — by an index, not a search per image)
-            let mut at: std::collections::HashMap<crate::dom::NodeId, usize> = self.steps.iter().enumerate().map(|(k, (id, ..))| (*id, k)).collect();
+            let mut at: rustc_hash::FxHashMap<crate::dom::NodeId, usize> = self.steps.iter().enumerate().map(|(k, (id, ..))| (*id, k)).collect();
             for id in images {
                 match at.get(&id) {
                     Some(&k) => self.steps[k].2 |= BUILT_IMAGE,

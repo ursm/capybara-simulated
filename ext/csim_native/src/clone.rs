@@ -24,7 +24,7 @@
 // session it was made in ends (`clear`).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use v8::{ValueDeserializerHelper, ValueSerializerHelper};
@@ -180,7 +180,7 @@ struct Platform {
     // written as it is found, its place in `streamed`)
     described: Vec<Option<v8::Global<v8::Value>>>,
     streamed: Vec<u32>,
-    by_hash: Option<HashMap<i32, Vec<u32>>>,
+    by_hash: Option<FxHashMap<i32, Vec<u32>>>,
     // (…the places of those whose data names others: a description `[data, named]`)
     naming: Vec<u32>,
 }
@@ -190,7 +190,7 @@ impl Platform {
     // File — by its identity hash, those of the same hash compared)
     fn place_of(&mut self, scope: &mut v8::PinScope<'_, '_>, object: v8::Local<'_, v8::Object>) -> Option<u32> {
         if self.by_hash.is_none() {
-            let mut by_hash: HashMap<i32, Vec<u32>> = HashMap::new();
+            let mut by_hash: FxHashMap<i32, Vec<u32>> = FxHashMap::default();
             for (place, found) in self.objects.iter().enumerate() {
                 by_hash.entry(v8::Local::new(scope, found).get_identity_hash().get()).or_default().push(place as u32);
             }
@@ -270,7 +270,7 @@ impl v8::ValueSerializerImpl for Serializer<'_> {
     // have, "DOMRectList object could not be cloned."; a page's function or Proxy in V8's, as Chrome has them)
     fn throw_data_clone_error<'s>(&self, scope: &mut v8::PinScope<'s, '_>, message: v8::Local<'s, v8::String>) {
         if let Some(root) = self.root {
-            let mut walk = RefusalWalk { seen: HashMap::new(), left: REFUSAL_WALK_BUDGET, platform: self.platform };
+            let mut walk = RefusalWalk { seen: FxHashMap::default(), left: REFUSAL_WALK_BUDGET, platform: self.platform };
             let root = v8::Local::new(scope, root);
             if let Found::Refused(object) = walk.find(scope, root) {
                 // (…the bindings' refusal of it, pending)
@@ -390,7 +390,7 @@ enum Found<'s> {
 }
 const REFUSAL_WALK_BUDGET: usize = 100_000;
 struct RefusalWalk<'p> {
-    seen: HashMap<i32, Vec<v8::Global<v8::Object>>>,
+    seen: FxHashMap<i32, Vec<v8::Global<v8::Object>>>,
     left: usize,
     platform: &'p RefCell<Platform>,
 }
@@ -1133,7 +1133,7 @@ unsafe impl Send for SendStore {}
 #[derive(Default)]
 struct Exports {
     last: u64,
-    by_token: HashMap<u64, Exported>,
+    by_token: FxHashMap<u64, Exported>,
 }
 static EXPORTS: LazyLock<Mutex<Exports>> = LazyLock::new(Default::default);
 fn exports() -> MutexGuard<'static, Exports> {

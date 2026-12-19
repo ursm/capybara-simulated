@@ -12,7 +12,7 @@ use crate::geometry::{rendered_box, scroll_size};
 use crate::rendered::ANSWER_KEY;
 use crate::svg_geometry::half_stroke;
 use crate::style::{element_styles, StyleEngine};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
@@ -43,9 +43,9 @@ pub(crate) struct Kept {
     key: Option<Key>,
     // …and whether the page is known to be laid out as they stand: what an element's answer waits for.
     laid_out: bool,
-    answers: HashMap<NodeId, bool>,
+    answers: FxHashMap<NodeId, bool>,
     // …the elements no layout is asked about (`Displayedness::in_flow`), and whether anything on the page `sets_back`.
-    in_flow: HashMap<NodeId, bool>,
+    in_flow: FxHashMap<NodeId, bool>,
     set_back: Option<bool>,
 }
 #[derive(PartialEq)]
@@ -162,7 +162,7 @@ impl Displayedness<'_> {
             })
     }
     // (…the boxes it is laid out in, a shadow tree's and a slot's among them)
-    fn chain_in_flow(&self, id: NodeId, known: &mut HashMap<NodeId, bool>) -> bool {
+    fn chain_in_flow(&self, id: NodeId, known: &mut FxHashMap<NodeId, bool>) -> bool {
         let mut around = Vec::new();
         let mut at = id;
         let answer = loop {

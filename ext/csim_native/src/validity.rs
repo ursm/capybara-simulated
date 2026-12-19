@@ -791,7 +791,7 @@ impl RealmArena {
         }
         if inserted {
             // (…each listed option held by an inserted node, its ancestors up to the select looked up in them)
-            let inserted: std::collections::HashSet<NodeId> = nodes.iter().copied().collect();
+            let inserted: rustc_hash::FxHashSet<NodeId> = nodes.iter().copied().collect();
             let held = |a: &Self, o: NodeId| {
                 let mut at = Some(o);
                 while let Some(n) = at.filter(|&n| n != select) {

@@ -7,7 +7,8 @@
 // keeps one only through its listener still hears of a flip. What stays with the bindings (media-query.js) is the event
 // each flip is.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{dom, realm_id, register};
 
@@ -30,7 +31,7 @@ pub(crate) struct MediaQueryLists {
     sweep_at: usize,
     // Each realm's media generation (`GEN_MEDIA`) as its lists were last evaluated: none have flipped since where it
     // has not moved, as what they ask of the screen has not.
-    evaluated: HashMap<i32, u32>,
+    evaluated: FxHashMap<i32, u32>,
 }
 
 impl MediaQueryLists {

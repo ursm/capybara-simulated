@@ -30,6 +30,7 @@
 // out of template contents with no walk of the bindings' (`registry_insertion_steps`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use rustc_hash::FxHashMap;
 
 use crate::dom::{dom, nid_arg, realm, realm_id, register, utf16_arg, NodeId};
 
@@ -124,20 +125,20 @@ pub(crate) struct Reactions {
     backup: Vec<(NodeId, v8::Global<v8::Value>)>,
     // Whether the backup element queue's microtask is queued (HTML "processing the backup element queue" flag).
     backup_queued: bool,
-    queues: HashMap<NodeId, VecDeque<Reaction>>,
+    queues: FxHashMap<NodeId, VecDeque<Reaction>>,
     // Every definition made (an index is its id), and the definition of each custom element.
     definitions: Vec<Option<Definition>>,
-    custom: HashMap<NodeId, u32>,
+    custom: FxHashMap<NodeId, u32>,
     registries: Vec<Option<Registry>>,
     // Each form-associated custom element's form owner and disabled state as its callbacks were last told them (none
     // before the first: no owner, enabled) — what a reset compares the element's new ones with.
-    form_states: HashMap<NodeId, (Option<NodeId>, bool)>,
+    form_states: FxHashMap<NodeId, (Option<NodeId>, bool)>,
     // …and each id such an element's `form` attribute has named in a document, with the element the document's id
     // lookup gave it last: what an id's change there compares, so that one moving none of them resets nothing.
     form_ids: HashMap<(NodeId, String), Option<NodeId>>,
     // Each realm's window registry (its `customElements`, the latest context's of a realm id): the registry of a node with
     // neither a registry set nor a node document.
-    window_registries: HashMap<i32, u32>,
+    window_registries: FxHashMap<i32, u32>,
     // The agent's active custom element constructor map (HTML), as a stack of what set its entries, the latest last: an
     // upgrade's (`ceUpgrade` to `ceUpgradeEnd`) or "create an element"'s (`ceCreating` to `ceCreated`) — the agent's, as
     // an upgrade in one realm constructs by another's HTML element constructor: what that constructor looks its NewTarget
@@ -148,7 +149,7 @@ pub(crate) struct Reactions {
     upgrading: Vec<NodeId>,
     // The definitions by their constructor's identity hash (a constructor may be several registries' definitions'): what
     // "the item with constructor" finds — define()'s, getName()'s, and the HTML element constructor's.
-    by_constructor: HashMap<i32, Vec<u32>>,
+    by_constructor: FxHashMap<i32, Vec<u32>>,
     // Whether a scoped registry was made: an insertion owes the scoped document sets nothing before
     // (`scoped_document_steps`).
     any_scoped: bool,
@@ -255,7 +256,7 @@ impl Reactions {
     // The definitions realm `cid` made, let go of as it goes or a page of it begins — out of their registries too — and the
     // registries no script holds nor node is associated with any more: a weak table's entries, swept.
     pub(crate) fn forget_definitions_of(&mut self, cid: i32) {
-        let mut gone = HashSet::new();
+        let mut gone = rustc_hash::FxHashSet::default();
         for (id, def) in self.definitions.iter_mut().enumerate() {
             if def.as_ref().is_some_and(|d| d.realm == cid || d.object.is_empty()) {
                 gone.insert(id as u32);

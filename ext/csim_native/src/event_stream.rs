@@ -127,9 +127,9 @@ fn event_stream_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // A live stream's parsers, the host's, by the number it reads each by — each with the decoder its body's content codings
 // are undone by as it comes (content_coding.rs: Fetch decodes a body before any reader sees it).
-static PARSERS: std::sync::LazyLock<std::sync::Mutex<(u64, std::collections::HashMap<u64, (Parser, crate::content_coding::Decoder)>)>> =
+static PARSERS: std::sync::LazyLock<std::sync::Mutex<(u64, rustc_hash::FxHashMap<u64, (Parser, crate::content_coding::Decoder)>)>> =
     std::sync::LazyLock::new(Default::default);
-fn parsers() -> std::sync::MutexGuard<'static, (u64, std::collections::HashMap<u64, (Parser, crate::content_coding::Decoder)>)> {
+fn parsers() -> std::sync::MutexGuard<'static, (u64, rustc_hash::FxHashMap<u64, (Parser, crate::content_coding::Decoder)>)> {
     PARSERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 // Capybara::Simulated::Native.event_stream_open(last_event_id, content_encoding) -> a new stream's parser's number, of a

@@ -8,6 +8,7 @@
 // element's own tree.
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, node_value, nodes_value, realm, realm_id, NodeId, NodeKind, RealmArena};
 
@@ -27,12 +28,12 @@ const ATTRIBUTES: [&str; 10] = [
 
 // The explicitly set attr-elements of each reflected target that has any, by (element, attribute): an element's own,
 // or — the attribute's index with `INTERNALS` — its ElementInternals'.
-pub(crate) type ExplicitElements = HashMap<(NodeId, u8), Vec<NodeId>>;
+pub(crate) type ExplicitElements = FxHashMap<(NodeId, u8), Vec<NodeId>>;
 const INTERNALS: u8 = 0x80;
 // Each custom element's internal content attribute map (HTML §4.13.7.7): what its ElementInternals' ARIAMixin reflects —
 // the element's default ARIA semantics, which its own attributes override — by element, then content attribute name, as
 // the page wrote it (UTF-16): an element freed drops its own at once.
-pub(crate) type InternalAttributes = HashMap<NodeId, HashMap<String, Vec<u16>>>;
+pub(crate) type InternalAttributes = FxHashMap<NodeId, HashMap<String, Vec<u16>>>;
 
 fn attribute_index(name: &str) -> Option<u8> {
     ATTRIBUTES.iter().position(|&a| a == name).map(|i| i as u8)

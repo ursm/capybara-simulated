@@ -4,6 +4,7 @@
 // filter takes, answered as `nodes_value` says (their objects), which the live collections wrap.
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use web_atoms::ns;
 
@@ -340,9 +341,9 @@ pub(crate) struct IdIndex {
     epoch: u64,
     // The nodes walked since that change, and the maps made.
     walked: usize,
-    maps: HashMap<NodeId, HashMap<Vec<u16>, Vec<NodeId>>>,
+    maps: FxHashMap<NodeId, HashMap<Vec<u16>, Vec<NodeId>>>,
     // How many nodes each tree held when last walked whole — kept across changes, a tree's size moving little.
-    sizes: HashMap<NodeId, usize>,
+    sizes: FxHashMap<NodeId, usize>,
 }
 
 impl IdIndex {

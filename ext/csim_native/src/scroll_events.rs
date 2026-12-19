@@ -3,12 +3,12 @@
 // order first scrolled, each once however many times it moved; the rendering update takes them, firing `scroll` (and
 // then `scrollend`) at each. A document's own, which a box of another document is never in.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, realm_id, NodeId, RealmArena};
 
 #[derive(Default)]
-pub(crate) struct PendingScrollEvents(HashMap<NodeId, [Vec<NodeId>; 2]>);
+pub(crate) struct PendingScrollEvents(FxHashMap<NodeId, [Vec<NodeId>; 2]>);
 
 impl RealmArena {
     // `target` scrolled in `doc` (`end`: settled, for its scrollend).

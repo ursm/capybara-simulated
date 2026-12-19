@@ -950,49 +950,49 @@ pub(crate) struct RealmArena {
     // of one still runs gets afresh and leaves behind (context ids are never reused, so each would stay an entry).
     cur: i32,
     state: RealmState,
-    parked: std::collections::HashMap<i32, RealmState>,
-    dropped: std::collections::HashSet<i32>,
+    parked: rustc_hash::FxHashMap<i32, RealmState>,
+    dropped: rustc_hash::FxHashSet<i32>,
     // Each realm's nodes, by slot index: what a realm's style engine walks (`element_ids`) and a new context or
     // `dropRealm` frees, in the realm's size rather than the isolate's.
-    realm_nodes: std::collections::HashMap<i32, Vec<u32>>,
+    realm_nodes: rustc_hash::FxHashMap<i32, Vec<u32>>,
     // Whether any shadow root has a host — `:focus` walks out of shadow trees only then.
     pub(crate) has_shadow_hosts: bool,
     // The form the HTML parser's form element pointer gave a control it inserted (`<table><form>…<input>`: the form
     // is no ancestor of it), until a script moves it — the few controls whose form owner the tree can't tell.
-    parser_form_owners: std::collections::HashMap<NodeId, NodeId>,
+    parser_form_owners: rustc_hash::FxHashMap<NodeId, NodeId>,
     // A custom element's custom states (`ElementInternals.states`, `:state()`), for the few elements that have any.
-    custom_states: std::collections::HashMap<NodeId, Vec<String>>,
+    custom_states: rustc_hash::FxHashMap<NodeId, Vec<String>>,
     // An element's custom validity (validity.rs `set_custom_validity`), for the few that have one.
-    pub(crate) custom_validity: std::collections::HashMap<NodeId, crate::validity::CustomValidity>,
+    pub(crate) custom_validity: rustc_hash::FxHashMap<NodeId, crate::validity::CustomValidity>,
     // Each document's and shadow root's `adoptedStyleSheets` (CSSOM §6.6: the list the bindings' ObservableArray reads
     // and writes through `adoptedSheet*`) — the only one there is.
-    pub(crate) adopted_sheets: std::collections::HashMap<NodeId, crate::adopted_sheets::AdoptedSheets>,
+    pub(crate) adopted_sheets: rustc_hash::FxHashMap<NodeId, crate::adopted_sheets::AdoptedSheets>,
     // The `<link>`s whose `disabled` attribute was removed — "explicitly enabled" (HTML): an alternate style sheet one
     // applies then, whatever the selected set (sheet_owners.rs).
-    pub(crate) explicitly_enabled: std::collections::HashSet<NodeId>,
+    pub(crate) explicitly_enabled: rustc_hash::FxHashSet<NodeId>,
     // Each slottable's manual slot assignment (DOM): the slot a script's `assign()` gave it, for the few that have one.
-    pub(crate) manual_slots: std::collections::HashMap<NodeId, NodeId>,
+    pub(crate) manual_slots: rustc_hash::FxHashMap<NodeId, NodeId>,
     // Each sheet owner's sheet as the bindings last made it — its id in `sheets`, and the owner's count of sheets then
     // (`NodeData::sheet_gen`): the owner's sheet while that count holds (`ownerSheet`).
-    pub(crate) owner_sheets: std::collections::HashMap<NodeId, (u32, u32)>,
+    pub(crate) owner_sheets: rustc_hash::FxHashMap<NodeId, (u32, u32)>,
     // …and what it was made of, by the realm whose store holds it (sheet_owners.rs `MadeSheet`).
-    pub(crate) made_sheets: std::collections::HashMap<NodeId, crate::sheet_owners::MadeSheet>,
+    pub(crate) made_sheets: rustc_hash::FxHashMap<NodeId, crate::sheet_owners::MadeSheet>,
     // The blob URLs the isolate's realms made (blob_urls.rs).
     pub(crate) blob_urls: crate::blob_urls::BlobUrls,
     // …and each tree's style sheet sets (sheet_owners.rs `sheet_set`) — a document's, a shadow root's — as of `mutations`
     // and `sheet_epoch`, which moves with what else they turn on: a sheet disabled or renewed, an owner's sheet made.
-    pub(crate) sheet_sets: std::collections::HashMap<NodeId, (u64, u32, std::rc::Rc<crate::sheet_owners::SheetSet>)>,
+    pub(crate) sheet_sets: rustc_hash::FxHashMap<NodeId, (u64, u32, std::rc::Rc<crate::sheet_owners::SheetSet>)>,
     pub(crate) sheet_epoch: u32,
     // Each element's nonce, once its `nonce` attribute was written or the element cloned with one (nonce.rs).
-    pub(crate) nonces: std::collections::HashMap<NodeId, Vec<u16>>,
+    pub(crate) nonces: rustc_hash::FxHashMap<NodeId, Vec<u16>>,
     // Each dialog's return value, once a close or a script gave it one (dialogs.rs).
-    pub(crate) dialog_return_values: std::collections::HashMap<NodeId, Vec<u16>>,
+    pub(crate) dialog_return_values: rustc_hash::FxHashMap<NodeId, Vec<u16>>,
     // …and what a request to close it holds until it closes it (dialogs.rs `RequestClose`).
-    pub(crate) dialog_requests: std::collections::HashMap<NodeId, crate::dialogs::RequestClose>,
+    pub(crate) dialog_requests: rustc_hash::FxHashMap<NodeId, crate::dialogs::RequestClose>,
     // Each media element's state, from its first use, and the resource its current load fetched, held for the media data
     // processing tasks that apply it (media.rs).
-    pub(crate) media: std::collections::HashMap<NodeId, crate::media::Media>,
-    pub(crate) media_arrived: std::collections::HashMap<NodeId, crate::media::MediaResource>,
+    pub(crate) media: rustc_hash::FxHashMap<NodeId, crate::media::Media>,
+    pub(crate) media_arrived: rustc_hash::FxHashMap<NodeId, crate::media::MediaResource>,
     // …and whether they play with no user activation, the session's say (the driver's `autoplay:`).
     pub(crate) autoplay: bool,
     // …and whether a script may open a window with no user activation, the session's say too (unless the driver's
@@ -1007,28 +1007,28 @@ pub(crate) struct RealmArena {
     pub(crate) preloads: std::collections::HashMap<crate::preload_map::Key, crate::preload_map::Preloaded>,
     // The requests the engine made whose service worker's `fetch` event is yet to answer, by the token it handed the
     // bindings with each (subresource_obtain.rs), and the last token.
-    pub(crate) obtains: std::collections::HashMap<u32, crate::subresource_obtain::Request>,
+    pub(crate) obtains: rustc_hash::FxHashMap<u32, crate::subresource_obtain::Request>,
     pub(crate) obtain_tokens: u32,
     // Each `<link rel=preload>`'s plan of its fetch (subresource_obtain.rs `LinkPreload`).
-    pub(crate) link_preloads: std::collections::HashMap<NodeId, crate::subresource_obtain::LinkPreload>,
+    pub(crate) link_preloads: rustc_hash::FxHashMap<NodeId, crate::subresource_obtain::LinkPreload>,
     // Each style sheet owner's request of the sheet it obtains (sheet_fetch.rs).
-    pub(crate) sheet_requests: std::collections::HashMap<NodeId, crate::sheet_fetch::SheetRequest>,
+    pub(crate) sheet_requests: rustc_hash::FxHashMap<NodeId, crate::sheet_fetch::SheetRequest>,
     // Each image element's requests, from its first update (image_requests.rs).
-    pub(crate) images: std::collections::HashMap<NodeId, crate::image_requests::ImageRequest>,
+    pub(crate) images: rustc_hash::FxHashMap<NodeId, crate::image_requests::ImageRequest>,
     // …the fetches of theirs the host makes on threads of its own, by the id it numbers them with, until it hands the
     // result back (image_requests.rs `HostFetch`), each document's list of available images (`AvailableImages`), and the
     // requests lazy loading put off, until they intersect the viewport (`imageLazyResume`).
-    pub(crate) image_fetches: std::collections::HashMap<u32, crate::image_requests::HostFetch>,
+    pub(crate) image_fetches: rustc_hash::FxHashMap<u32, crate::image_requests::HostFetch>,
     pub(crate) available_images: crate::image_requests::AvailableImages,
     pub(crate) lazy_images: Vec<(NodeId, u32)>,
     // The video elements' decoded frames (media.rs): each one's first, which a canvas draws — none until a
     // video decodes, and none again once a load fails.
-    pub(crate) video_frames: std::collections::HashMap<NodeId, crate::image_requests::Pixels>,
+    pub(crate) video_frames: rustc_hash::FxHashMap<NodeId, crate::image_requests::Pixels>,
     // …and their poster frames, each video's naming one (media.rs `Posters`).
     pub(crate) posters: crate::media::Posters,
     // Each `<canvas>`'s 2D context, its drawing state's object (canvas_state.rs `context_of`) — held weakly: the context
     // lives as long as its canvas's bindings keep it.
-    pub(crate) canvas_contexts: std::collections::HashMap<NodeId, v8::Weak<v8::Object>>,
+    pub(crate) canvas_contexts: rustc_hash::FxHashMap<NodeId, v8::Weak<v8::Object>>,
     // Every node's registered observer list, and each mutation observer's nodes (mutation_observers.rs).
     pub(crate) observers: crate::mutation_observers::Observers,
     // Each frame container's child navigable, each top-level one's target name, each realm's document (navigables.rs).
@@ -1057,7 +1057,7 @@ pub(crate) struct RealmArena {
     pub(crate) document_states: crate::document_state::DocumentStates,
     // The line of its document each script the parser made begins on (html_parse.rs `OP_SCRIPT_LINE`), until it runs
     // (script.rs `scriptEnter`).
-    pub(crate) script_lines: std::collections::HashMap<NodeId, u32>,
+    pub(crate) script_lines: rustc_hash::FxHashMap<NodeId, u32>,
     // The URLs of the classic scripts its realms fetched whose errors are muted (HTML "muted errors": a response of
     // another origin), as each was last fetched.
     pub(crate) muted_scripts: std::collections::HashSet<String>,
@@ -1090,7 +1090,7 @@ pub(crate) struct RealmArena {
     // Each element's "previously focused element": what its document had focused as an open dialog opened, or as the
     // first popover of a stack showed, which closing or hiding it gives focus back to — whichever realm's script opens and
     // closes it (focus.rs, popovers.rs).
-    pub(crate) previously_focused: std::collections::HashMap<NodeId, NodeId>,
+    pub(crate) previously_focused: rustc_hash::FxHashMap<NodeId, NodeId>,
     // How many focus update steps have begun: one that a listener's own moved the focus during stops (focus_update.rs).
     pub(crate) focus_updates: u32,
     // Each focused text control's value as it was focused, and whether the user edited it since (change_on_blur.rs).
@@ -1100,33 +1100,33 @@ pub(crate) struct RealmArena {
     // Each custom element's internal content attribute map, what its ElementInternals reflect (element_references.rs).
     pub(crate) internal_attributes: crate::element_references::InternalAttributes,
     // Each text control's selection, once it has one (text_selection.rs).
-    pub(crate) text_selections: std::collections::HashMap<NodeId, crate::text_selection::TextSelection>,
+    pub(crate) text_selections: rustc_hash::FxHashMap<NodeId, crate::text_selection::TextSelection>,
     // The radio buttons that have been checked, by their name and form owner (element_state.rs `note_radio`) — kept so
     // the radio buttons' steps find the checked ones of a group in its size, not the tree's: the parser inserts a checked
     // radio a row, and a walk of the document for each was quadratic. An entry may since have been unchecked, renamed or
     // moved, which a lookup sees and drops; a freed one goes as it is freed.
     pub(crate) checked_radios: std::collections::HashMap<(Vec<u16>, Option<NodeId>), Vec<NodeId>>,
     // Each document's open dialogs list (HTML §4.11.4), by the document's slot, in the order they opened (dialogs.rs).
-    pub(crate) open_dialogs: std::collections::HashMap<NodeId, Vec<NodeId>>,
+    pub(crate) open_dialogs: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
     // …and its popovers' state — its showing popovers, its flags, its pointerdown targets — and each popover's
     // (popovers.rs).
     pub(crate) popovers: crate::popovers::Popovers,
     // …and each open dialog's and showing auto or hint popover's close watcher, with the Window it is of, and the count
     // that numbers the isolate's close watchers (close_watchers.rs).
-    pub(crate) element_watchers: std::collections::HashMap<NodeId, (i32, u64)>,
+    pub(crate) element_watchers: rustc_hash::FxHashMap<NodeId, (i32, u64)>,
     pub(crate) close_watcher_ids: u64,
     // …and its policy container's referrer policy, as its `<meta name="referrer">` elements set it (url_ops.rs
     // `meta_referrer_steps`), by the document's slot; none for one no meta has set.
-    pub(crate) referrer_policies: std::collections::HashMap<NodeId, &'static str>,
+    pub(crate) referrer_policies: rustc_hash::FxHashMap<NodeId, &'static str>,
     // …and the policy each request element was inserted under — its document's then, '' for none — which the fetch its
     // insertion begins is made under, whatever a `<meta>` after it sets before the fetch runs (url_ops.rs
     // `note_request_policy`).
-    pub(crate) request_policies: std::collections::HashMap<NodeId, &'static str>,
+    pub(crate) request_policies: rustc_hash::FxHashMap<NodeId, &'static str>,
     // …and each style sheet's referrer policy, as its response's `Referrer-Policy` header set it, by its location: the
     // policy the requests it is responsible for are made under (url_ops.rs `note_sheet_policy`).
     pub(crate) sheet_policies: std::collections::HashMap<String, &'static str>,
     // …and the URL each `<link>` filed its last Resource Timing entry for (resource_timing.rs `filed_once`).
-    pub(crate) link_timings: std::collections::HashMap<NodeId, Box<str>>,
+    pub(crate) link_timings: rustc_hash::FxHashMap<NodeId, Box<str>>,
     // The keys of the tasks the platform queues on the realms' timer lists, the isolate's (timers.rs).
     pub(crate) task_keys: crate::timers::TaskKeys,
     // …and the agent's event loop, which runs them — its clock, the order its tasks were queued in (timers.rs).
@@ -1137,7 +1137,7 @@ pub(crate) struct RealmArena {
     // The documents and text controls with a `selectionchange` scheduled and not yet fired — each one's "has scheduled
     // selectionchange event" — by the realm whose event loop has the task that fires it (selection.rs
     // `scheduleSelectionChange`): one whose realm went, and the task with it, is scheduled afresh in another.
-    pub(crate) selection_change_scheduled: std::collections::HashSet<(i32, NodeId)>,
+    pub(crate) selection_change_scheduled: rustc_hash::FxHashSet<(i32, NodeId)>,
     // The custom element reactions: each element's reaction queue, and the agent's reactions stack (ce_reactions.rs).
     pub(crate) ce_reactions: crate::ce_reactions::Reactions,
     // Moves with every write to the arena (a node made or freed, any `get_mut`): what a memo of it keys on.
@@ -1169,9 +1169,9 @@ pub(crate) struct RealmArena {
     pub(crate) form_facts: std::cell::RefCell<crate::element_state::FormFactsMemo>,
     // Each form's past names map (HTML §4.10.3): the names its named getter has answered with one element, each with that
     // element, in the order they were first added (`form_named_item`).
-    pub(crate) form_past_names: std::collections::HashMap<NodeId, Vec<(Vec<u16>, NodeId)>>,
+    pub(crate) form_past_names: rustc_hash::FxHashMap<NodeId, Vec<(Vec<u16>, NodeId)>>,
     // Each element's resolved directionality asked so far, true for rtl, as of `mutations` (`is_rtl`)…
-    pub(crate) directionality: std::cell::RefCell<(u64, std::collections::HashMap<NodeId, bool>)>,
+    pub(crate) directionality: std::cell::RefCell<(u64, rustc_hash::FxHashMap<NodeId, bool>)>,
     // …which nothing need be asked about until an element has ever been able to decide one of its own — a `dir`
     // written, a `<bdi>` or an `<input>` made (`notes_direction`): every other page is ltr throughout, and asking
     // cost the state scan a walk per element (a 1500-row append, 626 → 1150 ms).
@@ -1265,7 +1265,7 @@ pub(crate) struct RealmState {
     // Whether the parser has waited on a fetch (script.rs `parser_waits`).
     pub(crate) parser_waited: bool,
     // …and what its end tag decided each listed one is, until it is prepared out of the list (script.rs `Listed`).
-    pub(crate) parser_decided: std::collections::HashMap<NodeId, crate::script::Listed>,
+    pub(crate) parser_decided: rustc_hash::FxHashMap<NodeId, crate::script::Listed>,
     // The script fetches its document's elements began — a classic script's, a module graph's entry's (script_fetch.rs) —
     // and the places in the event loop's
     // sequence its document's parse kept for their responses as it began (`parserBegins`).
@@ -1289,7 +1289,7 @@ pub(crate) struct RealmState {
     // What its document's cascade was made of when last handed to its style engine (sheet_owners.rs `cascade_rekey`), and
     // the rule-set generation each shadow root's sheets were last handed it at (sheet_feed.rs `feed_shadows`).
     pub(crate) cascade_key: Option<crate::sheet_owners::CascadeKey>,
-    pub(crate) shadow_sheets_fed: std::collections::HashMap<NodeId, u32>,
+    pub(crate) shadow_sheets_fed: rustc_hash::FxHashMap<NodeId, u32>,
     // The parents its document's parse changed since its last layout pass began (mutation_observers.rs `noteParsed`).
     pub(crate) parsed: crate::mutation_observers::ParsedMarks,
     // What its reads of its elements' rendered-ness and text answered since its generations were last as they are now
@@ -2577,7 +2577,7 @@ impl RealmArena {
         // (…and the scroll offsets its subtree held go with its boxes: one put back in the tree starts at 0, Chrome's
         // answer for a scroller removed and inserted again — where one only `display: none` keeps its offset)
         if !self.scrolled_nodes.is_empty() {
-            let run: std::collections::HashSet<NodeId> = run.iter().copied().collect();
+            let run: rustc_hash::FxHashSet<NodeId> = run.iter().copied().collect();
             let (gone, kept): (Vec<NodeId>, Vec<NodeId>) =
                 std::mem::take(&mut self.scrolled_nodes).into_iter().partition(|&n| run.contains(&self.shadow_including_root(n)));
             self.scrolled_nodes = kept;
@@ -2930,20 +2930,20 @@ pub(crate) struct Dom {
     // …and the one an HTMLAllCollection is (legacy.rs `allCollectionObject`).
     pub(crate) all_template: Option<v8::Global<v8::ObjectTemplate>>,
     // The values serialized and not yet read back or let go, by their numbers (clone.rs).
-    pub(crate) serialized: std::collections::HashMap<u32, crate::clone::Serialized>,
+    pub(crate) serialized: rustc_hash::FxHashMap<u32, crate::clone::Serialized>,
     pub(crate) next_serialized: u32,
     // The WebAssembly promise resolutions queued as tasks and not yet run, by their numbers (wasm.rs).
-    pub(crate) wasm_resolutions: std::collections::HashMap<u32, crate::wasm::Pending>,
+    pub(crate) wasm_resolutions: rustc_hash::FxHashMap<u32, crate::wasm::Pending>,
     pub(crate) next_wasm_resolution: u32,
     // …and the streams a `compileStreaming()` awaits the bytes of.
-    pub(crate) wasm_streams: std::collections::HashMap<u32, crate::wasm::Stream>,
+    pub(crate) wasm_streams: rustc_hash::FxHashMap<u32, crate::wasm::Stream>,
     pub(crate) next_wasm_stream: u32,
     // Every live range's boundary points (ranges.rs).
     pub(crate) ranges: crate::ranges::Ranges,
     // Each realm's hook a clone of a shadow host attaches the copy's shadow root through (cloning.rs
     // `clone_shadow_root`) — weakly, as its realm holds it — and what one threw in the op cloning now, which the bindings
     // rethrow once they have finished what it changed (`takeCloneException`).
-    pub(crate) clone_shadow_hooks: std::collections::HashMap<i32, v8::Weak<v8::Function>>,
+    pub(crate) clone_shadow_hooks: rustc_hash::FxHashMap<i32, v8::Weak<v8::Function>>,
     pub(crate) clone_exception: Option<v8::Global<v8::Value>>,
     // The template a canvas context's state object is made from (canvas_state.rs), once per isolate.
     pub(crate) canvas_state_template: Option<v8::Global<v8::FunctionTemplate>>,
@@ -2988,24 +2988,24 @@ pub(crate) struct Dom {
     // …and a URLPattern's (url_pattern.rs).
     pub(crate) url_pattern_template: Option<v8::Global<v8::FunctionTemplate>>,
     // A service worker realm's static router rules (sw_router.rs), by realm.
-    pub(crate) sw_router_rules: std::collections::HashMap<i32, Vec<crate::sw_router::Rule>>,
+    pub(crate) sw_router_rules: rustc_hash::FxHashMap<i32, Vec<crate::sw_router::Rule>>,
     pub(crate) iterators: crate::node_iterators::Iterators,
     // Each realm's style engine (made by `styleSheets`).
-    pub(crate) styles: std::collections::HashMap<i32, crate::style::StyleEngine>,
+    pub(crate) styles: rustc_hash::FxHashMap<i32, crate::style::StyleEngine>,
     // Each realm's Rust walk's last pass and the measures kept of it (`walk_reuse`).
-    pub(crate) walk_reuse: std::collections::HashMap<i32, crate::walk_reuse::WalkReuse>,
+    pub(crate) walk_reuse: rustc_hash::FxHashMap<i32, crate::walk_reuse::WalkReuse>,
     // Each realm's last line-wise caret move (text_geometry.rs `CaretMove`), until anything else sets its selection.
-    pub(crate) caret_moves: std::collections::HashMap<i32, crate::text_geometry::CaretMove>,
+    pub(crate) caret_moves: rustc_hash::FxHashMap<i32, crate::text_geometry::CaretMove>,
     // Whether the session's pointer is a touchscreen (`setHostWindow`): what every realm's device answers `pointer` /
     // `hover` by (style.rs `Screen`).
     pub(crate) touch_input: bool,
     // Each realm's arena object — its `__dom` and the realm's answers about its own nodes — which a reader in another
     // realm holding one of them asks through (`setArena` / `arenaOf`; native-query-shadow.js `liveArenaOf`). Held
     // weakly: the realm holds its own, and one navigated away from is collected with it.
-    pub(crate) arenas: std::collections::HashMap<i32, v8::Weak<v8::Object>>,
+    pub(crate) arenas: rustc_hash::FxHashMap<i32, v8::Weak<v8::Object>>,
     // Each realm's node factory (`setNodeFactory`), which makes the object of a node the engine made — weakly, as its
     // arena object is held — and the handle of the one it is making (node_handle.rs `object_of`, `construct`).
-    pub(crate) factories: std::collections::HashMap<i32, v8::Weak<v8::Function>>,
+    pub(crate) factories: rustc_hash::FxHashMap<i32, v8::Weak<v8::Function>>,
     pub(crate) wrap_pending: Option<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
     // Whether a factory threw (at the stack's limit, say) since `nodes_value` / `node_value` began asking for objects.
     pub(crate) factory_threw: bool,
@@ -3024,7 +3024,7 @@ pub(crate) struct Dom {
     pub(crate) host_compiled_clears: u64,
     // …and the texts of classic scripts the host answers by number, by it — the order they were held in beside them, with
     // each one's length, and their code units all told (subresource_obtain.rs `held_text_in`).
-    pub(crate) held_texts: std::collections::HashMap<u32, v8::Global<v8::String>>,
+    pub(crate) held_texts: rustc_hash::FxHashMap<u32, v8::Global<v8::String>>,
     pub(crate) held_text_order: std::collections::VecDeque<(u32, usize)>,
     pub(crate) held_text_units: usize,
 }

@@ -697,7 +697,7 @@ pub(crate) struct SwChain {
 #[derive(Default)]
 pub(crate) struct Chains {
     next: u32,
-    live: std::collections::HashMap<u32, SwChain>,
+    live: rustc_hash::FxHashMap<u32, SwChain>,
 }
 impl Chains {
     // The chain of `request`, its client of origin `origin`: its number.

@@ -22,7 +22,8 @@
 // worker leaves the window's registry (`worker_drop`): its thread, still running a moment, reads it gone as asked to
 // stop, and what it writes after lands nowhere.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -125,9 +126,9 @@ pub(crate) struct Record {
     thread_started: bool,
     running_since: Option<Instant>,
     // ── Handle Fetch's waits in place ──
-    took: HashMap<i64, f64>,
-    answered: HashMap<i64, f64>,
-    answering: HashSet<i64>,
+    took: FxHashMap<i64, f64>,
+    answered: FxHashMap<i64, f64>,
+    answering: FxHashSet<i64>,
     awaited: u32,
     answer_until: Option<f64>,
     activate_done: bool,
@@ -225,8 +226,8 @@ struct Identity {
 
 #[derive(Default)]
 pub(crate) struct Records {
-    map: HashMap<i64, Record>,
-    identities: HashMap<i64, Identity>,
+    map: FxHashMap<i64, Record>,
+    identities: FxHashMap<i64, Identity>,
 }
 
 impl WorkerHost {
@@ -279,9 +280,9 @@ impl WorkerHost {
             activating: None,
             thread_started: false,
             running_since: None,
-            took: HashMap::new(),
-            answered: HashMap::new(),
-            answering: HashSet::new(),
+            took: FxHashMap::default(),
+            answered: FxHashMap::default(),
+            answering: FxHashSet::default(),
             awaited: 0,
             answer_until: None,
             activate_done: false,

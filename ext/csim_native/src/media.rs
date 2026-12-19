@@ -154,7 +154,7 @@ fn looping(arena: &RealmArena, id: NodeId) -> bool {
 #[derive(Default)]
 pub(crate) struct Posters {
     frames: std::cell::RefCell<std::collections::HashMap<String, Poster>>,
-    named: std::collections::HashMap<NodeId, (String, String)>,
+    named: rustc_hash::FxHashMap<NodeId, (String, String)>,
 }
 enum Poster {
     Obtained(Vec<u8>),

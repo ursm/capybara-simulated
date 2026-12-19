@@ -9,6 +9,7 @@ use std::cmp::Ordering;
 
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
@@ -152,8 +153,8 @@ struct Navigator<'a> {
     // The showing popovers with a popover trigger, by trigger, in tree order, and each one's trigger: HTML makes such a
     // popover's "associated focus navigation owner" its trigger, so its contents follow the trigger in the order, out of
     // their place in the tree.
-    triggered: HashMap<NodeId, Vec<NodeId>>,
-    owned: HashMap<NodeId, NodeId>,
+    triggered: FxHashMap<NodeId, Vec<NodeId>>,
+    owned: FxHashMap<NodeId, NodeId>,
 }
 
 impl Navigator<'_> {

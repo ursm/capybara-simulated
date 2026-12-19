@@ -9,7 +9,7 @@
 // at each step of its event loop (engine-notices.js). A notice is a kind, which names its registry by range, four
 // numbers, and whether it is a task of its own or is acted on as it is taken.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -30,11 +30,11 @@ struct Agent {
     notices: Vec<Notice>,
 }
 
-static AGENTS: LazyLock<Mutex<HashMap<u64, Agent>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static AGENTS: LazyLock<Mutex<FxHashMap<u64, Agent>>> = LazyLock::new(|| Mutex::new(FxHashMap::default()));
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 // The agents, held for one step (a registry may hold its own lock meanwhile — never the reverse).
-fn agents() -> MutexGuard<'static, HashMap<u64, Agent>> {
+fn agents() -> MutexGuard<'static, FxHashMap<u64, Agent>> {
     AGENTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -78,7 +78,7 @@ fn agent_gone(agent: u64) {
 // ── The agents of an isolate ─────────────────────────────────────────────────────────────────────────────────────────
 // Each realm's agent, by realm — gone with the realm, or with the isolate.
 #[derive(Default)]
-struct RealmAgents(HashMap<i32, u64>);
+struct RealmAgents(FxHashMap<i32, u64>);
 impl Drop for RealmAgents {
     fn drop(&mut self) {
         for agent in self.0.values() {

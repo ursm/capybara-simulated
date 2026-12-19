@@ -6,7 +6,7 @@
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::layout::{Run, RunText, TextRow, RUN_CLOSE, RUN_OPEN, RUN_TEXT};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 pub(crate) struct TextGeometry {
     // The layout it was recorded in (`RealmArena::layout_pass`) and the walk's epoch (`Prior::walked`): another layout
@@ -20,7 +20,7 @@ pub(crate) struct TextGeometry {
     index: std::cell::OnceCell<Index>,
 }
 struct Index {
-    by_node: HashMap<NodeId, Vec<usize>>,
+    by_node: FxHashMap<NodeId, Vec<usize>>,
     by_run: Vec<std::ops::Range<usize>>,
     blanks: Vec<Blank>,
 }
@@ -30,7 +30,7 @@ pub(crate) struct TextView<'a> {
     runs: &'a [Run],
     texts: &'a [RunText],
     marks: &'a [PaintMark],
-    by_node: &'a HashMap<NodeId, Vec<usize>>,
+    by_node: &'a FxHashMap<NodeId, Vec<usize>>,
     by_run: &'a [std::ops::Range<usize>],
     blanks: &'a [Blank],
 }
@@ -75,8 +75,8 @@ impl TextView<'_> {
 }
 
 // The runs each node's text is in, by its marks' sources…
-fn by_node(marks: &[PaintMark]) -> HashMap<NodeId, Vec<usize>> {
-    let mut out: HashMap<NodeId, Vec<usize>> = HashMap::with_capacity(marks.len());
+fn by_node(marks: &[PaintMark]) -> FxHashMap<NodeId, Vec<usize>> {
+    let mut out: FxHashMap<NodeId, Vec<usize>> = FxHashMap::with_capacity_and_hasher(marks.len(), Default::default());
     for m in marks {
         for s in m.sources.iter() {
             let list = out.entry(s.node).or_default();
@@ -106,7 +106,7 @@ fn by_run(rows: &[TextRow], runs: usize) -> Vec<std::ops::Range<usize>> {
 // last.
 fn blanks(arena: &RealmArena, g: &TextView, inline_nids: &[f64]) -> Vec<Blank> {
     let mut out = Vec::new();
-    let mut lines: Option<std::collections::HashSet<u64>> = None;
+    let mut lines: Option<rustc_hash::FxHashSet<u64>> = None;
     for br in inline_nids.iter().filter_map(|&n| NodeId::from_i64(n as i64)) {
         let Some(n) = arena.get(br).filter(|n| n.is_html_named("br")) else { continue };
         let (Some(parent), Some(&[x, y, _, h])) = (n.parent, crate::geometry::laid_frags(arena, n).and_then(|f| f.first())) else { continue };

@@ -446,6 +446,7 @@ dependencies = [
  "resvg",
  "roxmltree 0.21.1",
  "rsa",
+ "rustc-hash",
  "rusty_racer",
  "rusty_vp9",
  "ryu-js",

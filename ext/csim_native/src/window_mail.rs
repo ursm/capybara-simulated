@@ -11,7 +11,7 @@
 // The host makes a window's mailbox with it and tells its isolate of it as each document boots (`setHostWindow`); it relays
 // nothing itself but a worker's post (`#broadcast`), whose isolate is a thread of its own.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -63,7 +63,7 @@ pub(crate) struct Mail {
 #[derive(Default)]
 struct Registry {
     next: u64,
-    of: HashMap<u64, Weak<Mail>>,
+    of: FxHashMap<u64, Weak<Mail>>,
 }
 static WINDOWS: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
 fn windows() -> MutexGuard<'static, Registry> {

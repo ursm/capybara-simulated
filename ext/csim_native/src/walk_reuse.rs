@@ -17,7 +17,7 @@
 //
 // Where the walk SPLICED a subtree back from the last pass (`Walk::splice`), it is the same by construction: kept, and
 // never compared.
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::layout::{ChunkRoot, InlineBox, Input, MeasureCache, Run, RunText};
 use crate::walk::{Extent, MathTable, Prior, Splice};
@@ -34,7 +34,7 @@ pub(crate) struct WalkReuse {
     pass: u64,
     next_id: u32,
     // The chunk ids in play, each by the pass that last placed it.
-    used: HashMap<u32, u64>,
+    used: FxHashMap<u32, u64>,
     // How many records the walks have spliced back rather than built (`Walk::splice`), and built afresh — for a spec, and
     // the perf gate's count of the walk's own work.
     pub(crate) spliced_records: u64,
@@ -49,7 +49,7 @@ pub(crate) struct WalkReuse {
 // What `WalkReuse::chunks` makes of a pass.
 #[derive(Default)]
 pub(crate) struct Pass {
-    pub(crate) roots: HashMap<usize, ChunkRoot>,
+    pub(crate) roots: FxHashMap<usize, ChunkRoot>,
     pub(crate) ends: Vec<usize>,
     pub(crate) ids: Vec<u32>,
 }
@@ -99,7 +99,7 @@ impl WalkReuse {
         let n = s.inputs.len();
         let mut same = vec![false; n];
         let mut ids = vec![0u32; n];
-        let mut roots = HashMap::new();
+        let mut roots = FxHashMap::default();
         // (…each record of a spliced subtree, by the one it was in the last pass)
         let mut spliced_from: Vec<Option<usize>> = vec![None; n];
         let spliced = s.spliced.iter().map(|sp| sp.n as u64).sum::<u64>();

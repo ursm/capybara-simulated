@@ -3,12 +3,12 @@
 // click, a key's activation, a script's requestSubmit), which no entry here stands for. Kept by the button, let go of
 // with it, and by the submission it is for.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, NodeId, RealmArena};
 
 #[derive(Default)]
-pub(crate) struct SelectedCoordinates(HashMap<NodeId, (i32, i32)>);
+pub(crate) struct SelectedCoordinates(FxHashMap<NodeId, (i32, i32)>);
 
 impl SelectedCoordinates {
     pub(crate) fn is_empty(&self) -> bool {

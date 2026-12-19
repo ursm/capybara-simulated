@@ -6,7 +6,7 @@
 // active and enabled — destroys it and runs its close action (a dialog closed, a popover hidden, a `close` fired). The
 // actions' events are the bindings' (`hostSteps.fireSimpleEvent`); everything they decide is here.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{dom, realm_id, NodeId, RealmArena};
 
@@ -32,12 +32,12 @@ pub(crate) struct Manager {
     groups: Vec<Vec<u64>>,
     allowed: usize,
     next_allows: bool,
-    watchers: HashMap<u64, Watcher>,
+    watchers: FxHashMap<u64, Watcher>,
 }
 
 impl Default for Manager {
     fn default() -> Self {
-        Manager { groups: Vec::new(), allowed: 1, next_allows: true, watchers: HashMap::new() }
+        Manager { groups: Vec::new(), allowed: 1, next_allows: true, watchers: FxHashMap::default() }
     }
 }
 

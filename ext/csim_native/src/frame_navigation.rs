@@ -8,7 +8,7 @@
 // URL's a `location` navigation took a reference to before the page could revoke it. The container's, whatever
 // document it is in or whether it is in one: a frame moved keeps its navigation.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, realm_id, utf16_arg, utf16_value, NodeId, RealmArena};
 
@@ -208,10 +208,10 @@ pub(crate) enum HostNavigation {
     Submit { request: v8::Global<v8::Value>, source: i32, referrer: (String, String), held: bool },
 }
 
-type Hosted = HashMap<NodeId, (u64, HostNavigation)>;
+type Hosted = FxHashMap<NodeId, (u64, HostNavigation)>;
 
 #[derive(Default)]
-pub(crate) struct FrameNavigations(HashMap<NodeId, FrameNavigation>, Plans);
+pub(crate) struct FrameNavigations(FxHashMap<NodeId, FrameNavigation>, Plans);
 
 // Each form's last plan — the order it was planned in — with the container it plans for: an interactive submission
 // supersedes it on whichever navigable it was for.
@@ -221,7 +221,7 @@ struct Plans {
     deferrals: u32,
     // (…the load runs' numbers, `LoadRun::id`)
     load_runs: u32,
-    last: HashMap<NodeId, (u64, NodeId)>,
+    last: FxHashMap<NodeId, (u64, NodeId)>,
     // The host's navigations as a flush of the page's due tasks began, and those the tasks planned
     // (navigation_plan.rs `flushBegin`).
     saved: Option<Hosted>,
@@ -354,7 +354,7 @@ impl RealmArena {
     // The frames in the documents of realms `parents` whose navigables exist but have no realm made — an `about:blank`
     // frame no script has looked into — which an activation of those documents reaches all the same.
     pub(crate) fn unbuilt_frames(&self, parents: &[i32]) -> Vec<NodeId> {
-        let parents: std::collections::HashSet<i32> = parents.iter().copied().collect();
+        let parents: rustc_hash::FxHashSet<i32> = parents.iter().copied().collect();
         let ready = |nav: &FrameNavigation| nav.flags & CONTEXT_READY != 0;
         let in_parents = |c: NodeId| self.get(c).is_some_and(|n| parents.contains(&n.realm));
         self.frame_navigations.0.iter().filter(|&(&c, nav)| ready(nav) && in_parents(c) && self.frame_realm(c).is_none() && self.is_connected(c)).map(|(&c, _)| c).collect()

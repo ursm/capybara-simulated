@@ -77,6 +77,10 @@ zstd-safe = { version = "7", default-features = false, features = ["std"] }
 # The URL Standard's percent-decode (url_ops.rs: a `javascript:` URL's script).
 percent-encoding = "2"
 bitflags = "2"
+# The hasher of the maps and sets keyed by a node, an integer or an aggregate of those (FxHash, rustc's, which stylo
+# links in already): a NodeId is hashed in a couple of instructions where SipHash takes dozens. Text keys — which a
+# page writes, and could pick to collide — keep the standard library's keyed SipHash.
+rustc-hash = "2"
 # A stack of the layout's own (deep_stack.rs), whatever its caller's is: pure Rust.
 corosensei = "0.3"
 

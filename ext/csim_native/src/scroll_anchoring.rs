@@ -21,7 +21,8 @@
 // (text_geometry.rs): a scroller whose first visible content is bare text anchors to the block around it instead.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
@@ -36,7 +37,7 @@ use crate::walk::Side;
 // A realm's scroll anchors, and the suppression triggers fired since its last layout.
 #[derive(Default)]
 pub(crate) struct ScrollAnchors {
-    held: HashMap<NodeId, Anchor>,
+    held: FxHashMap<NodeId, Anchor>,
     triggers: RefCell<Triggers>,
 }
 // A scroller's anchor node, and where the last layout put its block-start edge: from its scroller's padding edge on that
@@ -55,7 +56,7 @@ struct Anchor {
 #[derive(Default)]
 struct Triggers {
     moved: HashSet<(NodeId, Option<usize>)>,
-    out_of_flow: HashSet<NodeId>,
+    out_of_flow: FxHashSet<NodeId>,
 }
 
 impl ScrollAnchors {

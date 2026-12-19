@@ -9,7 +9,7 @@
 // `style` attribute whose text can ask is parsed or written (`asks`), and where the engine was asked all the same.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use app_units::Au;
 use euclid::default::Size2D;
@@ -30,7 +30,7 @@ pub(crate) struct Containers {
     // What each element was answered with since it last came out another size — None where what it answers changed
     // (`styled`): whatever it was answered, its contents are to be styled again. (…any element a lookup passed, a
     // container or not: what it is says its style, which a traversal may be writing as it asks.)
-    answered: RefCell<HashMap<NodeId, Option<Answer>>>,
+    answered: RefCell<FxHashMap<NodeId, Option<Answer>>>,
     // Whether a style computed as it was read — under a `display: none`, of a `::placeholder` — asked a container the
     // document was not laid out to answer, none of its traversal's styles having asked one (`settle_read`).
     unanswered: Cell<bool>,
@@ -40,8 +40,8 @@ pub(crate) struct Containers {
     pub(crate) settling: bool,
     // …and the targets first styled in it, by this flush and by those before it: what they go from there is no style
     // they ever had, and starts no transition.
-    fresh: RefCell<HashSet<Target>>,
-    interim: HashSet<Target>,
+    fresh: RefCell<FxHashSet<Target>>,
+    interim: FxHashSet<Target>,
     // Whether a flush left what its styles make of the animations undone.
     pub(crate) owes_animations: Cell<bool>,
     // The arena and the clock the document was last settled at: while neither moves, nor the layout, it is settled.
@@ -123,7 +123,7 @@ impl Containers {
 
 // `tasks` as one change of style each: a target's before-change style the first one's, its after-change style the last's.
 pub(crate) fn joined(tasks: Vec<AnimationTask>) -> Vec<AnimationTask> {
-    let mut at: HashMap<Target, usize> = HashMap::new();
+    let mut at: FxHashMap<Target, usize> = FxHashMap::default();
     let mut out: Vec<AnimationTask> = Vec::with_capacity(tasks.len());
     for task in tasks {
         match at.entry(task.target()) {

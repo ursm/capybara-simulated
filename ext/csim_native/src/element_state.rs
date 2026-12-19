@@ -76,18 +76,18 @@ pub(crate) enum FormNamedItem {
 pub(crate) struct FormFacts {
     checked_groups: std::collections::HashSet<(Vec<u16>, Option<NodeId>)>,
     required_groups: std::collections::HashSet<(Vec<u16>, Option<NodeId>)>,
-    defaults: std::collections::HashMap<NodeId, NodeId>,
+    defaults: rustc_hash::FxHashMap<NodeId, NodeId>,
 }
 // Those facts per tree root, as of the arena's `mutations` count — and, from a second walk that reads them (a radio's
 // validity is its group's), the forms and fieldsets holding an invalid candidate for constraint validation.
 #[derive(Default)]
 pub(crate) struct FormFactsMemo {
     mutations: u64,
-    per_root: std::collections::HashMap<NodeId, FormFacts>,
+    per_root: rustc_hash::FxHashMap<NodeId, FormFacts>,
     // …and each form's named elements of a name asked (`form_named`): a form's every property read asks its named
     // getter, a builtin's name too once some control is named so.
     named: std::collections::HashMap<(NodeId, Vec<u16>), Vec<NodeId>>,
-    invalid_containers: std::collections::HashMap<NodeId, std::rc::Rc<std::collections::HashSet<NodeId>>>,
+    invalid_containers: rustc_hash::FxHashMap<NodeId, std::rc::Rc<rustc_hash::FxHashSet<NodeId>>>,
 }
 impl FormFactsMemo {
     pub(crate) fn clear(&mut self) {
@@ -823,7 +823,7 @@ impl RealmArena {
                 }
             }
         }
-        let mut set = std::collections::HashSet::new();
+        let mut set = rustc_hash::FxHashSet::default();
         self.find_in_tree(root, |c, n| {
             let control = matches!(&*n.local_name, "input" | "select" | "textarea" | "button")
                 || n.state & STATE_FORM_ASSOCIATED != 0;

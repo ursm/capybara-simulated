@@ -550,7 +550,7 @@ thread_local! {
     static FONTS: RefCell<Vec<Option<FontMetrics>>> = const { RefCell::new(Vec::new()) };
     static FONT_IDX: RefCell<HashMap<String, i32>> = RefCell::new(HashMap::new());
     // …and the faces setting capitals and synthesis, by the face and what was asked of it (`register_setting`).
-    static SETTINGS: RefCell<HashMap<(i32, Caps, bool, u64), i32>> = RefCell::new(HashMap::new());
+    static SETTINGS: RefCell<rustc_hash::FxHashMap<(i32, Caps, bool, u64), i32>> = RefCell::new(rustc_hash::FxHashMap::default());
     // The faces of a split a character asked for that no one has asked to load yet (`StackMember::wanted`).
     static WANTED: RefCell<Vec<(Wanted, bool)>> = const { RefCell::new(Vec::new()) };
     // Whether what is measured is a probe of the layout's own (`probing`), which asks for no face.

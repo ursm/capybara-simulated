@@ -7,7 +7,7 @@
 // naming nothing, which an abort skips and the registry lets go of as it grows. What stays with the bindings
 // (abort.js) is what is a JS value or a call: a signal's reason, its abort algorithms and the `abort` event.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{dom, realm_id, register, register_fast};
 
@@ -24,7 +24,7 @@ struct Signal {
 #[derive(Default)]
 struct Graph {
     next: u64,
-    of: HashMap<u64, Signal>,
+    of: FxHashMap<u64, Signal>,
 }
 
 impl Graph {
@@ -81,8 +81,8 @@ impl Graph {
         if order.len() <= 1 {
             return order;
         }
-        let aborted: std::collections::HashSet<u64> = order.iter().copied().collect();
-        let roots: std::collections::HashSet<u64> = order.iter().filter_map(|id| self.of.get(id)).flat_map(|s| s.roots.iter().copied()).collect();
+        let aborted: rustc_hash::FxHashSet<u64> = order.iter().copied().collect();
+        let roots: rustc_hash::FxHashSet<u64> = order.iter().filter_map(|id| self.of.get(id)).flat_map(|s| s.roots.iter().copied()).collect();
         for root in roots {
             if let Some(r) = self.of.get_mut(&root) {
                 r.dependents.retain(|d| !aborted.contains(d));
@@ -108,9 +108,9 @@ impl Graph {
 #[derive(Default)]
 pub(crate) struct AbortSignals {
     graph: Graph,
-    objects: HashMap<u64, v8::Weak<v8::Value>>,
+    objects: FxHashMap<u64, v8::Weak<v8::Value>>,
     // The realm each signal is of, which takes it with it.
-    realms: HashMap<u64, i32>,
+    realms: FxHashMap<u64, i32>,
     // The size at which the next sweep lets go of the collected signals: twice what the last one left.
     sweep_at: usize,
 }

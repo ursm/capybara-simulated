@@ -16,6 +16,7 @@
 // not modelled.)
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::canvas::Region;
 use crate::canvas_path::Ring;
@@ -745,8 +746,8 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         bitmap: bool,
     }
     let mut layers: Vec<(NodeId, bool)> = Vec::new();
-    let mut contents: HashMap<NodeId, Content> = HashMap::new();
-    fn content<'c>(layers: &mut Vec<(NodeId, bool)>, contents: &'c mut HashMap<NodeId, Content>, el: NodeId) -> &'c mut Content {
+    let mut contents: FxHashMap<NodeId, Content> = FxHashMap::default();
+    fn content<'c>(layers: &mut Vec<(NodeId, bool)>, contents: &'c mut FxHashMap<NodeId, Content>, el: NodeId) -> &'c mut Content {
         contents.entry(el).or_insert_with(|| {
             layers.push((el, true));
             Content { rows: Vec::new(), bitmap: false }

@@ -26,15 +26,15 @@
 // walk's counters lowered, a build's mark cleared — those begun since the entry was made (`MADE`, which the host reads
 // as it enters: `last_mark`), not one a script below it began, which another entry made and is under way still.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, realm_id, NodeId, RealmArena};
 
 #[derive(Default)]
 pub(crate) struct Walks {
-    open: HashMap<u32, Walk>,
+    open: FxHashMap<u32, Walk>,
     // …and the frames being built, each container with its build's number.
-    builds: HashMap<NodeId, u32>,
+    builds: FxHashMap<NodeId, u32>,
 }
 
 // The number of the last walk or build begun — one count across the process, which the host reads without entering an

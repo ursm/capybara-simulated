@@ -6,7 +6,8 @@
 // its object strongly, as a connection that may still fire events keeps its object alive (HTML §9.2.8 / WebSockets §7
 // "garbage collection"): an entry goes as its connection closes, or with its realm.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
 
 pub(crate) struct Entry {
     pub(crate) realm: i32,
@@ -22,7 +23,7 @@ pub(crate) struct Registry {
     // By key, in the order they were made.
     entries: BTreeMap<u64, Entry>,
     // The key of the entry each host id is the connection of.
-    by_host: HashMap<i32, u64>,
+    by_host: FxHashMap<i32, u64>,
 }
 
 impl Registry {

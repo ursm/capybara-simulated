@@ -80,7 +80,7 @@ struct Entry {
 pub(crate) struct Ranges {
     entries: Vec<Option<Entry>>,
     free: Vec<u32>,
-    by_node: std::collections::HashMap<NodeId, Vec<(u32, u8)>>,
+    by_node: rustc_hash::FxHashMap<NodeId, Vec<(u32, u8)>>,
     dead: Arc<Dead>,
     template: Option<v8::Global<v8::FunctionTemplate>>,
 }

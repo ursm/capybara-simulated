@@ -181,7 +181,7 @@ pub(crate) fn decode_stylesheet(bytes: &[u8], content_type: &str, link_charset: 
 #[derive(Default)]
 struct Decoders {
     next: u32,
-    live: std::collections::HashMap<(i32, u32), Decoder>,
+    live: rustc_hash::FxHashMap<(i32, u32), Decoder>,
 }
 
 fn decoders<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Decoders {

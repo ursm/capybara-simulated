@@ -4,14 +4,15 @@
 // userinfo). The host sends the requests; these say what they carry.
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 // A session's authentication entries: the `Authorization` value each origin accepted.
 #[derive(Default)]
 struct Entries(HashMap<String, String>);
 
-static REGISTRY: LazyLock<Mutex<(u64, HashMap<u64, Entries>)>> = LazyLock::new(Default::default);
-fn lock() -> MutexGuard<'static, (u64, HashMap<u64, Entries>)> {
+static REGISTRY: LazyLock<Mutex<(u64, FxHashMap<u64, Entries>)>> = LazyLock::new(Default::default);
+fn lock() -> MutexGuard<'static, (u64, FxHashMap<u64, Entries>)> {
     REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 

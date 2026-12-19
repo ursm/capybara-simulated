@@ -90,7 +90,7 @@ fn style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
 // referenced element down: the clones' own styling, which the engine does not make.
 thread_local! {
     static INSTANCE_STYLES: std::cell::Cell<*const crate::style::StyleEngine> = const { std::cell::Cell::new(std::ptr::null()) };
-    static RESOLVED: std::cell::RefCell<std::collections::HashMap<NodeId, Option<Arc<ComputedValues>>>> = Default::default();
+    static RESOLVED: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Option<Arc<ComputedValues>>>> = Default::default();
 }
 fn instance_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     let engine = INSTANCE_STYLES.get();
@@ -398,7 +398,7 @@ type PathCommands = style::ArcSlice<style::values::specified::svg_path::PathComm
 type PathGeometry = (std::rc::Rc<Subpaths>, Option<[f64; 4]>);
 #[derive(Default)]
 struct PathMemo {
-    by_commands: std::collections::HashMap<usize, (PathCommands, PathGeometry)>,
+    by_commands: rustc_hash::FxHashMap<usize, (PathCommands, PathGeometry)>,
     by_text: std::collections::HashMap<String, PathGeometry>,
 }
 thread_local! {

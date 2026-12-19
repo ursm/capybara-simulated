@@ -13,7 +13,8 @@
 // document the page traverses back to is made again with navigables of its own, which the nested histories its document
 // state kept from before are not (they still count their steps).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -241,13 +242,13 @@ struct Nested {
 struct State {
     entries: Vec<Entry>,
     // Each document state's nested histories, by its id: the session histories of the child navigables of its document.
-    docs: HashMap<u64, Vec<Nested>>,
+    docs: FxHashMap<u64, Vec<Nested>>,
     current: i64,
     // The navigables a traversal left at an entry other than the one the current step gives them — one whose target
     // entry's document was not made (a 204, a download): HTML "apply the history step" updates no such navigable, its
     // current entry the one it was at — by navigable, until a step gives it that entry again or it is navigated.
     // …each with the step it was at as it was held, which the navigables of its document are at with it.
-    held: HashMap<u32, (u64, i64)>,
+    held: FxHashMap<u32, (u64, i64)>,
     // The target name the top-level navigable was made with, before it has a document state of its own to hold it (a
     // window `window.open` named: HTML "create a new auxiliary browsing context"), which its first one takes.
     initial_name: Vec<u16>,
@@ -267,8 +268,8 @@ struct State {
 // …and the number of steps applied up to it (`Traversable::steps_applied`): one applied since — a traversal of the same
 // history its host steps applied — is not taken back with it.
 struct Stepping {
-    held: HashMap<u32, (u64, i64)>,
-    at: HashMap<u32, u64>,
+    held: FxHashMap<u32, (u64, i64)>,
+    at: FxHashMap<u32, u64>,
     before: i64,
     within: bool,
     applied: u64,
@@ -290,11 +291,11 @@ struct Applying {
     // canceled — the ones of them asked (whose navigation asks them no second time), and those whose navigation made no
     // document (a 204's, a download's): what the step comes to (`end_step`).
     frames: Vec<(u32, u64)>,
-    prompted: HashSet<u32>,
+    prompted: FxHashSet<u32>,
     none: Vec<u32>,
     // …those whose documents were made as it made them (`document_made`), and the navigables whose ongoing navigation
     // it is — "traversal", which it lets go of as it ends, and no other application's (`end_traversal_of_navs`).
-    made: HashSet<u32>,
+    made: FxHashSet<u32>,
     marks: Vec<u32>,
     moves: std::collections::VecDeque<Move>,
     stepping: Option<Stepping>,
@@ -389,26 +390,26 @@ struct Traversable {
     // The frames a traversal applied was to make the documents of, none made yet, by navigable: the entry each was at, the
     // step it was at, the one it goes to, and the number of the navigation making it, its ongoing one then — none held
     // by a navigation begun since (`made_no_document`).
-    late: HashMap<u32, (u64, i64, u64, Option<u64>)>,
+    late: FxHashMap<u32, (u64, i64, u64, Option<u64>)>,
     #[cfg(test)]
     fail_next: bool,
     steps_applied: u64,
     // Each frame's navigation under way, by its navigable — one at a time, a navigation begun ending the one before it
     // (HTML "navigate") — and the number the next one is given.
-    navigations: HashMap<u32, FrameNavigation>,
+    navigations: FxHashMap<u32, FrameNavigation>,
     navigation_tokens: u64,
     // The page's entry a navigation of its document leaves, noted as it commits another (navigation_commit.rs
     // `set_leaving`), which takes that document's controls' state as it unloads (`#take_leaving`) — and each of its
     // frames' a navigation of its document leaves, by that document's realm (`#leave_frame`, `#take_leaving_frame`).
     leaving: Option<u64>,
-    leaving_frames: HashMap<i32, u64>,
+    leaving_frames: FxHashMap<i32, u64>,
     // Each navigable's ongoing navigation (HTML "set the ongoing navigation"), by its number — the one record of it, every
     // way a navigation begins writing it: a location, hyperlink or form navigation planned, a `javascript:` URL's
     // (navigation_plan.rs), a frame's `src` (frame_navigation.rs), the host's own (navigate.rs, `begin_navigation`) —
     // one begun replacing the one before it, a traversal applied making it "traversal" (`go_to`). What a `javascript:`
     // URL's task (javascript_urls.rs `javascriptURLSource`) and a navigation waiting to be made again (one deferred on an
     // activating service worker: navigate.rs `defer`) are judged by.
-    ongoing: HashMap<u32, u64>,
+    ongoing: FxHashMap<u32, u64>,
     next_ongoing: u64,
     // The session history traversal queue (HTML §7.4.1.2): the traversals a page's `history` asked for, each applied as
     // its task runs, in order (`applyTraversal`) — and the token the next one is given.
@@ -683,7 +684,7 @@ impl State {
     }
 
     // …each navigable's current entry in it, by navigable.
-    fn current_entries(&self, build: u32) -> HashMap<u32, u64> {
+    fn current_entries(&self, build: u32) -> FxHashMap<u32, u64> {
         self.tree(build).into_iter().filter_map(|(nav, list, step, _)| Some((nav, self.current_of(nav, list, step)?.id))).collect()
     }
 
@@ -807,7 +808,7 @@ impl State {
     // it is at, whose document it shows, in place of that step's own, which it never went to.
     fn clear_forward(&mut self, build: u32) {
         let current = self.current;
-        let at: HashSet<u64> = self.tree(build).into_iter().filter_map(|(nav, list, step, _)| self.current_of(nav, list, step)).map(|e| e.id).collect();
+        let at: FxHashSet<u64> = self.tree(build).into_iter().filter_map(|(nav, list, step, _)| self.current_of(nav, list, step)).map(|e| e.id).collect();
         let keep = |list: &mut Vec<Entry>| {
             if let Some(i) = list.iter().position(|e| e.step > current && at.contains(&e.id)) {
                 list[i].step = current;
@@ -830,7 +831,7 @@ impl State {
         if self.held.is_empty() {
             return;
         }
-        let stands: HashSet<u32> = self
+        let stands: FxHashSet<u32> = self
             .tree(build)
             .into_iter()
             .filter(|&(nav, list, step, _)| {
@@ -847,7 +848,7 @@ impl State {
         if self.held.is_empty() {
             return;
         }
-        let moved: HashSet<u32> = self
+        let moved: FxHashSet<u32> = self
             .tree(build)
             .into_iter()
             .filter(|&(nav, list, step, _)| {
@@ -859,7 +860,7 @@ impl State {
     }
 
     fn collect_docs(&mut self) {
-        let mut live = HashSet::new();
+        let mut live = rustc_hash::FxHashSet::default();
         let mut lists = vec![self.entries.clone()];
         while let Some(list) = lists.pop() {
             for e in list {
@@ -1090,7 +1091,7 @@ impl Traversable {
     // Chrome and Firefox (measured 2026-10-31, the page's own and another window's alike) drop the later ones. (HTML
     // navigate's "a navigable that is currently traversing … ignored" is about navigations, not queued traversals.)
     fn take_due(&mut self, n: usize) -> Vec<Queued> {
-        let mut ended = HashSet::new();
+        let mut ended = rustc_hash::FxHashSet::default();
         let taken: Vec<Queued> = self.queued.drain(..n).filter(|q| !ended.contains(&q.source) && (!q.replaces || ended.insert(q.source))).collect();
         self.queued.retain(|q| !ended.contains(&q.source));
         taken
@@ -1153,7 +1154,7 @@ impl Traversable {
     fn begin_step(&mut self, step: i64, changes: &[Change]) -> (Vec<Move>, Stepping) {
         let build = self.build;
         let at = changes.iter().filter(|c| !c.2).filter_map(|&(nav, ..)| self.state.current_entry(nav, build).map(|e| (nav, e.id))).collect();
-        let from: HashMap<u32, String> = changes.iter().filter(|c| c.2).filter_map(|&(nav, ..)| self.state.current_entry(nav, build).map(|e| (nav, e.url.clone()))).collect();
+        let from: FxHashMap<u32, String> = changes.iter().filter(|c| c.2).filter_map(|&(nav, ..)| self.state.current_entry(nav, build).map(|e| (nav, e.url.clone()))).collect();
         let within = changes.iter().any(|c| c.2);
         self.steps_applied += 1;
         let stepping = Stepping { held: self.state.held.clone(), at, before: self.state.current, within, applied: self.steps_applied };
@@ -1211,9 +1212,9 @@ impl Traversable {
             changes,
             phase,
             frames: Vec::new(),
-            prompted: HashSet::new(),
+            prompted: FxHashSet::default(),
             none: Vec::new(),
-            made: HashSet::new(),
+            made: FxHashSet::default(),
             marks,
             moves: Default::default(),
             stepping: None,
@@ -1472,8 +1473,8 @@ pub(crate) struct SessionHistory {
     owned: std::cell::Cell<bool>,
 }
 
-static HISTORIES: LazyLock<Mutex<(u64, HashMap<u64, Weak<Mutex<Traversable>>>)>> = LazyLock::new(Default::default);
-fn histories() -> MutexGuard<'static, (u64, HashMap<u64, Weak<Mutex<Traversable>>>)> {
+static HISTORIES: LazyLock<Mutex<(u64, FxHashMap<u64, Weak<Mutex<Traversable>>>)>> = LazyLock::new(Default::default);
+fn histories() -> MutexGuard<'static, (u64, FxHashMap<u64, Weak<Mutex<Traversable>>>)> {
     HISTORIES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

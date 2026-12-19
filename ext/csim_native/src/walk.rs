@@ -20,6 +20,7 @@ mod grid;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use style::computed_values::{
     box_sizing::T as BoxSizing, clear::T as Clear, direction::T as Direction, float::T as Float, hyphens::T as Hyphens,
@@ -379,7 +380,7 @@ pub(crate) struct Prior {
     pub(crate) extents: Vec<Extent>,
     pub(crate) anon: Vec<[f64; 4]>,
     pub(crate) inline_nids: Vec<f64>,
-    pub(crate) by_nid: HashMap<u64, usize>,
+    pub(crate) by_nid: FxHashMap<u64, usize>,
     pub(crate) ends: Vec<usize>,
     pub(crate) ids: Vec<u32>,
     pub(crate) reach: Vec<crate::walk_reuse::Reach>,
@@ -477,20 +478,20 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         math_index: &mut maths.index,
         inlines: Vec::new(),
         entries: Vec::new(),
-        rec_index: HashMap::new(),
+        rec_index: FxHashMap::default(),
         root,
         saw_float: (false, false),
         entry_el: Vec::new(),
-        inline_of: HashMap::new(),
+        inline_of: FxHashMap::default(),
         inline_cbs: Vec::new(),
-        collapse: HashMap::new(),
+        collapse: FxHashMap::default(),
         anon: Vec::new(),
         extents: Vec::new(),
         prior,
         attempts: 0,
         spliced: Vec::new(),
         root_font_size: None,
-        holds_block: RefCell::new(HashMap::new()),
+        holds_block: RefCell::new(FxHashMap::default()),
     };
     let done = walk.root(root).and_then(|()| walk.resolve_inline_cbs());
     // (…the generated boxes it met that render with no node to name them by: made, and the pass walked again)
@@ -554,16 +555,16 @@ struct Generated<'a> {
 #[derive(Default)]
 struct GeneratedState<'a> {
     // Each element resolved so far, with its rendering boxes, `::before` and `::after`…
-    of: HashMap<NodeId, [Option<NodeId>; 2]>,
+    of: FxHashMap<NodeId, [Option<NodeId>; 2]>,
     // …and each box's element, which of the two it is, and its text (none for an empty one).
-    boxes: HashMap<NodeId, (NodeId, usize, Option<NodeId>)>,
+    boxes: FxHashMap<NodeId, (NodeId, usize, Option<NodeId>)>,
     texts: Vec<&'a crate::dom::NodeData>,
     // The boxes that render with no slot made for them yet — none to name the record by — each its element and which
     // (0 before, 1 after).
     unlinked: Vec<(NodeId, usize)>,
     // Each `<img>` and image button resolved so far, with the node of the text it renders instead of an image
     // (`fallback_text`) — its one child, as no tree says — or none where it renders no such text.
-    alts: HashMap<NodeId, Option<NodeId>>,
+    alts: FxHashMap<NodeId, Option<NodeId>>,
 }
 const GENERATED_TEXT: u32 = u32::MAX;
 pub(crate) const PSEUDOS: [style::selector_parser::PseudoElement; 2] =
@@ -698,18 +699,18 @@ struct Walk<'a> {
     inlines: Vec<InlineBox>,
     entries: Vec<InlineBox>,
     // Each element's record, for an out-of-flow box to name its containing block by.
-    rec_index: HashMap<NodeId, i32>,
+    rec_index: FxHashMap<NodeId, i32>,
     // The pass root, and whether a float has been placed on the left / right in the formatting context the walk is in.
     root: NodeId,
     saw_float: (bool, bool),
     // The element each gathered entry is of, each tabled inline box's entry by element, and the out-of-flow records whose
     // containing block is an inline box (`layout::CB_INLINE`), named by its entry once the pass has tabled it.
     entry_el: Vec<NodeId>,
-    inline_of: HashMap<NodeId, usize>,
+    inline_of: FxHashMap<NodeId, usize>,
     inline_cbs: Vec<(i32, NodeId)>,
     // A collapsing table's cells, each with the half-borders the grid resolved for it (`ensureCollapseBorders`), top
     // right bottom left: what its record carries in place of its own borders.
-    collapse: HashMap<NodeId, [f64; 4]>,
+    collapse: FxHashMap<NodeId, [f64; 4]>,
     // The ANONYMOUS cells and items the pass holds, each by its record — which kind (1 a table's cell, 2 a flex or grid
     // container's item), its container, and which of the container's anonymous ones it is: what names it to the JS
     // side, whose memoised object it is (`tableGrid` / `boxItems`).
@@ -725,7 +726,7 @@ struct Walk<'a> {
     spliced: Vec<Splice>,
     root_font_size: Option<f64>,
     // Which inline boxes hold a block-level one (`holds_block_level`), asked of each by every box up and down from it.
-    holds_block: RefCell<HashMap<NodeId, bool>>,
+    holds_block: RefCell<FxHashMap<NodeId, bool>>,
 }
 
 // An alignment keyword as the walk reads it: `safe` / `unsafe` dropped, `first baseline` the baseline.
@@ -3431,7 +3432,7 @@ impl<'a> Walk<'a> {
         for g in grid.groups.iter().filter(|g| g.first < 0) {
             self.table_part(g.el, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
         }
-        let mut starts = HashMap::new();
+        let mut starts = rustc_hash::FxHashMap::default();
         let mut at = 0;
         for &col in &grid.columns {
             let end = at + span_attr(self.node(col).get_attr("span"), 1);
@@ -3508,7 +3509,7 @@ impl<'a> Walk<'a> {
             grp_bot[g.last as usize] = sides[B];
         }
         let mut col_b = vec![[0.0f64; 4]; n];
-        let mut col_start: HashMap<NodeId, usize> = HashMap::new();
+        let mut col_start: FxHashMap<NodeId, usize> = FxHashMap::default();
         let mut at = 0usize;
         for &col in &grid.columns {
             col_start.insert(col, at);
@@ -3957,7 +3958,7 @@ impl<'a> Walk<'a> {
     // Each row's cells placed in the grid (`placeCells`): a column past those rows above still take, a `colspan` capped
     // at `limit`, a `rowspan` at its group's last row (`rowspan=0` fills it). Whether any spans.
     fn place_cells(&self, grid: &mut TableGrid, limit: usize) -> bool {
-        let mut taken: Vec<std::collections::HashSet<usize>> = vec![Default::default(); grid.rows.len()];
+        let mut taken: Vec<rustc_hash::FxHashSet<usize>> = vec![Default::default(); grid.rows.len()];
         let mut spanned = false;
         let n_rows = grid.rows.len();
         for r in 0..n_rows {

@@ -8,6 +8,7 @@
 // document's, which the window's next page lets go of. The isolate's own store (blob_urls.rs) holds the blob.
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
@@ -25,9 +26,9 @@ struct Entry {
 
 // (…each window's entries, and the session — the Capybara session's storage partition — it belongs to: another
 // window's URL is resolved or revoked across that session's windows alone, never another session's)
-type Windows = HashMap<u64, HashMap<String, Entry>>;
+type Windows = FxHashMap<u64, HashMap<String, Entry>>;
 static REGISTRY: LazyLock<Mutex<Windows>> = LazyLock::new(Default::default);
-static SESSIONS: LazyLock<Mutex<HashMap<u64, u64>>> = LazyLock::new(Default::default);
+static SESSIONS: LazyLock<Mutex<FxHashMap<u64, u64>>> = LazyLock::new(Default::default);
 fn session_of(window: u64) -> Option<u64> {
     SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&window).copied()
 }

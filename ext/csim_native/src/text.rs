@@ -7,6 +7,7 @@
 // baselines from its `BASE` table where it has one.
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use harfrust::{Direction, Feature, ShapeOptions, ShaperData, Tag, UnicodeBuffer};
@@ -94,7 +95,7 @@ fn fallback(pattern: String) -> Option<Arc<Face>> {
 // where `own` sets it still, by its `.notdef`. (…a full-width character is asked for once per 256 code points: a page of
 // Japanese text has a thousand, of one face)
 fn fallback_for(own: &Face, c: char, presentation: &str) -> Option<Arc<Face>> {
-    static WIDE: OnceLock<Mutex<HashMap<u32, Arc<Face>>>> = OnceLock::new();
+    static WIDE: OnceLock<Mutex<FxHashMap<u32, Arc<Face>>>> = OnceLock::new();
     // (…what the shaper sets by another character the face has: a space of some width, a NON-BREAKING HYPHEN)
     let shaped = c.is_whitespace() || (c == '\u{2011}' && own.maps('\u{2010}'));
     // (…a pictograph in its emoji presentation is the colour emoji face's, whatever the text's own maps: Chrome and Firefox)

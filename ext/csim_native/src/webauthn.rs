@@ -15,7 +15,7 @@
 // ES256 is the one algorithm these authenticators make keys of (a request for no other is one they refuse), and they
 // attest a credential with its own key: `packed` self attestation (§8.2), or `none`.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -123,8 +123,8 @@ struct Session {
 static LAST_AUTHENTICATOR: AtomicU64 = AtomicU64::new(0);
 static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
 
-static SESSIONS: LazyLock<Mutex<HashMap<u64, Session>>> = LazyLock::new(Default::default);
-fn sessions() -> MutexGuard<'static, HashMap<u64, Session>> {
+static SESSIONS: LazyLock<Mutex<FxHashMap<u64, Session>>> = LazyLock::new(Default::default);
+fn sessions() -> MutexGuard<'static, FxHashMap<u64, Session>> {
     SESSIONS.lock().unwrap_or_else(|e| e.into_inner())
 }
 // A session's forgotten (its storage cleared).

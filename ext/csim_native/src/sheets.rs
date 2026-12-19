@@ -97,10 +97,10 @@ pub(crate) struct RuleRef {
 #[derive(Default)]
 pub(crate) struct SheetStore {
     // By id — never one used before, so an id the page side kept past a reset (or a drop) names no other sheet.
-    sheets: std::collections::HashMap<u32, StoredSheet>,
+    sheets: rustc_hash::FxHashMap<u32, StoredSheet>,
     next_id: u32,
     // The rules CSSOM objects name, by handle — never one used before, as a sheet's id — until the object goes.
-    rules: std::collections::HashMap<u32, RuleRef>,
+    rules: rustc_hash::FxHashMap<u32, RuleRef>,
     next_rule: u32,
     pending: RefCell<Vec<PendingImport>>,
     // The URLs of the `@import`ed sheets whose response was no CORS-same-origin one (`import`): a sheet made of one is

@@ -15,6 +15,7 @@
 // (`RealmArena::sheet_requests`) until it goes; a realm's own (`RealmSheets`) until its page goes (`forget`).
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 use crate::dom::{realm, NodeId};
@@ -34,7 +35,7 @@ pub(crate) struct Owner {
 pub(crate) struct SheetRequest {
     sheet_gen: u32,
     integrity: String,
-    verdicts: HashMap<u32, u32>,
+    verdicts: FxHashMap<u32, u32>,
     // (…the preload it took, by request — `"{plan & PLAN_REQUEST} {url}"` — None for a network error)
     preload: Option<(String, Option<Rc<crate::preload_map::Response>>)>,
     // (…a controlling service worker's answers, by request: none where it let the request through)
@@ -62,8 +63,8 @@ pub(crate) struct RealmSheets {
     // A `<link>`'s fetch of its sheet under way, begun as it was connected (`fetch_begin`): the host's slot, by owner —
     // and the owners whose fetch its document's abort cancelled (`fetches_abort`).
     // (…each its slot, its request — `"{plan & PLAN_REQUEST} {url}"` — and when its response comes in on the clock)
-    flights: HashMap<NodeId, (u32, String, f64)>,
-    cancelled: std::collections::HashSet<NodeId>,
+    flights: FxHashMap<NodeId, (u32, String, f64)>,
+    cancelled: rustc_hash::FxHashSet<NodeId>,
     // …and an `@import`'s fetch under way, by request — `"{plan & PLAN_REQUEST} {url}"` — whoever's sheet asked for it
     // first (`resolve_imports`): its slot, and when its response comes in on the clock.
     import_flights: HashMap<String, (u32, f64)>,
@@ -75,7 +76,7 @@ pub(crate) struct RealmSheets {
     // failure theirs both, and a second for a link made once they had let it go — csim-bench wk65 `G9` – `G11`).
     import_answers: HashMap<String, v8::Global<v8::Value>>,
     // …and the `@import` tree of an owner's sheet as it was last made, which its load waits for (`imports_due`).
-    trees: HashMap<NodeId, ImportTree>,
+    trees: FxHashMap<NodeId, ImportTree>,
     encodings: HashMap<String, &'static str>,
     answers: HashMap<String, Option<v8::Global<v8::Value>>>,
     blob_texts: HashMap<String, Option<String>>,

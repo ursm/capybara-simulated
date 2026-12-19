@@ -12,7 +12,7 @@ use crate::style::StyleEngine;
 use crate::clip_path::ClippedOff;
 use crate::geometry::{box_style, flat_parent, laid, laid_frags, laid_out_box, transform_chain, M4};
 use crate::walk::WalkDisplay;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use style::properties::ComputedValues;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
@@ -42,13 +42,13 @@ pub(crate) struct Painting<'a> {
     // The realm's style engine, where it has one: what an element's animations and its `::backdrop` are asked of.
     engine: Option<&'a StyleEngine>,
     stacking_animated: Vec<String>,
-    order: HashMap<NodeId, f64>,
+    order: FxHashMap<NodeId, f64>,
     preorder: Vec<NodeId>,
     // …the index past each box's subtree in `preorder`.
     ends: Vec<usize>,
-    chains: HashMap<NodeId, Chain>,
+    chains: FxHashMap<NodeId, Chain>,
     // …and each box's painted rect, as an occlusion test found it (`painted_rect`).
-    painted: HashMap<NodeId, Option<[f64; 4]>>,
+    painted: FxHashMap<NodeId, Option<[f64; 4]>>,
     // …and whether each box is SKIPPED (rendered.rs `Skipped`), by its place in `preorder`: laid out, but hit not at all,
     // and hiding nothing — found on the walk that orders them, its parent's answer carried down.
     skipped: Vec<bool>,
@@ -60,7 +60,7 @@ impl<'a> Painting<'a> {
             arena,
             engine,
             stacking_animated: STACKING_ANIMATED.iter().map(|p| p.to_string()).collect(),
-            order: HashMap::new(), preorder: Vec::new(), ends: Vec::new(), chains: HashMap::new(), painted: HashMap::new(),
+            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), chains: FxHashMap::default(), painted: FxHashMap::default(),
             skipped: Vec::new()
         };
         if let Some(root) = arena.layout_root {

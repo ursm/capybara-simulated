@@ -7,7 +7,8 @@
 // is the realm the container node is in — the one it was adopted into. The realms themselves are the host's, which
 // tells this side which realm a container's navigable is in (`setFrameRealm`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::dom::{nid_arg, realm_id, record, utf16_arg, NodeId, RealmArena};
 
@@ -37,31 +38,31 @@ struct Child {
 
 #[derive(Default)]
 pub(crate) struct Navigables {
-    children: HashMap<NodeId, Child>,
+    children: FxHashMap<NodeId, Child>,
     made: u32,
     // Each nested realm's container — kept once the container's navigable is gone (its container left its document): a
     // window whose browsing context is discarded is no top-level one, its name '' and not to be set.
-    containers: HashMap<i32, NodeId>,
+    containers: FxHashMap<i32, NodeId>,
     // …and, a frame's document navigated away from, the container of the navigable it was of: what a WindowProxy of its
     // window answers for from then on (`realm_now`) — let go of with the container.
-    succeeded: HashMap<i32, NodeId>,
+    succeeded: FxHashMap<i32, NodeId>,
     // Each nested realm's top-level realm, as it was when the realm became its container's navigable's: its document's
     // environment's top-level origin is that one's, whatever becomes of its container after (HTML "top-level origin").
-    tops: HashMap<i32, i32>,
+    tops: FxHashMap<i32, i32>,
     // …and the realm its container's document was in then: its parent's, whatever is made of the container or of the
     // navigable after — a navigation the frame begins unlinks it while its document still unloads.
-    parents: HashMap<i32, i32>,
+    parents: FxHashMap<i32, i32>,
     // …the navigable it was the active document of (`Child::id`), kept likewise — its session history the one its
     // navigations record in — and those whose document was the first their navigable had (its initial about:blank, where
     // it is about:blank: HTML "navigate" replaces the entry of one).
-    navigable_ids: HashMap<i32, u32>,
-    firsts: HashSet<i32>,
+    navigable_ids: FxHashMap<i32, u32>,
+    firsts: FxHashSet<i32>,
     // The focus (HTML "focused area of the top-level traversable"), as a document holds its part: the child navigable
     // whose container its focused area is, for each realm's document where it is one (`Child::id`) — a frame that
     // navigates holding it on in its next document — and the top-level traversable with system focus, by its window
     // key: the page's until a window of its takes it, its opener's when that one is discarded (`discard_window`), the
     // page's where that is gone too.
-    focused_child: HashMap<i32, u32>,
+    focused_child: FxHashMap<i32, u32>,
     system_focus: i32,
     // …which it has lost to the user agent's own controls: sequential navigation went past the top document's last
     // focusable area (HTML §6.6.5: "the user agent should transfer focus to its own controls"), its focus chain empty
@@ -73,52 +74,52 @@ pub(crate) struct Navigables {
     entry: Option<i32>,
     // The page's session history (`history`: its number in session_history.rs `HISTORIES`, the host's to say, 0 none).
     pub(crate) history: u64,
-    documents: HashMap<i32, NodeId>,
+    documents: FxHashMap<i32, NodeId>,
     // The windows `window.open` made in this isolate (auxiliary browsing contexts, top-level ones), which the page's
     // event loop — realm 0's — steps with its own, as it does its frames', in the order they were made; none discarded.
     windows: Vec<i32>,
     // Each such window by its KEY — the realm of its first document, which a document it navigates to replaces (a new
     // realm) while the window stays the one window: what a reference to it held across the navigation still asks about
     // — and its realm now.
-    window_keys: HashMap<i32, i32>,
-    window_realms: HashMap<i32, i32>,
+    window_keys: FxHashMap<i32, i32>,
+    window_realms: FxHashMap<i32, i32>,
     // …the browsing context whose document made each: its "one permitted sandboxed navigator", which may navigate it
     // though its sandboxing lets it navigate no other top-level traversable — and its `opener` — a window's by its key,
     // which outlives the documents it navigates to, a frame's or the page's by its realm (`opener_now`).
-    openers: HashMap<i32, i32>,
+    openers: FxHashMap<i32, i32>,
     // …and, a frame's document having made it, that frame's navigable, which outlives the realm of the document it had
     // then (`opener_now`).
-    frame_openers: HashMap<i32, u32>,
+    frame_openers: FxHashMap<i32, u32>,
     // …and the opener a `window.open` gave a child navigable it chose (`set_opener`), by that navigable: the opener as
     // `openers` has one, and its navigable where it is a frame's.
-    child_openers: HashMap<u32, (i32, Option<u32>)>,
+    child_openers: FxHashMap<u32, (i32, Option<u32>)>,
     // …which a script may close, as no other top-level traversable (HTML "script-closable": one a script created), and
     // those it has: their proxies reporting them closed at once, stepped until the task the close queued discards them
     // (`discard_window`), their realms lingering inert after.
-    opened: HashSet<i32>,
-    closed: HashSet<i32>,
+    opened: FxHashSet<i32>,
+    closed: FxHashSet<i32>,
     // …and the session history of each, its own top-level traversable's (session_history.rs), made as it is first
     // stepped and gone as it is discarded: what its `history` traverses and its `length` counts.
-    window_histories: HashMap<i32, crate::session_history::SessionHistory>,
+    window_histories: FxHashMap<i32, crate::session_history::SessionHistory>,
     // The windows whose page disowned their opener (`opener = null`): theirs is null from then on (HTML "disown its
     // opener").
-    disowned: HashSet<i32>,
+    disowned: FxHashSet<i32>,
     // The realms whose contexts are disposed — or being disposed: neutered (`neuterRealm`) on the way — and not yet
     // dropped: a child navigable whose container is in the document of one, or whose active document is one's, is
     // stepped and counted no more — though it keeps its realm, so a `contentWindow` read of a frame in a discarded
     // document stays null. How many there are the bindings read with no call (`discardedRealms`): none is the common
     // page's, whose `defaultView` reads ask nothing more.
-    discarded: HashSet<i32>,
+    discarded: FxHashSet<i32>,
     discarded_count: crate::dom::SharedWord,
     // The realms whose documents are being unloaded now — their beforeunload / pagehide / unload firing (HTML's
     // "unload counter" above 0): a navigation of their navigable is ignored meanwhile ("navigate" step 13), so a
     // teardown handler re-navigating its own frame neither tears it down again nor wins over the navigation unloading it.
-    pub(crate) unloading: HashSet<i32>,
+    pub(crate) unloading: FxHashSet<i32>,
     // …and those whose documents are being asked whether they may be unloaded — their beforeunload firing, the unload
     // counter raised as well ("check if unloading is canceled"), a navigation ignored as above — but not unloaded yet:
     // a frame of one re-navigated from it is asked itself, where a frame of one being unloaded was asked with it. Each
     // whether it is asked as a traversal applies its step (`session_history_takes`).
-    pub(crate) prompting: HashMap<i32, bool>,
+    pub(crate) prompting: FxHashMap<i32, bool>,
     // …and the walks over a document's tree that raise them (unload_walks.rs).
     pub(crate) walks: crate::unload_walks::Walks,
     // How many realms some realm's event loop steps with its own — child navigables with a realm their active document
@@ -132,12 +133,12 @@ pub(crate) struct Navigables {
     // over still, and its container: one whose next document no build is coming for (a frame built when it is next
     // touched) is made as a WindowProxy of it is used, as its container's `contentWindow` read makes it. How many, the
     // bindings read with no call (`parkedNavigables`): none, the common page's, keeps a proxy's trap a load of a word.
-    parked: HashMap<i32, NodeId>,
+    parked: FxHashMap<i32, NodeId>,
     parked_count: crate::dom::SharedWord,
     // …and the last realms of those destroyed so, no document after it made: a WindowProxy over one reads its browsing
     // context discarded (`lost_navigable`), as a removed frame's does — those not yet dropped from every realm's
     // WindowProxies (`take_lost`) as well.
-    lost: HashSet<i32>,
+    lost: FxHashSet<i32>,
     newly_lost: Vec<i32>,
 }
 
@@ -180,7 +181,7 @@ impl RealmArena {
         self.event_loop.changed();
         // (…and the navigables between two documents, their containers in a live document)
         let nav = &self.navigables;
-        let parked: HashMap<i32, NodeId> = nav
+        let parked: FxHashMap<i32, NodeId> = nav
             .children
             .iter()
             .filter(|&(&c, child)| child.realm.is_none() && self.get(c).is_some_and(|n| !nav.discarded.contains(&n.realm)))
@@ -525,7 +526,7 @@ impl RealmArena {
     // The realms of realm `realm`'s descendant navigables' active documents — its frames', theirs, … — in no order:
     // never a window `window.open` made, which is a top-level one.
     pub(crate) fn descendant_realms(&self, realm: i32) -> Vec<i32> {
-        let mut by_parent: HashMap<i32, Vec<i32>> = HashMap::new();
+        let mut by_parent: FxHashMap<i32, Vec<i32>> = FxHashMap::default();
         for (&c, child) in &self.navigables.children {
             if let (Some(parent), Some(r)) = (self.get(c).map(|n| n.realm), self.stepped_realm(c, child)) {
                 by_parent.entry(parent).or_default().push(r);
@@ -555,8 +556,8 @@ impl RealmArena {
         }
         // (…placed by a walk of the document's shadow-including tree: a host, its shadow tree, then its children — one
         // in no tree of the document, which leaves its navigable, after them in the order it was made)
-        let containers: HashSet<NodeId> = found.iter().map(|&(c, _)| c).collect();
-        let mut place: HashMap<NodeId, usize> = HashMap::with_capacity(found.len());
+        let containers: FxHashSet<NodeId> = found.iter().map(|&(c, _)| c).collect();
+        let mut place: FxHashMap<NodeId, usize> = FxHashMap::with_capacity_and_hasher(found.len(), Default::default());
         let mut stack: Vec<NodeId> = self.realm_document(realm).into_iter().collect();
         while let Some(id) = stack.pop() {
             let Some(n) = self.get(id) else { continue };
@@ -981,7 +982,7 @@ impl RealmArena {
     // those made in its own, the order they are disposed in.
     pub(crate) fn realms_made_under(&self, realm: i32) -> Vec<i32> {
         let nav = &self.navigables;
-        let mut made: HashMap<i32, Vec<i32>> = HashMap::new();
+        let mut made: FxHashMap<i32, Vec<i32>> = FxHashMap::default();
         for (&r, &p) in &nav.parents {
             if !nav.discarded.contains(&r) {
                 made.entry(p).or_default().push(r);

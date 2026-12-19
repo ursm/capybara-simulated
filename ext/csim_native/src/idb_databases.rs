@@ -9,6 +9,7 @@
 // requests and events, a transaction's state between its events and its requests' order, key conversion and key paths.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use rustc_hash::FxHashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use crate::agents::{agent_of, tell};
@@ -41,7 +42,7 @@ struct Upgrade {
     tx: u32,
     version: f64,
     stores: BTreeMap<Name, u32>,
-    saved: HashMap<u32, Store>,
+    saved: FxHashMap<u32, Store>,
     made: Vec<u32>,
 }
 
@@ -132,13 +133,13 @@ const STARTED: u32 = 8;
 #[derive(Default)]
 pub(crate) struct Registry {
     next: u32,
-    pub(crate) stores: HashMap<u32, Store>,
+    pub(crate) stores: FxHashMap<u32, Store>,
     databases: HashMap<DbKey, Database>,
     queues: HashMap<DbKey, VecDeque<Pending>>,
-    connections: HashMap<u32, Connection>,
-    transactions: HashMap<u32, Transaction>,
+    connections: FxHashMap<u32, Connection>,
+    transactions: FxHashMap<u32, Transaction>,
     // (…the cursors the transactions opened, each gone with its transaction: idb.rs `Cursor`)
-    pub(crate) cursors: HashMap<u32, crate::idb::Cursor>,
+    pub(crate) cursors: FxHashMap<u32, crate::idb::Cursor>,
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| Mutex::new(Registry::default()));

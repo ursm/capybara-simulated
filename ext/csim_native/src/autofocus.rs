@@ -4,17 +4,17 @@
 // candidates in turn (`autofocus_next`; focus_update.rs `flush_autofocus_candidates`, which asks which navigable a
 // candidate's document is in, and whether it can take focus, and asks again where one cannot).
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, NodeId, NodeKind, RealmArena};
 
 #[derive(Default)]
 pub(crate) struct Autofocus {
     // By top-level document: its candidates, and whether its autofocus is processed.
-    docs: HashMap<NodeId, (Vec<NodeId>, bool)>,
+    docs: FxHashMap<NodeId, (Vec<NodeId>, bool)>,
     // …and those owed a flush since their candidates last changed — a rendering update to come for them, which a page
     // with nothing else pending runs.
-    pending: std::collections::HashSet<NodeId>,
+    pending: rustc_hash::FxHashSet<NodeId>,
     // Whether any element has ever carried `autofocus` — no insertion need ask before one has, in whichever realm — and
     // the buffer every realm's bindings read that from without a call (`autofocusSeen`, a view each).
     seen: bool,

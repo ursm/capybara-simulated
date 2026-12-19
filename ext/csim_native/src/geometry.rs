@@ -109,10 +109,10 @@ pub(crate) fn laid_frags<'a>(arena: &RealmArena, node: &'a crate::dom::NodeData)
 #[derive(Default)]
 pub(crate) struct Memo {
     epoch: u64,
-    chains: std::collections::HashMap<NodeId, Option<M4>>,
-    below: std::collections::HashMap<NodeId, [f64; 2]>,
+    chains: rustc_hash::FxHashMap<NodeId, Option<M4>>,
+    below: rustc_hash::FxHashMap<NodeId, [f64; 2]>,
     boxes_epoch: u64,
-    extents: std::collections::HashMap<NodeId, Extent>,
+    extents: rustc_hash::FxHashMap<NodeId, Extent>,
 }
 fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
     let mut memo = arena.geometry_memo.borrow_mut();
@@ -353,7 +353,7 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
             node.anon_boxes = None;
         }
     }
-    let mut anon_of: std::collections::HashMap<NodeId, Vec<[f64; 4]>> = std::collections::HashMap::new();
+    let mut anon_of: rustc_hash::FxHashMap<NodeId, Vec<[f64; 4]>> = rustc_hash::FxHashMap::default();
     for &[record, _, container, _] in anon {
         if let (Some(b), Some(container)) = (laid.boxes.get(record as usize), nid(container)) {
             anon_of.entry(container).or_default().push([b.x, b.y, b.w, b.h]);

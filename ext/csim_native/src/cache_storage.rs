@@ -11,6 +11,7 @@
 // both opaque here.
 
 use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -42,7 +43,7 @@ struct Cache {
 #[derive(Default)]
 struct StorageKeyCaches {
     names: Vec<(Vec<u16>, u32)>,
-    caches: HashMap<u32, Cache>,
+    caches: FxHashMap<u32, Cache>,
 }
 
 static REGISTRY: LazyLock<Mutex<HashMap<(u64, String), StorageKeyCaches>>> = LazyLock::new(Default::default);

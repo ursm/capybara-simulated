@@ -18,7 +18,8 @@
 //
 // One per Browser, which owns it; a session of one window with no worker pays one atomic load per check.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -63,15 +64,15 @@ pub(crate) struct WorkerHost {
 #[derive(Default)]
 struct State {
     // worker handle → the `[realm, fetch id]` of each response it streams that is still open
-    streams: HashMap<i64, HashSet<(i64, i64)>>,
+    streams: FxHashMap<i64, FxHashSet<(i64, i64)>>,
     // `[realm, fetch id]` → its network leg
-    raced: HashMap<(i64, i64), Leg>,
+    raced: FxHashMap<(i64, i64), Leg>,
     // fetch id → the reply a thread waits for, none until it is handed over
-    replies: HashMap<i64, Option<String>>,
+    replies: FxHashMap<i64, Option<String>>,
     direct_seq: i64,
     navigation_seq: i64,
     // realm → the client id it adopted, and back
-    clients: HashMap<i64, String>,
+    clients: FxHashMap<i64, String>,
     realms: HashMap<String, i64>,
     // The shared workers it hosts, by handle, in the order they were made.
     shared: Vec<(i64, SharedWorker)>,

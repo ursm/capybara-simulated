@@ -14,6 +14,7 @@
 // the ends go through.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use rustc_hash::FxHashMap;
 
 use crate::dom::{dom, realm_id, register};
 
@@ -38,7 +39,7 @@ struct Port {
 pub(crate) struct Ports {
     next: u64,
     next_message: u64,
-    of: HashMap<u64, Port>,
+    of: FxHashMap<u64, Port>,
     // The ends this isolate holds, and those it gave up (a message on its way to one goes back to the host).
     ends: HashMap<String, u64>,
     given: HashSet<String>,
@@ -46,7 +47,7 @@ pub(crate) struct Ports {
     sweep_at: usize,
     // The serialization of each message held unread, by its number; and those of messages let go of, for the Dom to
     // drop (`Dom::let_go_of_messages`).
-    unread: HashMap<u64, u32>,
+    unread: FxHashMap<u64, u32>,
     let_go: Vec<u32>,
     // …and the count of them at which the next sweep runs, twice what the last one left: a port collected with its
     // messages unread (an unstarted one its peer alone named) holds the isolate's memory, not the collector's, so a

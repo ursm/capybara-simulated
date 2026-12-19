@@ -1308,7 +1308,7 @@ fn wrap(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (start, end):
         let target = if from > 0 { edit.split_at(scope, (node, from))?.1? } else { node };
         targets.push(target);
     }
-    let selected: std::collections::HashSet<NodeId> = if exclusive.is_some() { targets.iter().copied().collect() } else { Default::default() };
+    let selected: rustc_hash::FxHashSet<NodeId> = if exclusive.is_some() { targets.iter().copied().collect() } else { Default::default() };
     let mut wrappers = Vec::with_capacity(targets.len());
     for &t in &targets {
         if let Some(other) = exclusive {
@@ -1344,7 +1344,7 @@ fn wrap(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (start, end):
 }
 // …the element of `other` immediately around `text` — not the host — unwrapped where every text it holds that shows any
 // is selected (`targets`); one that also formats unselected text is left (a slice-scoped unwrap is editing backlog).
-fn unwrap_exclusive(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, text: NodeId, other: &str, targets: &std::collections::HashSet<NodeId>) -> Option<()> {
+fn unwrap_exclusive(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, text: NodeId, other: &str, targets: &rustc_hash::FxHashSet<NodeId>) -> Option<()> {
     let arena = realm(scope, edit.cid);
     let Some(conflict) = arena.parent_of(text).filter(|&p| p != edit.host && tag_is(arena, p, other)) else { return Some(()) };
     let mut stack = vec![conflict];

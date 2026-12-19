@@ -5,7 +5,8 @@
 // JSON: one for every window and worker of the session, by its partition (lib.rs `session_partition_new`), until the
 // session's storage is cleared. The bindings call back with what it answers in a task (geolocation.js).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use rustc_hash::FxHashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use crate::dom::{realm, realm_id, register};
@@ -33,8 +34,8 @@ pub(crate) struct Geolocation {
 }
 
 // The sessions' emulated positions, by partition, as JSON.
-static SOURCES: LazyLock<Mutex<HashMap<u64, String>>> = LazyLock::new(Default::default);
-fn sources() -> MutexGuard<'static, HashMap<u64, String>> {
+static SOURCES: LazyLock<Mutex<FxHashMap<u64, String>>> = LazyLock::new(Default::default);
+fn sources() -> MutexGuard<'static, FxHashMap<u64, String>> {
     SOURCES.lock().unwrap_or_else(|e| e.into_inner())
 }
 // A session's forgotten (its storage cleared).

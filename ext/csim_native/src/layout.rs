@@ -1639,7 +1639,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 #[allow(clippy::too_many_arguments)]
 // …and with the chunks the pass placed, where each root is, and the measures kept of them (`MeasureCache`); `texts` asks
 // for the TEXT PIECES as well (`TextRow`), which only a paint does.
-pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_from_right: bool, kept: Option<(&mut MeasureCache, std::collections::HashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
+pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_from_right: bool, kept: Option<(&mut MeasureCache, rustc_hash::FxHashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
         return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new() });
@@ -4324,7 +4324,7 @@ pub(crate) struct Measured {
 }
 #[derive(Default)]
 pub(crate) struct MeasureCache {
-    by_chunk: std::collections::HashMap<u32, Vec<Measured>>,
+    by_chunk: rustc_hash::FxHashMap<u32, Vec<Measured>>,
     // What the last checked pass found a kept measure to differ in (see `measure`), for the caller to report.
     pub(crate) mismatch: Option<String>,
     // How many measures have been put back, and how many kept, for the spec that pins a kept list to not being laid out
@@ -4400,7 +4400,7 @@ impl Input {
 }
 struct MeasurePass {
     cache: MeasureCache,
-    roots: std::collections::HashMap<usize, ChunkRoot>,
+    roots: rustc_hash::FxHashMap<usize, ChunkRoot>,
     check: bool,
     // …and whether the pass has made room yet (see `MEASURED_RECORDS_PER_PASS_RECORD`).
     evicted: bool,
@@ -4412,7 +4412,7 @@ thread_local! {
 // The pass's cache, lent to the thread for the pass and handed back when the guard drops.
 struct MeasureCacheGuard<'a>(&'a mut MeasureCache);
 impl<'a> MeasureCacheGuard<'a> {
-    fn install(cache: &'a mut MeasureCache, roots: std::collections::HashMap<usize, ChunkRoot>, check: bool, records: usize) -> Self {
+    fn install(cache: &'a mut MeasureCache, roots: rustc_hash::FxHashMap<usize, ChunkRoot>, check: bool, records: usize) -> Self {
         let taken = std::mem::take(cache);
         MEASURE_PASS.with(|m| *m.borrow_mut() = Some(MeasurePass { cache: taken, roots, check, evicted: false, answers: Answers::of(records) }));
         MeasureCacheGuard(cache)
@@ -4761,7 +4761,7 @@ fn measure_chunk(
         let Some(p) = pass.as_mut() else { return false };
         let cap = MEASURED_RECORDS_PER_PASS_RECORD * inputs.len();
         if p.cache.records + root.n > cap && !p.evicted {
-            let placed: std::collections::HashSet<u32> = p.roots.values().map(|r| r.id).collect();
+            let placed: rustc_hash::FxHashSet<u32> = p.roots.values().map(|r| r.id).collect();
             p.cache.retain_chunks(|id| placed.contains(&id));
             p.evicted = true;
         }
@@ -7806,7 +7806,7 @@ fn measure_table(
 type Widths = Option<(f64, f64)>;
 struct IwAnswers {
     first: Vec<Option<(u64, Widths)>>,
-    others: std::collections::HashMap<(usize, u64), Widths>,
+    others: rustc_hash::FxHashMap<(usize, u64), Widths>,
 }
 thread_local! {
     static IW_MEMO: std::cell::RefCell<Option<IwAnswers>> = const { std::cell::RefCell::new(None) };

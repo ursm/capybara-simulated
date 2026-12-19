@@ -5,7 +5,7 @@
 // Resource Timing entries, let the scripts a style sheet blocked go on, queue the next task (bridge.entry.js
 // `linkLoadSteps`). What it obtains is link_resource.rs's, how subresource_obtain.rs's, a sheet's fetch sheet_fetch.rs's.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::dom::{nid_arg, realm, realm_id, NodeId};
 use crate::font_files::Terminated;
@@ -47,8 +47,8 @@ enum Action {
 #[derive(Default)]
 pub(crate) struct LinkLoads {
     next: u32,
-    tasks: HashMap<u32, Task>,
-    owners: HashMap<NodeId, u32>,
+    tasks: FxHashMap<u32, Task>,
+    owners: FxHashMap<NodeId, u32>,
 }
 impl LinkLoads {
     // Its page gone: what its tasks were for gone with it, a task still queued running to nothing — its numbers going on

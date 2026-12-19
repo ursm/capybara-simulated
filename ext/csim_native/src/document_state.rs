@@ -8,7 +8,7 @@
 // (`docText`) — kept by the document's node, let go of with it. The bindings read and write each (`docState`, the
 // Document's `_quirks`, `_readyState`, … accessors: dom-nodes.js), and the parser sets the mode it finds.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::document_lifecycle::Lifecycle;
 use crate::dom::{nid_arg, NodeId, RealmArena};
@@ -102,7 +102,7 @@ pub(crate) struct MarkupState {
 }
 
 #[derive(Default)]
-pub(crate) struct DocumentStates(HashMap<NodeId, DocumentState>, HashMap<NodeId, DocumentTexts>);
+pub(crate) struct DocumentStates(FxHashMap<NodeId, DocumentState>, FxHashMap<NodeId, DocumentTexts>);
 
 // The number the last document a Document object began to hold was given (`next_generation`) — one count across the
 // process, so a document's number also tells whether it was there as something another window did was done (storage

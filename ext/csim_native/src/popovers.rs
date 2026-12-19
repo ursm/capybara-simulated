@@ -6,7 +6,7 @@
 // `popovertarget` and popover command invokers' steps. The events — `beforetoggle`, `toggle` — and the focusing steps are
 // the bindings' to run (toggle_tasks.rs, `hostSteps`); everything they decide is here.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::close_watchers::{OrTerminated, Owner, Stop};
 use crate::toggle_tasks::Tracker;
@@ -58,10 +58,10 @@ impl PopoverDoc {
 // hidden ("popover hiding").
 #[derive(Default)]
 pub(crate) struct Popovers {
-    docs: HashMap<NodeId, PopoverDoc>,
-    shown_in: HashMap<NodeId, NodeId>,
-    triggers: HashMap<NodeId, NodeId>,
-    hiding: HashSet<NodeId>,
+    docs: FxHashMap<NodeId, PopoverDoc>,
+    shown_in: FxHashMap<NodeId, NodeId>,
+    triggers: FxHashMap<NodeId, NodeId>,
+    hiding: FxHashSet<NodeId>,
 }
 impl Popovers {
     // What of it is a node's that `live` says is gone forgotten.
@@ -89,8 +89,8 @@ impl Popovers {
     }
     // The showing popovers that have a popover trigger, by their trigger (HTML: each such trigger a focus navigation scope
     // owner, the popovers in its scope — focus.rs).
-    pub(crate) fn triggered(&self) -> HashMap<NodeId, Vec<NodeId>> {
-        let mut by_trigger: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    pub(crate) fn triggered(&self) -> FxHashMap<NodeId, Vec<NodeId>> {
+        let mut by_trigger: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
         for (&popover, &trigger) in &self.triggers {
             by_trigger.entry(trigger).or_default().push(popover);
         }
@@ -134,10 +134,10 @@ impl RealmArena {
     // keeps that popover open (WPT imperative-invokers, popover-hint-hierarchy; Chrome, Firefox), where the spec's "flat
     // tree descendant" would not count it.
     pub(crate) fn topmost_popover_ancestor(&self, doc: NodeId, el: NodeId, source: Option<NodeId>) -> Option<NodeId> {
-        let up = |from: Option<NodeId>| -> HashSet<NodeId> { std::iter::successors(from, |&n| crate::geometry::flat_parent(self, n)).collect() };
+        let up = |from: Option<NodeId>| -> FxHashSet<NodeId> { std::iter::successors(from, |&n| crate::geometry::flat_parent(self, n)).collect() };
         let mut combined = self.popover_list(doc, AUTO);
         combined.extend(self.popover_list(doc, HINT));
-        let last_of = |set: &HashSet<NodeId>| combined.iter().rposition(|p| set.contains(p));
+        let last_of = |set: &FxHashSet<NodeId>| combined.iter().rposition(|p| set.contains(p));
         let of_el = last_of(&up(crate::geometry::flat_parent(self, el)));
         let of_source = source.and_then(|s| last_of(&up(Some(s))));
         of_el.max(of_source).map(|i| combined[i])

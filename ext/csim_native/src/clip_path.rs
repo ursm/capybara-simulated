@@ -5,7 +5,7 @@
 // And the same region as rings, which a screenshot clips what the element and its group paint to (paint.rs `clipped`),
 // so what is painted of a box is where a point finds it.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::canvas::Region;
 use crate::canvas_path::Ring;
@@ -28,11 +28,11 @@ type ReferenceBox = ([f64; 4], [[f64; 2]; 4]);
 // the one point.
 pub(crate) struct ClippedOff {
     at: [f64; 2],
-    boxes: HashMap<NodeId, bool>,
+    boxes: FxHashMap<NodeId, bool>,
 }
 impl ClippedOff {
     pub(crate) fn at(x: f64, y: f64) -> ClippedOff {
-        ClippedOff { at: [x, y], boxes: HashMap::new() }
+        ClippedOff { at: [x, y], boxes: FxHashMap::default() }
     }
     // …by its own `clip` or `clip-path`, or an ancestor's. (A top layer element is rendered as the root's sibling: none of
     // its ancestors' clips it.)

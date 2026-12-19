@@ -64,7 +64,7 @@ pub(crate) struct PerfTimeline {
     next_observer: u32,
     // Each observer's type, as its first observe() fixed it — whether it observes by `entryTypes` ('multiple') — kept
     // past a disconnect(), as the observer's own (Performance Timeline §6 "observer type"), until it is collected.
-    observer_types: std::collections::HashMap<u32, bool>,
+    observer_types: rustc_hash::FxHashMap<u32, bool>,
     // Whether the PerformanceObserver task is queued — one at a time.
     observer_task_queued: bool,
 }
@@ -83,7 +83,7 @@ impl Default for PerfTimeline {
             navigation_id: None,
             observers: Vec::new(),
             next_observer: 0,
-            observer_types: std::collections::HashMap::new(),
+            observer_types: rustc_hash::FxHashMap::default(),
             observer_task_queued: false,
         }
     }
