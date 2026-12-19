@@ -10391,17 +10391,39 @@ module Capybara
         bytes.to_s.empty? ? '' : bytes.to_s.b
       end
 
-      # Rack response bodies must respond to `each` (or be an Array of
-      # strings). `to_s` on a streaming body returns the inspect form,
-      # not the bytes — which silently shipped 43-byte `#<Rack::Files…>`
-      # strings to the JS engine for big assets like jquery.js.
-      def read_rack_body(body)
-        buf = +''
+      # A Rack body's bytes as one String, read no further than `limit` where one is given (what is past a message's
+      # length is the next message's, which may never end), the body closed once its caller is done with it, as Rack
+      # says — its reading the app's too (`in_app_call`): a body may stream as the app goes. Read through `each`: `to_s`
+      # on a streaming body is its inspect form, which once shipped 43-byte `#<Rack::Files…>` strings to the engine for big
+      # assets like jquery.js. Copied no more than it must be: a body of one chunk — a Sprockets asset's source, a
+      # Propshaft one's, a body framed here already — is that chunk, its buffer shared (a body that rewrites its buffer for
+      # a next chunk detaches its own), and a file a body names (Rack's `to_path`, whose contents are what `each` gives —
+      # Rack::Files's 8 KiB parts) is read whole where it is the `limit` long its message is. An app's bundle of megabytes
+      # copied twice per fetch was most of what a cold HTTP cache cost the host beyond the app's own serving, and its
+      # malloc pressure a Ruby GC every few fetches.
+      def read_rack_body(body, limit = nil)
         in_app_call {
-          body.each {|chunk| buf << chunk.to_s } if body.respond_to?(:each)
-          close_rack_body(body)
+          begin
+            path = body.to_path if limit && body.respond_to?(:to_path)
+            next File.binread(path) if path && File.size?(path) == limit
+
+            first = buf = nil
+            if body.respond_to?(:each)
+              body.each do |chunk|
+                if first.nil?
+                  first = String.new(chunk.to_s)
+                else
+                  buf ||= +'' << first
+                  buf << chunk.to_s
+                end
+                break if limit && (buf || first).bytesize >= limit
+              end
+            end
+            buf || first || +''
+          ensure
+            close_rack_body(body)
+          end
         }
-        buf
       end
       # …and one let go unread (Rack: a body that responds to `close` is closed once its caller is done with it).
       def close_rack_body(body) = (body.close if body.respond_to?(:close))
@@ -12590,14 +12612,7 @@ module Capybara
         return [status, headers, body] if length.nil? || method.to_s.casecmp?('HEAD') || code < 200 || [204, 205, 304].include?(code)
 
         # (…read no further than its length: what is past it is the next message's, which may never end)
-        bytes = +''
-        if body.respond_to?(:each)
-          body.each do |chunk|
-            bytes << chunk.to_s
-            break if bytes.bytesize >= length
-          end
-        end
-        close_rack_body(body)
+        bytes = read_rack_body(body, length)
         return [status, headers, CutShortBody.new(bytes)] if bytes.bytesize < length
 
         [status, headers, [bytes.bytesize > length ? bytes.byteslice(0, length) : bytes]]
