@@ -154,8 +154,9 @@ impl Shape {
     }
 }
 
-// A header value as script reads it: its fields combined, each byte the code point it is.
-fn header_text(value: Value) -> Result<String, Error> {
+// A header value as script reads it: its fields combined, each byte the code point it is (Native.header_text, the
+// host's reading too).
+pub(crate) fn header_text(value: Value) -> Result<String, Error> {
     Ok(combine(value)?.map_or_else(String::new, |bytes| isomorphic_decode(&bytes)))
 }
 
@@ -444,6 +445,7 @@ fn fetched_module(ruby: &Ruby, wire: Option<RHash>, requested: String) -> Result
 pub(crate) fn define(native: magnus::RModule) -> Result<(), Error> {
     use magnus::function;
     native.define_module_function("response_wire", function!(response_wire, 5))?;
+    native.define_module_function("header_text", function!(header_text, 1))?;
     native.define_module_function("opaque_response_wire", function!(opaque_response_wire, 6))?;
     native.define_module_function("opaque_redirect_wire", function!(opaque_redirect_wire, 4))?;
     native.define_module_function("preload_response_wire", function!(preload_response_wire, 6))?;

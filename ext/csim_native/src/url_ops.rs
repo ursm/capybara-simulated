@@ -142,8 +142,8 @@ fn stands_for_loopback(url: &str) -> bool {
 pub(crate) fn secure_top_level(url: &str, stand_in: bool) -> bool {
     !url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:")) && (potentially_trustworthy_url(url) || stand_in && stands_for_loopback(url))
 }
-pub(crate) fn potentially_trustworthy_for_ruby(origin: String) -> bool {
-    potentially_trustworthy(&origin)
+pub(crate) fn potentially_trustworthy_url_for_ruby(url: String) -> bool {
+    potentially_trustworthy_url(&url)
 }
 
 // The referrer policy tokens (Referrer Policy §3), and the default one, a request's whose policy container names none.

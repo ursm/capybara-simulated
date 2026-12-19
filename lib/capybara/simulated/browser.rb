@@ -27,11 +27,6 @@ module Capybara
     WALL_SLEEP = Kernel.instance_method(:sleep)
     def self.pause(seconds) = WALL_SLEEP.bind_call(self, seconds)
 
-    # ISO-8859-1's transcoder is a `require` Ruby runs on its first use: a `Thread#raise` landing in that (an event source's
-    # cancelling, `header_text` on a connection's thread) comes out as `TypeError: no implicit conversion of Encoding into String`
-    # and takes the raised exception with it. Loaded here, before any thread is.
-    'x'.b.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
-
     # An asynchronous script that never called its callback in the time Capybara waits (`evaluate_async_script`), as
     # Selenium's and Cuprite's ScriptTimeoutError say of one.
     class ScriptTimeoutError < StandardError; end
@@ -12794,13 +12789,10 @@ module Capybara
         }
       end
 
-      # Whether a URL is of a potentially trustworthy origin (Secure Contexts, the engine's: url_ops.rs
-      # `potentially_trustworthy` — https, wss, a loopback host or `localhost`): a secure cookie channel (Chrome sets and
-      # sends Secure cookies on http://localhost / 127.0.0.1, where app suites run), and one a request's Fetch Metadata
-      # goes to.
-      def potentially_trustworthy_url?(url)
-        Native.potentially_trustworthy_origin(parse_url(url.to_s)&.fetch(:origin).to_s)
-      end
+      # Whether a URL is potentially trustworthy (Secure Contexts §3.2, the engine's: url_ops.rs `potentially_trustworthy_url`
+      # — of an https or wss origin, a loopback host's or a `localhost` one's): one a request's Fetch Metadata goes to (Fetch
+      # "append the Fetch metadata headers for a request").
+      def potentially_trustworthy_url?(url) = Native.potentially_trustworthy_url(url.to_s)
 
       # A response's Set-Cookie fields — one cookie each (Rack 2 joins them with a newline, Rack 3 gives an Array;
       # splitting first keeps the second of two, Rails' session cookie beside `remember_user_token`) — stored for `url`
@@ -12844,11 +12836,9 @@ module Capybara
       # Array-valued header (a Rack app emitting a repeated field) is combined with
       # `, ` — the WHATWG "combine" separator getAllResponseHeaders exposes, matching
       # both real browsers and the harness's combine_headers. So a header's value as script reads it is its fields
-      # combined (http_cache.rs `combine`), each byte the code point it is — as a response's whole header list is shaped
-      # (response_wire.rs).
-      def header_text(value)
-        Native.combined_field(value).to_s.b.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
-      end
+      # combined (http_cache.rs `combine`), each byte the code point it is — what a response's whole header list is shaped
+      # by (response_wire.rs `header_text`).
+      def header_text(value) = Native.header_text(value)
 
 
       # …parsed as the page parses a URL (url_ops.rs): Ruby's URI refused what the URL Standard keeps, and the URL came
