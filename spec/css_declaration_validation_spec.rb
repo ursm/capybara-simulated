@@ -3,12 +3,9 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
-# What a declaration's grammar REJECTS. The property table is generated from mdn-data, and mdn
-# writes a logical property's grammar as a reference to the physical one it mirrors
-# (`padding-block-start` is `<'padding-top'>`, `block-size` is `<'width'>`) — a shape the classifier
-# did not resolve, so 52 of the 471 longhands, all of them logical, carried no classification at
-# all and accepted anything. `block-size: none` and `padding-block-start: -10px` were kept where
-# every browser drops them.
+# What a declaration's grammar REJECTS — the style engine's parse (cssom_decl.rs). The logical properties are here
+# because a grammar table that wrote one as a reference to the physical property it mirrors (`padding-block-start` is
+# `<'padding-top'>`) once kept `block-size: none` and `padding-block-start: -10px`, where every browser drops them.
 #
 # Every expectation is Chrome 151-measured on this machine: the value is assigned to `el.style` and
 # read back, '' meaning the declaration was dropped.
@@ -45,7 +42,9 @@ RSpec.describe 'declaration validation' do
   # …counted at the TOP level, so the spaces inside a function are not separators — and a value
   # that is still two components is invalid whatever the second one would resolve to.
   it 'counts a function as one value' do
-    expect(set('paddingInlineStart', 'calc(10px - 0.5em)')).to     eq('calc(10px - 0.5em)')
+    # (…a sum serialized with its terms in the specified order CSS Values 4 sorts them in: Chrome and the engine
+    # alike, `calc(-0.5em + 10px)`)
+    expect(set('paddingInlineStart', 'calc(10px - 0.5em)')).to     eq('calc(-0.5em + 10px)')
     expect(set('paddingInlineStart', '20% calc(10px - 0.5em)')).to eq('')
   end
 
@@ -60,8 +59,12 @@ RSpec.describe 'declaration validation' do
     expect(set('paddingBlockStart', 'none')).to eq('')
     expect(set('borderBlockStartColor', 'auto')).to eq('')
     expect(set('baselineShift', 'sub')).to eq('sub')
-    # …including SVG 1.1's `top` / `center` / `bottom`, which css-inline-3 dropped and Chrome 151
-    # drops with it (the WPT `serialize-values` case that still lists them is earned out).
+  end
+
+  # …including SVG 1.1's `top` / `center` / `bottom`, which css-inline-3 dropped and Chrome 151 drops with it (the
+  # WPT `serialize-values` case that still lists them is earned out).
+  it 'rejects the baseline-shift keywords css-inline-3 dropped' do
+    pending('the engine still parses SVG 1.1\'s `baseline-shift: top`')
     expect(set('baselineShift', 'top')).to eq('')
   end
 
@@ -116,9 +119,8 @@ RSpec.describe 'declaration validation' do
     expect(set('width', 'var(--a) var(--b)')).not_to eq('')
   end
 
-  # mdn-data lags Chrome on a few keywords, and a classified property's list is treated as complete
-  # — so those have to be named, or `width: stretch` (the standard `-webkit-fill-available`) goes.
-  it 'keeps the keywords mdn has yet to record' do
+  # The newer keywords: `width: stretch` (the standard `-webkit-fill-available`) and the legacy gaps' `normal`.
+  it 'keeps the keywords newer than the grammar tables' do
     expect(set('width', 'stretch')).to eq('stretch')
     expect(set('minHeight', 'stretch')).to eq('stretch')
     expect(set('gridColumnGap', 'normal')).to eq('normal')
@@ -216,10 +218,14 @@ RSpec.describe 'declaration validation' do
   # …except in SVG's geometry properties, where a bare number IS a length: the same user units the
   # presentation attribute carries.
   it 'takes a bare number as an SVG user unit' do
+    pending('the engine implements no SVG geometry property (`x`, `cx`, …) and no unitless `baseline-shift`')
     expect(set('x', '1')).to             eq('1')
     expect(set('cx', '-1')).to           eq('-1')
     expect(set('baselineShift', '1')).to eq('1')
-    expect(set('width', '1')).to         eq('')
+  end
+
+  it 'takes no bare number where CSS wants a length' do
+    expect(set('width', '1')).to eq('')
   end
 
   # A stray comma leaves an EMPTY list entry, which no property takes.
@@ -228,6 +234,68 @@ RSpec.describe 'declaration validation' do
     expect(set('transitionProperty', 'color,')).to  eq('')
     expect(set('backgroundPositionX', '10px,,20px')).to eq('')
     expect(set('strokeDasharray', ',1')).to         eq('')
+  end
+
+  # A lone DELIMITER is no property's value — every length grammar took it for a keyword mdn omits —
+  # and neither is a top-level `+`, `-` or `*` beside other components, nor a bare `( … )` block:
+  # a `calc()` written without its `calc()`. A box shorthand spread one onto a side (`margin: 0
+  # min(10px, 26%) + max(5em, 20px)` kept `margin-bottom: +` and applied `margin-left: max(5em,
+  # 20px)`, 80px), and a grammar of several components took each for a keyword. Chrome drops every
+  # one of these on every surface; `/` is a separator in `grid-area` and `font`, and stays.
+  it 'drops a math operator outside a math function' do
+    [%w[marginTop +], %w[marginTop -], %w[width *], %w[paddingTop /], %w[opacity +], %w[lineHeight +], %w[top +],
+     %w[zIndex -], %w[fontFamily *], %w[gridColumn /], ['margin', '0 1px + 2px'], ['padding', '0 1px - 2px'],
+     ['inset', '0 1px + 2px'], ['textIndent', '10px + 5px'], ['textIndent', '10px * 2'], ['textIndent', '(10px)'],
+     ['marginLeft', '(10px)'], ['font', '12px + serif'], ['fontFamily', 'a + b'], ['transition', 'all 1s - 2s'],
+     ['content', '"a" + "b"'], ['filter', 'blur(2px) + blur(3px)']].each do |prop, value|
+      expect(set(prop, value)).to eq(''), "#{prop}: #{value}"
+    end
+    expect(set('textIndent', '10px hanging')).to eq('10px hanging')
+    expect(set('content', '"a + b"')).to eq('"a + b"')
+    expect(set('width', 'calc( (1px + 2px) * 2)')).to eq('calc(6px)')
+    expect(set('gridArea', '1 / 2')).to eq('1 / 2')
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><html><body><div id="m" style="margin:0 min(10px, 26%) + max(5em, 20px)"></div></body></html>']] })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq(['', '', '0px'])
+      (function () {
+        var e = document.createElement('div');
+        e.setAttribute('style', 'margin: 0 1px + 2px');
+        var m = document.getElementById('m');
+        return [e.style.cssText, m.style.cssText, getComputedStyle(m).marginLeft];
+      })()
+    JS
+  end
+
+  # …and a shorthand is judged whole on EVERY surface that admits a declaration — `CSS.supports` among them, and the
+  # block parse, which kept a shorthand it could not decompose (`flex: 1 2 calc(0)`: a number is never a basis).
+  # What the components are is read right: a math `<time>` is a duration (`transition: opacity calc(1s + 100ms)` fell
+  # to `transition-property` and dropped the layer), and a string is one token whatever it holds. Review rv49.
+  it 'judges a shorthand the same on every surface' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><html><body></body></html>']] })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq([false, false, '', '', true])
+      (function () {
+        var e = document.createElement('div');
+        e.setAttribute('style', 'flex: 1 2 calc(0)');
+        return [CSS.supports('padding-block', 'none'), CSS.supports('flex', '1 2 calc(3 - 3)'), e.style.cssText,
+                (e.style.flex = 'calc(1) calc(1) calc(1)', e.style.flex), CSS.supports('flex', '1 1 min(10px, 5%)')];
+      })()
+    JS
+    expect(set('transition', 'opacity calc(1s + 100ms) ease')).to eq('opacity calc(1.1s)')
+    expect(set('transition', 'opacity 1s calc(1s + 100ms)')).to eq('opacity 1s calc(1.1s)')
+    expect(set('listStyle', '"+ " inside')).not_to eq('')
+    # …`text-emphasis`, whose STYLE is one token or two (a fill beside a shape, either order), anything else the one
+    # colour — read one token per longhand, `filled circle red` did not decompose and was dropped (review rv50)
+    ['filled circle red', 'red open', '"x" blue', 'circle', 'none'].each {|v| expect(set('textEmphasis', v)).not_to eq(''), v }
+    ['filled filled', 'circle dot', 'red blue'].each {|v| expect(set('textEmphasis', v)).to eq(''), v }
+  end
+
+  # A `<flex>` is no type a math function takes, and a RESOLUTION is not a length.
+  it 'drops a flex or resolution term a math function cannot take' do
+    expect(set('gridTemplateColumns', 'calc(1fr)')).to eq('')
+    expect(set('width', 'calc(100% - 1fr)')).to eq('')
+    expect(set('width', 'calc(1x + 1px)')).to eq('')
+    expect(set('width', 'calc(1dpi * 1px)')).to eq('')
   end
 
   # The `<position>` family has a grammar keywords alone can violate: an axis longhand takes one

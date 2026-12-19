@@ -1,3 +1,5 @@
+require 'json'
+
 # A `Capybara::Session.new(:simulated, app)` built inside an example owns a V8 isolate, and nothing
 # tears it down: Capybara only resets the sessions IT pools, so a manually constructed one lives
 # until the process exits. Measured: 30 such sessions cost 737 MB (~25 MB each); disposing them
@@ -23,10 +25,57 @@ module SimulatedSessionTeardown
   def with_simulated_session(app, mode: :simulated)
     session = Capybara::Session.new(mode, app)
     begin
-      yield session
+      result = yield session
+      declines = rust_declines(session)
+      raise rust_decline_message([declines]) if declines && !RSpec.current_example.metadata[:rust_declines]
+
+      result
     ensure
       dispose_simulated_session(session)
     end
+  end
+
+  # What the Rust walk declined on the session's page and in every realm of its isolate — its frames', nested ones too,
+  # and its same-isolate pop-ups' — by reason, or nil: each realm asked by the host. A page it declines is laid out as
+  # its root alone, which a spec reading a box at the root would never notice, so every session a spec built is asked at
+  # its end (an example that declines on purpose says so: `rust_declines: true`).
+  def rust_declines(session)
+    return unless open_driver?(session)
+
+    runtime = session.driver.browser.instance_variable_get(:@runtime)
+    all = Hash.new(0)
+    [0, *runtime.frame_realm_ids].each do |id|
+      stats = runtime.realm_call(id, 'nativeLayoutStats') rescue nil
+      (stats && stats['rustFellBack'] || {}).each {|reason, n| all[reason] += n.to_i }
+    end
+    all.empty? ? nil : all.to_h.to_json
+  rescue StandardError => e
+    warn "[spec] asking a session for the Rust walk's declines failed: #{e.class}: #{e.message}"
+    nil
+  end
+
+  # Whether `session` has a driver whose browser is open: one never built, quit or disposed by its example has no page
+  # to ask about — and asking would launch it a browser.
+  def open_driver?(session)
+    driver = session.instance_variable_get(:@driver)
+    driver && !(driver.respond_to?(:disposed?) && driver.disposed?)
+  end
+
+  # The differences CSIM_ARENA_VERIFY=1 found between a session's trees and their arena copies, in every realm it ran —
+  # or nil. Asked at the end because a verify throw inside a rendering step or an event handler is swallowed where it
+  # happens.
+  def arena_verify_failures(session)
+    return unless ENV['CSIM_ARENA_VERIFY'] == '1' && open_driver?(session)
+
+    failures = session.driver.browser.take_arena_verify_failures
+    failures.empty? ? nil : failures.uniq.join('; ')
+  rescue StandardError => e
+    warn "[spec] asking a session for its arena verify failures failed: #{e.class}: #{e.message}"
+    nil
+  end
+
+  def rust_decline_message(declines)
+    "the Rust walk declined a page, which is then laid out as its root alone: #{declines.join('; ')}"
   end
 
   # A spec that builds a DRIVER directly (no session) leaks the same isolate; register it so the
@@ -61,6 +110,8 @@ RSpec.configure do |config|
     drivers  = @__simulated_drivers  || []
     @__simulated_sessions = nil
     @__simulated_drivers  = nil
+    declines = sessions.filter_map {|session| rust_declines(session) }
+    verify   = sessions.filter_map {|session| arena_verify_failures(session) }
     sessions.each do |session|
       dispose_simulated_session(session)
     end
@@ -69,5 +120,7 @@ RSpec.configure do |config|
     rescue StandardError => e
       warn "[spec] disposing a simulated driver failed: #{e.class}: #{e.message}"
     end
+    raise "the arena's copy of a tree fell out of step with it: #{verify.join('; ')}" unless verify.empty?
+    raise rust_decline_message(declines) unless declines.empty? || RSpec.current_example.metadata[:rust_declines]
   end
 end

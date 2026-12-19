@@ -1,0 +1,909 @@
+// Native text metrics via fontations (skrifa / read-fonts) — the pure-Rust font stack Chrome and Servo
+// use. A font file is parsed ONCE into a small advance table (printable-ASCII em-fractions + their mean), every other
+// character's advance read as text first asks for it (`Advances`), and inline layout (mod layout) measures a run's width
+// IN-PROCESS — no per-run V8 crossing (the granularity that made a per-call __dom.measureRun op a wash; see
+// perf_dead_ends).
+//
+// `measure_run` is the ONE measure of a run: each character by its own glyph's advance (`unit_of`) — NBSP as a space, the
+// zero-width classes none, the characters one glyph draws once — and letter/word spacing: what the walk sizes a control's
+// label by, the lines break by, and the painter places a character at a time by (`pen_steps`). Every character is
+// decidable, the combining marks (`\p{M}`) through `unicode.rs`. Line HEIGHT is not computed here: the walk takes it from the
+// style engine and the face's vertical metrics (`walk::Face`).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use memmap2::Mmap;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::metrics::GlyphMetrics;
+use skrifa::{FontRef, MetadataProvider};
+
+// One font's measured advances: printable ASCII (32..=126) as em-fractions (advance units / units-per-em), indexed
+// by byte; None where the font maps no glyph or a non-positive advance. `avg` is the mean of the present ASCII
+// advances.
+#[derive(Clone)]
+pub(crate) struct FontMetrics {
+    ascii: [Option<f64>; 128],
+    avg: f64,
+    // …and every other character's (`advance`), found as text asks for it.
+    advances: Advances,
+    // A `unicode-range` SPLIT (font_resolve.rs `stack_handle`): the faces a run's characters pick from, in order — the first that
+    // covers a character measures it, and one none covers is this face's own (`member_for`). None for a single face.
+    split: Option<Vec<StackMember>>,
+    // The `size-adjust` its advances are scaled by (`register_scaled`), which a painter draws its glyphs at too — 1 for
+    // a face as its file has it.
+    scale: f64,
+    // Its ascent, descent and line gap in ems (`hhea`'s, or OS/2's typographic ones where it asks for those) — None where
+    // it has no positive ascent — and its x-height (OS/2's
+    // `sxHeight`, 0 where the table is older than version 2): what a line and an `ex` are laid out by. Scaled with the
+    // advances.
+    vertical: Option<VerticalMetrics>,
+    x_height: f64,
+    // …its cap height (OS/2's `sCapHeight`, 0 where the table is older than version 2) and the advance of its `水`
+    // (U+6C34, CSS Values' "ideographic advance measure"), None where it maps none: what a `cap` and an `ic` are.
+    cap_height: f64,
+    ideographic: Option<f64>,
+    // …and its average character width (OS/2's `xAvgCharWidth`) and maximum one (the width of `head`'s box around every
+    // glyph), in ems: what a text control is as wide as so many of.
+    char_widths: [f64; 2],
+    // Whether it maps any ASCII letter: a face with none (a colour emoji font maps the digits, `#` and `*` for its
+    // keycaps, and no letter) sets no text, which falls back to the next family.
+    letters: bool,
+    // The face it was read from (`face_name`), which a canvas's text is shaped and drawn in too (text.rs).
+    path: std::sync::Arc<str>,
+    // The capitals it sets (`register_caps`).
+    caps: Caps,
+    // The weight and the slant the face has (its OS/2's, or as an `@font-face` describes it: `register_described`), and
+    // the bold and slant it draws for want of them (`register_synthesis`).
+    weight: f64,
+    slanted: bool,
+    synthesis: Synthesis,
+}
+
+// A bold and a slant a face draws without having them (CSS Fonts 4 §5.2, `font-synthesis`): its outlines emboldened, and
+// sheared by `skew` — the tangent of the oblique angle, positive leaning right.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Synthesis {
+    pub(crate) bold: bool,
+    pub(crate) skew: f64,
+}
+impl Synthesis {
+    // What a computed style asks a face to synthesize, where it lacks it: a bold at a `font-weight` of 600 or more, and
+    // the slant of its `font-style` — an `italic` sloped by the 14° of `oblique`, as Chrome and Firefox slope one — each
+    // as `font-synthesis-weight` / `-style` allow it.
+    pub(crate) fn wanted(font: &style::properties::style_structs::Font) -> Synthesis {
+        use crate::font_faces::Slant;
+        use style::values::computed::font::{FontSynthesis, FontSynthesisStyle};
+        let slant = Slant::of(font.font_style);
+        let slants = match font.font_synthesis_style {
+            FontSynthesisStyle::Auto => true,
+            FontSynthesisStyle::None => false,
+            FontSynthesisStyle::ObliqueOnly => slant != Slant::Italic,
+        };
+        Synthesis {
+            bold: font.font_weight.value() >= 600.0 && font.font_synthesis_weight == FontSynthesis::Auto,
+            skew: if slants { slant.degrees().to_radians().tan() } else { 0.0 },
+        }
+    }
+}
+
+// `font-variant-caps` (CSS Fonts 4 §6.6), in its grammar's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Caps {
+    #[default]
+    Normal,
+    SmallCaps,
+    AllSmallCaps,
+    PetiteCaps,
+    AllPetiteCaps,
+    Unicase,
+    TitlingCaps,
+}
+impl Caps {
+    // In the grammar's order, a canvas's `fontVariantCaps` indexes it by (canvas_state.rs `VARIANT_CAPS`).
+    pub(crate) const ALL: [Caps; 7] = [Caps::Normal, Caps::SmallCaps, Caps::AllSmallCaps, Caps::PetiteCaps, Caps::AllPetiteCaps, Caps::Unicase, Caps::TitlingCaps];
+    // A computed style's.
+    pub(crate) fn of(font: &style::properties::style_structs::Font) -> Caps {
+        use style::computed_values::font_variant_caps::T;
+        match font.font_variant_caps {
+            T::Normal => Caps::Normal,
+            T::SmallCaps => Caps::SmallCaps,
+            T::AllSmallCaps => Caps::AllSmallCaps,
+            T::PetiteCaps => Caps::PetiteCaps,
+            T::AllPetiteCaps => Caps::AllPetiteCaps,
+            T::Unicase => Caps::Unicase,
+            T::TitlingCaps => Caps::TitlingCaps,
+        }
+    }
+}
+
+// One face of a `unicode-range` split: its registered handle, the ranges it covers (None: every code point), and its
+// vertical metrics in ems — None where its table carries none. Or a face no character has asked for yet (`wanted`: its
+// realm, the generation of that realm's face list and its place in it), whose file is not loaded until one does (CSS Fonts 4 §4.5: a face
+// whose range covers none of the text is not downloaded): a character it covers asks for it (`take_wanted`), and is
+// measured by it where its file is there already (`handle` one — the host's font cache's: font_resolve.rs), else past it,
+// by the next member that covers it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StackMember {
+    pub(crate) ranges: Option<Vec<(u32, u32)>>,
+    pub(crate) handle: i32,
+    pub(crate) vertical: Option<VerticalMetrics>,
+    pub(crate) wanted: Option<Wanted>,
+}
+pub(crate) type Wanted = (i32, u32, usize);
+
+// A face's ascent, descent and line gap, in ems.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct VerticalMetrics {
+    pub(crate) asc: f64,
+    pub(crate) desc: f64,
+    pub(crate) gap: f64,
+}
+
+impl StackMember {
+    fn covers(&self, cp: u32) -> bool {
+        self.ranges.as_ref().is_none_or(|r| r.iter().any(|&(lo, hi)| (lo..=hi).contains(&cp)))
+    }
+}
+
+// The code points of a UTF-16 run, a lone surrogate standing for itself (JavaScript's `codePointAt`).
+pub(crate) fn code_points(text: &[u16]) -> impl Iterator<Item = u32> + '_ {
+    char::decode_utf16(text.iter().copied()).map(|r| r.map_or_else(|e| e.unpaired_surrogate() as u32, |c| c as u32))
+}
+
+// Characters' advances in ems, by blocks of 256 code points: where in `blocks` each block's are (0 where it has none yet),
+// NAN one not asked for.
+#[derive(Default)]
+struct Advances(RefCell<(Vec<u16>, Vec<[f64; 256]>)>);
+impl Clone for Advances {
+    // (…a face made of another sets its characters by its own scale and capitals)
+    fn clone(&self) -> Self {
+        Advances::default()
+    }
+}
+impl Advances {
+    fn of(&self, cp: u32, find: impl FnOnce() -> f64) -> f64 {
+        let (block, at) = ((cp >> 8) as usize, (cp & 0xFF) as usize);
+        let (index, blocks) = &mut *self.0.borrow_mut();
+        if index.is_empty() {
+            index.resize(0x1100, 0);
+        }
+        if index[block] == 0 {
+            blocks.push([f64::NAN; 256]);
+            index[block] = blocks.len() as u16;
+        }
+        let kept = &mut blocks[index[block] as usize - 1][at];
+        if kept.is_nan() {
+            *kept = find();
+        }
+        *kept
+    }
+}
+
+impl FontMetrics {
+    // The advance in ems of a character the ASCII table has none for, as the face sets it (text.rs `advance`): its glyph's,
+    // else its fallback face's — none of a format character or a nonspacing mark — and the mean for one of a face not read.
+    fn advance(&self, cp: u32) -> f64 {
+        self.advances.of(cp, || {
+            if zero_width(cp) && !crate::unicode::is_spacing_mark(cp) {
+                return 0.0;
+            }
+            self.set(cp, "").unwrap_or(self.avg)
+        })
+    }
+    fn set(&self, cp: u32, presentation: &str) -> Option<f64> {
+        crate::text::advance(&self.path, self.scale, self.caps, char::from_u32(cp)?, presentation)
+    }
+    // The advance of its `0`, in ems — what a `ch` is — else its mean advance, as a run's measure falls back (`unit_of`).
+    pub(crate) fn zero_advance(&self) -> f64 {
+        self.ascii[b'0' as usize].filter(|&a| a > 0.0).unwrap_or(self.avg)
+    }
+    // Its average character width at `size`, in px, no less than that rounded (Chrome's), and its maximum one, rounded and
+    // no less than the average.
+    pub(crate) fn char_widths(&self, size: f64) -> [f64; 2] {
+        let round = crate::walk::js_round;
+        let [avg, max] = self.char_widths.map(|w| f64::from((w * size) as f32));
+        let avg = avg.max(round(avg));
+        [avg, round(max).max(avg)]
+    }
+    // …its cap height in ems, None where its file gives none (what a `cap` then takes the ascent for).
+    pub(crate) fn cap_height(&self) -> Option<f64> {
+        (self.cap_height > 0.0).then_some(self.cap_height)
+    }
+    // …and its ideographic advance in ems, None where it maps no `水` (an `ic` then 1em).
+    pub(crate) fn ideographic_advance(&self) -> Option<f64> {
+        self.ideographic
+    }
+    // The face of a split that a character takes — the first member covering it — or None, where it takes this face's
+    // own (no split, or no member covers it).
+    fn member_for(&self, cp: u32) -> Option<&StackMember> {
+        for m in self.split.as_ref()? {
+            if !m.covers(cp) {
+                continue;
+            }
+            if let Some(face) = m.wanted.filter(|_| !PROBING.get()) {
+                WANTED.with(|w| {
+                    let mut w = w.borrow_mut();
+                    if !w.iter().any(|&(f, _)| f == face) {
+                        w.push((face, m.handle >= 0));
+                    }
+                });
+            }
+            if m.handle >= 0 {
+                return Some(m);
+            }
+        }
+        None
+    }
+    // The registered face a character takes in a split — its covering member's handle — or None for this face's own.
+    pub(crate) fn member_handle(&self, cp: u32) -> Option<i32> {
+        self.member_for(cp).map(|m| m.handle)
+    }
+    // Whether this face splits a run's characters across faces (font_resolve.rs `stack_handle`).
+    pub(crate) fn is_split(&self) -> bool {
+        self.split.is_some()
+    }
+    // Whether the characters of `text` actually select more than one face of the split — a piece the painter then
+    // draws a character at a time, each in its own face; one that keeps to one face is drawn whole, kerned as it is.
+    pub(crate) fn splits(&self, text: &[u16]) -> bool {
+        let mut faces = code_points(text).map(|cp| self.member_handle(cp));
+        faces.next().is_some_and(|first| faces.any(|f| f != first))
+    }
+    // The line box a run of `text` needs in a split face, as the ascent and descent around its baseline: the deepest of
+    // each among the faces its characters select, every one laid out as a face of its own would be — its box centred in
+    // `fixed_lh` (a `line-height` that is not `normal`), else in its own box and line gap. A
+    // character no member covers takes `primary`, the face the run's style resolves to. None when nothing on the run
+    // has vertical metrics, or the face does not split.
+    pub(crate) fn run_vmax(&self, text: &[u16], size: f64, fixed_lh: Option<f64>, primary: Option<VerticalMetrics>) -> Option<(f64, f64)> {
+        self.split.as_ref()?;
+        let round = crate::walk::js_round;
+        let mut seen: Vec<VerticalMetrics> = Vec::new();
+        let mut most: Option<(f64, f64)> = None;
+        for cp in code_points(text) {
+            let Some(v) = self.member_for(cp).map_or(primary, |m| m.vertical) else { continue };
+            if seen.contains(&v) {
+                continue;
+            }
+            seen.push(v);
+            let bx = round(v.asc * size) + round(v.desc * size);
+            let lh = fixed_lh.unwrap_or_else(|| bx + round(v.gap * size));
+            let asc = ((lh - bx) / 2.0).floor() + round(v.asc * size);
+            let (a, d) = most.unwrap_or((0.0, 0.0));
+            most = Some((a.max(asc), d.max(lh - asc)));
+        }
+        most
+    }
+    // Build from font file bytes (SFNT: TTF/OTF; a WOFF / WOFF2 one is unwrapped first, `sfnt`). None when the file can't
+    // be parsed, has no units-per-em, or maps no printable ASCII with a positive advance.
+    fn from_bytes(bytes: &[u8], index: u32) -> Option<FontMetrics> {
+        let font = FontRef::from_index(bytes, index).ok()?;
+        let upem = font.metrics(Size::unscaled(), LocationRef::default()).units_per_em as f64;
+        if upem <= 0.0 {
+            return None;
+        }
+        let charmap = font.charmap();
+        let gm: GlyphMetrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+        let mut ascii = [None; 128];
+        let mut total = 0.0;
+        let mut count = 0u32;
+        for cp in 32u32..=126 {
+            let ch = char::from_u32(cp).unwrap();
+            let Some(gid) = charmap.map(ch) else { continue };
+            let Some(adv) = gm.advance_width(gid) else { continue };
+            let units = adv as f64;
+            if units <= 0.0 {
+                continue;
+            }
+            let px = units / upem;
+            ascii[cp as usize] = Some(px);
+            total += px;
+            count += 1;
+        }
+        if count == 0 {
+            return None;
+        }
+        use skrifa::raw::TableProvider;
+        // (…its OS/2 typographic metrics where it asks for them — fsSelection's USE_TYPO_METRICS, bit 7 — as Skia reads
+        // a face for Chrome; else its hhea)
+        let typo = font.os2().ok().filter(|os2| os2.fs_selection().bits() & 0x80 != 0).map(|os2| (os2.s_typo_ascender(), os2.s_typo_descender(), os2.s_typo_line_gap()));
+        let lines = typo.or_else(|| font.hhea().ok().map(|h| (h.ascender().to_i16(), h.descender().to_i16(), h.line_gap().to_i16())));
+        let vertical = lines.and_then(|(asc, desc, gap)| {
+            (asc > 0).then(|| VerticalMetrics { asc: f64::from(asc) / upem, desc: -f64::from(desc) / upem, gap: f64::from(gap) / upem })
+        });
+        let os2 = font.os2().ok().filter(|os2| os2.version() >= 2);
+        let x_height = os2.as_ref().and_then(|os2| os2.sx_height()).map_or(0.0, |x| f64::from(x) / upem);
+        let cap_height = os2.as_ref().and_then(|os2| os2.s_cap_height()).map_or(0.0, |c| f64::from(c) / upem);
+        let ideographic = charmap.map('\u{6C34}').and_then(|gid| gm.advance_width(gid)).filter(|&a| a > 0.0).map(|a| f64::from(a) / upem);
+        let letters = (b'A'..=b'Z').chain(b'a'..=b'z').any(|c| ascii[c as usize].is_some());
+        // (…its weight class, and whether OS/2 or `head` calls it italic or oblique — fsSelection's bits 0 and 9, macStyle's
+        // bit 1)
+        let weight = font.os2().ok().map_or(400.0, |os2| f64::from(os2.us_weight_class()));
+        let slanted = font.os2().ok().is_some_and(|os2| os2.fs_selection().bits() & 0x201 != 0) || font.head().ok().is_some_and(|head| head.mac_style().bits() & 0x2 != 0);
+        let avg = total / count as f64;
+        let char_widths = [
+            font.os2().ok().map(|os2| f64::from(os2.x_avg_char_width()) / upem).filter(|&w| w > 0.0).unwrap_or(avg),
+            font.head().ok().map_or(0.0, |head| (f64::from(head.x_max()) - f64::from(head.x_min())) / upem)
+        ];
+        Some(FontMetrics {
+            ascii,
+            avg,
+            advances: Advances::default(),
+            split: None,
+            scale: 1.0,
+            vertical,
+            x_height,
+            cap_height,
+            ideographic,
+            char_widths,
+            letters,
+            path: "".into(),
+            caps: Caps::Normal,
+            weight,
+            slanted,
+            synthesis: Synthesis::default(),
+        })
+    }
+
+    // The metrics a face's lines, its spaces and an `ex` of it are laid out by, per em: its vertical metrics — an
+    // `@font-face`'s `ascent-override` / `descent-override` / `line-gap-override` (`overrides`, of the unadjusted face)
+    // in its file's place, scaled by its `size-adjust` as the file's are — the advance of a space (its mean where it has
+    // none) and its x-height. None where it sets no text (`letters`) or has no ascent and descent to lay a line by.
+    pub(crate) fn face(&self, [asc, desc, gap]: [Option<f64>; 3]) -> Option<(VerticalMetrics, f64, f64)> {
+        if !self.letters {
+            return None;
+        }
+        let file = self.vertical;
+        let vertical = VerticalMetrics {
+            asc: asc.map(|a| a * self.scale).or(file.map(|v| v.asc))?,
+            desc: desc.map(|d| d * self.scale).or(file.map(|v| v.desc))?,
+            gap: gap.map(|g| g * self.scale).or(file.map(|v| v.gap)).unwrap_or(0.0),
+        };
+        Some((vertical, self.ascii[b' ' as usize].unwrap_or(self.avg), self.x_height))
+    }
+
+    // Width (px) of a UTF-16 run at `size` px with letter/word spacing.
+    // Every character is measurable — the TAB was the last one that was not, and it is measured here now that
+    // the pen reaches it. So this never answers None itself; it stays an `Option` because its one caller
+    // (`measure_at`) reaches it through `with_font`, which answers None for a font handle that is not
+    // registered, and the two Nones are indistinguishable to the caller anyway.
+    // `from` is the pen's distance from the block's content edge and `tab_px` / `tab_min` the stop pair a TAB
+    // advances to (see `Run::tab_px`); every other character ignores all three.
+    pub(crate) fn measure_run(&self, text: &[u16], size: f64, ls: f64, ws: f64, from: f64, tab_px: f64, tab_min: f64) -> f64 {
+        let spaced = ls != 0.0 || ws != 0.0;
+        let mut units = 0.0f64;
+        let mut spacing = 0.0f64;
+        let mut prev: i64 = -1;
+        for cp in code_points(text) {
+            if cp == 0x09 {
+                // A tab's advance (`tab_advance`), on the pen this measure has reached: the distance to the
+                // next stop, or to the one AFTER it where that is nearer than half a space (Blink's `Font::TabWidth`
+                // — `tab-size: 20px` after 19.2px of text lands at 40, after 9.6px at 20). Stops are counted
+                // from the block's content edge, which `from` is measured from, and `text-indent` does not
+                // move them. It joins `spacing` rather than `units` because it is already a px advance.
+                // …and `tab_px` is already final: a `tab-size` that resolved to zero took the BLOCK's
+                // letter-spacing as its stop spacing back in the walk (`Walk::font_info`), so nothing here asks this RUN
+                // anything. Zero means there is no stop to reach and a tab advances nothing.
+                spacing += tab_advance(from + units * size + spacing, tab_px, tab_min);
+                prev = cp as i64;
+                continue;
+            }
+            units += match self.member_for(cp) {
+                Some(m) => with_font(m.handle, |fm| unit_of(cp, prev, fm)).unwrap_or_else(|| unit_of(cp, prev, self)),
+                None => unit_of(cp, prev, self),
+            };
+            if spaced && takes_spacing(cp, prev) {
+                spacing += ls + if cp == 0x20 || cp == 0x00A0 { ws } else { 0.0 };
+            }
+            prev = after(cp, prev);
+        }
+        units * size + spacing
+    }
+
+    // Each CHARACTER of `text` as a painter places it, one at a time — a run it cannot draw whole, because a spacing or a
+    // justified line's share moves its glyphs apart, a tab stops one, or a split draws them in different faces: per code
+    // point `[advance, step, size]`, its glyph's own advance, how far the pen moves past it — the advance and the
+    // letter-spacing it takes, the word-spacing and `justify` (a justified line's share) a space takes — and the size
+    // its glyph is drawn at, a split face's `size-adjust` on it. The pen `measure_run` walks, from `from` to each tab's
+    // stop.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn pen_steps(&self, text: &[u16], size: f64, ls: f64, ws: f64, justify: f64, from: f64, tab_px: f64, tab_min: f64) -> Vec<f64> {
+        let mut out = Vec::new();
+        let mut pen = from;
+        let mut prev: i64 = -1;
+        for cp in code_points(text) {
+            let space = cp == 0x20 || cp == 0x00A0;
+            let (advance, glyph) = if cp == 0x09 {
+                (tab_advance(pen, tab_px, tab_min), size)
+            } else {
+                match self.member_for(cp).and_then(|m| with_font(m.handle, |fm| (unit_of(cp, prev, fm), fm.scale))) {
+                    Some((units, scale)) => (units * size, size * scale),
+                    None => (unit_of(cp, prev, self) * size, size),
+                }
+            };
+            let spacing = if cp != 0x09 && takes_spacing(cp, prev) { ls + if space { ws } else { 0.0 } } else { 0.0 };
+            pen += advance + spacing;
+            out.extend([advance, advance + spacing + if space || cp == 0x09 { justify } else { 0.0 }, glyph]);
+            prev = after(cp, prev);
+        }
+        out
+    }
+}
+
+// How far a tab at `pen` advances: to the next stop `tab_px` apart, or to the one AFTER it where that is nearer than
+// `tab_min`; nothing where there is no stop to reach (`tab_px` 0).
+fn tab_advance(pen: f64, tab_px: f64, tab_min: f64) -> f64 {
+    if tab_px <= 0.0 {
+        return 0.0;
+    }
+    let into = pen - (pen / tab_px + 1e-9).floor() * tab_px;
+    let dist = tab_px - into;
+    // `<` against a half-open epsilon: Blink compares in float32, so a stop exactly `tab_min` away counts as too near.
+    if dist < tab_min + 1e-6 { dist + tab_px } else { dist }
+}
+
+// Is `cp` a FULL-WIDTH character — CJK / fullwidth / Hangul — a break unit of its own (`break_unit_len`)? BMP only: an astral
+// code point is never its own break unit.
+pub(crate) fn is_wide_char(cp: u32) -> bool {
+    // A gate first (`u >= 0x1100`): every ASCII character answers on one compare instead of walking seven ranges,
+    // and this is asked per WORD of every line layout, not per run.
+    if cp < 0x1100 {
+        return false;
+    }
+    (0x1100..=0x115F).contains(&cp)
+        || (0x2E80..=0xA4CF).contains(&cp)
+        || (0xAC00..=0xD7A3).contains(&cp)
+        || (0xF900..=0xFAFF).contains(&cp)
+        || (0xFE30..=0xFE6F).contains(&cp)
+        || (0xFF00..=0xFF60).contains(&cp)
+        || (0xFFE0..=0xFFE6).contains(&cp)
+}
+
+// Does `cp` draw with no advance of its own — a control, a soft hyphen, a joiner, a bidi control, a variation selector, a
+// combining mark? Every code point is decidable: the ranges below from structure, and the rest from
+// `\p{M}` (see the last arm).
+fn zero_width(cp: u32) -> bool {
+    if cp < 0x20 {
+        return true;
+    }
+    if cp < 0x7F {
+        return false;
+    }
+    if cp <= 0x9F {
+        return true;
+    }
+    if cp < 0x300 {
+        return cp == 0xAD;
+    }
+    if cp == 0xFEFF || cp == 0xFFFC || cp == 0x200E || cp == 0x200F {
+        return true;
+    }
+    if (0x200B..=0x200D).contains(&cp) {
+        return true;
+    }
+    if (0x202A..=0x202E).contains(&cp) {
+        return true;
+    }
+    // …the word joiner, the invisible operators and the bidi isolates / deprecated format characters after it, the
+    // Mongolian vowel separator and the Arabic letter mark: format characters Chrome draws with no advance (all
+    // sixteen of U+2060..U+206F measured, and the two others).
+    if (0x2060..=0x206F).contains(&cp) || cp == 0x180E || cp == 0x061C {
+        return true;
+    }
+    if (0xFE00..=0xFE0F).contains(&cp) {
+        return true;
+    }
+    if (0xE0100..=0xE01EF).contains(&cp) {
+        return true;
+    }
+    // …and the one question structure cannot answer — is this a COMBINING MARK? — is answered by `\p{M}`, the
+    // property parsed from V8's own tables (`unicode.rs`).
+    crate::unicode::is_combining_mark(cp)
+}
+
+// One character's advance in em-fractions: none for one drawn as one glyph with what is before it (`joined`), a NBSP and
+// the line and paragraph separators (Chrome) a space's, and, of a variation selector or an emoji modifier, what it adds to the
+// pictograph before it, which is another face's glyph in the presentation it asks for (text.rs `presentation`).
+fn unit_of(cp: u32, prev: i64, fm: &FontMetrics) -> f64 {
+    if let Some(a) = fm.ascii.get(cp as usize).copied().flatten() {
+        return a;
+    }
+    match cp {
+        0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF if prev >= 0 && crate::unicode::is_emoji_base(prev as u32) => {
+            let own = unit_of(prev as u32, -1, fm);
+            fm.set(prev as u32, crate::text::presentation(Some(cp))).map_or(0.0, |presented| presented - own)
+        }
+        _ if joined(cp, prev) => 0.0,
+        0xA0 | 0x2028 | 0x2029 => fm.ascii[0x20].unwrap_or(fm.avg),
+        _ => fm.advance(cp),
+    }
+}
+
+// Does `cp` take a letter-spacing: once per grapheme, never on a pictograph a ZWJ joins, never on a zero-width character.
+fn takes_spacing(cp: u32, prev: i64) -> bool {
+    !joined(cp, prev) && !zero_width(cp)
+}
+// Whether `cp` is drawn as one glyph with the character before it: a pictograph a ZERO WIDTH JOINER joins (UAX #29 GB11;
+// a letter after one keeps its own, Chrome: `abc\u{200D}def` is 57.6 in 16px monospace), an emoji MODIFIER after a
+// pictograph — `👍🏽` is one glyph and one letter-spacing (Chrome), where a modifier alone is a swatch of its own — and the
+// second REGIONAL INDICATOR of a flag.
+fn joined(cp: u32, prev: i64) -> bool {
+    let pict = crate::unicode::is_extended_pictographic;
+    (prev == 0x200D && pict(cp)) || ((0x1F3FB..=0x1F3FF).contains(&cp) && pict(prev.unsigned_abs() as u32)) || flag(cp, prev)
+}
+fn flag(cp: u32, prev: i64) -> bool {
+    (0x1F1E6..=0x1F1FF).contains(&cp) && (0x1F1E6..=0x1F1FF).contains(&prev)
+}
+// What the character after `cp` has before it: `cp` — negated where it is drawn with the one before it, whose glyph what
+// comes next adds nothing to — or nothing it joins where `cp` ended a flag.
+fn after(cp: u32, prev: i64) -> i64 {
+    match () {
+        _ if flag(cp, prev) => -1,
+        _ if joined(cp, prev) => -i64::from(cp),
+        _ => i64::from(cp),
+    }
+}
+
+// The isolate-level font registry: parsed metrics keyed by an integer handle, deduped by source. A
+// font's metrics don't depend on the realm, so this is thread-local, not per-realm (like the compiled
+// selectors in selector.rs).
+thread_local! {
+    static FONTS: RefCell<Vec<Option<FontMetrics>>> = const { RefCell::new(Vec::new()) };
+    static FONT_IDX: RefCell<HashMap<String, i32>> = RefCell::new(HashMap::new());
+    // …and the faces setting capitals and synthesis, by the face and what was asked of it (`register_setting`).
+    static SETTINGS: RefCell<rustc_hash::FxHashMap<(i32, Caps, bool, u64), i32>> = RefCell::new(rustc_hash::FxHashMap::default());
+    // The faces of a split a character asked for that no one has asked to load yet (`StackMember::wanted`).
+    static WANTED: RefCell<Vec<(Wanted, bool)>> = const { RefCell::new(Vec::new()) };
+    // Whether what is measured is a probe of the layout's own (`probing`), which asks for no face.
+    static PROBING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// `f` run as a probe of the layout's own — a space's width asked of every run, which may hold none — whose characters ask
+// for no face of a split (CSS Fonts 4 §4.5: a face is downloaded for the text's characters alone, Chrome `g1`).
+// (…restored however `f` ends: one that panics into a caller's `catch_unwind` must not leave every later measure asking
+// for nothing, its web fonts never loaded)
+pub(crate) fn probing<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PROBING.set(self.0);
+        }
+    }
+    let _restore = Restore(PROBING.replace(true));
+    f()
+}
+
+// The faces of realm `cid`'s list — the list of generation `list` — a character measured has asked for, by their places,
+// each with whether it was measured by it already, asked no more; and those of the realm's earlier lists let go of (a
+// stack kept from one measured since).
+pub(crate) fn take_wanted(cid: i32, list: u32) -> Vec<(usize, bool)> {
+    WANTED.with(|w| {
+        let mut w = w.borrow_mut();
+        let (mine, others): (Vec<_>, Vec<_>) = w.drain(..).partition(|&((realm, _, _), _)| realm == cid);
+        *w = others;
+        mine.into_iter().filter(|&((_, at, _), _)| at == list).map(|((_, _, k), measured)| (k, measured)).collect()
+    })
+}
+// …or all of them let go of: a new document begins in the realm.
+pub(crate) fn forget_wanted(cid: i32) {
+    WANTED.with(|w| w.borrow_mut().retain(|&((realm, _, _), _)| realm != cid));
+}
+
+// The SFNT a font file holds: a WOFF 1.0 container's tables inflated, a WOFF 2.0 one's Brotli stream decompressed
+// and its transformed glyf / loca (and hmtx) rebuilt, anything else as it is. None for a container that does not
+// decode, which a face then treats as no font at all.
+// A container whose header promises more than `MAX_SFNT` bytes is refused before anything is allocated for it, as
+// Chrome's font sanitiser (OTS) refuses a font past 30 MB — and a WOFF 1.0's tables must fit what its header promises.
+pub(crate) fn sfnt(bytes: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+    const MAX_SFNT: u64 = 30 << 20;
+    let u16_at = |at: usize| Some(u64::from(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?)));
+    let u32_at = |at: usize| Some(u64::from(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?)));
+    let total = u32_at(16).filter(|&t| t <= MAX_SFNT);
+    let unwrapped = match bytes.get(..4) {
+        Some(b"wOFF") => {
+            let (total, tables) = (total?, u16_at(12)?);
+            let mut size = 12 + 16 * tables;
+            for i in 0..tables as usize {
+                size += u32_at(44 + 20 * i + 12)?.next_multiple_of(4);
+            }
+            if size > total {
+                return None;
+            }
+            wuff::decompress_woff1(bytes)
+        }
+        Some(b"wOF2") => {
+            total?;
+            wuff::decompress_woff2(bytes)
+        }
+        _ => return Some(bytes.into()),
+    };
+    unwrapped.ok().map(Into::into)
+}
+// Capybara::Simulated::Native.font_sfnt(bytes) -> the SFNT `bytes` holds (`sfnt`), or nil.
+pub(crate) fn sfnt_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString) -> Result<Option<magnus::RString>, magnus::Error> {
+    // SAFETY: the bytes are copied out before the GVL is released, and nothing else reads the string meanwhile.
+    let bytes = unsafe { bytes.as_slice() }.to_vec();
+    let out = crate::gvl::without_gvl(|| std::panic::catch_unwind(|| sfnt(&bytes).map(|s| s.into_owned())).ok().flatten())?;
+    Ok(out.map(|s| ruby.str_from_slice(&s)))
+}
+
+// A face as the host names it — fontconfig.rs answers it, `register_path` takes it: its file's path, then, for a
+// member of a collection (`.ttc`) other than its first, a NUL and the member's index — NUL being the one character no
+// path holds.
+pub(crate) fn face_name(path: &str, index: u32) -> String {
+    if index == 0 { path.to_owned() } else { format!("{path}\0{index}") }
+}
+// …and back: the file, and the index of the face in it.
+pub(crate) fn face_file(name: &str) -> (&str, u32) {
+    match name.split_once('\0') {
+        Some((path, index)) => (path, index.parse().unwrap_or(0)),
+        None => (name, 0),
+    }
+}
+
+// A font file's bytes, mapped rather than read: a face is kept for the process (text.rs `face`), and the pages of a
+// mapping are the page cache's — shared by every process that maps the file, as a browser's are, and the kernel's to
+// drop — where a copy read into the heap is this process's own for good: a CJK collection is 20 MB, a colour emoji
+// face 10 MB. Read where the file cannot be mapped (a filesystem with no mmap), as FreeType reads it.
+pub(crate) enum FileBytes {
+    Mapped(Mmap),
+    Read(Vec<u8>),
+}
+impl std::ops::Deref for FileBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            FileBytes::Mapped(map) => map,
+            FileBytes::Read(bytes) => bytes,
+        }
+    }
+}
+pub(crate) fn file_bytes(path: &str) -> Option<FileBytes> {
+    let file = std::fs::File::open(path).ok()?;
+    // SAFETY: a private read-only mapping, sound as long as the file is not rewritten in place while it is mapped. An
+    // `@font-face`'s is written whole before its path is handed on (Browser#font_file_of), then kept for the process
+    // (http_cache.rs `FontFiles`); an installed font a package manager replaces by a rename, which leaves the mapped
+    // file as it was. One overwritten in place under a running process (a `cp` over it) changes or truncates the bytes
+    // under the mapping — a wrong glyph or a SIGBUS — the risk FreeType's and a browser's mapped fonts run too.
+    match unsafe { Mmap::map(&file) } {
+        Ok(map) => Some(FileBytes::Mapped(map)),
+        Err(_) => std::fs::read(path).ok().map(FileBytes::Read),
+    }
+}
+
+// Register a face the host resolved through fontconfig (`face_name`); maps + parses its file. `-1` when it can't be
+// read/parsed. Idempotent per face (parsed once, handle reused, a `-1` cached too).
+pub(crate) fn register_path(name: &str) -> i32 {
+    let key = format!("p:{name}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let (path, index) = face_file(name);
+    let h = match file_bytes(path) {
+        Some(bytes) => {
+            let metrics = FontMetrics::from_bytes(&bytes, index).map(|fm| FontMetrics { path: name.into(), ..fm });
+            let ok = metrics.is_some();
+            let handle = FONTS.with(|f| {
+                let mut v = f.borrow_mut();
+                v.push(metrics);
+                (v.len() - 1) as i32
+            });
+            if ok { handle } else { -1 }
+        }
+        None => -1,
+    };
+    FONT_IDX.with(|m| m.borrow_mut().insert(key, h));
+    h
+}
+
+// The face `handle` under an `@font-face` `size-adjust` of `scale`: every advance of its own scaled (a fallback face's is
+// not) — `0%` making its text no width at all, as
+// Chrome's. Its own handle, shared per (face, scale); the face's handle where the scale is 1, and -1 for a face that is
+// not registered, or a scale that is no finite one of zero or more.
+pub(crate) fn register_scaled(handle: i32, scale: f64) -> i32 {
+    if !(scale.is_finite() && scale >= 0.0) {
+        return -1;
+    }
+    if scale == 1.0 || handle < 0 {
+        return handle;
+    }
+    let key = format!("s:{handle}:{:016x}", scale.to_bits());
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let scaled = FONTS.with(|f| {
+        f.borrow().get(handle as usize).and_then(Option::as_ref).map(|fm| FontMetrics {
+            ascii: fm.ascii.map(|a| a.map(|a| a * scale)),
+            avg: fm.avg * scale,
+            split: None,
+            scale: fm.scale * scale,
+            vertical: fm.vertical.map(|v| VerticalMetrics { asc: v.asc * scale, desc: v.desc * scale, gap: v.gap * scale }),
+            x_height: fm.x_height * scale,
+            cap_height: fm.cap_height * scale,
+            ideographic: fm.ideographic.map(|a| a * scale),
+            char_widths: fm.char_widths.map(|w| w * scale),
+            ..fm.clone()
+        })
+    });
+    keep(key, scaled)
+}
+
+// A family stack whose `@font-face`s restrict their `unicode-range`s (font_resolve.rs `stack_handle`): the face
+// `primary`'s own metrics — what a character no member covers is measured by, and what a `ch` is — and `members`, in
+// pick order.
+// Its own handle, shared per (primary, members); -1 for an unregistered primary.
+pub(crate) fn register_stack(primary: i32, members: Vec<StackMember>) -> i32 {
+    if primary < 0 {
+        return -1;
+    }
+    let key = format!("t:{primary}:{members:?}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let stacked = FONTS.with(|f| {
+        f.borrow().get(primary as usize).and_then(Option::as_ref).map(|fm| FontMetrics { split: Some(members.clone()), ..fm.clone() })
+    });
+    keep(key, stacked)
+}
+
+// A face that sets no letters of its own — a colour emoji one, `font-family: emoji` — as text set in it is: each
+// character it maps in it, the rest in `fallback` (CSS Fonts 4 §5.4, the next family of the list, else the user
+// agent's default), and its line box, its space and a `ch` its own as the first available font's (Chrome and Firefox:
+// `abc def` in `emoji` is the serif face's letters around the emoji face's space). Its own handle, shared per (face,
+// fallback); -1 for a face not registered or not read.
+pub(crate) fn register_fallback(primary: i32, fallback: i32) -> i32 {
+    let key = format!("f:{primary}:{fallback}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    // (…a fallback that is a split itself handing its members over first, each character the face it picks, and the
+    // rest to the split's own face)
+    let composite = with_font(primary, FontMetrics::clone).and_then(|fm| {
+        let own = StackMember { ranges: Some(crate::text::coverage(&fm.path)?), handle: primary, vertical: fm.vertical, wanted: None };
+        let (vertical, members) = with_font(fallback, |f| (f.vertical, f.split.clone().unwrap_or_default()))?;
+        let rest = StackMember { ranges: None, handle: fallback, vertical, wanted: None };
+        Some(FontMetrics { split: Some([vec![own], members, vec![rest]].concat()), letters: true, ..fm })
+    });
+    keep(key, composite)
+}
+
+// The face `handle` setting the capitals `caps` (CSS Fonts 4 §6.6): each printable ASCII character measured as the face
+// sets it — by the glyph its feature substitutes (`smcp`, `c2sc`, … a single substitution, one glyph for one), or, where
+// the face has none, as the capital it is cased to at `text::SMALL_CAPS_SIZE` (text.rs `caps_advances`) — and a split's
+// every member setting them too. Its own handle, shared per (face, caps); the face's own for `normal`, and -1 for a face
+// that is not registered.
+pub(crate) fn register_caps(handle: i32, caps: Caps) -> i32 {
+    if caps == Caps::Normal || handle < 0 {
+        return handle;
+    }
+    let key = format!("c:{handle}:{caps:?}");
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
+    let split = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_caps(m.handle, caps), ..m.clone() }).collect());
+    // (…a face the shaper cannot read keeps its own advances, as it draws its own glyphs)
+    let ascii = crate::text::caps_advances(&fm.path, caps).map_or(fm.ascii, |advances| advances.map(|a| a.map(|a| a * fm.scale)));
+    keep(key, Some(FontMetrics { ascii, split, caps, ..fm }))
+}
+
+// The face `handle` as an `@font-face` describes it (`font-weight`'s range up to `weight`, `font-style` slanted or not),
+// which is what its synthesis is decided by (`register_synthesis`), whatever its file says. Its own handle, shared per
+// (face, description); the face's own where they agree.
+pub(crate) fn register_described(handle: i32, weight: f64, slanted: bool) -> i32 {
+    let Some((own_weight, own_slanted)) = with_font(handle, |fm| (fm.weight, fm.slanted)) else { return handle };
+    if own_weight == weight && own_slanted == slanted {
+        return handle;
+    }
+    let key = format!("d:{handle}:{:016x}:{slanted}", weight.to_bits());
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let described = with_font(handle, |fm| FontMetrics { weight, slanted, ..fm.clone() });
+    keep(key, described)
+}
+
+// The face `handle` drawing the bold and the slant a style asks for (`Synthesis::wanted`) where it has none of its own
+// (CSS Fonts 4 §5.2: "user agents may synthesize bold faces for families that lack bold faces", an oblique "by
+// artificially sloping the glyphs of the regular face"): a face of a weight under 600 drawn bold, an upright one
+// sloped — measured as it was, as Chrome sets them. A split's every member decides for itself. Its own handle, shared
+// per (face, what is wanted) — a split's members are what tells two asks apart that the face itself answers alike —
+// the face's own where it synthesizes nothing.
+pub(crate) fn register_synthesis(handle: i32, wanted: Synthesis) -> i32 {
+    if wanted == Synthesis::default() || handle < 0 {
+        return handle;
+    }
+    let key = format!("y:{handle}:{}:{:016x}", wanted.bold, wanted.skew.to_bits());
+    if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let Some(fm) = with_font(handle, FontMetrics::clone) else { return -1 };
+    let split: Option<Vec<StackMember>> = fm.split.as_ref().map(|members| members.iter().map(|m| StackMember { handle: register_synthesis(m.handle, wanted), ..m.clone() }).collect());
+    let synthesis = Synthesis { bold: wanted.bold && fm.weight < 600.0, skew: if fm.slanted { 0.0 } else { wanted.skew } };
+    if synthesis == fm.synthesis && split == fm.split {
+        FONT_IDX.with(|m| m.borrow_mut().insert(key, handle));
+        return handle;
+    }
+    keep(key, Some(FontMetrics { split, synthesis, ..fm }))
+}
+
+// The face `handle` setting the capitals `caps` (`register_caps`) and drawing what it lacks of `wanted`
+// (`register_synthesis`): what a walk asks for every run it measures and a painter for every piece it draws, so kept
+// by those inputs — an answer had before builds no key and clones no metrics.
+pub(crate) fn register_setting(handle: i32, caps: Caps, wanted: Synthesis) -> i32 {
+    if handle < 0 || (caps == Caps::Normal && wanted == Synthesis::default()) {
+        return handle;
+    }
+    let key = (handle, caps, wanted.bold, wanted.skew.to_bits());
+    if let Some(h) = SETTINGS.with(|m| m.borrow().get(&key).copied()) {
+        return h;
+    }
+    let h = register_synthesis(register_caps(handle, caps), wanted);
+    SETTINGS.with(|m| m.borrow_mut().insert(key, h));
+    h
+}
+
+// `metrics` registered under `key` — none kept as -1 — and its handle.
+fn keep(key: String, metrics: Option<FontMetrics>) -> i32 {
+    let h = match metrics {
+        Some(metrics) => FONTS.with(|f| {
+            let mut v = f.borrow_mut();
+            v.push(Some(metrics));
+            (v.len() - 1) as i32
+        }),
+        None => -1,
+    };
+    FONT_IDX.with(|m| m.borrow_mut().insert(key, h));
+    h
+}
+
+impl FontMetrics {
+    // The face it was read from (`face_name`), the `size-adjust` it is drawn at, and its vertical metrics in ems.
+    pub(crate) fn source(&self) -> (std::sync::Arc<str>, f64, Option<VerticalMetrics>) {
+        (self.path.clone(), self.scale, self.vertical)
+    }
+    // …and the capitals it sets (`register_caps`).
+    pub(crate) fn caps(&self) -> Caps {
+        self.caps
+    }
+    // …and the bold and slant it synthesizes (`register_synthesis`).
+    pub(crate) fn synthesis(&self) -> Synthesis {
+        self.synthesis
+    }
+}
+
+// Run `f` with the FontMetrics for `handle`, or None when the handle is out of range / unusable. The
+// entry point native layout uses to measure runs in-process.
+pub(crate) fn with_font<R>(handle: i32, f: impl FnOnce(&FontMetrics) -> R) -> Option<R> {
+    if handle < 0 {
+        return None;
+    }
+    FONTS.with(|fonts| {
+        let v = fonts.borrow();
+        let fm = v.get(handle as usize)?.as_ref()?;
+        Some(f(fm))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unwraps_a_woff2_with_its_outlines() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec");
+        let woff2 = std::fs::read(dir.join("fixtures/fonts/Ahem.woff2")).unwrap();
+        let ttf = std::fs::read(dir.join("wpt/fonts/Ahem.ttf")).unwrap();
+        let out = sfnt(&woff2).expect("a decoded WOFF2");
+        let (font, original) = (FontRef::new(&out).unwrap(), FontRef::new(&ttf).unwrap());
+        let gid = font.charmap().map('X').unwrap();
+        assert_eq!(gid, original.charmap().map('X').unwrap());
+        // (…the transformed glyf / loca rebuilt: the glyph has its outline, not just its advance)
+        assert!(font.outline_glyphs().get(gid).is_some_and(|g| g.draw(Size::new(10.0), &mut skrifa::outline::pen::NullPen).is_ok()));
+        assert_eq!(sfnt(&ttf).as_deref(), Some(&ttf[..]));
+        assert!(sfnt(b"wOF2 broken").is_none());
+        // (…a WOFF 1.0 table claiming 4 GB, past what its header promises, is refused before it is inflated)
+        let mut forged = [&b"wOFF\0\x01\0\0\0\0\x10\0\0\x01\0\0\0\0\x01\0"[..], &[0; 24], b"glyf\0\0\0\x40\0\0\0\x10\xF0\0\0\0\0\0\0\0"].concat();
+        forged.resize(0x60, 0);
+        assert!(sfnt(&forged).is_none());
+    }
+}

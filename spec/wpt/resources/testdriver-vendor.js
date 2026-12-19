@@ -29,7 +29,7 @@
     if (refs != null) return '';
     // A custom element's ElementInternals supplies the DEFAULT semantics the
     // element's own attributes didn't override (ElementInternals-role).
-    const internals = element._internals;
+    const internals = RustyRacer.steps.internalsOf(element);
     if (internals) {
       const irefs = internals.ariaLabelledByElements;
       if (irefs && irefs.length) return labelFromRefs(irefs);
@@ -79,7 +79,7 @@
       const r = validRoleOf(attr);
       if (r) return r;
     }
-    const internals = element._internals;
+    const internals = RustyRacer.steps.internalsOf(element);
     if (internals && internals.role != null) {
       const r = validRoleOf(internals.role);
       if (r) return r;
@@ -92,19 +92,20 @@
   };
 
   // `test_driver.bless(intent, fn)` grants transient user activation (a real
-  // automation backend does this via a trusted click). The in-process driver
-  // models the transient-activation flag as `globalThis.__csimTransientActivation`
-  // (read by navigator.userActivation.isActive, consumed by activation-gated
-  // APIs like HTMLInputElement.showPicker()).
-  // An optional 3rd `context` argument blesses ANOTHER window (a cross-window
-  // proxy): set its transient-activation flag through the proxy (→ that VM's
-  // globalThis), so `popup.navigator.userActivation.isActive` reads true there.
+  // automation backend does this via a trusted click): the activation
+  // notification steps a user's click runs (`activationNotify`), read by
+  // navigator.userActivation and consumed by activation-gated APIs like
+  // HTMLInputElement.showPicker(). An optional 3rd `context` argument blesses
+  // ANOTHER window (a cross-window proxy) — that window's own steps.
+  // `test_driver.set_permission`: the clipboard's, the session's to say (the rest of the Permissions API's answer no
+  // test's setting here).
+  window.test_driver.set_permission = function (descriptor, state) {
+    RustyRacer.steps.setClipboardPermission(descriptor.name, state);
+    return Promise.resolve();
+  };
   window.test_driver.bless = function (intent, fn, context) {
-    if (context && context !== window && typeof context === 'object') {
-      try { context.__csimTransientActivation = true; } catch (e) {}
-    } else {
-      globalThis.__csimTransientActivation = true;
-    }
+    const target = context && context !== window && typeof context === 'object' ? context : globalThis;
+    try { target.RustyRacer.steps.activationNotify(); } catch (e) {}
     try {
       return Promise.resolve(typeof fn === 'function' ? fn() : undefined);
     } catch (e) {
@@ -116,61 +117,15 @@
   // an element. A real backend routes through WebDriver; the in-process driver
   // exposes the same capabilities its Ruby side uses (the click resolver and the
   // key-send engine) as handle-keyed bridge entry points. We obtain a handle for
-  // the passed Node via __csimRegisterNode, then call them directly.
-
-  // WebDriver "normalised keys" — the special code points (Unicode PUA U+E0xx)
-  // map to the bridge's named-key atoms; everything else is printable text.
-  // Keyed by code point (cp(0xE0xx)) rather than literal PUA characters so the
-  // table is readable and unambiguous. Modifier keys stay held until the end of
-  // the string (WebDriver keyboard model); a U+E000 NULL releases them.
-  const cp = (n) => String.fromCodePoint(n);
-  const WD_NULL  = cp(0xE000);
-  const WD_SPACE = cp(0xE00D);
-  const WD_NAMED = {
-    [cp(0xE003)]: 'backspace', [cp(0xE004)]: 'tab',       [cp(0xE006)]: 'enter',
-    [cp(0xE007)]: 'enter',     [cp(0xE00C)]: 'escape',    [cp(0xE00E)]: 'page_up',
-    [cp(0xE00F)]: 'page_down', [cp(0xE010)]: 'end',       [cp(0xE011)]: 'home',
-    [cp(0xE012)]: 'left',      [cp(0xE013)]: 'up',        [cp(0xE014)]: 'right',
-    [cp(0xE015)]: 'down',      [cp(0xE017)]: 'delete'
-  };
-  // Left modifiers E008/E009/E00A + Meta E03D, and the right-hand variants
-  // E050..E053 (WebDriver Level 2) — all fold to the same modifier name.
-  const WD_MODIFIERS = {
-    [cp(0xE008)]: 'shift', [cp(0xE009)]: 'control', [cp(0xE00A)]: 'alt', [cp(0xE03D)]: 'meta',
-    [cp(0xE050)]: 'shift', [cp(0xE051)]: 'control', [cp(0xE052)]: 'alt', [cp(0xE053)]: 'meta'
-  };
-
-  function parseKeys(str) {
-    const atoms = [];
-    const held  = [];
-    let text = '';
-    const flush = () => { if (text) { atoms.push({ kind: 'text', value: text }); text = ''; } };
-    for (const ch of String(str == null ? '' : str)) {
-      if (ch === WD_NULL) { flush(); held.length = 0; continue; }   // NULL: release modifiers
-      const mod = WD_MODIFIERS[ch];
-      if (mod) { flush(); if (held.indexOf(mod) === -1) held.push(mod); continue; }
-      const named = WD_NAMED[ch];
-      const token = named || (ch === WD_SPACE ? ' ' : null);
-      if (token != null) {
-        flush();
-        if (held.length) atoms.push({ kind: 'combo', parts: held.concat([token]) });
-        else if (named)  atoms.push({ kind: 'key',  name: token });
-        else             atoms.push({ kind: 'text', value: token });   // bare space
-        continue;
-      }
-      if (held.length) { flush(); atoms.push({ kind: 'combo', parts: held.concat([ch]) }); }
-      else text += ch;
-    }
-    flush();
-    return atoms;
+  // the passed Node via registerNode, then call them directly — the ones of
+  // the window whose document holds it (a frame's element, clicked from its parent,
+  // is that frame's to resolve: a realm answers for its own nodes' handles).
+  function windowOf(element) {
+    const doc = element && (element.ownerDocument || element);
+    return (doc && doc.defaultView) || globalThis;
   }
 
-  // Resolve on a macrotask so any DEFERRED default actions the key/click engine
-  // schedules via setTimeout(0) have run before the test inspects state — Tab's
-  // sequential-focus advance (__csimAdvanceFocus) and Enter's implicit submit
-  // are parked on a 0ms timer, so a synchronous resolve would observe focus /
-  // navigation that hasn't happened yet. The deferred default is enqueued before
-  // this resolver, so FIFO timer order runs it first.
+  // Resolve on a macrotask, as a backend's reply comes, so what the action queued has run before the test reads state.
   function settleThen() {
     return new Promise((resolve) => {
       if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(resolve, 0);
@@ -179,17 +134,19 @@
   }
 
   window.test_driver.send_keys = function (element, keys) {
-    const h = globalThis.__csimRegisterNode && globalThis.__csimRegisterNode(element);
+    const w = windowOf(element);
+    const h = w.RustyRacer.steps.registerNode && w.RustyRacer.steps.registerNode(element);
     // Dispatch the keys on the NEXT task, not synchronously — real
     // test_driver.send_keys is async, so a test that wires up an EventWatcher
     // AFTER calling send_keys (e.g. `Promise.all([send_keys(...), watcher.wait_for(...)])`,
     // where send_keys is evaluated first) registers its listeners before the keys
-    // fire (historical-search-event). A second task then resolves, after any
-    // deferred default action (Tab focus / Enter submit, parked on a 0ms timer).
+    // fire (historical-search-event). A second task then resolves.
     return new Promise((resolve, reject) => {
       const run = () => {
         try {
-          if (h && typeof globalThis.__csimSendKeys === 'function') globalThis.__csimSendKeys(h, parseKeys(keys));
+          // (…WebDriver's "element send keys": the engine reads its keys — a modifier held until the NULL key or the
+          // end, the code points WebDriver names keys by — keys.rs `webdriver_keys`)
+          if (h && typeof w.RustyRacer.steps.sendKeys === 'function') w.RustyRacer.steps.sendKeys(h, [{ kind: 'webdriver', value: String(keys == null ? '' : keys) }]);
         } catch (e) { reject(e); return; }
         if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(resolve, 0);
         else resolve();
@@ -201,14 +158,15 @@
 
   window.test_driver.click = function (element) {
     try {
-      const h = globalThis.__csimRegisterNode && globalThis.__csimRegisterNode(element);
-      // __csimClickResolve runs the trusted mousedown→mouseup→click sequence
+      const w = windowOf(element);
+      const h = w.RustyRacer.steps.registerNode && w.RustyRacer.steps.registerNode(element);
+      // clickResolve runs the trusted mousedown→mouseup→click sequence
       // (+ checkbox/radio activation + focus). leavePending keeps any resulting
       // submit/navigate intent in its pending slot so the driver's drain actions
       // it — this JS-side click discards the return value the Ruby click path
       // would otherwise consume (so without it a target=_blank submit is lost).
-      if (h && typeof globalThis.__csimClickResolve === 'function') {
-        globalThis.__csimClickResolve(h, null, { leavePending: true });
+      if (h && typeof w.RustyRacer.steps.clickResolve === 'function') {
+        w.RustyRacer.steps.clickResolve(h, null, { leavePending: true });
       }
       return settleThen();
     } catch (e) {

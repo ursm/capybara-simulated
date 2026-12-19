@@ -7,20 +7,13 @@
 # the spec-compliance backlog made measurable. Regenerate after implementing
 # members with: bundle exec ruby script/regen_idl_gaps.rb
 #
-# Remaining entries are dominated by: layout-engine geometry (clientLeft,
-# getBoxQuads, convert*FromNode), fullscreen / pointer-lock / view-transitions,
+# Remaining entries are dominated by: layout-engine geometry (getBoxQuads,
+# convert*FromNode), fullscreen / pointer-lock / view-transitions,
 # device / streaming / privacy-sandbox navigator APIs (all OUT OF SCOPE), plus
-# in-scope-but-deferred work: most HTMLInputElement reflection (max/min/step/
-# labels/valueAs*), element-reference ARIA reflection, and Document write-stream.
+# in-scope-but-deferred work such as the Entries API and Document write-stream.
 Document:
   - activeViewTransition
-  # `all` is intentionally NOT exposed: its [[IsHTMLDDA]] falsy/typeof-'undefined'
-  # behaviour is unmodellable in plain JS and a normal object would break real
-  # feature detection — see shadow-dom/leaktests/html-collection.html in
-  # spec/support/wpt_out_of_scope.yml.
-  - all
   - ariaNotify
-  - caretPositionFromPoint
   - convertPointFromNode
   - convertQuadFromNode
   - convertRectFromNode
@@ -32,7 +25,14 @@ Document:
   - hasRedemptionRecord
   - measureElement
   - measureText
+  - modelContext
   - namedFlows
+  # The touch handlers a desktop with no touch screen exposes nowhere (headless Chrome and Firefox, measured):
+  # flatpickr binds `touchstart` instead of `mousedown` where `window.ontouchstart` is defined.
+  - ontouchcancel
+  - ontouchend
+  - ontouchmove
+  - ontouchstart
   - permissionsPolicy
   - pictureInPictureEnabled
   - prerendering
@@ -42,11 +42,7 @@ Document:
 Element:
   - activeViewTransition
   - ariaNotify
-  - clientLeft
-  - clientTop
   - computedStyleMap
-  - containertiming
-  - containertimingIgnore
   - convertPointFromNode
   - convertQuadFromNode
   - convertRectFromNode
@@ -69,18 +65,28 @@ HTMLAnchorElement:
   - attributionSourceId
 HTMLElement:
   - attributeStyleMap
+  - containerTiming
+  - containerTimingIgnore
   - editContext
   - headingOffset
   - headingReset
+  # The touch handlers a desktop with no touch screen exposes nowhere (headless Chrome and Firefox, measured):
+  # flatpickr binds `touchstart` instead of `mousedown` where `window.ontouchstart` is defined.
+  - ontouchcancel
+  - ontouchend
+  - ontouchmove
+  - ontouchstart
   - scrollParent
 HTMLInputElement:
-  - popoverTargetElement
   - webkitEntries
-Location:
-  - ancestorOrigins
 Navigator:
+  - cpuPerformance
+  - crossOriginStorage
+  - install
+  # (…NavigatorID's Gecko compatibility mode, which a navigator answering in Chrome's has not: HTML §8.9.1.1)
+  - oscpu
+  - taintEnabled
   - adAuctionComponents
-  - appCodeName
   - attribution
   - audioSession
   - bluetooth
@@ -101,15 +107,9 @@ Navigator:
   - login
   - managed
   - mediaSession
-  - mimeTypes
   - ml
-  - modelContext
-  - oscpu
-  - plugins
   - preferences
   - presentation
-  - product
-  - productSub
   - queryHandwritingRecognizer
   - requestMIDIAccess
   - requestMediaKeySystemAccess
@@ -121,15 +121,18 @@ Navigator:
   - storageBuckets
   - usb
   - userAgentData
-  - vendor
-  - vendorSub
   - virtualKeyboard
   - wakeLock
   - webdriver
   - windowControlsOverlay
   - xr
+# (…Requesting and Relinquishing Permissions: WICG proposals — headless Chrome exposes neither, measured)
+Permissions:
+  - request
+  - revoke
 Performance:
   - eventCounts
   - interactionCount
   - measureUserAgentSpecificMemory
   - navigation
+  - timing

@@ -56,6 +56,37 @@ RSpec.describe 'innerText line breaks' do
     expect(inner_text('<table><tr><td>abc<caption>def</caption></table>')).to eq("abc\ndef")
   end
 
+  # An element asks for its breaks by its used `display` — block-level or `table-caption` — not by its tag: a span shown
+  # as a block, a caption or a flex container asks, a div shown inline does not (Chrome).
+  it 'asks for the breaks its display, not its tag, earns' do
+    expect(inner_text('abc<span style="display:block">def</span>ghi')).to        eq("abc\ndef\nghi")
+    expect(inner_text('abc<div style="display:inline">def</div>ghi')).to         eq('abcdefghi')
+    expect(inner_text('abc<span style="display:table-caption">def</span>ghi')).to eq("abc\ndef\nghi")
+    expect(inner_text('abc<span style="display:flex">def</span>ghi')).to          eq("abc\ndef\nghi")
+    expect(inner_text('abc<span style="display:list-item">def</span>ghi')).to     eq("abc\ndef\nghi")
+  end
+
+  # A block's breaks get out of the inlines around it — a link, a label, a button, an inline-block or a box-less element
+  # holding a card — to be put between it and what the inlines' parent has either side (HTML's required line break
+  # counts merge into the parent's; Chrome = Firefox).
+  it 'puts the breaks a block inside an inline owes either side of the inline' do
+    expect(inner_text('<div style="display:inline"><div>b</div></div>c')).to                eq("b\nc")
+    expect(inner_text('a<div style="display:inline"><div>b</div></div>c')).to               eq("a\nb\nc")
+    expect(inner_text('<ul style="display:inline"><li>a</li><li>b</li></ul>z')).to          eq("a\nb\nz")
+    expect(inner_text('x<a href="#"><div>card</div></a>y')).to                               eq("x\ncard\ny")
+    expect(inner_text('x<span><p>para</p></span>y')).to                                      eq("x\n\npara\n\ny")
+    expect(inner_text('x<label><div>l</div>tail</label>y')).to                               eq("x\nl\ntaily")
+    expect(inner_text('x<span style="display:inline-block"><div>i</div></span>y')).to        eq("x\ni\ny")
+    expect(inner_text('x<span style="display:contents"><div>c</div></span>y')).to           eq("x\nc\ny")
+  end
+
+  # …but a table shown inline keeps its rows' separators inside it: it is no line of its own (Chrome = Firefox).
+  it 'keeps the breaks of a table shown inline inside it' do
+    expect(inner_text('abc<table style="display:inline-table"><tr><td>x</td><td>y</td></tr></table>def')).to eq("abcx\tydef")
+    expect(inner_text('abc<table style="display:inline-table"><tr><td>x</td></tr><tr><td>z</td></tr></table>def')).to eq("abcx\nzdef")
+    expect(inner_text('<table style="display:inline"><tr><td>a</td></tr></table>b')).to eq('ab')
+  end
+
   # A `<p>` asks for TWO — a blank line either side — and keeps asking however it is displayed.
   it 'gives a paragraph a blank line either side' do
     expect(inner_text('123<p style="display:block">abc')).to        eq("123\n\nabc")

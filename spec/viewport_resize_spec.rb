@@ -1,6 +1,5 @@
 require 'capybara/simulated'
 require 'rack'
-require_relative 'support/js_engine'
 require_relative 'support/session_teardown'
 
 # Resizing the window moves ONE viewport: `innerWidth` / `innerHeight`, the
@@ -92,9 +91,8 @@ RSpec.describe 'window resize' do
     expect(s.current_window.size).to eq([1024, 768])
   end
 
-  it 'mirrors the Ruby-side display constant' do
-    # Two hand-kept copies of the display size (js/src/platform-globals.js and Browser::SCREEN_SIZE);
-    # this is what stops them drifting.
+  it 'answers the display the Ruby side restores to' do
+    # One display size, the engine's (viewport.rs `SCREEN`): the page's `screen` and Browser::SCREEN_SIZE read it.
     expect(session.evaluate_script('[screen.width, screen.height]'))
       .to eq(Capybara::Simulated::Browser::SCREEN_SIZE)
   end
@@ -129,7 +127,6 @@ RSpec.describe 'window resize' do
   end
 
   it 'carries the resize into a frame, which lays out against its container' do
-    skip 'per-frame realms need the V8 engine' unless CsimEngine.v8?
 
     frame_body = '<!DOCTYPE html><html><head><style>body{margin:0} #i{width:100%;height:10px}</style>' \
                  '</head><body><div id="i"></div></body></html>'

@@ -116,11 +116,11 @@ RSpec.describe 'starting a transition' do
     JS
   end
 
-  # …and a change that is inherited from an element ALREADY TRANSITIONING the same property starts
-  # nothing (css-transitions §3): what this element shows is that transition's value, arriving
-  # through inheritance, and a second run would go alongside it. WPT
-  # `properties-value-inherit-001` is the case.
-  it 'does not start a second run under a transitioning parent' do
+  # …and a change inherited from an element that is transitioning the same property starts a run of its OWN, to the
+  # parent's end value: the after-change style inherits from the parent's after-change style, and "both transitions
+  # will run" (css-transitions-1 §3; Firefox). Chrome, and WPT properties-value-inherit-001, keep the 2013 draft's rule,
+  # which started none.
+  it 'starts a run of its own under a transitioning parent' do
     s = page('<div id="p" class="c"><div id="k" class="kid">x</div></div>', <<~CSS)
       .c       { color: rgb(0,0,0) }
       .c.to    { color: rgb(100,100,100) }
@@ -128,7 +128,7 @@ RSpec.describe 'starting a transition' do
       .kid     { color: inherit }
       .kid.how { transition: color 2s linear }
     CSS
-    expect(s.evaluate_script(<<~JS)).to eq(['rgb(0, 0, 0)', 1, 0])
+    expect(s.evaluate_script(<<~JS)).to eq(['rgb(0, 0, 0)', 1, 1])
       (function () {
         const p = document.getElementById('p'), k = document.getElementById('k');
         p.classList.add('how');
@@ -136,6 +136,25 @@ RSpec.describe 'starting a transition' do
         document.body.offsetWidth;
         p.classList.add('to');
         return [getComputedStyle(k).color, p.getAnimations().length, k.getAnimations().length];
+      })()
+    JS
+  end
+
+  # `getAnimations()` lists transitions in composite order: by the style change event that started each — older first —
+  # and by property name within one (Chrome, Firefox and the style engine alike).
+  it 'lists transitions by the event that started them, then by name' do
+    s = page('<div id="e"></div><div id="f"></div>',
+             '#e, #f { transition: all 100s linear; color: rgb(0, 0, 0); width: 10px; opacity: 1 }')
+    expect(s.evaluate_script(<<~JS)).to eq(%w[width opacity color color opacity width])
+      (function () {
+        const e = document.getElementById('e'), f = document.getElementById('f');
+        getComputedStyle(e).width; getComputedStyle(f).width;
+        e.style.width = '20px'; getComputedStyle(e).width;
+        e.style.opacity = '0.5'; getComputedStyle(e).opacity;
+        e.style.color = 'rgb(9, 9, 9)'; getComputedStyle(e).color;
+        f.style.width = '20px'; f.style.opacity = '0.5'; f.style.color = 'rgb(9, 9, 9)';
+        getComputedStyle(f).width; getComputedStyle(f).opacity; getComputedStyle(f).color;
+        return e.getAnimations().concat(f.getAnimations()).map((a) => a.transitionProperty);
       })()
     JS
   end
@@ -254,5 +273,25 @@ RSpec.describe 'starting a transition' do
         return getComputedStyle(kid).color;
       })()
     JS
+  end
+
+  # The before-change style is what the element HAD when the change came. A value a `:focus` rule was considered for is
+  # kept under the style state it was read in, and one read before the focus moved was carried into the next style
+  # change as the before-change colour: a transition from black ran on a button that had been red since it took focus.
+  # Chrome: red, no transition.
+  it 'measures the change against the style state the element was in, not one it left' do
+    s = page('<button id="b">b</button>', '#b:focus { color: rgb(255, 0, 0) } .t { transition: color 10s linear }')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const b = document.getElementById('b');
+        getComputedStyle(b).color;
+        b.focus();
+        document.body.offsetWidth;
+        getComputedStyle(b).width;
+        b.className = 't';
+        return [getComputedStyle(b).color, b.getAnimations().length];
+      })()
+    JS
+    expect(got).to eq(['rgb(255, 0, 0)', 0])
   end
 end

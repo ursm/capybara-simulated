@@ -1,0 +1,191 @@
+// The fetches of scripts a document's elements began as "prepare the script element" — an inserted script's, the parser's
+// `async` and `defer` ones; a classic one's (subresource_obtain.rs `classic_script_begin`), a module script's graph
+// (module_map.rs `moduleScriptFetch`, landing as its last module comes in) — each in parallel, its network
+// leg the host's (browser.rb `script_fetch_start`), and each landing as the event loop comes to it: as a task queued as it
+// began, behind the tasks due with it (timers.rs `BEHIND`), a network's time away — which is its server's: what its
+// sleeps came to (the request made as it begins, in the order the fetches begin, the host answering how long its server
+// took), the task coming again that much later. The
+// order the lists of HTML's scripts run them in is the bindings' (bridge.entry.js), each landing as its turn comes.
+
+use crate::dom::{realm, realm_id, register, NodeId};
+use crate::font_files::Terminated;
+use crate::subresource_obtain::{classic_script_begin, classic_script_delay, classic_script_drop, classic_script_land, ClassicFetch, ClassicRequest, Landed};
+
+// A realm's script fetches (`RealmState::script_fetches`), by number.
+#[derive(Default)]
+pub(crate) struct ScriptFetches {
+    next: u32,
+    list: Vec<ScriptFetch>,
+}
+// One of them: its element, the event loop's clock as it began, the time its network leg took, whether its task has come
+// (`scriptFetchLanded`), and the fetch.
+struct ScriptFetch {
+    id: u32,
+    el: NodeId,
+    began: f64,
+    delay: f64,
+    landed: bool,
+    fetch: Fetch,
+}
+// What it fetches: a classic script, or a module script's graph (module_map.rs), by its number.
+enum Fetch {
+    Classic(ClassicFetch),
+    Module(u32),
+}
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "scriptFetchDue", due_op);
+    register(scope, ns, "scriptFetchLanded", landed_op);
+    register(scope, ns, "parserBegins", parser_begins_op);
+}
+
+// __dom.parserBegins() — the calling realm's document's parser begins: the fetches it begins as it scans ahead of what it
+// parses — a browser's preload scanner, which fetches a page's scripts as its bytes come, before any of its scripts runs
+// — land in turn as of now (timers.rs `SPECULATIVE`), ahead of what its scripts queue as the parse goes on, and as far
+// after now as their servers took: begun now, whatever the parser waits on before it reaches their end tags (Chrome and
+// Firefox: a deferred script after a parser-blocking one lands with it where their servers take as long, csim-bench r13
+// `e_mix6`).
+fn parser_begins_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    let places = arena.event_loop.reserve_speculative();
+    let clock = arena.event_loop.now();
+    if let Some(state) = arena.realm_state_mut(cid) {
+        state.speculative = Some(places);
+        state.parse_began_at = clock;
+        (state.script_lists.sheets_parsed, state.script_lists.sheets_stale) = (false, false);
+    }
+}
+// When a fetch the realm `cid` begins now began: one the parser's preload scanner saw (`scanned`: markup the parse took
+// from the network, none a `document.write` wrote) as its parse did (`parserBegins`), any other now.
+pub(crate) fn began_at(arena: &mut crate::dom::RealmArena, cid: i32, scanned: bool) -> f64 {
+    let now = arena.event_loop.now();
+    match arena.realm_state(cid) {
+        Some(state) if scanned && state.speculative.is_some() => state.parse_began_at.min(now),
+        _ => now,
+    }
+}
+
+// …and whether a fetch the calling realm's document's parser begins now is one a preload scanner saw: of markup the
+// parse took from the network, none a script wrote (html_parse.rs `Parse::written`) — none where no parser is active.
+pub(crate) fn parser_input_scanned(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
+    let Some(doc) = realm(scope, cid).realm_document(cid) else { return false };
+    let parser = crate::dom::dom(scope).arena.document_states.markup(doc).parser;
+    let active = crate::html_parse::active_parser(scope, doc, parser);
+    active.live && !active.written
+}
+fn fetches_of<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32) -> Option<&'s mut ScriptFetches> {
+    realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.script_fetches)
+}
+fn find(fetches: &mut ScriptFetches, id: u32) -> Option<&mut ScriptFetch> {
+    fetches.list.iter_mut().find(|f| f.id == id)
+}
+fn take(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> Option<ScriptFetch> {
+    let fetches = fetches_of(scope, cid)?;
+    let at = fetches.list.iter().position(|f| f.id == id)?;
+    Some(fetches.list.remove(at))
+}
+
+// The fetch of the classic script `request` is for begun (`classic_script_begin`), its number — dated as its parse began where a preload scanner saw it (`scanned`).
+pub(crate) fn begin_classic(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, mut request: ClassicRequest, scanned: bool) -> Result<u32, Terminated> {
+    let el = request.el;
+    let began = began_at(realm(scope, cid), cid, scanned);
+    request.began = Some(began);
+    let fetch = classic_script_begin(scope, cid, host, request)?;
+    let delay = classic_script_delay(&fetch);
+    Ok(file(scope, cid, el, (began, delay), Fetch::Classic(fetch)))
+}
+fn file(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, (began, delay): (f64, f64), fetch: Fetch) -> u32 {
+    let Some(fetches) = fetches_of(scope, cid) else { return 0 };
+    fetches.next += 1;
+    let id = fetches.next;
+    fetches.list.push(ScriptFetch { id, el, began, delay, landed: false, fetch });
+    id
+}
+
+// …a module script's graph's, `gid`, begun at `began` for the script `el`: its number.
+pub(crate) fn file_module(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, began: f64, gid: u32) -> u32 {
+    file(scope, cid, el, (began, 0.0), Fetch::Module(gid))
+}
+
+// The number of the fetch the script `el` began and has not landed, 0 for none — the parser's `async` or `defer` one's,
+// begun at its end tag, which "the end" runs.
+pub(crate) fn fetch_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId) -> u32 {
+    fetches_of(scope, cid).and_then(|f| f.list.iter().rev().find(|f| f.el == el).map(|f| f.id)).unwrap_or(0)
+}
+
+// How long after now the fetch `id` of realm `cid` lands — its network leg's time, past the clock as it began; a module
+// graph's as far as can be told without its going on (module_map.rs `due_in`) — none for a fetch it has no more.
+pub(crate) fn due_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> Option<f64> {
+    let clock = realm(scope, cid).event_loop.now();
+    let f = fetches_of(scope, cid).and_then(|f| find(f, id))?;
+    if let Fetch::Module(gid) = f.fetch {
+        return crate::module_map::due_in(scope, cid, gid);
+    }
+    // (…none left of it within a nanosecond: the clock a server's time moved on to in steps, Browser#server_slept_ms)
+    Some(Some(f.began + f.delay - clock).filter(|due| *due > 1e-6).unwrap_or(0.0))
+}
+// …a module graph's gone on as far as the clock has come — its modules landed by now, their imports' fetches begun
+// (module_map.rs `advance_due`): what its landing asks as its task comes.
+pub(crate) fn advance_due(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) -> Result<Option<f64>, Terminated> {
+    match fetches_of(scope, cid).and_then(|f| find(f, id)).map(|f| match f.fetch {
+        Fetch::Module(gid) => Some(gid),
+        Fetch::Classic(_) => None,
+    }) {
+        Some(Some(gid)) => crate::module_map::advance_due(scope, cid, gid),
+        _ => Ok(due_in(scope, cid, id)),
+    }
+}
+// …whether that is now: the fetch landed by the event loop's clock — a module graph's every module in, as far as it has
+// gone on — or none of the realm's (one that answered at once). (…a terminated script's none: nothing runs then)
+pub(crate) fn due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId) -> bool {
+    let id = fetches_of(scope, cid).and_then(|f| f.list.iter().rev().find(|f| f.el == el).map(|f| f.id));
+    id.is_none_or(|id| advance_due(scope, cid, id).is_ok_and(|due| due.is_none_or(|due| due <= 0.0)))
+}
+
+// __dom.scriptFetchDue(id) -> how many milliseconds after now the fetch `id` lands (`due_in`), -1 for none.
+fn due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let id = args.get(0).uint32_value(scope).unwrap_or(0);
+    let cid = realm_id(scope);
+    rv.set_double(due_in(scope, cid, id).unwrap_or(-1.0));
+}
+
+// __dom.scriptFetchLanded(id, landed) -> whether the fetch `id`'s task has come — true for one it has no more — marked so,
+// `landed`.
+fn landed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let id = args.get(0).uint32_value(scope).unwrap_or(0);
+    let mark = args.get(1).is_true();
+    let cid = realm_id(scope);
+    rv.set_bool(landed(scope, cid, id, mark));
+}
+pub(crate) fn landed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, mark: bool) -> bool {
+    let Some(f) = fetches_of(scope, cid).and_then(|f| find(f, id)) else { return true };
+    f.landed |= mark;
+    f.landed
+}
+
+// What a fetch landed as: a classic script's response, or a module script's graph, by its number, every module of it in.
+pub(crate) enum Fetched {
+    Classic(Landed),
+    Module(u32),
+}
+// The fetch `id` of realm `cid` landed — taken — none for one it has no more.
+pub(crate) fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Local<'_, v8::Function>) -> Result<Option<Fetched>, Terminated> {
+    let Some(f) = take(scope, cid, id) else { return Ok(None) };
+    Ok(Some(match f.fetch {
+        Fetch::Classic(fetch) => Fetched::Classic(classic_script_land(scope, cid, host, fetch)?),
+        Fetch::Module(gid) => Fetched::Module(gid),
+    }))
+}
+
+// The fetch `id` cancelled: its answer let go of (`classic_script_drop`).
+pub(crate) fn drop_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Local<'_, v8::Function>) -> Result<(), Terminated> {
+    match take(scope, cid, id).map(|f| f.fetch) {
+        Some(Fetch::Classic(fetch)) => classic_script_drop(scope, host, fetch),
+        Some(Fetch::Module(gid)) => {
+            crate::module_map::drop_graph(scope, cid, gid, true);
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}

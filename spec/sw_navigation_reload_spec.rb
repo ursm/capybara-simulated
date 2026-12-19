@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
-require_relative 'support/js_engine'
 require 'rack'
 require_relative 'support/session_teardown'
 
@@ -32,16 +31,6 @@ RSpec.describe 'Service Worker reload-navigation interception' do
       }
     }.to_app
   }
-
-  before { skip 'SW navigation interception needs per-frame realms (V8 engine)' unless CsimEngine.v8? }
-
-  around do |example|
-    prev = ENV['CSIM_LOCAL_ALL_HOSTS']
-    ENV['CSIM_LOCAL_ALL_HOSTS'] = '1'   # Service Workers are modeled only in a universal-server context
-    example.run
-  ensure
-    ENV['CSIM_LOCAL_ALL_HOSTS'] = prev
-  end
 
   # Register the SW at /scope/, wait for activation, build a controlled iframe, and return the
   # session with the iframe (id 'f') loaded (its body reflects the SW's isReloadNavigation echo).

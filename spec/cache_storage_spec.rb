@@ -5,8 +5,8 @@ require 'rack'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
 
-# Cache Storage API (`caches` / `Cache`) — the WindowOrWorkerGlobalScope surface backed by
-# the Ruby-side origin-partitioned store. Exercises the CacheStorage lifecycle, put/match
+# Cache Storage API (`caches` / `Cache`) — the WindowOrWorkerGlobalScope surface over the
+# engine's store (cache_storage.rs), by session partition and origin. Exercises the CacheStorage lifecycle, put/match
 # round-trips (including a binary body), request matching (ignoreSearch / Vary), delete,
 # and add/addAll fetching a real Rack resource.
 RSpec.describe 'Cache Storage API' do
@@ -220,5 +220,71 @@ RSpec.describe 'Cache Storage API' do
     expect(r['stored']).to eq('ASSET BODY')
     expect(r['viaCaches']).to eq('ASSET BODY')
     expect(r['keyCount']).to eq(2)
+  end
+
+  # Generated from their IDL: made by the platform alone, `this` checked, a Response required of put; a cache name is a
+  # DOMString — a lone surrogate kept, not replaced (cache-storage.https.any.js). The lists matchAll and keys resolve
+  # are FrozenArrays, as IDL says (Chrome resolves unfrozen ones).
+  it 'is what its IDL says' do
+    session = simulated_session(app)
+    session.visit '/'
+    got = run_async(session, <<~JS)
+      const err = (f) => { try { f(); return 'none'; } catch (e) { return e.name; } };
+      const rej = (p) => p.then(() => 'ok', (e) => e.name);
+      const c = await caches.open('t');
+      await c.put('/a', new Response('x'));
+      const [all, keys, names] = [await c.matchAll(), await c.keys(), await caches.keys()];
+      await caches.open('\\ud800');
+      return [
+        err(() => new Cache()), err(() => new CacheStorage()), caches === caches,
+        Object.isFrozen(all), Object.isFrozen(keys), Object.isFrozen(names),
+        await rej(c.put('/b', {})), await rej(Cache.prototype.match.call({}, '/a')), await rej(c.match()),
+        (await caches.keys()).includes('\\ud800'), await caches.has('\\ud800'), await caches.has('\\ufffd')
+      ];
+    JS
+    expect(got).to eq([
+      'TypeError', 'TypeError', true, true, true, false, 'TypeError', 'TypeError', 'TypeError', true, true, false
+    ])
+  end
+
+  # Every step reads a Request's and a Response's own state, never a page's own property on the object (Chrome alike);
+  # keys() Requests have immutable headers (§5.4.7 — Chrome's are mutable); put refuses a locked body (§5.4.5); addAll
+  # checks the Requests given before it makes any from a string, and calls no Promise.resolve nor `then` a page replaced.
+  it 'follows the operations steps' do
+    session = simulated_session(app)
+    session.visit '/'
+    got = run_async(session, <<~JS)
+      const why = (p) => p.then(() => 'ok', (e) => e.message);
+      const c = await caches.open('steps');
+      const partial = new Response('x');
+      Object.defineProperty(partial, 'status', {value: 206});
+      const posted = new Request('/real');
+      Object.defineProperty(posted, 'method', {value: 'POST'});
+      Object.defineProperty(posted, 'url', {value: location.origin + '/spoofed'});
+      const locked = new Response('x');
+      locked.body.getReader();
+      const steps = [await why(c.put('/p', partial)), await why(c.put(posted, new Response('y')))];
+      const urls = (await c.keys()).map((r) => new URL(r.url).pathname);
+      const [key] = await c.keys('/real');
+      let called = 0;
+      const [resolve, then] = [Promise.resolve, Promise.prototype.then];
+      Promise.resolve = function (v) { called++; return resolve.call(this, v); };
+      Promise.prototype.then = function (...args) { called++; return then.apply(this, args); };
+      const streamed = new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([65])); c.close(); } }));
+      await c.addAll(['/asset']);
+      await c.put('/streamed', streamed);
+      Promise.resolve = resolve;
+      Promise.prototype.then = then;
+      return [
+        steps, urls.sort(), (() => { try { key.headers.set('x', 'y'); return 'none'; } catch (e) { return e.name; } })(),
+        await why(c.put('/l', locked)), await why(c.addAll(['http://[bad', new Request('/x', {method: 'POST'})])), called
+      ];
+    JS
+    expect(got).to eq([
+      %w[ok ok], %w[/p /real], 'TypeError',
+      "Failed to execute 'put' on 'Cache': Response body is already used",
+      "Failed to execute 'addAll' on 'Cache': Request method 'POST' is unsupported",
+      0
+    ])
   end
 end

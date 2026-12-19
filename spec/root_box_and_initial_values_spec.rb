@@ -225,7 +225,7 @@ RSpec.describe 'root box + computed initial values' do
     expect(got).to eq(['rgb(0, 128, 0)', 'rgb(0, 128, 0)', 'rgb(0, 128, 0)'])
   end
 
-  it 'reports the browser value for the initials mdn-data records wrong' do
+  it 'reports the initial values the specifications give' do
     s = session(short_page)
     got = s.evaluate_script(<<~JS)
       (() => {
@@ -233,9 +233,8 @@ RSpec.describe 'root box + computed initial values' do
         return [c.floodOpacity, c.stopOpacity, c.shapeImageThreshold, c.textAlign];
       })()
     JS
-    # mdn-data says `flood-opacity` / `stop-opacity` are "black" (they are <'opacity'>, initial 1),
-    # writes `shape-image-threshold` as "0.0", and `text-align`'s initial in prose. The generator
-    # corrects all four rather than shipping them.
+    # `flood-opacity` / `stop-opacity` are <'opacity'> with initial 1, `shape-image-threshold` is the number 0, and
+    # `text-align` starts at `start` — the four a property table copied from mdn-data once had wrong.
     expect(got).to eq(['1', '1', '0', 'start'])
   end
 
@@ -356,7 +355,7 @@ RSpec.describe 'root box + computed initial values' do
     expect(got).to eq(['none', 'none'])
   end
 
-  it 'says nothing rather than guessing when an unexpanded shorthand sets the longhand' do
+  it 'reads a longhand the mask shorthand sets' do
     s = session(<<~HTML)
       <!DOCTYPE html>
       <html><head><style>#m { mask: url(#a) luminance } #p { color: red }</style></head>
@@ -368,11 +367,10 @@ RSpec.describe 'root box + computed initial values' do
         return [g('m').maskMode, g('p').maskMode];
       })()
     JS
-    # `mask` has no expander, so the cascade never sees `mask-mode`. Reporting the initial there
-    # would be the confident-wrong-answer failure again (Chrome: `luminance`); an empty string at
-    # least doesn't claim the element leaves it alone. An element nothing touches still reports the
-    # initial. (`transition` / `animation` used to be the example here — they are expanded now.)
-    expect(got).to eq(['', 'match-source'])
+    # `mask` is expanded layer by layer as `background` is, so its `mask-mode` is the one it names (Chrome and Firefox:
+    # `luminance`) — it had no expander, and answered `''` rather than the confidently wrong initial. An element
+    # nothing touches still reports the initial.
+    expect(got).to eq(['luminance', 'match-source'])
   end
 
   it 'normalises a colour initial the way a cascaded colour is normalised' do
@@ -626,9 +624,11 @@ RSpec.describe 'root box + computed initial values' do
       })()
     JS
     # The UA origin sits BELOW author rules and ABOVE inheritance, so an ancestor's declaration
-    # never beats it (all Chrome measured). An explicit `initial` asks for the CSS initial and so
-    # skips the UA origin — which is what makes the last one `normal`, not `pre`.
-    expect(got).to eq(['rgb(0, 0, 238)', 'pre', 'decimal', 'center', 'normal'])
+    # never beats it (Chrome and Firefox). An explicit `initial` asks for the CSS initial and so
+    # skips the UA origin — which is what makes the last one `normal`, not `pre`. The `<th>` is the
+    # exception that proves it: HTML centres one only under a parent whose `text-align` is still the
+    # initial, so under the body's `left` it inherits `left` (both browsers).
+    expect(got).to eq(['rgb(0, 0, 238)', 'pre', 'decimal', 'left', 'normal'])
   end
 
   it 'inherits a longhand a stylesheet set through a shorthand' do
@@ -696,10 +696,9 @@ RSpec.describe 'root box + computed initial values' do
       })()
     JS
     # Every key of the UA value map is reachable as a property name, so the `:any-link` predicate
-    # can't live there — a caller treating the answer as a CSS string would get a function. (Chrome
-    # answers an unknown name with `undefined`; our declaration proxy answers '' for any string key,
-    # a separate bounded gap. What matters here is that it is not a function.)
-    expect(got).to eq(['string', ''])
+    # can't live there — a caller treating the answer as a CSS string would get a function. An
+    # unknown name is no attribute of the declaration's: `undefined`, as in Chrome.
+    expect(got).to eq(['undefined', ''])
   end
 
   it 'hit-tests the root across the whole canvas' do
@@ -823,7 +822,7 @@ RSpec.describe 'root box + computed initial values' do
     JS
     # A name a browser doesn't support never becomes a declaration. Capturing every declaration made
     # the stylesheet path able to reach names the inline path was already gated against.
-    expect(got).to eq(['CSSStyleDeclaration', ''])
+    expect(got).to eq(['CSSStyleProperties', ''])
   end
 
   it 'computes a declared line width, not just an absent one' do
@@ -868,8 +867,33 @@ RSpec.describe 'root box + computed initial values' do
       <!DOCTYPE html>
       <html><body><constructor id="c">x</constructor></body></html>
     HTML
-    # `el._tag` is page-controlled, and the per-tag UA display table was the last property-keyed map
+    # an element's tag is page-controlled, and the per-tag UA display table was the last property-keyed map
     # still carrying Object.prototype.
     expect(s.evaluate_script("typeof getComputedStyle(document.getElementById('c')).display")).to eq('string')
+  end
+
+  # The root's USED direction is the principal writing mode's (CSS Writing Modes 3 §8): its body's. A `<body dir=rtl>`
+  # in an ltr document sits at the right and scrolls the viewport from there, a `<body dir=ltr>` under `<html dir=rtl>`
+  # at the left — while the root's COMPUTED direction stays its own. Chrome and Firefox: 516 / 8, `ltr`, then 3008 and
+  # -1984 once the rtl body is 3000px wide.
+  it 'places the body by its own direction, the principal writing mode' do
+    page = lambda do |html_attrs, body_attrs|
+      html = %(<!DOCTYPE html><html#{html_attrs}><head><style>body { width: 500px; margin: 8px; height: 20px }</style></head>) +
+             %(<body#{body_attrs}></body></html>)
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+      s.visit '/'
+      s
+    end
+    rtl_body = page.call('', ' dir="rtl"')
+    got = rtl_body.evaluate_script(<<~JS)
+      (() => {
+        const d = document.documentElement, out = [document.body.getBoundingClientRect().x, getComputedStyle(d).direction];
+        document.body.style.width = '3000px';
+        out.push(d.scrollWidth, document.body.getBoundingClientRect().x);
+        return out;
+      })()
+    JS
+    expect(got).to eq([516, 'ltr', 3008, -1984])
+    expect(page.call(' dir="rtl"', ' dir="ltr"').evaluate_script('document.body.getBoundingClientRect().x')).to eq(8)
   end
 end

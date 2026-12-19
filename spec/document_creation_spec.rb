@@ -1,0 +1,83 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+
+# What a Document a script makes begins as (documents.rs): a constructed one, DOMImplementation's, a parsed one and a
+# clone (DOM §4.4 "clone a node", §4.5).
+RSpec.describe 'documents a script makes' do
+  def read(expression, head: '', headers: {})
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}.merge(headers), ["<!doctype html>#{head}<body><p>text</p></body>"]] })
+    session.visit '/dir/page'
+    session.evaluate_script("(() => { #{expression} })()")
+  end
+
+  DESCRIBED = <<~JS
+    const described = (d) => [d.constructor.name, d.URL, d.contentType, d.characterSet, d.compatMode, d.readyState, d.defaultView === null, d.childNodes.length];
+  JS
+
+  it 'makes an empty XML document at about:blank of the constructor' do
+    expect(read("#{DESCRIBED} return described(new Document())")).to eq(
+      ['Document', 'about:blank', 'application/xml', 'UTF-8', 'CSS1Compat', 'complete', true, 0]
+    )
+  end
+
+  it 'makes createHTMLDocument its skeleton' do
+    expect(read(<<~JS)).to eq(['<!DOCTYPE html><html><head><title>a &lt; b</title></head><body></body></html>', '<html><head></head><body></body></html>', true, true, 'text/html'])
+      const d = document.implementation.createHTMLDocument('a < b');
+      const serialized = new XMLSerializer().serializeToString(d.doctype) + d.documentElement.outerHTML;
+      const untitled = document.implementation.createHTMLDocument();
+      return [serialized, untitled.documentElement.outerHTML, d.body.ownerDocument === d, d.doctype.ownerDocument === d, d.contentType];
+    JS
+  end
+
+  it "makes createDocument's content type by its namespace" do
+    expect(read(<<~JS)).to eq([%w[application/xhtml+xml a:r true], %w[image/svg+xml null true], %w[application/xml null true]])
+      const of = (ns, name) => {
+        const d = document.implementation.createDocument(ns, name, null);
+        return [d.contentType, d.documentElement ? d.documentElement.nodeName : 'null', String(d instanceof XMLDocument)];
+      };
+      return [of('http://www.w3.org/1999/xhtml', 'a:r'), of('http://www.w3.org/2000/svg', ''), of(null, '')];
+    JS
+  end
+
+  it "gives a clone its source's URL, encoding, mode, type and children, each in the clone" do
+    expect(read(<<~JS, headers: {'content-type' => 'text/html; charset=windows-1252'})).to eq(['http://www.example.com/dir/page', 'windows-1252', 'text/html', 0, 2, true, true, 'text', 'html', true])
+      const shallow = document.cloneNode(), deep = document.cloneNode(true);
+      return [shallow.URL, shallow.characterSet, shallow.contentType, shallow.childNodes.length, deep.childNodes.length,
+        deep.body.ownerDocument === deep, deep.doctype.ownerDocument === deep, deep.body.textContent, deep.doctype.name,
+        document.body.ownerDocument === document];
+    JS
+  end
+
+  # (…DOM's "base URL override", which Chrome does not have: the shallow clone's is the document's URL there)
+  it 'keeps the base URL its source had' do
+    expect(read(<<~JS, head: '<base href="http://other.test/b/">')).to eq(%w[http://other.test/b/ http://www.example.com/deep/ http://other.test/b/])
+      const shallow = document.cloneNode(), deep = document.cloneNode(true);
+      const copy = deep.querySelector('base');
+      copy.setAttribute('href', '/deep/');
+      const own = deep.baseURI;
+      copy.remove();
+      return [shallow.baseURI, own, deep.baseURI];
+    JS
+  end
+
+  it 'keeps the scoped registry of its source, and lets a copied element track the copy' do
+    expect(read(<<~JS)).to eq([true, true, nil])
+      const registry = new CustomElementRegistry(), source = new Document();
+      registry.initialize(source);
+      const page = document.cloneNode();
+      return [source.cloneNode().customElementRegistry === registry, document.cloneNode(true).body.customElementRegistry === null, page.customElementRegistry];
+    JS
+  end
+
+  it 'attaches a declarative shadow root written into a clone of a document that allows them, and into no other' do
+    expect(read(<<~JS)).to eq([true, false, true])
+      const attaches = (d) => {
+        d.write('<div><template shadowrootmode=open>shadow</template></div>');
+        return d.body.firstChild.shadowRoot !== null;
+      };
+      return [attaches(document.cloneNode()), attaches(document.implementation.createHTMLDocument('')), attaches(Document.parseHTMLUnsafe('').cloneNode())];
+    JS
+  end
+end

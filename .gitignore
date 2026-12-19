@@ -20,3 +20,20 @@ __pycache__/
 # up, but a KILLED test run leaks one, which then fails the next gate and (via `git add -A`) can be
 # committed. Never track them.
 /spec/tmp_ci_rspec_fixture_*_spec.rb
+
+# Native cascade accelerator build artifacts (the compiled ext ships in fat gems, is built
+# on source-install, and is rebuilt locally by `rake compile`). Cargo.toml/Cargo.lock and the
+# ext/ source ARE tracked; the build outputs are not.
+/target/
+/tmp/
+/ext/csim_native/Makefile
+/ext/csim_native/*.so
+/ext/csim_native/*.bundle
+/ext/csim_native/mkmf.log
+/ext/csim_native/.sitearchdir.time
+ext/*/target/
+lib/capybara/simulated/*.so
+lib/capybara/simulated/*.bundle
+*.orig
+*.rej
+isolate-*.log

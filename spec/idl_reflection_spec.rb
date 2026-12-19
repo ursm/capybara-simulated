@@ -143,13 +143,18 @@ RSpec.describe 'WebIDL reflection behaviour' do
       expect(result).to eq('before' => 'inherit', 'empty_attr' => 'true')
     end
 
-    it 'outerText setter replaces text content without throwing' do
-      v = session.evaluate_script(<<~JS)
-        const e = document.createElement('div');
-        e.outerText = 'hello';
-        e.textContent
+    # HTML "set the outer text": the element itself is replaced, its text merged with the Text on either side — and an
+    # element with no parent has nothing to be replaced in.
+    it 'outerText setter replaces the element, and throws for one with no parent' do
+      result = session.evaluate_script(<<~JS)
+        const p = document.createElement('p');
+        p.innerHTML = 'a<b>x</b>c';
+        p.children[0].outerText = 'hello';
+        let orphan;
+        try { document.createElement('div').outerText = 'x'; } catch (e) { orphan = e.name; }
+        ({ html: p.innerHTML, nodes: p.childNodes.length, orphan: orphan })
       JS
-      expect(v).to eq('hello')
+      expect(result).to eq('html' => 'ahelloc', 'nodes' => 1, 'orphan' => 'NoModificationAllowedError')
     end
   end
 
@@ -326,6 +331,14 @@ RSpec.describe 'WebIDL reflection behaviour' do
       JS
       expect(rejected).to start_with('rejected:')
     end
+
+    # Beacon "sendBeacon" step 3: a URL whose scheme is not HTTP(S) is a TypeError, as a parse failure is (Chrome and
+    # Firefox alike).
+    it 'sendBeacon throws for a URL of no HTTP(S) scheme' do
+      expect(session.evaluate_script(<<~JS)).to eq(%w[TypeError TypeError TypeError])
+        ['ftp://x/', 'data:,x', 'http://['].map((url) => { try { navigator.sendBeacon(url); return 'sent'; } catch (e) { return e.name; } })
+      JS
+    end
   end
 
   describe 'HTMLInputElement reflection' do
@@ -396,6 +409,31 @@ RSpec.describe 'WebIDL reflection behaviour' do
         i.labels.length
       JS
       expect(len).to eq(1)
+    end
+  end
+
+  # The legacy colours reflect the body element's attributes only where it is a `body`: a `frameset` one reads '' and is
+  # not written (HTML §16.3.4; Firefox: ["", "red"], Chrome reads "red"); `dir` reflects the html element's, and a
+  # document whose element is none reads '' and is not written (§3.2.3).
+  describe 'Document legacy reflections' do
+    it 'reflects no frameset colours, and no dir of a document element that is no html element' do
+      expect(session.evaluate_script(<<~JS)).to eq(['', 'red', 'blue', '', false, ''])
+        (() => {
+          const d = document.implementation.createHTMLDocument('');
+          const body = d.body, frameset = d.createElement('frameset');
+          d.documentElement.replaceChild(frameset, body);
+          frameset.setAttribute('text', 'red');
+          const read = d.fgColor;
+          d.fgColor = 'blue';
+          d.documentElement.replaceChild(body, frameset);
+          d.fgColor = 'blue';
+          const svg = document.implementation.createDocument('http://www.w3.org/2000/svg', 'svg');
+          svg.dir = 'rtl';
+          const written = svg.documentElement.hasAttribute('dir');
+          svg.documentElement.setAttribute('dir', 'ltr');
+          return [read, frameset.getAttribute('text'), body.getAttribute('text'), svg.dir, written, svg.dir];
+        })()
+      JS
     end
   end
 end

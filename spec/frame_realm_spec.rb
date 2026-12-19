@@ -1,7 +1,7 @@
 require 'capybara/simulated'
-require_relative 'support/js_engine'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
+require_relative 'support/every_host_local'
 
 # Frame-document scripts must execute in the FRAME's realm, whichever
 # execution path the runtime routes them through. The leading-lexical and
@@ -11,12 +11,6 @@ require_relative 'support/poll_until'
 # run the frame's script against the PARENT document (regression: the
 # rusty_racer migration's realm replay did exactly that).
 RSpec.describe 'iframe inline-script realm routing' do
-  before do
-    # Per-frame realms are a V8 (rusty_racer) feature; QuickJS keeps the
-    # same-realm fallback by design.
-    skip 'per-frame realms need the V8 engine' unless CsimEngine.v8?
-  end
-
   let(:big_pad) { "// #{'x' * 70_000}\n" }
 
   let(:app) {
@@ -87,8 +81,6 @@ end
 # host) and a sandboxed frame (opaque origin) expose a WindowProxy via
 # `contentWindow` but a null `contentDocument`.
 RSpec.describe 'iframe contentDocument same-origin policy' do
-  before { skip 'per-frame realms need the V8 engine' unless CsimEngine.v8? }
-
   let(:app) {
     lambda do |env|
       body = env['PATH_INFO'] == '/child' ? '<!doctype html><html><body>CHILD</body></html>' : '<!doctype html><html><body>ROOT</body></html>'
@@ -98,14 +90,15 @@ RSpec.describe 'iframe contentDocument same-origin policy' do
   let(:session) { simulated_session(app) }
   before { session.visit '/' }
 
+  # (…once the frame's navigation is in: until then it is its initial about:blank, of this document's origin — HTML
+  # navigates it in parallel)
   def content_doc_reachable(frame_html)
-    session.evaluate_script(<<~JS)
-      (function () {
-        const f = document.createElement('iframe');
-        #{frame_html}
-        document.body.appendChild(f);
-        return !!f.contentDocument;
-      })()
+    session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const f = document.createElement('iframe');
+      #{frame_html}
+      f.onload = () => done(!!f.contentDocument);
+      document.body.appendChild(f);
     JS
   end
 
@@ -129,8 +122,6 @@ end
 # a parent reading a cross-origin child AND a cross-origin child reading its
 # parent / top.
 RSpec.describe 'cross-origin WindowProxy same-origin policy' do
-  before { skip 'per-frame realms need the V8 engine' unless CsimEngine.v8? }
-
   let(:app) {
     lambda do |env|
       if env['PATH_INFO'].include?('child')
@@ -155,36 +146,50 @@ RSpec.describe 'cross-origin WindowProxy same-origin policy' do
   let(:session) { simulated_session(app) }
   before { session.visit '/' }
 
-  # Read `prop` off a freshly-appended cross-origin frame's contentWindow.
-  def cross_window_get(prop)
-    session.evaluate_script(<<~JS)
-      (function () {
-        const f = document.createElement('iframe');
-        f.src = 'http://cross.example.org/child';
-        document.body.appendChild(f);
-        try { const v = f.contentWindow.#{prop}; return 'ok:' + (typeof v); }
-        catch (e) { return e.name; }
-      })()
+  # Evaluate `body` (a JS function body given `f`, a freshly appended cross-origin frame, and `w`, its contentWindow)
+  # once the frame's document is in — until then it is its initial about:blank, of this document's origin: HTML navigates
+  # it in parallel.
+  def with_cross_frame(body)
+    session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const f = document.createElement('iframe');
+      f.src = 'http://cross.example.org/child';
+      f.onload = () => { const w = f.contentWindow; done((() => { #{body} })()); };
+      document.body.appendChild(f);
     JS
+  end
+
+  # Read `prop` off a cross-origin frame's contentWindow.
+  def cross_window_get(prop)
+    with_cross_frame("try { const v = w.#{prop}; return 'ok:' + (typeof v); } catch (e) { return e.name; }")
   end
 
   # Evaluate `expr` (a JS expression given `w` = the cross-origin frame's contentWindow),
   # returning `ok:<typeof>` or the thrown error's name.
   def cross_window_eval(expr)
-    session.evaluate_script(<<~JS)
-      (function () {
-        const f = document.createElement('iframe');
-        f.src = 'http://cross.example.org/child';
-        document.body.appendChild(f);
-        const w = f.contentWindow;
-        try { return 'ok:' + (typeof (#{expr})); }
-        catch (e) { return e.name; }
-      })()
-    JS
+    with_cross_frame("try { return 'ok:' + (typeof (#{expr})); } catch (e) { return e.name; }")
   end
 
   it 'throws SecurityError reading document on a cross-origin frame' do
     expect(cross_window_get('document')).to eq('SecurityError')
+  end
+
+  # HTML's CrossOriginGet and CrossOriginGetOwnPropertyHelper: `frames` is the WindowProxy itself, its methods and its
+  # descriptors' accessors this realm's cross-origin functions — so neither reaches the other origin's document or
+  # realm (`frames.document` and `frames.eval` read the frame's own, a descriptor's `location` getter the bare Location).
+  it 'reaches nothing of a cross-origin frame through frames, its methods or its descriptors' do
+    expect(cross_window_eval('w.frames === w')).to eq('ok:boolean')
+    expect(cross_window_eval('w.frames.document')).to eq('SecurityError')
+    expect(cross_window_eval('w.frames.eval')).to eq('SecurityError')
+    expect(cross_window_eval('Object.getOwnPropertyDescriptor(w, "location").get.call(w).href')).to eq('SecurityError')
+    expect(cross_window_eval('Object.getOwnPropertyDescriptor(w, "postMessage").value === w.postMessage ? 1 : null')).to eq('ok:number')
+    expect(cross_window_eval('w.close.call === Function.prototype.call ? 1 : null')).to eq('ok:number')
+    expect(cross_window_eval('w[0]')).to eq('SecurityError')
+    expect(cross_window_eval('w.then')).to eq('ok:undefined')
+    expect(cross_window_eval('w[Symbol.toStringTag]')).to eq('ok:undefined')
+    expect(cross_window_eval('w[Symbol.for("x")]')).to eq('SecurityError')
+    expect(cross_window_eval('w.postMessage.name + w.postMessage.length')).to eq('ok:string')
+    expect(cross_window_eval('(() => { try { w.postMessage("x", "not a url"); } catch (e) { return e instanceof DOMException ? e : null; } })()')).to eq('ok:object')
   end
 
   it 'exposes the cross-origin-safe properties without throwing (postMessage, closed)' do
@@ -207,28 +212,43 @@ RSpec.describe 'cross-origin WindowProxy same-origin policy' do
     expect(cross_window_eval('w.location.assign')).to eq('SecurityError') # assign not cross-origin
   end
 
-  # (c) `[[Has]]` / `[[GetOwnProperty]]` are SOP-gated too, so a probe can't enumerate
-  # the same-origin surface: `'document' in frame` is false, a descriptor probe throws,
-  # and a cross-origin-safe name still answers present.
-  it 'SOP-gates has / getOwnPropertyDescriptor on a cross-origin window' do
-    expect(cross_window_eval("'document' in w")).to eq('ok:boolean')            # returns a value…
-    expect(session.evaluate_script(<<~JS)).to eq(false)                          # …and it is false
-      (function () {
-        const f = document.createElement('iframe'); f.src = 'http://cross.example.org/child';
-        document.body.appendChild(f); return 'document' in f.contentWindow;
-      })()
+  # (b1) …and what its `href` setter and `replace()` navigate to is resolved by the caller, against the caller's document —
+  # a relative URL the page's — where a javascript: URL from another origin navigates to nothing (HTML's navigate).
+  it "navigates a cross-origin Location to the caller's URL, never to a javascript: one" do
+    session.execute_script(<<~JS)
+      window.seen = [];
+      addEventListener('message', (e) => seen.push(String(e.data).split(' ')[0]));
+      document.body.appendChild(document.createElement('iframe')).src = 'http://cross.example.org/child';
     JS
+    session.execute_script(%q(frames[0].location.href = 'javascript:parent.postMessage("ran", "*")'))
+    session.execute_script("frames[0].location.replace('/rel')")
+    expect(session.evaluate_script('[seen.includes("ran"), frames[0].location.href]')).to eq([false, 'http://www.example.com/rel'])
+  end
+
+  # (b2) A Window member called with a cross-origin window as `this` passes Web IDL's security check only for a
+  # CrossOriginProperty: the getter of `document` read off this window and called on the frame's throws, as reading
+  # it through the frame does; its driver state is no more reachable; `postMessage` / `closed` stay callable.
+  it 'security-checks a Window member called on a cross-origin window' do
+    expect(cross_window_eval("Object.getOwnPropertyDescriptor(window, 'document').get.call(w)")).to eq('SecurityError')
+    expect(cross_window_eval("Object.getOwnPropertyDescriptor(window, 'name').get.call(w)")).to eq('SecurityError')
+    expect(cross_window_eval('w.__csimDocument')).to eq('SecurityError')
+    expect(cross_window_eval("Object.getOwnPropertyDescriptor(window, 'closed').get.call(w)")).to eq('ok:boolean')
+    expect(cross_window_eval("Object.getOwnPropertyDescriptor(window, 'opener').set.call(w, 7)")).to eq('SecurityError')
+    expect(cross_window_eval('Object.getOwnPropertyDescriptor(w, "closed").enumerable')).to eq('ok:boolean')
+    expect(with_cross_frame("return Object.getOwnPropertyDescriptor(w, 'closed').enumerable;")).to eq(false)
+  end
+
+  # (c) `[[Has]]` / `[[GetOwnProperty]]` are SOP-gated too, so a probe can't enumerate
+  # the same-origin surface: `'document' in frame` throws, as a descriptor probe does —
+  # HTML's [[HasProperty]] asks [[GetOwnProperty]], whose CrossOriginPropertyFallback is
+  # a SecurityError for it (Chrome and Firefox measured) — and a cross-origin-safe name
+  # still answers present.
+  it 'SOP-gates has / getOwnPropertyDescriptor on a cross-origin window' do
+    expect(cross_window_eval("'document' in w")).to eq('SecurityError')
     expect(cross_window_eval("'postMessage' in w")).to eq('ok:boolean')
     expect(cross_window_eval('Object.getOwnPropertyDescriptor(w, "document")')).to eq('SecurityError')
     # A sensitive (configurable) own property name is hidden from enumeration too.
-    hidden = session.evaluate_script(<<~JS)
-      (function () {
-        const f = document.createElement('iframe'); f.src = 'http://cross.example.org/child';
-        document.body.appendChild(f);
-        return Object.getOwnPropertyNames(f.contentWindow).includes('document');
-      })()
-    JS
-    expect(hidden).to eq(false)
+    expect(with_cross_frame("return Object.getOwnPropertyNames(w).includes('document');")).to eq(false)
   end
 
   it 'allows full access to a same-origin frame window' do
@@ -251,14 +271,13 @@ RSpec.describe 'cross-origin WindowProxy same-origin policy' do
   # child still had its inherited about:blank origin) left these readable for the frame's
   # life. (A cross-origin-aware API like showPicker detects the embedding via the
   # driver-internal raw-window unwrap, not web `top.origin`.)
-  it 'gives a cross-origin child SecurityError on top.origin / parent.document, not its own origin' do
+  it 'gives a cross-origin child SecurityError on top.origin / parent.document, not its own origin', :every_host_local do
     session.evaluate_script(<<~JS)
       window.__r = 'none';
       window.addEventListener('message', (e) => { window.__r = e.data; });
       const f = document.createElement('iframe');
       f.src = 'http://cross.example.org/child';
       document.body.appendChild(f);
-      void f.contentWindow;   // cross-origin frames build lazily — force the load
     JS
     poll_until { session.evaluate_script("window.__r !== 'none'") }
     r = session.evaluate_script('window.__r')
@@ -268,8 +287,6 @@ end
 
 # postMessage targetOrigin gating + event.origin (HTML "window post message").
 RSpec.describe 'postMessage cross-document origin' do
-  before { skip 'per-frame realms need the V8 engine' unless CsimEngine.v8? }
-
   let(:app) {
     lambda do |env|
       if env['PATH_INFO'].include?('child')
@@ -360,8 +377,6 @@ end
 # at a cross-origin parent) — that path needs the WPT service-worker corpus, which
 # is vendored but not gated, so this pins the class of bug where the suite can see it.
 RSpec.describe 'inline script with a hostile completion value' do
-  before { skip 'the Ruby-side script paths are V8-only' unless CsimEngine.v8? }
-
   # `const` first → the shared-lexical eval path. The 70KB pad pushes the second
   # one past SCRIPT_CACHE_MIN_BYTES → the compile + bytecode-cache path.
   let(:app) {

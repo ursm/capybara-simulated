@@ -25,6 +25,8 @@ require_relative 'wpt_runner'
 #   - a subtest that newly FAILs and isn't listed  -> RED (regression / new gap)
 #   - a listed subtest that now PASSes             -> RED (stale; delete the line)
 #   - a file that flips completed <-> HARNESS_ERROR -> RED
+#   - a harness status other than OK, or a run with no subtest, is a failing
+#     pseudo-subtest (`[harness] ERROR`, `[harness] no subtests`) like any other
 #
 # So fixing a driver gap forces its lines out of the allowlist, and a regression
 # that breaks a passing subtest turns the suite red immediately. Shrinking the

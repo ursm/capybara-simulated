@@ -8,7 +8,7 @@ require_relative 'support/session_teardown'
 
 # Coverage for the pixel-buffer stack: ImageData, OffscreenCanvas,
 # CanvasRenderingContext2D's drawImage / getImageData / putImageData
-# round-trip, and createImageBitmap(blob) decoding through libvips.
+# round-trip, and createImageBitmap(blob) decoding natively.
 
 RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
   # Pre-encoded 4×3 RGBA PNG. Row 0 is red/green/blue/white; the rest
@@ -70,7 +70,7 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     expect(arr[12,4]).to eq([0, 0, 0, 0])         # untouched
   end
 
-  it 'createImageBitmap decodes a PNG blob via libvips and drawImage copies pixels' do
+  it 'createImageBitmap decodes a PNG blob and drawImage copies pixels' do
     session = simulated_session(app)
     session.visit('/')
     # Build a Blob from a known PNG. A string blobPart is UTF-8-encoded
@@ -137,6 +137,31 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     expect(seen['rgba']).to eq('rgba(0, 128, 255, 0.5)')
     expect(seen['kept']).to eq('rgba(0, 128, 255, 0.5)') # invalid ignored
     expect(seen['stroke']).to eq('#00ff00')
+  end
+
+  # A colour in a CSS Color 4 space reads back in it, as its computed value serializes (Chrome: `lab(50 40 59.5)`,
+  # `oklch(0.7 0.1 30)`, `color(display-p3 1 0 0)`), where it once came back as the sRGB hex it is drawn with; a
+  # system colour is Chrome's light theme's.
+  it 'serializes a colour of another space in it' do
+    session = simulated_session(app)
+    session.visit('/')
+    out = session.evaluate_script(<<~JS)
+      const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+      ['lab(50% 40 59.5)', 'oklch(0.7 0.1 30)', 'color(display-p3 1 0 0)', 'ButtonFace'].map((c) => { ctx.fillStyle = c; return ctx.fillStyle; })
+    JS
+    expect(out).to eq(['lab(50 40 59.5)', 'oklch(0.7 0.1 30)', 'color(display-p3 1 0 0)', '#efefef'])
+  end
+
+  # The canvas keeps an alpha BYTE, and a colour reads back from it: opaque is what rounds to 255, the rest is that
+  # byte's shortest decimal (Chrome and Firefox alike).
+  it 'serializes a colour from the alpha byte it keeps' do
+    session = simulated_session(app)
+    session.visit('/')
+    out = session.evaluate_script(<<~JS)
+      const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+      ['rgba(1,2,3,0.123456)', 'rgba(10,20,30,0.999)', '#ff000080'].map((c) => { ctx.fillStyle = c; return ctx.fillStyle; })
+    JS
+    expect(out).to eq(['rgba(1, 2, 3, 0.12)', '#0a141e', 'rgba(255, 0, 0, 0.5)'])
   end
 
   it 'clearRect erases a region back to transparent black' do
@@ -1167,6 +1192,8 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     }
     session = simulated_session(face_app)
     session.visit('/')
+    # (…the face loaded first: a canvas measures with the fallback while its download is under way, as Chrome's does)
+    session.evaluate_async_script("document.fonts.load('50px CanvasTest').then(() => arguments[0]())")
     out = session.evaluate_script(<<~JS)
       const ctx = document.getElementById('c').getContext('2d');
       ctx.font = '50px CanvasTest';
@@ -1192,6 +1219,35 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     expect(r['dLeft']).to be_within(2).of(50)
     expect(r['emAscent']).to eq(30)
     expect(r['emDescent']).to eq(10)
+  end
+
+  # …and one a `<style>` declares only once the canvas has already measured, in the same task: the face index is keyed
+  # on the cascade version IN FORCE, which takes the rebuild the insertion left pending before it answers. Read as it
+  # stood, the version had not moved yet and the canvas kept the fallback face it had just looked up.
+  it 'finds an @font-face font a style inserted after the first measure declares' do
+    font     = File.binread(File.expand_path('wpt/fonts/CanvasTest.ttf', __dir__))
+    face_app = lambda do |env|
+      next [200, {'content-type' => 'font/ttf', 'cache-control' => 'max-age=3600'}, [font]] if env['PATH_INFO'] == '/fonts/CanvasTest.ttf'
+
+      [200, {'content-type' => 'text/html'}, ['<!doctype html><canvas id=c width=200 height=100></canvas>']]
+    end
+    session = simulated_session(face_app)
+    session.visit('/')
+    # (…the font's file one the HTTP cache has already, so the face is there as its rule is: no download to wait for)
+    session.evaluate_async_script("new FontFace('CanvasWarm', 'url(/fonts/CanvasTest.ttf)').load().then(arguments[0])")
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const ctx = document.getElementById('c').getContext('2d');
+        ctx.font = '50px CanvasLate';
+        const before = ctx.measureText('A').width;
+        const st = document.createElement('style');
+        st.textContent = '@font-face { font-family: CanvasLate; src: url("/fonts/CanvasTest.ttf"); }';
+        document.head.appendChild(st);
+        return [before, ctx.measureText('A').width];
+      })()
+    JS
+    expect(got[0]).not_to eq(50)
+    expect(got[1]).to eq(50)
   end
 
   it 'validates globalAlpha and supports the clear operator + whole-canvas ops' do
@@ -1243,18 +1299,17 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     expect(r['top']).to eq([0, 255, 0, 255])            # green from the self-copy, not corrupted
   end
 
-  it 'fillStyle accepts colour objects, coerces via toString, and rejects bare hex' do
+  # A colour object ({r, g, b[, a]}) is no fillStyle: HTML's is `(DOMString or CanvasGradient or CanvasPattern)`, the
+  # object a string ("[object Object]", ignored). The colorObject WPT files test a 2021 Chromium experiment that never
+  # shipped; Chrome and Firefox ignore the object (measured).
+  it 'fillStyle ignores a colour object, coerces via toString, and rejects bare hex' do
     session = simulated_session(app)
     session.visit('/')
     out = session.evaluate_script(<<~JS)
       const ctx = new OffscreenCanvas(2, 2).getContext('2d');
-      ctx.fillStyle = {r: 0, g: 1, b: 0, a: 0.5};        // colour object, components in [0,1]
+      ctx.fillStyle = {r: 0, g: 1, b: 0, a: 0.5};
       ctx.fillRect(0, 0, 2, 2);
       const obj = Array.from(ctx.getImageData(0, 0, 1, 1).data);
-      ctx.clearRect(0, 0, 2, 2);
-      ctx.fillStyle = {r: 0, g: 1, b: 0, a: -1};         // alpha clamps to 0 → transparent
-      ctx.fillRect(0, 0, 2, 2);
-      const clamped = ctx.getImageData(0, 0, 1, 1).data[3];
       ctx.fillStyle = '#008000';
       ctx.fillStyle = { toString: () => '#0000ff' };     // toString → parsed as a colour
       const viaToString = ctx.fillStyle;
@@ -1264,11 +1319,10 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
       const keptNum = ctx.fillStyle;
       let threw = null;
       try { ctx.fillStyle = { toString() { throw new TypeError('x'); } }; } catch (e) { threw = e.name; }
-      JSON.stringify({ obj, clamped, viaToString, keptObj, keptNum, threw });
+      JSON.stringify({ obj, viaToString, keptObj, keptNum, threw });
     JS
     r = JSON.parse(out)
-    expect(r['obj']).to eq([0, 255, 0, 128])           # 0.5 alpha over transparent
-    expect(r['clamped']).to eq(0)
+    expect(r['obj']).to eq([0, 0, 0, 255])             # the default black: the object ignored
     expect(r['viaToString']).to eq('#0000ff')
     expect(r['keptObj']).to eq('#0000ff')              # invalid object ignored
     expect(r['keptNum']).to eq('#0000ff')              # bare-hex number ignored
@@ -1445,7 +1499,107 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     expect(r['smooth'][3]).to eq(255)       # opaque edge stays opaque (clamp-to-edge)
   end
 
-  it 'does not bleed adjacent atlas cells when smoothing a scaled sub-rect' do
+  # HTML: "When the source rectangle is outside the source image, the source rectangle must be clipped to the source image and
+  # the destination rectangle must be clipped in the same proportion", and a filter reading past the image takes "the value
+  # from the nearest edge pixel": so the destination's edge is anti-aliased wherever it falls, smoothed or not, and what lies
+  # off the image paints nothing. Measured, alpha along a row, red source:
+  #                         `.75,.75` scaled        rotated 30° partial/full  `scale(2)`, `.25,.25`
+  #   here                  64 255 … 255 191 0      45/78, row 6 `21 239 …`   128 … 128
+  #   Chrome                0 255 … 255 255 0       47/78, row 6 `21 234 …`   0 … 255 (snaps)
+  #   Firefox               64 255 … 255 191 0      47/78                     128 … 128
+  # With smoothing off and no rotation Chrome and Firefox agree on hard edges, the pixels whose centres the rectangle holds:
+  # row 4 first pixel 0, ninth 255 (HTML is silent). Rotated they differ (47/78, 0/100), and it stays anti-aliased.
+  it 'anti-aliases a drawn image\'s edge wherever it falls, and clips a source past the image' do
+    session = simulated_session(app)
+    session.visit('/')
+    out = session.evaluate_script(<<~JS)
+      (() => {
+        const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+        const solid = (w, h) => { const c = mk(w, h), g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, w, h); return c; };
+        const row = (g, y, a, b) => Array.from(g.getImageData(a, y, b - a + 1, 1).data).filter((_, i) => i % 4 === 3);
+        const px = (g, x, y) => Array.from(g.getImageData(x, y, 1, 1).data);
+        const out = {};
+        { const g = mk(12, 12).getContext('2d'); g.drawImage(solid(2, 2), 0.75, 0.75, 8, 8); out.scaled = row(g, 4, 0, 9); }
+        { const g = mk(12, 12).getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(solid(2, 2), 0.75, 0.75, 8, 8); out.nearest = row(g, 4, 0, 9); }
+        { const g = mk(12, 12).getContext('2d'); g.drawImage(solid(8, 8), 0.75, 0.75); out.oneToOne = row(g, 4, 0, 9); }
+        { const g = mk(20, 20).getContext('2d'); g.scale(2, 2); g.drawImage(solid(4, 4), 0.25, 0.25); out.scaledCtm = row(g, 4, 0, 10); }
+        { const g = mk(20, 20).getContext('2d'); g.translate(10, 3); g.rotate(Math.PI / 6); g.drawImage(solid(10, 10), 0, 0); out.rotated = row(g, 6, 7, 16); }
+        const lr = mk(2, 2), l = lr.getContext('2d');
+        l.fillStyle = '#f00'; l.fillRect(0, 0, 1, 2);
+        l.fillStyle = '#00f'; l.fillRect(1, 0, 1, 2);
+        { const g = mk(40, 20).getContext('2d'); g.drawImage(lr, -1, 0, 4, 2, 0, 0, 40, 20); out.clipped = [px(g, 9, 10), px(g, 10, 10), px(g, 29, 10), px(g, 30, 10)]; }
+        { const g = mk(8, 8).getContext('2d'); g.fillStyle = '#0f0'; g.fillRect(0, 0, 8, 8); g.globalCompositeOperation = 'copy'; g.drawImage(lr, 5, 0, 1, 1, 0, 0, 4, 4); out.offImageCopy = px(g, 6, 6); }
+        return JSON.stringify(out);
+      })()
+    JS
+    expect(JSON.parse(out)).to eq(
+      'scaled'       => [64, 255, 255, 255, 255, 255, 255, 255, 191, 0],
+      'nearest'      => [0, 255, 255, 255, 255, 255, 255, 255, 255, 0],
+      'oneToOne'     => [64, 255, 255, 255, 255, 255, 255, 255, 191, 0],
+      'scaledCtm'    => [128, 255, 255, 255, 255, 255, 255, 255, 128, 0, 0],
+      'rotated'      => [21, 239, 255, 255, 255, 255, 255, 255, 208, 63],
+      'clipped'      => [[0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 0, 0]],
+      'offImageCopy' => [0, 255, 0, 255]
+    )
+  end
+
+  # HTML: "The image data must be processed in the original direction, even if the dimensions given are negative." So a
+  # negative size moves a rectangle and does not mirror it, of the source or of the destination, as Chrome and Firefox draw.
+  it 'does not mirror an image drawn with negative dimensions' do
+    session = simulated_session(app)
+    session.visit('/')
+    out = session.evaluate_script(<<~JS)
+      (() => {
+        const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+        const lr = mk(2, 2), l = lr.getContext('2d');
+        l.fillStyle = '#f00'; l.fillRect(0, 0, 1, 2);
+        l.fillStyle = '#00f'; l.fillRect(1, 0, 1, 2);
+        const left = (draw) => { const g = mk(8, 8).getContext('2d'); draw(g); return Array.from(g.getImageData(1, 1, 1, 1).data); };
+        return JSON.stringify([
+          left((g) => g.drawImage(lr, 8, 0, -8, 8)),
+          left((g) => g.drawImage(lr, 2, 0, -2, 2, 0, 0, 8, 8)),
+          left((g) => g.drawImage(lr, 0, 8, 8, -8)),
+          left((g) => { g.imageSmoothingEnabled = false; g.drawImage(lr, 8, 0, -8, 8); })
+        ]);
+      })()
+    JS
+    expect(JSON.parse(out)).to eq([[255, 0, 0, 255]] * 4)
+  end
+
+  # A destination of no area paints nothing, whatever the CTM and the operator: under a shear its ring's noise coverage once
+  # sampled a NaN source point, erasing what it fell on (5 and 12 pixels), and under `copy` it cleared the canvas. Chrome and
+  # Firefox: neither. It still reaches HTML's last step, "If image is not origin-clean", spec/canvas_origin_clean_spec.rb.
+  it 'paints nothing for a destination of no area' do
+    session = simulated_session(app)
+    session.visit('/')
+    out = session.evaluate_script(<<~JS)
+      (() => {
+        const source = new OffscreenCanvas(40, 40);
+        source.getContext('2d').fillRect(0, 0, 40, 40);
+        const erased = (draw) => {
+          const g = new OffscreenCanvas(64, 23).getContext('2d');
+          g.fillStyle = '#fff';
+          g.fillRect(0, 0, 64, 23);
+          draw(g);
+          const data = g.getImageData(0, 0, 64, 23).data;
+          let n = 0;
+          for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) n++;
+          return n;
+        };
+        const sheared = (g) => g.setTransform(1, 0.1, 0.1, 2, 3, -2);
+        return JSON.stringify([
+          erased((g) => { sheared(g); g.drawImage(source, 18, 1.169, 33.885, 0); }),
+          erased((g) => { sheared(g); g.drawImage(source, 18, 1.169, 0, 33.885); }),
+          erased((g) => { sheared(g); g.drawImage(source, 18, 1.169, 1e-320, 33.885); }),
+          erased((g) => { g.globalCompositeOperation = 'copy'; g.drawImage(source, 0, 0, 4, 4, 0, 0, 0, 4); }),
+          erased((g) => { g.globalCompositeOperation = 'copy'; g.drawImage(source, 0, 0, 4, 4, 0, 0, 4, 0); })
+        ]);
+      })()
+    JS
+    expect(JSON.parse(out)).to eq([0, 0, 0, 0, 0])
+  end
+
+  it 'lets adjacent atlas cells interfere when smoothing a scaled sub-rect, as HTML says' do
     session = simulated_session(app)
     session.visit('/')
     out = session.evaluate_script(<<~JS)
@@ -1459,9 +1613,10 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
       ctx.drawImage(atlas.canvas, 0, 0, 1, 1, 0, 0, 10, 1);
       JSON.stringify([...ctx.getImageData(9, 0, 1, 1).data]);   // rightmost drawn pixel
     JS
-    # The neighbouring red cell must not bleed across the sub-rect seam: the whole
-    # magnified cell stays pure green (clamp-to-sub-rect, not clamp-to-image).
-    expect(JSON.parse(out)).to eq([0, 255, 0, 255])
+    # HTML: "When the filtering algorithm requires a pixel value from outside the source rectangle but inside the original
+    # image data, then the value from the original image data must be used. [...] This does mean that when sprites coming
+    # from a single sprite sheet are to be scaled, adjacent images in the sprite sheet can interfere."
+    expect(JSON.parse(out)).to eq([115, 140, 0, 255])
   end
 
   it 'counts points exactly on the fill boundary as inside (isPointInPath)' do
@@ -1795,6 +1950,7 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     }.to_app
     session = simulated_session(app)
     session.visit('/')
+    session.evaluate_async_script("document.fonts.load('50px CanvasTest').then(() => arguments[0]())")
     out = session.evaluate_script(<<~JS)
       const ctx = document.getElementById('c').getContext('2d');
       ctx.font = '50px CanvasTest';
@@ -2085,14 +2241,16 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     session.visit('/')
     out = Timeout.timeout(15) do
       session.evaluate_script(<<~JS)
+        const ctx = new OffscreenCanvas(6, 6).getContext('2d');
         const p = new Path2D(); p.rect(0, 0, 4, 4);
-        const before = p._path.length;
+        const before = ctx.isPointInPath(p, 2, 2, 'evenodd');
         p.addPath(p);                                  // self-addition must not loop
         // DOMMatrix2DInit alias form {m11,m22} → scale 2×.
         const q = new Path2D('M0 0 h2 v2 h-2 z');
         const r = new Path2D(); r.addPath(q, { m11: 2, m22: 2 });
-        const ctx = new OffscreenCanvas(6, 6).getContext('2d'); ctx.fillStyle = '#f00'; ctx.fill(r);
-        JSON.stringify({ doubled: p._path.length === before * 2, scaledInside: ctx.isPointInPath(r, 3, 3) });
+        ctx.fillStyle = '#f00'; ctx.fill(r);
+        // (…the rectangle twice over: even-odd, its inside is outside)
+        JSON.stringify({ doubled: before && !ctx.isPointInPath(p, 2, 2, 'evenodd'), scaledInside: ctx.isPointInPath(r, 3, 3) });
       JS
     end
     r = JSON.parse(out)
@@ -2137,9 +2295,12 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
         const ctx = new OffscreenCanvas(10, 10).getContext('2d');
         const errs = {};
         // A ~2^31-pixel region can't be backed. Rather than aborting the process on
-        // the huge allocation, getImageData throws TypeError and the ImageData
-        // constructor throws IndexSizeError (matching real browsers / WPT).
-        try { ctx.getImageData(10, 0xffffffff, 2147483647, 10); } catch (e) { errs.get = e.name; }
+        // the huge allocation, the ImageData constructor and getImageData throw the
+        // RangeError HTML's "initialize an ImageData" rethrows (Chrome: getImageData's
+        // the same, the constructor's an IndexSizeError); an argument out of long's
+        // range is [EnforceRange]'s TypeError.
+        try { ctx.getImageData(10, 0xffffffff, 2147483647, 10); } catch (e) { errs.range = e.name; }
+        try { ctx.getImageData(0, 0, 2147483647, 10); } catch (e) { errs.get = e.name; }
         try { new ImageData(2147483647, 10); } catch (e) { errs.ctor = e.name; }
         // A normal region still works.
         const ok = ctx.getImageData(0, 0, 4, 4).data.length;
@@ -2147,8 +2308,7 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
       JS
     end
     r = JSON.parse(out)
-    expect(r['errs']['get']).to eq('TypeError')
-    expect(r['errs']['ctor']).to eq('IndexSizeError')
+    expect(r['errs']).to eq('range' => 'TypeError', 'get' => 'RangeError', 'ctor' => 'RangeError')
     expect(r['ok']).to eq(64)   # 4×4×4 — normal getImageData unaffected
   end
 
@@ -2190,7 +2350,7 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
   it 'loads an <img> resource asynchronously (pending request, then load event + drawImage)' do
     session = simulated_session(app)
     session.visit('/')
-    # The fetch runs on a host thread, as a browser's does: within the assigning script the
+    # The fetch is made as the stable state comes, its response landing as a task: within the assigning script the
     # element models the spec's PENDING request — `complete` false, no intrinsic size, and a
     # drawImage of it is the silent no-op the spec prescribes for a not-fully-decodable image.
     out = session.evaluate_async_script(<<~JS)
@@ -2268,7 +2428,7 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     session = simulated_session(parse_app)
     session.visit('/')
     # WAIT for the load rather than assuming the visit's settle already decoded it: the fetch and
-    # decode of a parsed `<img src>` are asynchronous, and on a loaded CI box under QuickJS the
+    # decode of a parsed `<img src>` are asynchronous, and on a loaded CI box the
     # script could run first and read `naturalWidth: 0`. What this example is about is what is true
     # AFTER load, which is what its own title says.
     out = session.evaluate_async_script(<<~JS)
@@ -2291,20 +2451,25 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     expect(r['pxBlue']).to eq([0, 0, 255, 255])
   end
 
+  # (…once it loads: a `data:` URL is no sooner an image than another — Chrome and Firefox read its size only as its
+  # `load` fires, csim-bench img13 `i1`)
   it 'decodes a data: URL <img> (no fetch) and draws it' do
     session = simulated_session(app)
     session.visit('/')
     data_url = 'data:image/png;base64,' + Base64.strict_encode64(png_bytes)
-    out = session.evaluate_script(<<~JS)
+    out = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
       const img = new Image();
       img.src = #{data_url.inspect};
+      img.onload = () => {
       const c = document.createElement('canvas'); c.width = 4; c.height = 3;
       const ctx = c.getContext('2d');
       ctx.drawImage(img, 0, 0);
-      JSON.stringify({
+      done(JSON.stringify({
         w: img.naturalWidth, h: img.naturalHeight, complete: img.complete,
         pxRed: Array.from(ctx.getImageData(0, 0, 1, 1).data)
-      });
+      }));
+      };
     JS
     r = JSON.parse(out)
     expect(r['w']).to eq(4)
@@ -2551,7 +2716,8 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     # canvas, but the resource loaded): the <img> is complete, not broken, and reports
     # a zero-area intrinsic size. createPattern -> null and drawImage -> no-op, never a
     # broken-image throw.
-    out = session.evaluate_script(<<~JS)
+    out = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
       const svg = "data:image/svg+xml," + encodeURIComponent(
         "<svg xmlns='http://www.w3.org/2000/svg' width='0' height='100'>" +
         "<rect fill='red' width='100' height='100'/></svg>");
@@ -2559,12 +2725,12 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
       img.src = svg;
       const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
       const ctx = document.createElement('canvas').getContext('2d');
-      JSON.stringify({
+      img.onload = () => done(JSON.stringify({
         complete:  img.complete,
         nw:        img.naturalWidth,
         pattern:   ctx.createPattern(img, 'repeat'),          // null (available-but-empty, not broken)
         draw:      err(() => ctx.drawImage(img, 0, 0))        // no-op, no throw
-      });
+      }));
     JS
     r = JSON.parse(out)
     # Observable "loaded, zero-area, NOT broken": complete, zero intrinsic size, and a
@@ -2580,18 +2746,21 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     session.visit('/')
     # An SVG <image> fetches its href just like an <img> src, so createPattern can tell a
     # BROKEN href (throw InvalidStateError) from a usable bitmap (a real pattern).
-    out = session.evaluate_script(<<~JS)
-      const mk = (href, ns) => { const im = document.createElementNS('http://www.w3.org/2000/svg', 'image');
-        im.setAttribute(ns ? 'href' : 'xlink:href', href); return im; };
+    out = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const settled = (im) => new Promise((r) => { im.onload = im.onerror = r; });
+      const mk = (href, plain) => { const im = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+        if (plain) im.setAttribute('href', href); else im.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href);
+        return im; };
       const good   = mk("data:image/svg+xml," + encodeURIComponent(
         "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect fill='red' width='8' height='8'/></svg>"), true);
       const broken = mk("data:image/png;base64,bm90LWEtcG5n", false);   // undecodable -> broken
       const ctx = document.createElement('canvas').getContext('2d');
       const err = (fn) => { try { return fn(); } catch (e) { return e.name; } };
-      JSON.stringify({
+      Promise.all([settled(good), settled(broken)]).then(() => done(JSON.stringify({
         good:   ctx.createPattern(good, 'repeat') instanceof CanvasPattern,
         broken: err(() => { ctx.createPattern(broken, 'repeat'); return 'no-throw'; })
-      });
+      })));
     JS
     r = JSON.parse(out)
     # A usable href yields a real pattern; a broken href throws InvalidStateError
@@ -2600,11 +2769,16 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     expect(r['broken']).to eq('InvalidStateError')
   end
 
-  it 'reloads an SVG <image> on setAttributeNS(xlink) / removeAttribute and defers empty href to xlink:href' do
+  # The XLink href is the NAMESPACED attribute: `setAttribute('xlink:href', …)` makes an attribute in no namespace that
+  # names nothing, and an `href`, even an empty one, wins over it — Chrome and Firefox both fail that image.
+  it 'reloads an SVG <image> on setAttributeNS(xlink) / removeAttribute; an empty href still wins' do
     session = simulated_session(app)
     session.visit('/')
-    out = session.evaluate_script(<<~JS)
+    out = session.evaluate_async_script(<<~JS)
+      (async (done) => {
       const XLINK = 'http://www.w3.org/1999/xlink';
+      const settled = (im) => new Promise((r) => { im.onload = im.onerror = r; });
+      const task = () => new Promise((r) => setTimeout(r, 0));
       const url = "data:image/svg+xml," + encodeURIComponent(
         "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect fill='red' width='8' height='8'/></svg>");
       const ctx = document.createElement('canvas').getContext('2d');
@@ -2612,19 +2786,28 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
       const mk = () => document.createElementNS('http://www.w3.org/2000/svg', 'image');
       // Canonical xlink:href set fetches the resource.
       const ns = mk(); ns.setAttributeNS(XLINK, 'xlink:href', url);
+      await settled(ns);
       const nsLoaded = isPat(ns);
       // Removing the sourcing attribute discards the request.
       ns.removeAttribute('xlink:href');
       const afterRemove = ctx.createPattern(ns, 'repeat');   // null
-      // An empty href defers to a valid xlink:href rather than blanking.
-      const fb = mk(); fb.setAttribute('href', ''); fb.setAttribute('xlink:href', url);
-      const fallback = isPat(fb);
-      JSON.stringify({ nsLoaded, afterRemove, fallback });
+      const err = (fn) => { try { return fn(); } catch (e) { return e.name; } };
+      // An empty href is the href: it does not defer to a valid XLink one.
+      const fb = mk(); fb.setAttribute('href', ''); fb.setAttributeNS(XLINK, 'xlink:href', url);
+      await task();
+      const emptyWins = err(() => isPat(fb));
+      // …and an attribute merely NAMED `xlink:href` is no XLink href at all.
+      const plain = mk(); plain.setAttribute('xlink:href', url);
+      await task();
+      const plainNamed = ctx.createPattern(plain, 'repeat');
+      done(JSON.stringify({ nsLoaded, afterRemove, emptyWins, plainNamed }));
+      })(arguments[0]);
     JS
     r = JSON.parse(out)
     expect(r['nsLoaded']).to be true
     expect(r['afterRemove']).to be_nil
-    expect(r['fallback']).to be true
+    expect(r['emptyWins']).not_to eq(true)
+    expect(r['plainNamed']).to be_nil
   end
 
   it 'parses colour keywords case-insensitively and auto-closes an unclosed function' do
@@ -2782,5 +2965,73 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     parsed = JSON.parse(out)
     expect(parsed['ctxType']).to eq('CanvasRenderingContext2D')
     expect(parsed['sample']).to eq([1,2,3,4, 5,6,7,8, 9,10,11,12, 13,14,15,16])
+  end
+
+  # An ImageBitmap's state is on a handle its object holds (image_bitmaps.rs), so it lives as long as the object, wherever
+  # a script took it: one a frame made outlives the frame. Chrome: its width, its pixels drawn, a bitmap and a clone of
+  # it made. (A registry entry dropped with the frame's realm left the parent's object reading null.)
+  it 'keeps an ImageBitmap a removed frame made' do
+    session = simulated_session(app)
+    session.visit('/')
+    session.execute_script(<<~JS)
+      window.got = null;
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      frame.onload = async () => {
+        const data = new ImageData(new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255]), 2, 1);
+        const bm = await frame.contentWindow.createImageBitmap(data);
+        frame.remove();
+        const ctx = new OffscreenCanvas(2, 1).getContext('2d');
+        ctx.drawImage(bm, 0, 0);
+        const again = await createImageBitmap(bm);
+        window.got = [bm.width, Array.from(ctx.getImageData(0, 0, 2, 1).data), again.width, structuredClone(bm).height];
+      };
+      frame.srcdoc = '<p>f';
+    JS
+    got = Timeout.timeout(5) { sleep 0.05 until (v = session.evaluate_script('window.got')); v }
+    expect(got).to eq([2, [255, 0, 0, 255, 0, 255, 0, 255], 2, 1])
+  end
+
+  # No VideoFrame is made here, so a page's own class of that name is no image source: drawing one is the TypeError any
+  # object that is none throws.
+  it "takes a page's own VideoFrame class for no image source" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><canvas id=c></canvas>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        window.VideoFrame = class {};
+        try { c.getContext('2d').drawImage(new VideoFrame(), 0, 0); return 'drawn'; } catch (e) { return e.name; }
+      })()
+    JS
+    expect(got).to eq('TypeError')
+  end
+
+  # HTML "check the usability of the image argument" asks an ImageBitmap only whether it is detached: one of a canvas
+  # never drawn on is good, transparent black — drawn (a `copy` clears what it covers), patterned, copied (Chrome 155
+  # alike). A canvas too large for any bitmap is bad, not failing: drawn as nothing, as Chrome draws it.
+  it 'draws a blank ImageBitmap as transparent black, and nothing of a canvas too large for a bitmap' do
+    session = simulated_session(app)
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const oc = new OffscreenCanvas(3, 2);
+      oc.getContext('2d');
+      const blank = oc.transferToImageBitmap();
+      const c = document.createElement('canvas');
+      c.width = c.height = 4;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = 'red';
+      ctx.fillRect(0, 0, 4, 4);
+      ctx.globalCompositeOperation = 'copy';
+      ctx.drawImage(blank, 0, 0, 1, 1);
+      const drawn = Array.from(ctx.getImageData(0, 0, 1, 1).data).join();
+      const pattern = ctx.createPattern(blank, 'repeat') !== null;
+      const huge = document.createElement('canvas');
+      huge.width = huge.height = 100000;
+      ctx.globalCompositeOperation = 'source-over';
+      let hugeDraw;
+      try { ctx.drawImage(huge, 0, 0); hugeDraw = 'nothing'; } catch (e) { hugeDraw = e.name; }
+      createImageBitmap(blank).then((b) => done([drawn, pattern, b.width + 'x' + b.height, hugeDraw]), (e) => done(e.name));
+    JS
+    expect(got).to eq(['0,0,0,0', true, '3x2', 'nothing'])
   end
 end

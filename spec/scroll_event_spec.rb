@@ -1,6 +1,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
 
 # `scroll` (CSSOM-View "Scrolling events") is a PENDING SCROLL EVENT TARGET, the
 # same as `scrollend`: scrolling a box adds it to the document's pending set and
@@ -17,7 +18,7 @@ require_relative 'support/session_teardown'
 #
 # Every expectation here is real Chrome's, read off the same markup with
 # `--headless --dump-dom`.
-RSpec.describe 'scroll event' do
+RSpec.describe 'scroll event', engine_global: true do
   def session
     app = lambda do |_env|
       [200, {'content-type' => 'text/html'},
@@ -32,7 +33,7 @@ RSpec.describe 'scroll event' do
 
   # Drive the event loop so the render-phase scroll flush runs.
   def pump(s, n = 5)
-    n.times { s.evaluate_script("typeof __runLoopStep === 'function' ? __runLoopStep(50, 50, false) : null") }
+    n.times { s.evaluate_script("RustyRacer.steps.runLoopStep(50, 50, false)") }
   end
 
   it 'delivers one event per scroller per frame, after the task that moved it' do
@@ -63,7 +64,7 @@ RSpec.describe 'scroll event' do
     s.execute_script(<<~JS)
       window.addEventListener('scroll', () => {
         const d = document.createElement('div');
-        d.id = 'added';
+        d.id = d.textContent = 'added';
         document.body.appendChild(d);
       });
       window.scrollTo(0, 500);
@@ -150,5 +151,20 @@ RSpec.describe 'scroll event' do
     JS
     pump(s)
     expect(s.evaluate_script('window.__el')).to eq(0)
+  end
+
+  # A box scrolled by ANOTHER realm's scrollTop setter moves its own realm's scroll generation, so that realm's
+  # IntersectionObserver sees the scroll (scroll_boxes.rs `scroll_move`, on the box's arena).
+  it "lets the scrolled box's own realm observe a scroll another realm made" do
+    frame = '<!DOCTYPE html><meta charset=utf-8><body style=margin:0><div style=height:3000px></div><div id=sent style=height:10px></div>' \
+            '<script>window.io = []; new IntersectionObserver((es) => es.forEach((e) => io.push(e.isIntersecting))).observe(sent)</script>'
+    app = ->(_env) { [200, {'content-type' => 'text/html'}, [%(<!DOCTYPE html><meta charset="utf-8"><iframe id="f" style="width:300px;height:150px" srcdoc="#{frame}"></iframe>)]] }
+    s = simulated_session(app)
+    s.visit '/'
+    pump = -> { 8.times { s.evaluate_script('RustyRacer.steps.runLoopStep(50, 50, false)') } }
+    pump.call
+    s.execute_script("Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop').set.call(f.contentDocument.documentElement, 5000)")
+    pump.call
+    expect(s.evaluate_script('f.contentWindow.io')).to eq([false, true])
   end
 end

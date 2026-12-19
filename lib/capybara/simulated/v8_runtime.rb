@@ -3,26 +3,21 @@
 # V8 runtime on rusty_racer. The DOM lives in JS; this class owns the
 # V8 isolate/context pair, the warm snapshot, the host-fn callbacks the
 # bridge reaches back through, and the per-visit `rebuild_ctx` dance.
-#
-# `QuickJSRuntime` is the alternate implementation; both expose the same
-# surface (`eval` / `call` / `drain_timers` / `drain_microtasks` /
-# `settle_gen` / `has_ready_timer?` / `reset_timers` / `rebuild_ctx` /
-# `reset_page`). Browser picks one at construction.
 
 require 'digest'
 require 'fileutils'
 require 'uri'
+require 'weakref'
+
+# csim's own native extension: the V8 engine (rusty_racer, linked as a library)
+# plus the native DOM, in one cdylib. Loading it defines RustyRacer::* and
+# installs the native DOM into every realm. Required BEFORE 'rusty_racer' so the
+# gem's Ruby file adds its API wrappers without loading a second V8 .so.
+require 'capybara/simulated/csim_native'
 require 'rusty_racer'
 
-# The engine is a SOFT dependency (the gemspec names no version), so say what
-# we need here rather than letting it surface as a NoMethodError from inside
-# `rebuild_ctx`'s warm-reset rescue, which would report it as a failed reset.
-# 0.2.1: Context#eval_void / Script#run_void. 0.2.0: Module#graph_async?.
-unless RustyRacer::Context.method_defined?(:eval_void)
-  raise LoadError, "capybara-simulated needs rusty_racer >= 0.2.1 (found #{RustyRacer::VERSION})"
-end
-
 require_relative 'runtime_shared'
+require_relative 'host_fns'
 require_relative 'script_cache'
 require_relative 'worker_runtime'
 
@@ -44,6 +39,15 @@ begin
   # `memory_limit` needed — the default protection catches at the cap.
   max_old_mb = (ENV['CSIM_V8_MAX_OLD_SPACE_MB'] || '4096').to_i
   RustyRacer::Platform.set_flags!('max-old-space-size': max_old_mb) if max_old_mb > 0
+  # `WebAssembly.compile` / `instantiate` compile on the calling thread, their promise settled as any other: V8's
+  # asynchronous compilation finishes on platform tasks of its own, which this driver's event loop — its own task
+  # queues on a virtual clock — never runs as tasks (it pumps V8's message loop once a settle), so a page awaiting
+  # its module waited for good.
+  RustyRacer::Platform.set_flags!(:'no-wasm-async-compilation')
+  # …and `compileStreaming` / `instantiateStreaming`, which V8 gives a context made once its embedder's hook is in —
+  # an isolate's first is made before any of the engine's (wasm.rs), so a worker had neither; each realm's setup puts
+  # the engine's hook in place of the one this flag gives.
+  RustyRacer::Platform.set_flags!(:'wasm-test-streaming')
   # `CSIM_V8_PROF=1` turns on V8's tick-sampling profiler. Output
   # lands in `isolate-*-v8.log`; process with:
   #   node --prof-process isolate-*-v8.log > prof.txt
@@ -75,12 +79,28 @@ module Capybara
 
       @@snapshot_lock = Mutex.new
       @@snapshot      = nil
+      # Every isolate this process built, held WEAKLY (as `Driver.@@live` holds its drivers). The
+      # at_exit sweep disposes whatever is still reachable then, so a run ends with V8's background
+      # threads stopped rather than racing interpreter teardown — but a runtime the app has dropped
+      # must not be kept alive merely to be swept: a STRONG entry here pinned every session for the
+      # life of the process (~31 MB each), which is what exhausted memory on a long single-process
+      # corpus run.
+      #
+      # This alone does NOT make a dropped session collectable, and nothing in csim can: rusty_racer
+      # roots every ATTACHED host fn with `rb_gc_register_address`, and ours capture the Browser, so
+      # root → Proc → Browser → V8Runtime → Ctx → Isolate is a cycle THROUGH a GC root, which
+      # mark-and-sweep cannot break. Measured 2026-09-13: dropping fifteen sessions and forcing a full
+      # GC reclaimed none of them (RSS +426 MB, all fifteen isolates alive); `Driver#dispose`, which
+      # releases the context's procs, keeps RSS flat. So `dispose` remains mandatory for anything that
+      # builds many sessions in one process until that rooting becomes a MARK from rusty_racer's own
+      # wrapper — what this registry no longer does is add a second pin of csim's own.
       @@live_lock     = Mutex.new
       @@live          = []
 
       at_exit do
         @@live_lock.synchronize {
-          @@live.each {|c|
+          @@live.each {|ref|
+            c = (ref.__getobj__ rescue nil) or next
             begin
               c.terminate rescue nil
               c.dispose
@@ -91,15 +111,25 @@ module Capybara
         }
       end
 
-      # The host namespace rusty_racer installs into every context (main and
-      # per-frame): `globalThis.RustyRacer.drainMicrotasks()` (a native,
-      # rendezvous-free microtask checkpoint), `contextGlobal(id)` /
-      # `contextOf(value)` (the per-frame realm machinery), and
-      # `setPromiseRejectHandler`. The bridge JS hard-codes the same
-      # `globalThis.RustyRacer` literal (timers.js / platform-globals.js /
-      # unhandled-rejection.js / bridge.entry.js) — a rename must touch both
-      # sides.
-      HOST_NAMESPACE_NAME = 'RustyRacer'
+      # The host namespace rusty_racer installs into every context (main and per-frame) — on the realm's host object
+      # (rusty_racer `HOST_OBJECT`), which no global holds: `drainMicrotasks()` (a native, rendezvous-free microtask
+      # checkpoint), `contextGlobal(id)` / `contextOf(value)` (the per-frame realm machinery), and
+      # `setPromiseRejectHandler`. The bindings take it as the realm is made (engine.js `hostNamespace`).
+      HOST_NAMESPACE_NAME = '@RustyRacer'
+      # …and on the same object, the steps every call of the host's into a realm goes to, by name (engine.js `hostSteps`):
+      # none of them a property of any global, nor of anything a page's script can reach.
+      ENGINE_PATHS = Hash.new {|paths, step| paths[step] = "@steps.#{step}".freeze }
+      def self.engine_call(realm, step, *args) = step_of(realm, step).call(*args)
+      # Step `step` of `realm` — a Ctx, or a frame realm's context — as a function (RustyRacer::Function) resolved once a
+      # realm: a call of it walks no path. A Ctx keeps its own until a reset makes its realm again; a frame realm's, as long
+      # as its context object lives. (…a step registered later — a worker's scope's — is on the host object as it is, and
+      # found as it is first called.)
+      FRAME_STEPS = ObjectSpace::WeakKeyMap.new
+      def self.step_of(realm, step)
+        return realm.step(step) if realm.is_a?(Ctx)
+
+        (FRAME_STEPS[realm] ||= {})[step] ||= realm.function(ENGINE_PATHS[step])
+      end
 
       # One isolate + its default context, presented as a single handle — the
       # shape the rest of the runtime (and `ScriptCache`) passes around.
@@ -115,15 +145,18 @@ module Capybara
           @ctx        = @iso.context
           @attached   = []
           @generation = 0
+          @steps      = {}
         end
 
         # ── Context surface ─────────────────────────────────────────
         # rusty drains microtasks at call-depth zero (V8's default kAuto
         # policy), so a returned eval/call has already run its end-of-script
         # microtasks.
-        def eval(src)          = @ctx.eval(src)
-        def eval_void(src)     = @ctx.eval_void(src)
-        def call(name, *args)  = @ctx.call(name, *args)
+        def eval(src)                               = @ctx.eval(src)
+        def eval_void(src, filename: '<eval>')      = @ctx.eval_void(src, filename: filename)
+        def eval_primitive(src, filename: '<eval>') = @ctx.eval_primitive(src, filename: filename)
+        # The realm's step `name` (engine.js `hostSteps`), resolved as it is first called (`V8Runtime.step_of`).
+        def step(name) = (@steps[name] ||= @ctx.function(ENGINE_PATHS[name]))
 
         # Record every attach so `create_context` can replay them: the bridge
         # in a per-frame realm reaches the same Ruby host fns as the main
@@ -152,23 +185,29 @@ module Capybara
         def reset
           @ctx.reset
           @attached.clear
+          @steps.clear
           @generation += 1
         end
 
         def compile(src, **kw)        = @ctx.compile(src, **kw)
         def compile_module(src, **kw) = @ctx.compile_module(src, **kw)
+        def synthetic_module(*value, **kw) = @ctx.synthetic_module(*value, **kw)
 
         # ── Isolate surface ─────────────────────────────────────────
         def terminate                        = @iso.terminate
         def dispose                          = @iso.dispose
         def perform_microtask_checkpoint     = @iso.perform_microtask_checkpoint
-        # V8 heap accounting + a forced full GC. Used by the per-visit
-        # heap-pressure relief in `rebuild_ctx`.
+        # V8 heap accounting, for the per-visit heap-pressure relief in `rebuild_ctx`.
         def heap_statistics                  = @iso.heap_statistics
-        def low_memory_notification          = @iso.low_memory_notification
+        # Run pending foreground platform tasks — chiefly the FinalizationRegistry cleanup callbacks
+        # V8 posts when it collects an object one holds (a CSSOM rule's or sheet's, a TextDecoder's:
+        # cssom.js, cascade.js, encoding.js), whose native state is freed only when these run, so the
+        # browser pumps once per settle. Watchdog-bracketed inside rusty_racer. (A node's slot is not
+        # among them: its handle frees it, at the next node made — node_handle.rs.)
+        def pump_message_loop                = @iso.pump_message_loop
 
-        def dynamic_import_resolver=(prc)
-          @iso.dynamic_import_resolver = prc
+        def dynamic_import_handler=(prc)
+          @iso.dynamic_import_handler = prc
         end
 
         # A per-iframe realm: a fresh context in the SAME isolate (shared heap,
@@ -177,7 +216,7 @@ module Capybara
         #
         # `to_h` dedups re-attached names to their latest proc, matching
         # attach's override semantics. NOTE: context-bound fns
-        # (`__csim_runScript*`, `__csim_evalEsmEntry`) get realm-bound
+        # (`runScript*`, the module steps) get realm-bound
         # overrides in `create_frame_realm` after this replay.
         def create_context
           realm = @iso.create_context
@@ -189,43 +228,6 @@ module Capybara
       def self.snapshot
         @@snapshot_lock.synchronize { @@snapshot ||= build_snapshot }
       end
-
-      # Pre-warm script: exercises the JS surfaces that get JIT-compiled
-      # on every page load (HTML parse, selector tokenise + match, event
-      # dispatch, style-decl parse, cascade resolve). Runs once at
-      # snapshot creation; the resulting compiled-code state ships in
-      # the snapshot so each new context starts with these paths warm.
-      # (`Snapshot#warmup!` follows the V8 WarmUpSnapshotDataBlob contract:
-      # the warmup runs in a throwaway context — only code, no heap state,
-      # survives into the blob.)
-      SNAPSHOT_WARMUP = <<~JS.freeze
-        (function () {
-          // Drive a representative document through parse → script
-          // eval → selector / event / cascade primitives so the
-          // bytecode cache covers them when a real visit hits.
-          const html = '<!doctype html><html><head><style>' +
-            '.a { display: none } .a.show { display: block }' +
-            '#m, .b > .c { visibility: hidden }' +
-            '@media (max-width: 899px) { .b { display: none } }' +
-            '</style></head><body>' +
-            '<div id="m" class="a"><span class="b"><a class="c" href="/x">x</a></span></div>' +
-            '<form><input name="q" type="text" value="hi"><button type="submit">go</button></form>' +
-            '<script>document.querySelector("#m");</script>' +
-            '</body></html>';
-          try { __csimLoadDocument(html); } catch (_) {}
-          try { __csimEvaluateXPath('//a', 0); } catch (_) {}
-          try { __csimVisible(1); } catch (_) {}
-          try { __csimQuery(0, '#m'); } catch (_) {}
-          try { __csimQuery(0, '.b > .c'); } catch (_) {}
-          try {
-            const root = document.documentElement;
-            if (root) {
-              root.querySelectorAll('a');
-              root.querySelectorAll('.b > .c, #m');
-            }
-          } catch (_) {}
-        })();
-      JS
 
       # `Snapshot.new(source)` is non-deterministic — V8 embeds
       # transient allocator state in the produced bytes, so the same
@@ -249,6 +251,13 @@ module Capybara
           File.open("#{cache_path}.lock", File::CREAT | File::RDWR) do |lock|
             lock.flock(File::LOCK_EX)
             if (bytes = read_verified_snapshot(cache_path))
+              # (…in use: its mtime what the pruning of another key's measures it by — best-effort, a read-only cache
+              # directory's snapshot loaded all the same)
+              begin
+                File.utime(nil, nil, cache_path)
+              rescue SystemCallError
+                nil
+              end
               return RustyRacer::Snapshot.load(bytes)
             end
             snap  = build_snapshot_uncached
@@ -268,12 +277,7 @@ module Capybara
       end
 
       def self.build_snapshot_uncached
-        snap = RustyRacer::Snapshot.new(RuntimeShared.snapshot_src)
-        # `warmup!` runs `SNAPSHOT_WARMUP` once in a throwaway context and
-        # keeps the resulting compiled code, so contexts created from this
-        # snapshot inherit JIT-primed versions of the hot paths above.
-        snap.warmup!(SNAPSHOT_WARMUP) rescue nil
-        snap
+        RustyRacer::Snapshot.new(RuntimeShared.snapshot_src)
       end
 
       # `Snapshot.load` doesn't validate — corrupt bytes surface as a V8
@@ -294,7 +298,7 @@ module Capybara
         return nil if ENV['CSIM_SNAPSHOT_CACHE'].to_s.casecmp('off').zero?
         dir = ENV['CSIM_SNAPSHOT_CACHE_DIR'] ||
               File.join(ENV['HOME'] || '/tmp', '.cache', 'capybara-simulated', 'snapshot')
-        sha = Digest::SHA256.hexdigest(RuntimeShared.snapshot_src + SNAPSHOT_WARMUP)
+        sha = Digest::SHA256.hexdigest(RuntimeShared.snapshot_src)
         tag = cached_data_version_tag
         File.join(dir, "#{tag}-#{sha[0, 16]}.bin")
       end
@@ -311,20 +315,36 @@ module Capybara
       end
 
       # A multi-MB blob per bridge edit / V8 upgrade accrues forever
-      # otherwise; only the current key is ever loadable again, so drop
-      # the rest.
+      # otherwise. The directory is shared by every tree on the machine — a
+      # worktree with another bridge loads its own key concurrently — so only a
+      # STALE entry goes (unused for `SNAPSHOT_STALE_S`: a load touches it), and
+      # only under its lock, taken without waiting: one another process holds is
+      # one being built or loaded, and deleting the lock file under it would let
+      # a third build that key unserialized (different bytes, its ScriptCache
+      # entries rejected).
+      SNAPSHOT_STALE_S = 7 * 24 * 3600
       def self.prune_snapshot_cache(current)
         keep = File.basename(current)
         Dir.glob(File.join(File.dirname(current), '*.bin')).each do |f|
-          next if File.basename(f) == keep
-          FileUtils.rm_f([f, "#{f}.sha256", "#{f}.lock"])
+          next if File.basename(f) == keep || Time.now - File.mtime(f) < SNAPSHOT_STALE_S
+
+          File.open("#{f}.lock", File::CREAT | File::RDWR) do |lock|
+            next unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+
+            FileUtils.rm_f([f, "#{f}.sha256", "#{f}.lock"])
+          end
+        rescue StandardError
+          next
         end
-      rescue StandardError
       end
 
       def initialize(browser)
         @browser = browser
         @ctx     = nil
+        # The window's clock as its event loop tells it, at each move and each step's end, for any thread of the host to
+        # read — a worker's following it among them — and the host's clock's offset its documents take (agent_clock.rs
+        # `WindowClock`): told to each isolate as its page's realm is made (`init_page_realm`).
+        @window_clock = Native::WindowClock.new
         # Every context is built from the base snapshot (bridge +
         # vendor bundle). Library scripts (`<script src>`) get evaluated
         # per-visit just like a real browser does on page navigation.
@@ -335,22 +355,93 @@ module Capybara
         # on the prior page) aborts iteration mid-fire and silently
         # drops every later callback — including the current page's.
         @snapshot = self.class.snapshot
-        # `@compiled_module_urls` / `@compiled_script_keys` track what this
-        # isolate has already compiled, for the no-cd paths in
-        # `native_module_for` / `attach_run_script_with_cache`. They persist
-        # across warm realm resets (same isolate, warm in-memory compilation
-        # cache) and are cleared only on a true rebuild (different isolate,
-        # cold cache).
-        @compiled_module_urls = {}
-        @compiled_script_keys = {}
+        # `@compiled_module_urls` tracks the module URLs this isolate has
+        # already compiled, for the no-cd path in `compile_fetched_module`. It
+        # persists across warm realm resets (same isolate, warm in-memory
+        # compilation cache) and is cleared on a true rebuild (different
+        # isolate, cold cache) and once a collection has cleared the cache
+        # (`@compiled_module_clears`, script.rs `compilation_cache_clears`). (A
+        # classic script's twin is the isolate's own: script.rs
+        # `scriptCompiledBefore`.)
+        @compiled_module_urls   = {}
+        @compiled_module_clears = Native.compilation_cache_clears
+        # The used heap (bytes) the last collection `relieve_heap_pressure` made left.
+        @heap_after_gc = 0
+        # The number of the last module record made (`module_record`), the map's for it: one series for every realm.
+        @module_record_seq = 0
       end
 
-      def eval(code)         = ctx.eval(code.to_s)
-      def eval_void(code)    = ctx.eval_void(code.to_s)
-      def call(name, *args)
-        result = ctx.call(name, *args)
+      def eval(code)         = walks_guarded { ctx.eval(code.to_s) }
+      def eval_void(code)    = walks_guarded { ctx.eval_void(code.to_s) }
+      # A step of the page's realm (`V8Runtime.engine_call`'s, spelled out on the hottest of the host's calls).
+      def call(step, *args)
+        result = outermost { ctx.step(step).call(*args) }
         ScriptCache.warm_pending!
         result
+      end
+
+      # A request of the host's into V8, the frame realms disposed meanwhile let go of once it is the outermost one and has
+      # returned (`retire_realm`).
+      # (…the drain none after a request that raised — no page microtask runs behind a call that failed — and none of its
+      # own able to replace the request's result or exception: a terminated runaway, a host fn raising, logged)
+      # (…its walks over a document's tree guarded: `walks_guarded`)
+      private def outermost(&)
+        @call_depth = (depth = @call_depth.to_i) + 1
+        result = depth.zero? ? walks_guarded(top: true, &) : yield
+        @call_depth = depth
+        dispose_retired_realms(drain: true) if depth.zero? && @retired_realms
+        result
+      ensure
+        if @call_depth != depth
+          @call_depth = depth
+          dispose_retired_realms(drain: false) if depth.zero? && @retired_realms
+        end
+      end
+      # An entry of the host's into V8 none of its requests is under (`outermost`'s, an event-loop step, a document's
+      # load, an eval): the walks over a document's tree and the frame builds it left open as it raised ended — a
+      # termination runs no `finally` of the bindings', whose unload counters would otherwise stay raised, every
+      # navigation of those documents ignored from then on, and whose build marks set, the frame never built again; and the
+      # synchronous host waits it was inside, which kept the agent's script turn open for good. Only
+      # those it began, numbered after the last as it was entered: not one under way below it, which another entry began
+      # (unload_walks.rs `end_left_open_since`).
+      # (`top`: none is, the caller's own depth count aside)
+      private def walks_guarded(top: @call_depth.to_i.zero?)
+        return yield unless top
+
+        mark = Native.last_mark
+        done = false
+        result = yield
+        done = true
+        result
+      ensure
+        end_left_open_since(mark) if mark && !done
+      end
+      private def end_left_open_since(mark)
+        ended = (V8Runtime.engine_call(@ctx, 'endLeftOpenSince', mark) if @ctx).to_i
+        @browser.log_console('warn', "#{ended} unload walk(s) / frame build(s) / host wait(s) left open by a failed entry ended") if ended.positive?
+      rescue StandardError
+        nil
+      end
+      # A frame realm the page is done with, its context disposed once no request is under way: V8 refuses to dispose one
+      # inside a microtask checkpoint or while a request of it is on the stack — a container's `load` listener removing its
+      # frame is one, the load fired as a microtask — and RustyRacer's Context#dispose swallows the refusal, marking the
+      # context disposed all the same, so the context and its realm's whole heap lived until the isolate did (161 contexts,
+      # 748 MB for 120 frames removed so). A promise job of a realm disposed so that another realm queues later never runs:
+      # RustyRacer repoints a retired context to a microtask queue it never drains.
+      private def retire_realm(realm)
+        (@retired_realms ||= []) << realm
+      end
+      # (…`drain`: the promise jobs queued in them run first — what a task of theirs settled as it was removed, an XHR's
+      # events — each realm disposed whatever the drain did)
+      private def dispose_retired_realms(drain:)
+        realms, @retired_realms = @retired_realms, nil
+        begin
+          drain_microtasks if drain
+        rescue StandardError => e
+          @browser.log_console('warn', "microtask drain before disposing realms failed: #{e.message}")
+        ensure
+          realms.each {|realm| realm.dispose rescue nil }
+        end
       end
 
       # Route a host-fn call into a specific frame realm's context — or the
@@ -361,30 +452,30 @@ module Capybara
       # against the wrong registry. Callers (`Browser#dom_call`) gate on
       # `frame_realm_alive?` first, so a disposed realm surfaces as a stale
       # element rather than silently mis-resolving against the main registry.
-      def realm_call(realm_id, name, *args)
-        return call(name, *args) if realm_id.nil? || realm_id.zero?
+      def realm_call(realm_id, step, *args)
+        return call(step, *args) if realm_id.nil? || realm_id.zero?
         fr = frame_realms[realm_id]
-        return call(name, *args) unless fr
-        result = fr.call(name, *args)
+        return call(step, *args) unless fr
+        result = outermost { V8Runtime.engine_call(fr, step, *args) }
         ScriptCache.warm_pending!
         result
       end
-
-      # Is `realm_id` a live frame realm? A frame removed / re-navigated
-      # mid-block disposes its realm (`__csim_disposeFrameRealm`) while the
-      # Browser's `@current_realm_id` may still point at it; the Browser uses
-      # this to raise a stale-element instead of running a frame handle op
-      # against the main registry.
-      # Per-frame browsing contexts (nested realms for iframes / aux windows) are a V8-engine
-      # feature; QuickJS keeps a same-realm fallback. `within_frame` gates on this.
-      def supports_frames? = true
 
       # Ids of every live frame / window realm in this isolate (excludes the main
       # realm, id 0). Used to fan a BroadcastChannel post out to sibling realms.
       def frame_realm_ids = frame_realms.keys
 
+      # Is `realm_id` a live frame realm? A frame removed / re-navigated
+      # mid-block disposes its realm (`disposeFrameRealm`) while the
+      # Browser's `@current_realm_id` may still point at it; the Browser uses
+      # this to raise a stale-element instead of running a frame handle op
+      # against the main registry.
       def frame_realm_alive?(realm_id)
         !(realm_id.nil? || realm_id.zero?) && frame_realms.key?(realm_id)
+      end
+      # …or still loading: a frame whose document's parser-time script is running.
+      def frame_realm_present?(realm_id)
+        frame_realm_alive?(realm_id) || loading_frame_realms.key?(realm_id)
       end
 
       # bridge.js owns the virtual clock; Ruby still drives it because
@@ -392,11 +483,12 @@ module Capybara
       # (function reference) rather than `eval` (string compile) — the
       # polling loop hits these every retry tick.
       def drain_timers(max_ms = nil)
-        # The bridge's `__drainTimers`/`__runLoopStep` step iframe realms' event
-        # loops themselves (timers.js `drainChildRealms`), so this one call covers
-        # child frames too — no separate Ruby-side fan-out (which would
-        # double-advance their clocks and fire intervals twice).
-        max_ms.nil? ? ctx.call('__drainTimers') : ctx.call('__drainTimers', max_ms.to_i)
+        # The bridge's `drainTimers`/`runLoopStep` is a step of the agent's ONE
+        # event loop, which runs the tasks of iframe realms and the windows this
+        # isolate opened too (timers.js `runTaskIn`), so this one call covers them —
+        # no separate Ruby-side fan-out (which would run their tasks twice).
+        @browser.apply_controller_changes
+        @browser.running_event_loop { walks_guarded { max_ms.nil? ? V8Runtime.engine_call(ctx, 'drainTimers') : V8Runtime.engine_call(ctx, 'drainTimers', max_ms.to_i) } }
       end
 
       # One event-loop step (task → microtask-checkpoint → render). Returns the
@@ -404,12 +496,84 @@ module Capybara
       # the step) is the authoritative find-cache-invalidation signal, since a
       # render-phase rAF / microtask-delivered MutationObserver can mutate the DOM
       # without firing a timer (fired == 0).
+      # (…a worker's timer due within it a step of its own stopping at, the worker then running what is due before the
+      # window goes on: Browser#worker_due_within, #run_workers_due — one virtual time for the two event loops, the
+      # window's — `max_ms` reached all the same, its iteration budget shared, and the steps' answers folded: what fired,
+      # in all, whether any dirtied, the last's frame and settle gen; one that `yield_on_gen` ended on a change the last)
+      # (…what the service workers changed of their clients' control applied at each of its boundaries, before its tasks
+      # run: Browser#apply_controller_changes, worker_delivery.rs `changes_hold`)
+      # (…and a step over early at a task that asked a worker something — a fetch its service worker handles, timers.js
+      # `askedWorker` — the worker run to that time, `run_workers_due`, before the window goes on from there)
       def run_loop_step(max_ms, max_iter = 10_000, yield_on_gen: false)
-        # `__runLoopStep` steps child iframe realms itself (timers.js
-        # `drainChildRealms`), folding their fired/dirtied into the result.
-        r = ctx.call('__runLoopStep', max_ms.to_i, max_iter.to_i, !!yield_on_gen)
-        r.is_a?(Hash) ? r : { 'fired' => 0, 'gen' => 0, 'dirtied' => false }
+        left    = max_ms.to_i
+        out     = nil
+        waited  = 0.0
+        loop do
+          @browser.apply_controller_changes
+          cut, spent = @browser.worker_due_within(left, waited)
+          waited    += spent
+          began      = clock
+          # `runLoopStep` runs the tasks of child iframe realms itself, the
+          # event loop's (timers.js `runTaskIn`): their fired/dirtied are in the result.
+          r = @browser.running_event_loop { stepping { walks_guarded { V8Runtime.engine_call(ctx, 'runLoopStep', (cut || left), max_iter.to_i, !!yield_on_gen) } } }
+          r = { 'fired' => 0, 'gen' => 0, 'dirtied' => false } unless r.is_a?(Hash)
+          out = out ? out.merge(r, 'fired' => out['fired'].to_i + r['fired'].to_i, 'dirtied' => out['dirtied'] || r['dirtied']) : r
+          # (…and a step over at the navigation turn, what it made due taken — off the stack, none from inside a call of the
+          # host's into the window, whose caller's drain takes it — before what is due after it runs)
+          navigated = r['navigation'] && @call_depth.to_i.zero? && !@stepping && @browser.take_frame_navigations_due
+          out['gen'] = settle_gen if navigated
+          break unless cut || r['asked'] || navigated
+
+          waited   += @browser.run_workers_due if cut || r['asked']
+          left     -= r['asked'] || navigated ? clock - began : cut
+          max_iter -= r['fired'].to_i
+          break if max_iter <= 0 || (left <= 0 && !navigated) || left < 0 || (yield_on_gen && r['dirtied'])
+        end
+        out
       end
+
+      # Whether the host is between its calls into the window — none of its requests under way, no step of the event loop's:
+      # where a step may run (`run_navigation_turn`'s rule).
+      def at_top_level? = @call_depth.to_i.zero? && !@stepping
+
+      # …the event loop's navigation turn run, where one is queued (timers.js `queueNavigationTurn`), with what is due before
+      # it, no clock advance: none from inside a call of the host's into the window, which a step must not nest in. Whether
+      # one is queued still.
+      def run_navigation_turn(max_iter)
+        return true if @call_depth.to_i.positive? || @stepping
+
+        run_loop_step(0, max_iter) if V8Runtime.engine_call(ctx, 'navigationTurnQueued') == true
+        V8Runtime.engine_call(ctx, 'navigationTurnQueued') == true
+      end
+
+      # …the window's tasks due by `at`, a time its clock has passed — a page's timers a window that waited on a worker in
+      # place (Browser#await_worker_reply) owes from before the time the worker's message to deliver now was posted at, which
+      # run first, in the order of their times — none from inside a call of the host's into the window, which a step must
+      # not nest in.
+      def run_due_by(at)
+        return if @call_depth.to_i.positive? || @stepping || at >= clock
+
+        run_loop_step((at - clock).floor)
+      end
+
+      # (…a step under way, which a host fn a task of it calls must not nest another in: `run_due_by`)
+      private def stepping
+        was, @stepping = @stepping, true
+        yield
+      ensure
+        @stepping = was
+      end
+
+      # The window's virtual clock (ms) as its event loop last told it — as a step moved it, so a worker reads the time a
+      # message posted in the middle of a step was sent at, and not the time before it — which a worker's clock follows,
+      # read from the worker's own thread (Browser#run_worker).
+      def clock = @window_clock.now
+      # …and what its `Date` read as its last step left it, before any offset — its own time, which a worker catching up
+      # with it takes (`window_clock`'s `catch_up`), on with each move of the clock since: a window's moved on 3 s by a
+      # sync XHR's wait read 3 s back — on the agent's `Date` scale, the one every message's time is on (agent_clock.rs
+      # `agent_shift_of`).
+      def clock_date = @window_clock.date
+      attr_reader :window_clock
 
       # Per-iframe realms (`Isolate#create_context`): a separate V8 context —
       # own global + intrinsics (Function/Error/DOMParser/onerror) — per
@@ -419,87 +583,192 @@ module Capybara
       # nothing else would ever free them.
       def frame_realms = (@frame_realms ||= {})
 
-      # Parent realm id per frame realm, captured at `create_frame_realm` time
-      # (parallel to `@frame_realm_depths`). Lets a form/navigation that reaches a
-      # frame via `contentWindow` (so it never entered `within_frame` and has no
-      # `@frame_stack` entry) recover the realm that OWNS the iframe element, to
-      # rebuild + rebind it. 0/nil = the main realm.
-      def frame_realm_parents = (@frame_realm_parents ||= {})
-
+      # Where nested realm `realm_id` sits in the navigable tree as it was made, the engine's (navigables.rs
+      # `realm_tree`): [the realm whose document its container was in — 0 the page's, or none: a window's — its depth,
+      # the navigable it was the active document of (0 for none), whether its document was that navigable's first, the
+      # number of the top-level traversable whose session history its navigable's entries are in (0 for none), the realm
+      # of the top-level document it was made under — a window's `window.open` made in this isolate, or the page's, 0;
+      # -1 for a realm the tree does not know: dropped, or never a frame's].
+      def frame_realm_tree(realm_id) = realm_direct_call(0, 'realmTree', realm_id.to_i) || [0, 0, 0, false, 0, -1]
+      # …the realm that OWNS its container, which a frame's navigation the host makes the document of rebuilds and rebinds
+      # it through (Browser#reload_frame_realm_by_id).
       def frame_realm_parent(realm_id)
         return 0 if realm_id.nil? || realm_id.zero?
-        frame_realm_parents[realm_id] || 0
+        frame_realm_tree(realm_id)[0]
       end
 
-      # Per-window-realm metadata (opener id + window.name) captured at create time so a
-      # window's self-navigation (which builds a fresh realm via `reload_window_realm`)
-      # can carry them across, the way a real popup keeps `window.opener` / `window.name`
-      # through its own navigation.
-      def window_realm_meta = (@window_realm_meta ||= {})
+      # The realms of the windows `window.open` made in this isolate that the host made (`create_window_realm`) — each
+      # one of a window's documents, a navigation's the next — and has not disposed. What is known of each window — its
+      # key, its opener, its session history — is the engine's (navigables.rs `window_keys`), and its browsing context
+      # group its realms' (realm_location.rs `browsingContextGroup`).
+      def window_realms = (@window_realms ||= Set.new)
+      # …the key of the window realm `realm`'s document is of (navigables.rs `windowKeyOf`), nil for a realm no window's.
+      # (…none asked where no window is: a page that opened none, a runtime disposed)
+      def window_key(realm)
+        return nil unless window_realms.include?(realm.to_i)
 
-      # Is this realm a TOP-LEVEL browsing context? The main realm is, and so is an auxiliary
-      # window realm — `frame_realm_parents` records 0 for one because it has no parent FRAME,
-      # which is not the same as being nested in the main window. An ancestor walk (the focus
-      # chain, most of all) has to stop here rather than step into the opener.
-      def top_level_realm?(realm_id) = realm_id.to_i.zero? || window_realm_meta.key?(realm_id.to_i)
+        key = V8Runtime.engine_call(ctx, 'windowKeyOf', realm.to_i).to_i
+        key unless key.negative?
+      end
+      # …and the realm of the document window `key` is at now, nil for one gone: closed by a script or the user, its realm
+      # disposed, or discarded with its page's (`dispose_frame_realms`).
+      def window_realm(key)
+        return nil if key.nil? || window_realms.empty?
 
-      def dispose_frame_realms
-        @realm_module_handles&.clear
-        @module_sw_ctxs&.clear
-        @frame_realm_depths&.clear
-        @frame_realm_parents&.clear
-        @window_realm_meta&.clear
+        realm = V8Runtime.engine_call(ctx, 'windowRealmOf', key.to_i).to_i
+        realm if window_realms.include?(realm)
+      end
+      # How many times a window `window.open` made in this isolate was made, navigated, closed or let go of — what a
+      # driver's handle on one keys its cache on (RealmWindow).
+      def window_gen = @window_gen || 0
+      def window_realms_changed = (@window_gen = window_gen + 1)
+
+      # (…but those of `kept`: the windows `window.open` made in this isolate and their frames, top-level traversables of
+      # their own, which outlive the page that opened them — `window_realm_trees`)
+      def dispose_frame_realms(kept: [])
+        [@realm_module_tables, @window_realms, @loading_frame_realms].each do |realms|
+          realms&.select! {|id, _| kept.include?(id) }
+        end
+        # Free each frame realm's native arena (an isolate-global Dom entry keyed by its context_id)
+        # before disposing the realm — otherwise a page's frame arenas accumulate across visits — and
+        # those the engine keeps as discarded (navigables.rs `discardedRealmList`: a frame removed or navigated, its
+        # context disposed), whose arenas, and their marks as discarded, lived on until now. Done from the main context
+        # (its engine's `dropRealm` frees ANY realm's arena); main (id 0) is untouched.
+        going = (@frame_realms&.keys || []) - kept
+        # (…where windows are kept, which may hold WindowProxies of the frames going: each proxy of one answering as its
+        # browsing context's gone — `closed`, no `parent` — platform-globals.js `realmHooks.evictWindowProxy` — and its window
+        # neutered, which a held proxy still reads its document through: discarded, its arena kept while any window is —
+        # a script of one may hold a WindowProxy of such a frame and read the document it showed, as Chrome's does
+        # (measured: `closed` true, `parent` null, its title and text its document's) — and dropped with the last window
+        # kept, whose heap alone knows whether one still does)
+        unless kept.empty?
+          going.each do |id|
+            evict_window_proxies(id)
+            (V8Runtime.engine_call(@ctx, 'neuterDetachedWindow', id) if @ctx) rescue nil
+            # (…discarded whatever became of that: the mark the page's leave drops it by)
+            (V8Runtime.engine_call(@ctx, 'discardRealm', id.to_i) if @ctx) rescue nil
+          end
+          @realms_discarded = true unless going.empty?
+        end
+        # (…and the blob URLs each realm going with the page made — a frame's, a same-isolate popup's — revoked as its
+        # document goes, as the page's own are: the window's registry, browser.rb `revoke_realm_blobs`)
+        going.each {|id| @browser.revoke_realm_blobs(id) rescue nil }
+        if @ctx && kept.empty?
+          # (…asked of the engine only where a realm was discarded since the last such drop: none, the common visit's)
+          discarded = @realms_discarded ? (Array(V8Runtime.engine_call(@ctx, 'discardedRealmList')) rescue []).select {|id| id.positive? && !@frame_realms&.key?(id) } : []
+          @realms_discarded = false
+          (going | discarded).each do |id|
+            V8Runtime.engine_call(@ctx, 'dropRealm', id.to_i)
+          rescue StandardError
+            nil
+          end
+        end
+        window_realms_changed
         return if @frame_realms.nil?
-        @frame_realms.each_value {|fr| fr.dispose rescue nil }
-        @frame_realms.clear
+        going.each {|id| @frame_realms.delete(id).dispose rescue nil }
       end
+      # The realms of the windows `window.open` made in this isolate that are open — their documents' and their frames' —
+      # which a navigation of the page leaves as they are: each window a top-level traversable of its own, its opener the
+      # page's browsing context, whichever document it shows next (HTML).
+      def window_realm_trees
+        windows = window_realms.select {|id| frame_realms.key?(id) }
+        windows.flat_map {|id| [id, *realms_made_under(id)] }
+      end
+      # …and the page's own document's: its realm and its frames' (`realms_made_under` 0) — what HTML "destroy a
+      # document" destroys of a closed window whose isolate hosts the windows it made (Browser#destroy_page).
+      def page_realm_tree = [0, *realms_made_under(0)]
+      # The realms made in realm `id`'s document's frames, and in theirs, … — each after those made in its own, the order
+      # they are disposed in (navigables.rs `realms_made_under`).
+      private def realms_made_under(id) = Array(realm_direct_call(0, 'realmsMadeUnder', id.to_i))
 
       # Frame-scoped navigation: tear down the realm `old_id` and build a fresh
       # one for the same `<iframe>` from the just-fetched document, returning the
       # new realm's context id. A new context (not an in-place document reset) is
       # the right model — it drops the prior frame document's timers / listeners
-      # / module state, exactly like the main page's per-visit rebuild. `parent_id`
-      # keeps the new realm's `parent`/`top` wired to the owning realm. The
-      # Browser then re-points the iframe element at the new id (`__csimRebindFrameRealm`).
-      def reload_frame_realm(old_id, parent_id, url, body, content_type, client_id = nil)
+      # / module state, exactly like the main page's per-visit rebuild. `load` the document's record (`create_frame_realm`):
+      # its 'parent' keeps the new realm's `parent`/`top` wired to the owning realm, and what the container gives the
+      # document is seeded as on the first build (`frameSeed`: its margins, its origins and sandboxing, and
+      # the container itself, whose navigable the new realm is linked to as it is made). The Browser then re-points the
+      # iframe element at the new id (`rebindFrameRealm`).
+      def reload_frame_realm(old_id, load)
         # A re-navigated document discards its child browsing contexts, so dispose the old realm's
         # DESCENDANT frame realms too — not just old_id. The JS src-reassignment path gets this for
         # free (the old document's iframe elements go away → DOM-unregister disposes their realms);
-        # the Ruby reload path (navigate_realm_self_get/_post) rebuilds without that DOM teardown, so
-        # a descendant frame's realm would otherwise linger and its contentWindow stay live.
-        dispose_frame_realm_tree(old_id)
-        create_frame_realm(ctx, url, body, content_type, parent_id, nil, nil, nil, nil, nil, nil, client_id)
+        # the Ruby reload path (Browser#navigate_realm_self) rebuilds without that DOM teardown, so
+        # a descendant frame's realm would otherwise linger and its contentWindow stay live. (The old document the
+        # Browser has unloaded already, as a navigation the page made unloads it: Browser#unload_frame_document.) The
+        # WindowProxies of the frame kept, over the new document's window next.
+        dispose_frame_realm_tree(old_id, keep_proxies: true)
+        create_frame_realm(ctx, load)
       end
 
       # Dispose a frame realm and every descendant frame realm (transitively), deepest first so a
-      # parent's child-realm set is consistent as each level is torn down.
-      def dispose_frame_realm_tree(id)
-        frame_realm_parents.select {|_child, parent| parent == id }.each_key {|child| dispose_frame_realm_tree(child) }
-        dispose_frame_realm(id)
+      # parent's child realms (the engine's) are consistent as each level is torn down.
+      def dispose_frame_realm_tree(id, keep_proxies: false)
+        realms_made_under(id).each {|realm| dispose_frame_realm(realm) }
+        dispose_frame_realm(id, keep_proxies: keep_proxies)
       end
 
       # Navigate a window realm (`win.location = …`): a FRESH realm for the new
-      # document, like reload_frame_realm — an in-place `__csimLoadDocument` on an
+      # document, like reload_frame_realm — an in-place `loadDocument` on an
       # already-loaded realm does NOT re-run inline scripts, but a fresh realm does.
-      # Returns the new realm's context id. (The opener's WindowProxy, keyed by the
-      # old id, goes stale across this — acceptable while no window.open test scripts
-      # the window after navigating it; a stable WindowProxy is future work.)
-      def reload_window_realm(old_id, url, body, content_type)
-        meta = window_realm_meta[old_id] || {}
+      # Returns the new realm's context id; `init` what the document is made of (Browser#document_init), `client_id` the
+      # client its navigation reserved, `viewport` the window's.
+      def reload_window_realm(old_id, body, init, client_id: nil, viewport: nil)
+        # (…the window the one window, its key and its browsing context group the ones its documents had — its opener
+        # the engine's, which the window keeps by its key)
+        key, group = window_key(old_id), window_group(old_id)
         # Like reload_frame_realm, a re-navigated window discards its child browsing contexts — dispose
         # the descendant frame realms too, not just old_id, so a popup's iframes don't linger.
-        dispose_frame_realm_tree(old_id)
+        dispose_frame_realm_tree(old_id, keep_proxies: true)
         create_window_realm(
-          url, body, content_type,
-          opener_id: meta[:opener_id], window_name: meta[:window_name],
-          about_base: meta[:about_base], about_origin: meta[:about_origin]
+          init['url'], body,
+          window_key: key, retarget_from: old_id, group: group, init: init, client_id: client_id, viewport: viewport
         )
       end
+      # The navigation's reserved client id — the realm ADOPTS it as its service-worker Client identity
+      # (`event.resultingClientId` resolves to THIS client after commit). Seeded BEFORE the document loads so the realm's
+      # own client reports (sw-client.js clientId()) already carry it; the browser-side alias keeps message routing and
+      # record minting coherent (sw_adopt_client_id). A frame's and a window's alike, and the page's (`realm` the main
+      # context, `realm_id` 0: `init_page_realm`).
+      def adopt_client_id(realm, client_id, realm_id: realm.id)
+        return if client_id.to_s.empty?
+
+        V8Runtime.engine_call(realm, 'realmIdentify', 'clientId', client_id.to_s)
+        @browser.sw_adopt_client_id(realm_id, client_id.to_s)
+      end
+      # A navigable gone on from realm `from`'s document to realm `to`'s: the WindowProxy of it every realm holds over the
+      # new one's window — one object however its active document changes (HTML) — before the new document's scripts run.
+      def retarget_window_proxies(from, to)
+        V8Runtime.engine_call(ctx, 'retargetWindowProxies', proxy_holders, from, to)
+      rescue StandardError
+        nil
+      end
+      # …and, its window gone, dropped: they would pin the dead global and be handed back stale.
+      # (…`successor` where the realm is another document's from now on: the page's, its group left — `rebuild_ctx`)
+      def evict_window_proxies(id, successor: false)
+        V8Runtime.engine_call(ctx, 'evictWindowProxies', proxy_holders, id, successor)
+      rescue StandardError
+        nil
+      end
+      # …and those of the navigables destroyed between two documents, no document after the last one made.
+      def evict_lost_window_proxies
+        V8Runtime.engine_call(ctx, 'evictLostWindowProxies', proxy_holders)
+      rescue StandardError
+        nil
+      end
+      # The realms that may hold a WindowProxy of another's window: every live one.
+      def proxy_holders = [0] + frame_realms.keys + loading_frame_realms.keys
 
       # Tear down a single frame realm (e.g. a descendant frame destroyed when an
-      # ancestor frame re-navigates). No-op for nil/0/unknown ids.
-      def dispose_frame_realm(id)
+      # ancestor frame re-navigates). No-op for nil/0/unknown ids. `keep_proxies`: its navigable goes on to another
+      # document, whose window the WindowProxies of it are to be over next (`retarget_window_proxies`).
+      def dispose_frame_realm(id, keep_proxies: false)
         return if id.nil? || id.zero?
+
+        evict_window_proxies(id) unless keep_proxies
+
+        loading_frame_realms.delete(id)
         # The frame's browsing context is going away — revoke the blob URLs it
         # created (url-lifetime "Removing an iframe").
         @browser.revoke_realm_blobs(id) rescue nil
@@ -508,49 +777,57 @@ module Capybara
         # A dedicated worker is owned by the context that created it — discarding the context
         # terminates it (and unregisters its own client record).
         @browser.terminate_realm_workers(id) rescue nil
-        # If it held the focus chain, focus returns to the top-level browsing context.
-        @browser.note_realm_discarded(id) rescue nil
-        @realm_module_handles&.delete(id)
-        @module_sw_ctxs&.delete(id)
-        @frame_realm_depths&.delete(id)
-        @frame_realm_parents&.delete(id)
-        @window_realm_meta&.delete(id)
-        # Evict from the main realm's child-realm set so `drainChildRealms` stops
-        # stepping a disposed context. A FRAME realm is also evicted via the DOM
+        # …and the fetches it made let go of (Browser#frame_realm_disposed).
+        @browser.frame_realm_disposed(id)
+        @realm_module_tables&.delete(id)
+        window_realms_changed if @window_realms&.delete?(id)
+        # Evict from the main realm's stepped windows so the event loop stops
+        # running a disposed context's tasks. A FRAME realm is also evicted via the DOM
         # unregister path (its iframe element going away), but a WINDOW realm has no
         # element — this is its only eviction, and it covers the reload (dispose +
         # recreate) path too, where the old id would otherwise leak in the set.
-        ctx.eval_void("globalThis.__csimChildRealmIds && globalThis.__csimChildRealmIds.delete(#{id.to_i});") rescue nil
+        V8Runtime.engine_call(ctx, 'setSteppedWindow', id.to_i, false) rescue nil
+        # The custom element reactions the backup element queue owes its elements run first, as its microtask would have
+        # before the old document went. Then what nothing can run any more goes, which the engine keeps: its mutation
+        # observers (nothing can notify them), its timers, whose handlers held its global, and the reactions still owed
+        # (`RealmArena::discard_realm`).
+        V8Runtime.engine_call(ctx, 'runBackupReactionsOf', id.to_i) rescue nil
+        V8Runtime.engine_call(ctx, 'discardRealm', id.to_i) rescue nil
+        # (…its document discarded, the navigables in it between two documents lost with it)
+        evict_lost_window_proxies
         fr = frame_realms.delete(id)
-        fr.dispose rescue nil if fr
+        retire_realm(fr) if fr
+        # (…its arena the engine keeps as discarded, for the page's leave to drop: `dispose_frame_realms`)
+        @realms_discarded = true
         nil
       end
 
-      # One native microtask checkpoint — a checkpoint runs the queue until
-      # empty, and rusty already performs one at the end of every top-level
-      # eval/call (V8's default kAuto policy), so a single explicit checkpoint
-      # is all `settle` needs to advance chained `await`/`.then` queues
-      # between ticks.
+      # One microtask checkpoint — a checkpoint runs the queue until empty, so a
+      # single one is all `settle` needs to advance chained `await`/`.then`
+      # queues between ticks. The bridge's (`yield`), not rusty's native
+      # one: HTML runs steps after the drain (IndexedDB's transaction cleanup),
+      # and a delivery loop that calls this between messages makes each message
+      # a task of its own.
       def drain_microtasks
-        @ctx&.perform_microtask_checkpoint
+        V8Runtime.engine_call(@ctx, 'yield') if @ctx
       end
 
-      # Raw bytes pass through as-is: rusty marshals tag-driven — a
-      # BINARY-encoded Ruby String crosses as a JS Uint8Array (and
-      # Uint8Array/ArrayBuffer args come back as BINARY Strings) — one copy,
-      # no base64 / latin1 string inflation. `transfer_buffer_fetch` already
-      # returns ASCII-8BIT-tagged bytes.
-      def wrap_binary(bytes)
-        bytes
+      # Run pending foreground platform tasks (FinalizationRegistry cleanup callbacks) so the native
+      # state of collected CSSOM rules and sheets and TextDecoders is freed. The browser calls this once
+      # per settle and once per visit; a no-op when the queue is empty (the common case).
+      def pump_message_loop
+        @ctx&.pump_message_loop
       end
 
-      def settle_gen
-        ctx.call('__settleGenGet').to_i
+      # (…of realm `realm`'s document, a window `window.open` made in this isolate: its own, which none of the page's
+      # changes)
+      def settle_gen(realm = nil)
+        (realm ? realm_call(realm, 'settleGenGet') : V8Runtime.engine_call(ctx, 'settleGenGet')).to_i
       end
 
       def has_ready_timer?
         return false if @ctx.nil?
-        !!ctx.call('__hasReadyTimer')
+        !!V8Runtime.engine_call(ctx, 'hasReadyTimer')
       end
 
       # Delay (ms) until the nearest scheduled timer relative to the virtual
@@ -558,12 +835,7 @@ module Capybara
       # `Browser#tick_real_time`.
       def next_timer_delay_ms
         return -1 if @ctx.nil?
-        ctx.call('__nextTimerDelay').to_i
-      end
-
-      def reset_timers
-        return if @ctx.nil?
-        ctx.call('__resetTimers')
+        V8Runtime.engine_call(ctx, 'nextTimerDelay').to_i
       end
 
       # Brings up a snapshot-fresh realm for the next page via the warm path:
@@ -574,7 +846,17 @@ module Capybara
       # code warm across visits (measured −4.5..19% suite wall). Only a refused
       # reset falls back to the cold route: dispose the isolate and build a
       # fresh one (synchronously, on this thread).
-      def rebuild_ctx
+      # (…`keep_windows`: a navigation of the page, which the windows it opened outlive — not the session's reset;
+      # `client_id` the reserved client id of the navigation whose document the realm is for: `init_page_realm`)
+      def rebuild_ctx(keep_windows: true, client_id: nil, document: true)
+        @page_client_id = client_id
+        @page_document  = document
+        # (…a new page's `Date` and hold not where the last page's left them — the next document's from its first step, as its
+        # time origin is its own; the event loop's virtual clock runs on under it, which the windows it opened and the
+        # workers following it outlive it on: the engine's, told as the realm is made — a worker's clock, which followed a
+        # clock read as 0 until then, went back with it and jumped on by the whole session's time — its `Date` none from here,
+        # before the realm is: a worker's thread reads it meanwhile, the old page's no longer its window's)
+        @window_clock.document_begins
         # Produce any queued bytecode-cache blobs while every queued target
         # (frame realms included) is still alive — a job queued by the last
         # activity of a test (e.g. a timer-fired dynamic import in a lazy
@@ -584,7 +866,18 @@ module Capybara
         # Drop the previous page's iframe realms (a new visit = new nested
         # browsing contexts). Explicit — under warm-compile the isolate
         # survives, so nothing else would ever release them.
-        dispose_frame_realms
+        kept = keep_windows && @ctx ? window_realm_trees : []
+        # (…the page's browsing context group left for another by the navigation whose document this makes, the windows
+        # kept of the old one's: Browser#leave_browsing_context_group)
+        left = @browser.browsing_context_group.take_left
+        dispose_frame_realms(kept: kept)
+        # …and the blob URLs the last page made revoked in the host registry too, as the engine's store forgets them as the
+        # realm begins anew (File API's unloading document cleanup steps).
+        @browser.revoke_realm_blobs(0) rescue nil
+        @browser.forget_blob_copies rescue nil
+        # …and the main realm's ports and channels let go of in the isolate's registries, which outlive the context: the
+        # next page reuses realm 0 (a channel of this page would otherwise hear its posts).
+        (V8Runtime.engine_call(@ctx, 'forgetRealmObjects', 0) rescue nil) if @ctx
         # Warm path: per rusty's reset contract the snapshot is REPLAYED —
         # including its precompiled code cache — so re-visited app modules
         # compile at in-memory-hit cost (~3.3× cheaper than a cold
@@ -600,31 +893,39 @@ module Capybara
         if @ctx
           begin
             @ctx.reset
-            # `@ctx.reset` swaps in a snapshot-fresh realm and `dispose_frame_realms`
-            # above tore down the visit's iframe realms — but V8 keeps those dead
-            # contexts as RECLAIMABLE GARBAGE: a per-frame realm (within_frame /
-            # `Isolate#create_context`) is a large GC root that V8's incremental
-            # GC won't collect between visits. Over a long run (esp. iframe-heavy
-            # pages) they pile toward the old-space cap, where the near-heap-limit
-            # GC thrashes instead of reclaiming. A full GC under pressure drops the
-            # used heap back to baseline (measured: ~450 MB -> ~150 MB, native
-            # contexts N -> 1). See `relieve_heap_pressure`.
-            relieve_heap_pressure
             attach_host_fns(@ctx)
-            @ctx.eval_void('__csim_installWorker();')
+            init_page_realm(@ctx)
+            # `@ctx.reset` swapped in a snapshot-fresh realm and `dispose_frame_realms`
+            # above tore down the visit's iframe realms — but V8 keeps those dead
+            # contexts as RECLAIMABLE GARBAGE until its next full GC, which its
+            # allocation limit starts only once the heap is a few times its live
+            # size. See `relieve_heap_pressure`.
+            relieve_heap_pressure(session_reset: !keep_windows)
+            # (…the WindowProxies of the page's navigable the windows it kept hold — their `opener` — over its new
+            # document's window, as a navigable's are over each document it goes on to; none where the page left their
+            # browsing context group for another, its new document a new browsing context's, whose WindowProxy no window
+            # of theirs holds: theirs of the one discarded — `closed`, no `parent`, `top` nor `opener` — HTML "obtain a
+            # browsing context to use for a navigation response", Browser#leave_browsing_context_group)
+            unless kept.empty?
+              left ? evict_window_proxies(0, successor: true) : retarget_window_proxies(0, 0)
+            end
             return @ctx
           rescue StandardError => e
             warn "[capybara-simulated] warm context reset failed, falling back to cold rebuild: #{e.class}: #{e.message}"
             @browser.log_console('warn', "warm context reset failed, falling back to full rebuild: #{e.message}")
           end
         end
+        # (…none of whose realms a new isolate has: the windows kept go with the old one, their workers and clients too)
+        kept.each {|id| dispose_frame_realm(id) }
+        dispose_frame_realms
         old = @ctx
         @ctx = nil
         # The cold rebuild brings up a *different* isolate, whose in-memory
         # compilation cache is cold — drop the no-cd tracking so the next
         # visit goes back through the on-disk bytecode-cache path.
         @compiled_module_urls.clear
-        @compiled_script_keys.clear
+        # (…and its heap one `relieve_heap_pressure` has collected nothing of yet)
+        @heap_after_gc = 0
         # Tear the old isolate down synchronously, on this (the only) thread
         # that ever drove it. Each isolate is created, used, and disposed on
         # the main thread — never dispatched to from a second thread (see
@@ -632,54 +933,85 @@ module Capybara
         # cold path is only the rare reset-failure fallback, so the inline
         # teardown isn't on the steady-state path.
         dispose_ctx(old) if old
+        # (…a new isolate's clock, its event loop's, starting at 0: the one way the window's clock goes back, which its
+        # workers follow it back on — Browser#run_worker's `worker_clock_step`)
         @ctx = build_and_track_ctx
       end
 
       # Capybara calls `Driver#reset!` between tests; Browser delegates
       # here. With per-visit rebuild already running, the inter-test
       # path is the same operation.
-      def reset_page = rebuild_ctx
+      # (…the session's next page in a realm no document has made cross-origin isolated)
+      def reset_page
+        rebuild_ctx(keep_windows: false, document: false)
+      end
 
-      # Memory-pressure threshold (MB) above which `rebuild_ctx` forces a full
-      # GC to reclaim dead per-frame realms (see the call site). Measured
-      # against used heap **+ external** (ArrayBuffer backing stores, image
-      # pixel buffers) — `used_heap_size` alone misses the external component,
-      # which on image-heavy specs is the bulk of the footprint. Default 1 GB:
-      # far above a normal single visit (~200-500 MB) so ordinary specs never
-      # trigger it, far below the 4 GB old-space cap so a multi-visit spec
-      # reclaims long before the near-heap-limit GC would thrash. `0` disables.
+      # Memory-pressure threshold (MB) above which any rebuild makes the collection
+      # `relieve_heap_pressure` makes. Measured against used heap **+ external**
+      # (ArrayBuffer backing stores, image pixel buffers) — `used_heap_size` alone
+      # misses the external component, which on image-heavy specs is the bulk of
+      # the footprint. Default 1 GB: far above a normal single visit (~200-500 MB)
+      # so ordinary specs never reach it, far below the 4 GB old-space cap so a
+      # multi-visit spec reclaims long before the near-heap-limit GC would thrash.
+      # `0` disables.
       GC_PRESSURE_MB = (ENV['CSIM_V8_GC_PRESSURE_MB'] || '1024').to_i
+
+      # How far (MB) the used heap may have grown, since the last collection
+      # `relieve_heap_pressure` made, before a session's reset makes one. `0`
+      # disables.
+      RESET_GC_MB = (ENV['CSIM_V8_RESET_GC_MB'] || '64').to_i
 
       # Opt-in heap accounting on every rebuild (CSIM_HEAP_DIAG). Resolved once
       # at load (rule 3: don't re-read env per call); zero cost when off.
       HEAP_DIAG = !ENV['CSIM_HEAP_DIAG'].nil?
 
-      # Forced full GC when V8-managed memory (used heap + external) crosses
-      # GC_PRESSURE_MB. The stat read is cheap (a counter snapshot every visit);
-      # the GC itself only fires once a multi-visit spec has actually piled up
-      # dead realms — measured at ~once per 25-50 iframe-heavy visits, reclaiming
-      # native contexts back to 1 and the heap to baseline — so the amortized
-      # cost is negligible while memory stays bounded. No-op when disabled
-      # (GC_PRESSURE_MB <= 0).
-      def relieve_heap_pressure
-        return unless GC_PRESSURE_MB.positive?
+      # A full GC where the host knows the heap holds garbage V8 has not looked
+      # for. The stat read is cheap (a counter snapshot every visit).
+      #
+      # At a session's reset (`session_reset`) every document of the isolate has
+      # just been discarded — each page's realm a context of several megabytes,
+      # which V8 alone leaves until the heap is a few times its live size, and
+      # then keeps the pages it freed for the next round: the resident heap is
+      # the peak before a GC, not what is live (measured 2026-12-18 on Avo: 60-75
+      # MB live, 230-330 MB before each of V8's own). So once the used heap has
+      # grown RESET_GC_MB past what the last collection here left, the reset makes
+      # one of its own. No realm of the session's is left to see what it frees:
+      # its WeakRefs and FinalizationRegistries went with their documents. (The
+      # used heap alone: external memory has a limit of its own in V8, which
+      # collects by it, and a collection may free backing stores after it returns
+      # — a figure read here still counts the dead ones.)
+      #
+      # Past GC_PRESSURE_MB (used heap + external), at any rebuild — a navigation's
+      # too, between tasks, where V8 may collect at any allocation — the same
+      # collection, as the last resort: a multi-visit spec that piled up dead
+      # per-frame realms, measured at ~once per 25-50 iframe-heavy visits.
+      #
+      # Either way the collection is node_handle.rs `collectDiscarded`, which keeps
+      # the isolate's compilation cache, the next page's scripts and modules
+      # compiled against it (as long as V8 has not flushed their bytecode). V8's
+      # public collections clear it, and the records of what this isolate compiled
+      # (script.rs `scriptCompiledBefore`, `@compiled_module_urls`) with it
+      # (script.rs `compilation_cache_clears`): the next page's every script would
+      # be compiled anew, from source or the bytecode cache.
+      def relieve_heap_pressure(session_reset:)
         s    = @ctx.heap_statistics
-        over = (s[:used_heap_size].to_i + s[:external_memory].to_i) > GC_PRESSURE_MB * 1_048_576
+        used = s[:used_heap_size].to_i
+        over = GC_PRESSURE_MB.positive? && used + s[:external_memory].to_i > GC_PRESSURE_MB * 1_048_576
+        grew = session_reset && RESET_GC_MB.positive? && used - @heap_after_gc >= RESET_GC_MB * 1_048_576
         if HEAP_DIAG
-          warn(format('[csim heap] used=%dMB ext=%dMB native_ctx=%d over=%s',
-                      s[:used_heap_size].to_i >> 20, s[:external_memory].to_i >> 20,
-                      s[:number_of_native_contexts].to_i, over))
+          warn(format('[csim heap] used=%dMB ext=%dMB native_ctx=%d over=%s grew=%s',
+                      used >> 20, s[:external_memory].to_i >> 20,
+                      s[:number_of_native_contexts].to_i, over, grew))
         end
-        return unless over
-        @ctx.low_memory_notification
+        return unless over || grew
+
+        V8Runtime.engine_call(@ctx, 'collectDiscarded')
+        a              = @ctx.heap_statistics
+        @heap_after_gc = a[:used_heap_size].to_i
         if HEAP_DIAG
-          a = @ctx.heap_statistics
           warn(format('[csim heap]   -> after GC used=%dMB native_ctx=%d',
-                      a[:used_heap_size].to_i >> 20, a[:number_of_native_contexts].to_i))
+                      @heap_after_gc >> 20, a[:number_of_native_contexts].to_i))
         end
-      rescue StandardError
-        # A transient read failure — heap relief is best-effort, never fail a
-        # visit over it.
       end
 
       # Built lazily on first use, on the calling (main) thread. There is no
@@ -695,34 +1027,44 @@ module Capybara
         @ctx ||= build_and_track_ctx
       end
 
-      # build_ctx + register for at_exit cleanup.
+      # build_ctx + register for at_exit cleanup. Registering prunes the entries
+      # already collected, so the array tracks the LIVE isolates rather than
+      # growing once per session for the life of the process.
       def build_and_track_ctx
         c = build_ctx
-        @@live_lock.synchronize { @@live << c }
+        @@live_lock.synchronize {
+          @@live.select!(&:weakref_alive?)
+          @@live << WeakRef.new(c)
+        }
         c
       end
 
       # Terminate + dispose a tracked isolate and drop it from the at-exit
       # `@@live` registry. Dispose FIRST and de-register only on success: if
-      # `dispose` raises (rescued), the isolate stays in `@@live` so the at_exit
-      # sweep retries it instead of leaking it un-disposed. Shared by the
-      # cold-rebuild fallback (`rebuild_ctx`) and `#dispose`.
+      # `dispose` raises (rescued), the isolate stays registered so the at_exit
+      # sweep retries it — as far as it can, the entry being weak: a caller that
+      # then drops the runtime leaves the sweep a dead ref, and the retry falls to
+      # the wrapper's own free. Shared by the cold-rebuild fallback
+      # (`rebuild_ctx`) and `#dispose`.
       def dispose_ctx(c)
         return unless c
         c.terminate rescue nil
         c.dispose
-        @@live_lock.synchronize { @@live.delete(c) }
+        @@live_lock.synchronize {
+          @@live.select!(&:weakref_alive?)
+          @@live.reject! {|ref| (ref.__getobj__ rescue nil).equal?(c) }
+        }
       rescue StandardError
       end
 
       # Tear this runtime's isolate down for good. Each auxiliary window
       # (`window.open` / a switched-into `target=_blank`) is its own Browser +
       # V8Runtime + isolate; without this, closing the window reaped its
-      # background threads (Browser#dispose) but left the isolate ALIVE — the
-      # `@@live` at-exit registry holds a strong reference, so a bare GC never
-      # reclaimed it. Over a long suite those isolates (and their RSS)
-      # accumulated (measured: V8 isolate count 2 → 10, RSS ~2.7 → 6.6 GB across
-      # the Discourse suite). Idempotent; only ever called on teardown
+      # background threads (Browser#dispose) but left the isolate ALIVE — and no
+      # GC reclaims it, the attached host fns being GC roots (see `@@live`). Over
+      # a long suite those isolates (and their RSS) accumulated (measured: V8
+      # isolate count 2 → 10, RSS ~2.7 → 6.6 GB across the Discourse suite).
+      # Idempotent; only ever called on teardown
       # (Browser#dispose) — never on the per-test `reset_page` path, which
       # reuses the isolate via `Context#reset`. The `ctx` getter stops rebuilding
       # once `@disposed`, so a stray post-close call can't resurrect the isolate.
@@ -761,35 +1103,137 @@ module Capybara
       def build_ctx
         c = Ctx.new(snapshot: @snapshot || self.class.snapshot, timeout: CALL_TIMEOUT_MS)
         attach_host_fns(c)
-        c.eval_void('__csim_installWorker();')
+        init_page_realm(c)
         c
+      end
+      # …the page's: a new environment, as each document is though its realm is the last one's — its service-worker
+      # client the one its navigation reserved (`rebuild_ctx`'s `client_id`), else one of its own (the session's first
+      # document, a reset's, an about:blank, blob: or error document), adopted before its scripts run; the last one's let
+      # go of as it unloaded (Browser#sw_unload_document_clients).
+      # (…and, where no document of the host's loads into it — the session's page before any visit, a reset's, `document`
+      # false — the initial about:blank a browsing context is made with: HTML "create a new browsing context and
+      # document", URL about:blank, mode "quirks", as its response is `ABOUT_BLANK_RESPONSE`)
+      def init_page_realm(c)
+        V8Runtime.engine_call(c, 'clockTell', @window_clock.id)
+        # (…the window's blob URL registry, which its realms' and its workers' URLs go in: Browser#blob_window)
+        V8Runtime.engine_call(c, 'setBlobWindow', @browser.blob_window)
+        init_realm(c)
+        # (…the keyboard's held modifiers and keys down forgotten with the page they were pressed on — a session's input
+        # state begins anew with each top-level document, as `reset!` begins one: keys.rs `RELEASE`)
+        V8Runtime.engine_call(c, 'keyRelease')
+        V8Runtime.engine_call(c, 'makeInitialAboutBlank') unless @page_document
+        adopt_client_id(c, @page_client_id || @browser.mint_resulting_client_id, realm_id: 0)
+        @page_client_id = nil
+        @page_document  = false
+      end
+
+      # A window realm's own state (`initRealm()`: its document skeleton, its Window's members, its lazily made element
+      # interfaces — bridge.entry.js `hostSteps.initRealm`) and the user agent a test
+      # set, which its navigator answers — the top-level window's and every frame's and pop-up's alike.
+      # …and whether it is cross-origin isolated: its top-level document's, which a frame's shares (its browsing context
+      # group's, the browser's to leave for another as a document commits: Browser#leave_browsing_context_group).
+      # (…and in its window's browsing context group — realm_location.rs `agent_cluster_key` — and of its session history,
+      # which `history.length` reads: session_history.rs `HISTORIES` — and its session's service worker registry, which its
+      # Service Worker objects read: sw_objects.rs)
+      # (…`group` the browsing context group and its cross-origin isolation of a window `window.open` made in this isolate
+      # and of its frames — the one it was opened in, which its host's page may have left since: `window_group` — else
+      # the page's)
+      def init_realm(c, group = nil)
+        name, isolated = group || page_group
+        V8Runtime.engine_call(c, 'setBrowsingContextGroup', name, "w#{@browser.object_id}")
+        V8Runtime.engine_call(c, 'setSessionHistory', @browser.session_history_id)
+        V8Runtime.engine_call(c, 'setServiceWorkerRegistry', @browser.sw_partition)
+        V8Runtime.engine_call(c, 'initRealm', isolated == true)
+        V8Runtime.engine_call(c, 'setUserAgent', @browser.default_user_agent) if @browser.default_user_agent
+        V8Runtime.network_conditions(c, @browser)
+      end
+
+      # The network the browser emulates (Browser#online=, #slow_uploads=), told a realm as it is made — no event for it.
+      def self.network_conditions(c, browser)
+        V8Runtime.engine_call(c, 'setOnline', false, false) unless browser.online?
+        V8Runtime.engine_call(c, 'slowUploads', true) if browser.uploads_held?
+      end
+
+      # …and as it changes, to each live realm.
+      def network_changed(online, held)
+        [@ctx, *frame_realms.values].compact.each do |realm|
+          V8Runtime.engine_call(realm, 'setOnline', online)
+          V8Runtime.engine_call(realm, 'slowUploads', held)
+        end
+      end
+
+      # …and a user agent set once the realms are made: each live one's navigator answers it from then on.
+      def user_agent_changed(ua)
+        [@ctx, *frame_realms.values].compact.each do |realm|
+          V8Runtime.engine_call(realm, 'setUserAgent', ua)
+        end
       end
 
 
       def attach_host_fns(c)
         self.class.attach_host_fns(c, @browser)
         attach_run_script_with_cache(c)
-        attach_native_module_loader(c)
+        attach_module_steps(c)
+        attach_dynamic_imports(c)
         attach_frame_realm_loader(c)
+        seed_layout(c)
       end
 
-      # The bridge calls `__csim_createFrameRealm(url, body, contentType, parentId)`
-      # (from `iframe.contentWindow`'s getter) to spin up a real per-iframe realm
-      # whose `parent`/`top` point at the realm `parentId` identifies. This
-      # runs re-entrantly inside the main ctx's eval — rusty services nested
-      # requests while a host callback is in flight. Returns the realm's context
-      # id (or nil on failure — then the bridge keeps its same-realm fallback).
-      # The bridge maps `iframe.contentWindow` to `RustyRacer.contextGlobal(id)`.
+      # The style engine and the layout, in the main realm and in every frame realm alike: a frame's document is a page
+      # like any other.
+      def seed_layout(c)
+        # The style engine (stylo): it styles the page, answers every style read and runs the CSS animations, and the
+        # Rust walk lays the page out from it.
+        V8Runtime.engine_call(c, 'enableStylo')
+        # …and the check on the Rust walk's subtree reuse: every pass walked again without it, and any difference thrown.
+        V8Runtime.engine_call(c, 'verifyLayoutReuse') if ENV['CSIM_NL_REUSE_VERIFY'] == '1'
+        # …and the check on the arena: the whole JS tree held against it at every layout and cascade entry, what it finds
+        # kept here — a page navigated away or a frame removed takes no record with it — for the harness to take.
+        if ENV['CSIM_ARENA_VERIFY'] == '1'
+          V8Runtime.engine_call(c, 'verifyArena')
+          c.attach('@arenaVerifyFailed', ->(message) { (@arena_verify_failures ||= []) << message.to_s; nil })
+        end
+      end
+
+      # The differences CSIM_ARENA_VERIFY=1 found since the last call, in every realm this runtime ran.
+      def take_arena_verify_failures
+        failures = @arena_verify_failures || []
+        @arena_verify_failures = []
+        failures
+      end
+
+      # The bridge calls `createFrameRealm(frame)` (from `iframe.contentWindow`'s getter) to spin up a real per-iframe
+      # realm whose `parent`/`top` point at the realm the frame's container is in. This runs re-entrantly inside the main
+      # ctx's eval — rusty services nested requests while a host callback is in flight. Returns the realm's context id,
+      # or nil on failure: the frame then has no window, as one past the nesting limit has none (navigables.rs
+      # `MAX_FRAME_DEPTH`). The bridge maps `iframe.contentWindow` to `RustyRacer.contextGlobal(id)`. `frame` is the
+      # document the frame loads, as the bridge has it (bridge.entry.js `realmHooks.frameWindow`): its record (`create_frame_realm`).
       def attach_frame_realm_loader(c)
-        c.attach('__csim_createFrameRealm', ->(url, body, content_type, parent_id = 0, frame_name = nil, frame_doc_origin = nil, frame_location_origin = nil, js_url_source = nil, frame_about_base = nil, frame_viewport = nil, client_id = nil) {
-          RuntimeShared.safe_call { create_frame_realm(c, url, body, content_type, parent_id, frame_name, frame_doc_origin, frame_location_origin, js_url_source, frame_about_base, frame_viewport, client_id) }
+        c.attach('@createFrameRealm', ->(frame) {
+          RuntimeShared.safe_call { create_frame_realm(c, frame) }
+        })
+        # …and a frame's initial about:blank navigated to a document of its origin: loaded into the same realm, its Window
+        # kept (`reuse_frame_realm`).
+        c.attach('@reuseFrameRealm', ->(id, frame) {
+          RuntimeShared.safe_call { reuse_frame_realm(id.to_i, frame) }
         })
         # Re-navigating an iframe (src/srcdoc reassigned) builds a fresh realm;
         # the bridge calls this to tear down the superseded one so it doesn't
         # linger in @frame_realms and get re-drained on every poll tick.
         # Disposing a non-executing child realm mid-callback is safe.
-        c.attach('__csim_disposeFrameRealm', ->(id) {
-          dispose_frame_realm(id)   # also revokes the realm's blob URLs
+        # (…its WindowProxies kept where its navigable goes on to another document: `retarget_window_proxies`)
+        c.attach('@disposeFrameRealm', ->(id, kept) {
+          dispose_frame_realm(id, keep_proxies: kept == true)   # also revokes the realm's blob URLs
+          nil
+        })
+        # …and a navigable given up on between two documents: the WindowProxies of it, over its last one's window, dropped
+        # — or, those of every navigable destroyed so (navigables.rs `lost`).
+        c.attach('@windowProxiesGone', ->(id) {
+          evict_window_proxies(id.to_i)
+          nil
+        })
+        c.attach('@lostWindowProxies', -> {
+          evict_lost_window_proxies
           nil
         })
       end
@@ -800,199 +1244,260 @@ module Capybara
       # state, point it at its own URL with the top frame as parent/top, then
       # load its document (running its scripts in the realm). Tracked for
       # event-loop draining + teardown.
-      # Browsers cap nested browsing-context depth; with eager frame building a
-      # self-referential or pathologically nested iframe (`<iframe src=self>`)
-      # would otherwise build realms without bound and stall the settle loop.
-      # Depth is one more than the parent realm's (the main frame is depth 0).
-      MAX_FRAME_DEPTH = 16
-
-      def frame_realm_depths = (@frame_realm_depths ||= {})
-
-      # A frame whose document URL is opaque — about:blank (empty src), about:srcdoc,
-      # or empty — has no scope of its own; its controller is inherited from the
-      # creator. (create_frame_realm receives 'about:blank'/'about:srcdoc' as the url
-      # for these, seeded by __csimFrameWindow.)
-      def opaque_frame_url?(url)
-        u = url.to_s
-        u.empty? || u.start_with?('about:')
+      # Whether frame realm `realm_id`'s document is the first its navigable had (`frame_realm_tree`).
+      def first_frame_realm?(realm_id) = frame_realm_tree(realm_id)[3]
+      # …and the navigable its document is the active document of, 0 for none.
+      def frame_realm_navigable(realm_id) = frame_realm_tree(realm_id)[2]
+      # What a service worker's navigation of the client at realm `realm_id` to `url` comes to (navigables.rs
+      # `client_navigation`).
+      def client_navigation(realm_id, url) = realm_direct_call(0, 'clientNavigation', realm_id.to_i, url.to_s)
+      # …and the realms whose documents navigable `nav` had.
+      def navigable_realms(nav) = realm_direct_call(0, 'navigableRealms', nav.to_i) || []
+      # The frame realms being made, until they are registered as alive: a frame's document still parsing, whose own
+      # inline scripts run first — and the URL one has (its location's), which a descendant's cookies ask after (nil
+      # for no such realm).
+      def loading_frame_realms = (@loading_frame_realms ||= {})
+      def loading_frame_realm_url(realm_id)
+        realm = loading_frame_realms[realm_id] or return nil
+        V8Runtime.engine_call(realm, 'locationPart', 0).to_s
+      rescue StandardError
+        nil
+      end
+      # The URL of realm `realm_id`'s document (0 the page's), as its engine has it — its location's href (url_ops.rs
+      # `parts`' first), read with none of its Location's security check, which is a script's.
+      def realm_url(realm_id) = realm_call(realm_id, 'locationPart', 0).to_s
+      # …and step `step` of realm `realm_id` (0 the page's), loading or loaded, made on its context directly — from
+      # inside a V8 callback (the module resolver), where `call`'s script-cache warm must not run — nil where the realm is
+      # gone.
+      def realm_direct_call(realm_id, step, *args)
+        realm = realm_id.to_i.zero? ? ctx : (frame_realms[realm_id] || loading_frame_realms[realm_id]) or return nil
+        V8Runtime.engine_call(realm, step, *args)
+      rescue StandardError
+        nil
       end
 
-      # Bring a freshly-created realm context up to a runnable bridge, shared by the
-      # frame and window realm constructors. Re-evaling the snapshot source would
-      # redefine snapshot globals (e.g. the `scrollX` accessor) and throw, so only
-      # eval it on a bare no-snapshot dev ctx where the realm boots empty. The
-      # replayed `__csim_runScriptCached` / `__csim_evalEsmEntry` close over the MAIN
+
+      # Bring a freshly-created realm context — made from the snapshot, its bindings in it already — up to a runnable
+      # bridge, shared by the frame and window realm constructors. The
+      # replayed `runScriptCached` / module steps close over the MAIN
       # ctx they were first attached to, so a realm script routing through them
-      # (leading-lexical, ≥64KB, or `type=module`) would run against the main
+      # (≥64KB, or `type=module`) would run against the main
       # document — rebind realm-executing variants on top, then reseed per-realm JS.
-      def seed_realm_bridge(realm)
-        has_bridge = realm.eval("typeof __csimLoadDocument === 'function'")
-        realm.eval_void(RuntimeShared.snapshot_src) unless has_bridge
+      def seed_realm_bridge(realm, group = nil)
         attach_run_script_with_cache(realm)
-        attach_realm_esm_entry(realm)
-        reseed_realm_js(realm)
+        attach_module_steps(realm, realm)
+        reseed_realm_js(realm, group)
         realm
       end
+      # The page's browsing context group and whether it is cross-origin isolated: what a window `window.open` made in
+      # this isolate is opened in (`window_group`), its page's group left by a navigation since (navigation_fetch.rs
+      # `CoopEnforcement`) keeping it.
+      def page_group = [@browser.browsing_context_group.name, @browser.browsing_context_group.isolated?]
+      # …and that of the top-level document realm `realm`'s is in: a window's its own, the page's otherwise — that of a
+      # realm the tree does not know among them, which no window's group is kept for.
+      def window_group(realm)
+        return page_group if window_realms.empty?
 
-      def create_frame_realm(parent_ctx, url, body, content_type, parent_id = 0, frame_name = nil, frame_doc_origin = nil, frame_location_origin = nil, js_url_source = nil, frame_about_base = nil, frame_viewport = nil, client_id = nil)
-        depth = (frame_realm_depths[parent_id] || 0) + 1
-        if depth > MAX_FRAME_DEPTH
-          @browser.log_console('warn', "iframe nesting depth #{depth} exceeds #{MAX_FRAME_DEPTH}; not building #{url}")
-          return nil
-        end
+        top = top_level_realm(realm)
+        (realm_direct_call(top, 'browsingContextGroup') if top&.positive? && window_realms.include?(top)) || page_group
+      end
+      # The realm of the top-level document realm `realm`'s is in: a window's `window.open` made in this isolate, or the
+      # page's, 0 — nil for a realm the tree does not know (`frame_realm_tree`): one dropped, whose document has no
+      # top-level one any more.
+      def top_level_realm(realm)
+        return 0 if realm.to_i.zero?
+
+        top = frame_realm_tree(realm)[5]
+        top unless top.negative?
+      end
+
+      # A new realm for a frame's document — `load` its record, what it is made of: the bridge's (bridge.entry.js
+      # `realmHooks.frameWindow`: the engine's `frameResponse`, with what the container gives it) or the host's, for a
+      # document it made of its own fetch (`reload_frame_realm`) — its id returned, nil where it failed to load. The
+      # record's members: 'url', 'body'; 'parent' the realm of its container's document, 'container' that container (its
+      # nid: a new realm's, linked to its navigable), 'margins' what it gives its body; 'init' what the engine makes its
+      # document of (document_init.rs: its type, its origins, its base URL, its sandboxing, its referrer, the fields of its
+      # response, its initiator's policy container, whether it is a PDF's viewer), 'headers' a host fetch's; 'clientId' the
+      # client its navigation reserved; 'jsUrlSource' a `javascript:` URL's script, 'historyState' a traversal's `[state]`.
+      def create_frame_realm(parent_ctx, load)
+        parent_id, link = load['parent'].to_i, load['container']
         realm = parent_ctx.create_context
-        # Record depth BEFORE loading the document: the frame's own scripts run
-        # during __csimLoadDocument below and may synchronously build NESTED frames
-        # (their create_frame_realm looks up this realm's depth as their parent's),
-        # so it must already be set or the nested depth undercounts and the cap
-        # never trips.
-        frame_realm_depths[realm.id]  = depth
-        frame_realm_parents[realm.id] = parent_id.to_i   # owning realm, for contentWindow-reached rebuilds
-        seed_realm_bridge(realm)
+        # (…its depth and its parent the engine's once its container's navigable is given it, before its document loads:
+        # the frame's own scripts run during loadDocument below and may synchronously build NESTED frames, whose
+        # depth is one more than this one's)
+        loading_frame_realms[realm.id] = realm           # (…its URL asked for while it loads: loading_frame_realm_url)
+        seed_realm_bridge(realm, window_group(parent_id))
+        # (…the host's clock's offset its parent's time origin holds: agent_clock.rs `TimeOrigin`)
+        V8Runtime.engine_call(realm, 'timeTravelFrom', parent_id.to_i)
         # Wire `parent` / `top` to the realm that owns this iframe (its context
-        # id passed from `__csimFrameWindow`), BEFORE the frame's scripts run —
+        # id passed from `realmHooks.frameWindow`), BEFORE the frame's scripts run —
         # `top` propagates up the chain (the main realm's `top` is itself). A
         # nested frame thus reaches its TRUE parent, not unconditionally the
-        # main frame. `parent_id` is an integer the marshaller carries verbatim.
-        #
-        # eval_void, and not by preference: a statement list's completion value is
-        # its last statement's, so this block evaluates to the WindowProxy it just
-        # assigned — and marshalling a value RUNS JS, so the proxy's `ownKeys` trap
-        # throws SecurityError at a cross-origin parent. That lands after every
-        # write here has already succeeded, aborting the rest of the frame's boot
-        # (leaving it on the snapshot's default origin) over a value we never asked
-        # for. Every eval below whose value we discard is spelled the same way.
-        realm.eval_void(<<~JS)
-          if (globalThis.#{HOST_NAMESPACE_NAME} && typeof globalThis.#{HOST_NAMESPACE_NAME}.contextGlobal === 'function') {
-            var __parentWin = globalThis.#{HOST_NAMESPACE_NAME}.contextGlobal(#{parent_id.to_i});
-            if (__parentWin) {
-              // Expose `parent`/`top` as THIS realm's WindowProxy for them (not the
-              // raw parent global) so `e.source === parent` holds and a frame's
-              // `parent.postMessage(...)` attributes the sender. `top` resolves
-              // through the parent's own top (already a proxy if the parent is a
-              // frame), unwrapped to its raw global then re-proxied for this realm.
-              var __NS = globalThis.#{HOST_NAMESPACE_NAME};
-              var __pf = globalThis.__csimFrameWindowProxyFor;
-              if (__pf && __NS && typeof __NS.contextOf === 'function') {
-                var __topRaw = __parentWin.top || __parentWin;
-                if (__topRaw && __topRaw.__csimRawWindow) __topRaw = __topRaw.__csimRawWindow;
-                globalThis.parent = __pf(__NS.contextOf(__parentWin)) || __parentWin;
-                globalThis.top    = __pf(__NS.contextOf(__topRaw)) || __topRaw;
-              } else {
-                globalThis.parent = __parentWin;
-                globalThis.top    = __parentWin.top || __parentWin;
-              }
-            }
-          }
-        JS
+        # main frame — platform-globals.js `setParentRealm`, which answers nothing (a WindowProxy marshalled back would run
+        # its traps, a cross-origin parent's `ownKeys` a SecurityError).
+        V8Runtime.engine_call(realm, 'setParentRealm', parent_id.to_i)
+        load_frame_document(realm, load)
+        realm.id
+      rescue StandardError => e
+        @browser.log_console('warn', "frame realm load failed: #{e.message}")
+        # A realm created before the failure (load threw) is untracked — not in
+        # frame_realms — so nothing would ever drain or dispose it. Tear it down here
+        # (safe: it's non-executing in the rescue), taken off its container's navigable,
+        # which was linked to it before the load (none of its parent's child realms):
+        # dispose_frame_realm unwinds what it registered — the module handles its scripts
+        # compiled before the throw among them — and marks it discarded, the WindowProxies
+        # retargeted over it kept for the navigable's next document or its destruction to
+        # retarget or drop; the explicit dispose is the backstop, as it is untracked.
+        if realm
+          realm_call(parent_id.to_i, 'linkFrameRealm', link, -1) rescue nil if link
+          dispose_frame_realm(realm.id, keep_proxies: true)
+          realm.dispose rescue nil
+        end
+        nil
+      end
+
+      # Navigate frame realm `id` from its initial about:blank to a document of that one's origin: loaded into the same
+      # realm, its Window kept — HTML "create and initialize a Document object" reuses the initial about:blank's Window
+      # for a document of its origin, so what the parent did to the window before the navigation's response was in (its
+      # properties, its listeners: `frame.contentWindow.onload = …`) the new document's Window has (Chrome 156 and
+      # Firefox 159 measured: an expando and a load listener set as the parent parsed). Its Document object is the one
+      # its realm has, renewed (dom-nodes.js `renewDocument`) and parsed again — the gap CLAUDE.md lists for a
+      # window's. Its id, or nil where the realm is gone.
+      def reuse_frame_realm(id, load)
+        realm = frame_realms[id] or return nil
+        # (…the initial about:blank a service-worker client no more, as a window's: `reuse_window_realm` — while the realm
+        # is still among the frame realms, which a state the unregister's Try Activate tells reaches)
+        V8Runtime.engine_call(realm, 'swClientDiscarded')
+        @browser.sw_unregister_client(id)
+        frame_realms.delete(id)
+        loading_frame_realms[id] = realm
+        V8Runtime.engine_call(realm, 'renewDocument')
+        load_frame_document(realm, load)
+        id
+      rescue StandardError => e
+        @browser.log_console('warn', "frame realm load failed: #{e.message}")
+        loading_frame_realms.delete(id)
+        frame_realms[id] = realm if realm
+        id
+      end
+
+      # …and the document it is made for, loaded into frame realm `realm` — a new one's, its record's 'container' the one
+      # whose navigable it is the active document of from now on, or its initial about:blank's, whose Window the document
+      # keeps (none: `reuse_frame_realm`): what its response and its container give it seeded first — every part of it, a
+      # kept realm's reseeded whatever it had (document_init.rs `documentCreate`) — then parsed, its load fired; the realm
+      # registered as alive.
+      def load_frame_document(realm, load)
+        url, parent_id = load['url'].to_s, load['parent'].to_i
         # Pass the URL + document body as call ARGUMENTS, not interpolated into
         # an eval string: the marshaller carries them losslessly, so arbitrary
         # HTML / control bytes survive (Ruby's String#inspect is NOT a faithful
         # JS string escaper — it mangles \a, \e, and binary bytes).
-        realm.call('__csimUpdateLocation', url.to_s) unless url.to_s.empty?
-        # The navigation's reserved client id — this document's realm ADOPTS it as its
-        # service-worker Client identity (`event.resultingClientId` resolves to THIS
-        # client after commit). Seeded BEFORE the document loads so the realm's own
-        # client reports (sw-client.js clientId()) already carry it; the browser-side
-        # alias keeps message routing and record minting coherent (sw_adopt_client_id).
-        unless client_id.to_s.empty?
-          realm.eval_void("globalThis.__csimClientId = #{JSON.generate(client_id.to_s)};")
-          @browser.sw_adopt_client_id(realm.id, client_id.to_s)
+        V8Runtime.engine_call(realm, 'updateLocation', url) unless url.empty?
+        adopt_client_id(realm, load['clientId'])
+        # The realm's document is the active document of the container's navigable (its nid, in the parent realm) —
+        # BEFORE the document loads, so a frame whose load handler reads window.name (its navigable's target name, made
+        # from the container's `name` and kept across its navigations) to identify itself sees it
+        # (declarative-shadow declarative-child-frame).
+        # …the realm of the document it had before, if any, what the WindowProxies of it are over until it loads. (…and
+        # the engine's from then on: which navigable that is, and whether its document is the first that navigable has —
+        # its initial about:blank where it is about:blank: `first_frame_realm?`; a container inserted again a new
+        # navigable's)
+        link = load['container']
+        retarget_from = link ? realm_call(parent_id, 'linkFrameRealm', link, realm.id).to_i : -1
+        # What it is made of — its policy container (its entry's, where that kept one), its referrer, its Refresh, its
+        # controller: Browser#frame_document_init (document_init.rs) — and its classic history API state, a traversal's to
+        # its entry (`reload_frame_realm`). (…asked as its navigable is linked: its entry the navigable's)
+        init = @browser.frame_document_init(url, parent_id, realm.id, headers: load['headers'], **load['init'])
+        init['historyState'] = load['historyState'][0] if load['historyState']
+        load_document(realm, load['body'], init) do
+          # The frame's viewport is its container's content box, which it takes itself (layout.js
+          # `takeFrameViewport`) — here first, BEFORE the document loads, at the size that is no resize.
+          V8Runtime.engine_call(realm, 'takeFrameViewport')
+          # …and the container's `marginwidth` / `marginheight`, which the framed body's first style already reads.
+          V8Runtime.engine_call(realm, 'frameMarginsChanged', *load['margins']) if load['margins']
+          # The navigable's WindowProxy, held in any realm, its new document's window's from its first script on — as a
+          # window's (`create_window_realm`).
+          retarget_window_proxies(retarget_from, realm.id) if retarget_from >= 0
         end
-        # Set window.name from the container's `name` attribute BEFORE the document
-        # loads, so a frame whose load handler reads window.name to identify itself
-        # (declarative-shadow declarative-child-frame) sees it.
-        realm.call('__csimSetWindowName', frame_name.to_s) unless frame_name.nil?
-        # The frame's viewport is its container's content box, measured by the parent realm. Seed it
-        # BEFORE the document loads so load-time `innerWidth` reads and `@media` evaluation see the
-        # frame's own size rather than the top window's. `nil` = an unrendered container, which is a
-        # 0x0 window — pass it through rather than skipping, or the frame keeps the top-level size.
-        realm.call('__csimFrameViewportChanged', frame_viewport)
-        # Seed the frame's document origin (opaque/inherited) BEFORE the document
-        # loads, so its load-time scripts read the right self.origin. nil → a
-        # real-URL frame whose origin is its own location origin.
-        realm.call('__csimSetDocumentOrigin', frame_doc_origin.to_s) unless frame_doc_origin.nil?
-        # The frame's location.origin (opaque "null" for about:blank / srcdoc /
-        # javascript:); decoupled from the location string so navigation is intact.
-        realm.call('__csimSetLocationOrigin', frame_location_origin.to_s) unless frame_location_origin.nil?
-        # An about:blank / about:srcdoc frame's URL is opaque, but its base URL (for
-        # relative-URL resolution) is INHERITED from the creator. Seed that inherited
-        # base BEFORE the document loads so its load-time scripts resolve relative URLs
-        # against the parent, even though location.href reports about:blank/srcdoc.
-        realm.call('__csimSetAboutBaseURL', frame_about_base.to_s) unless frame_about_base.to_s.empty?
-        # If a service worker's scope covers this frame's URL, the frame is a CONTROLLED client:
-        # wire its `navigator.serviceWorker.controller` BEFORE its document loads, so the frame's
-        # load-time scripts see the controller and route their subresource fetch() / XHR / EventSource
-        # through the SW's fetch event (fetch-event-network-error's controllee fires XHRs during load).
-        # The frame never called register(), so its per-realm registration Map is empty — set the
-        # controller directly from Ruby's scope→handle mirror. An OPAQUE child (about:blank / srcdoc)
-        # has no scope of its own, so it INHERITS its parent frame's controller (HTML: an about:blank
-        # document is controlled by its creator). Inheritance chains through controlled FRAME realms
-        # (sw_note_realm_controller); recording it BEFORE the load also lets a NESTED frame built during
-        # this frame's load inherit the controller.
-        opaque = opaque_frame_url?(url)
-        # A sandboxed frame WITHOUT allow-same-origin has an OPAQUE origin (doc origin 'null'), which
-        # is cross-origin to everything — so it is NOT CONTROLLED AT ALL. It inherits no controller
-        # from its creator (srcdoc-iframe: "sandboxed srcdoc should not inherit"), its subresource
-        # fetches never reach the SW, and it is absent from `clients.matchAll()`. Excluding it from
-        # only the client registry would not hold: a controlled frame's first subresource fetch
-        # re-registers it lazily from the fetch event (js/src/workers.js clientFor). The SW does still
-        # answer its NAVIGATION request, because a CSP-header sandbox is knowable only FROM that
-        # response (sandboxed-iframe-fetch-event, "Service worker should NOT control the sandboxed
-        # page"). allow-same-origin restores the parent origin, and a real-URL frame carries no
-        # explicit origin at all (nil = its own location origin) — both are controlled normally.
-        if frame_doc_origin.to_s != 'null'
-          ctrl   = @browser.sw_client_controller_for(url.to_s)
-          ctrl ||= @browser.sw_inherited_controller_for(parent_id) if opaque
-          if ctrl
-            # Wiring the controller is what registers this frame as a client — the realm reports
-            # itself from installController (js/src/sw-client.js), before the document below loads.
-            realm.call('__csim_swSetControllerDirect', *ctrl)
-            @browser.sw_note_realm_controller(realm.id, ctrl)
-          end
-        end
-        realm.call('__csimLoadDocument', body.to_s, content_type.to_s)
-        # This document now has a URL and any host-wired controller, so it can announce itself
-        # as a service-worker client — an UNCONTROLLED context is still a client of its origin
-        # and must show up in `matchAll({includeUncontrolled: true})`.
-        realm.call('__csim_swReportClient') rescue nil
+        # (…its service-worker client record made as it was created — bridge.entry.js `initializeDocument` — a navigation's
+        # reserved one let go of where it made none)
+        @browser.sw_document_loaded(realm.id)
         # A `javascript:` URL frame: the initial empty document is now loaded and
         # parent/top are wired, so evaluate the URL's script in the realm (global
         # scope). Per HTML, only a STRING result navigates the frame to a new
         # document built from it; any other result (incl. the common undefined)
         # leaves the about:blank document, so only its side effects (e.g.
-        # `parent.foo()`) take effect. A throwing script is reported and left as a
-        # no-op rather than aborting the frame build.
-        unless js_url_source.nil?
+        # `parent.foo()`) take effect — run as every javascript: URL is (url-parse.js `evaluateJavascriptSource`:
+        # a top-level Script, an object result never walked, a throw reported at the frame's `onerror`) — and
+        # evaluated as nothing in a frame sandboxed against scripts, where scripting is disabled.
+        if (js_url_source = load['jsUrlSource'])
           begin
-            result = realm.eval(js_url_source.to_s)
-            realm.call('__csimLoadDocument', result, 'text/html') if result.is_a?(String)
+            result = V8Runtime.engine_call(realm, 'evaluateJavascriptSource', js_url_source.to_s)
+            walks_guarded { V8Runtime.engine_call(realm, 'loadDocument', result, 'text/html') } if result.is_a?(String)
           rescue StandardError => e
             @browser.log_console('warn', "javascript: URL frame threw: #{e.message}")
           end
         end
         frame_realms[realm.id] = realm
+        loading_frame_realms.delete(realm.id)
+        # (…its referrer kept with its session history entry: Browser#frame_document_made)
+        begin
+          @browser.frame_document_made(realm.id, load['referrer'])
+        rescue StandardError => e
+          @browser.log_console('warn', "frame history entry referrer: #{e.message}")
+        end
         # Fire the nested document's window `load`. The frame's inline scripts ran
-        # during __csimLoadDocument and registered their `window.onload` (the usual
+        # during loadDocument and registered their `window.onload` (the usual
         # `window.onload = () => parent.postMessage(...)` a frame reports back
         # through); without firing it, an eagerly-built frame that the parent never
         # touches would never run its load handler. Safe if no handler is set
         # (dispatches to an empty listener list). Guarded so a frame whose load
         # handler throws doesn't abort the build.
-        realm.call('__csimFireWindowLoad') rescue nil
-        realm.id
+        V8Runtime.engine_call(realm, 'fireWindowLoad') rescue nil
+      end
+
+      # A document a navigation of a window `window.open` made in this isolate made, loaded into realm `realm` — a new
+      # one's, or the one of its initial about:blank, whose Window it keeps (`reuse_window_realm`): made of `init`
+      # (Browser#document_init: its URL, its origins, its policy container, its referrer, its controller, a replay's
+      # classic history API state), the client its navigation reserved (`client_id`) — then its parse and its scripts.
+      private def load_window_document(realm, body, init, client_id: nil)
+        V8Runtime.engine_call(realm, 'updateLocation', init['url'])
+        # (…its `Date` what its server rendered it with: the host's clock's offset, where that has moved since its opener's
+        # document was booted)
+        V8Runtime.engine_call(realm, 'setTimeTravel', @browser.window_travel_offset_ms)
+        adopt_client_id(realm, client_id)
+        load_document(realm, body, init)
+        @browser.sw_document_loaded(realm.id)
+      end
+      # …and either's — a frame's too — made of `init` in realm `realm`: what HTML "create and initialize a Document object"
+      # makes it of first — its origins, its base URL, what it begins with: bridge.entry.js `initializeDocument`,
+      # document_init.rs `documentCreate` — then what the block seeds (a frame's viewport and margins, the WindowProxies
+      # of its navigable retargeted over a window whose origin is already its document's), then its parse.
+      private def load_document(realm, body, init)
+        V8Runtime.engine_call(realm, 'initializeDocument', init)
+        yield if block_given?
+        # (…its response's `Refresh` header its declarative refresh: HTML "create and initialize a Document object")
+        walks_guarded { V8Runtime.engine_call(realm, 'loadDocument', body.to_s, init['contentType'].to_s, init['refresh']) }
+      end
+
+      # Navigate window realm `id` from its initial about:blank to a document of that one's origin: loaded into the same
+      # realm, its Window kept — HTML "create and initialize a Document object" reuses the initial about:blank's Window
+      # for a document of its origin, so what the opener did to the window as `open()` returned (its properties, its
+      # listeners: `w.onload = …`) the new document's Window has (Chrome measured for `open(url)`'s; Chrome makes a new
+      # Window for `open()` then `location = url`, which HTML does not). Its Document object is the one its realm has,
+      # renewed (dom-nodes.js `renewDocument`) and parsed again — a gap: HTML makes a new one (CLAUDE.md).
+      def reuse_window_realm(id, body, init, client_id: nil)
+        realm = frame_realms[id] or return nil
+        # (…the initial about:blank a service-worker client no more — its document replaced, its controller none, as a
+        # document's unload makes it: Handle Service Worker Client Unload — the new document a client of its own)
+        V8Runtime.engine_call(realm, 'swClientDiscarded')
+        @browser.sw_unregister_client(id)
+        V8Runtime.engine_call(realm, 'renewDocument')
+        load_window_document(realm, body, init, client_id: client_id)
+        id
       rescue StandardError => e
-        @browser.log_console('warn', "frame realm load failed: #{e.message}")
-        # A realm created before the failure (load threw) is untracked — not in
-        # frame_realms nor __csimChildRealmIds — so nothing would ever drain or
-        # dispose it. Tear it down here (safe: it's non-executing in the rescue),
-        # including any module handles its scripts compiled before the throw.
-        if realm
-          @realm_module_handles&.delete(realm.id)
-          @module_sw_ctxs&.delete(realm.id)
-          realm.dispose rescue nil
-        end
-        nil
+        @browser.log_console('warn', "window realm load failed: #{e.message}")
+        id
       end
 
       # Build a same-origin auxiliary WINDOW (window.open / open_new_window) as a
@@ -1000,88 +1505,78 @@ module Capybara
       # === `top` === the window itself (the bridge default, so unlike
       # create_frame_realm we don't wire them to a container), and `window.opener`
       # points at the opener realm's WindowProxy. Tracked in `frame_realms` so
-      # realm_call / drainChildRealms / dispose_frame_realms cover it for free.
+      # realm_call / the event loop's step / dispose_frame_realms cover it for free.
       # Returns the new realm's context id; the opener-side `window.open` wraps it in
-      # a native `__csimFrameWindowProxyFor`, so `popup.document` is a real
+      # a `frameWindowProxyFor` (platform-globals.js), so `popup.document` is a real
       # same-isolate Document (cross-window adoptNode works). The single isolate also
       # makes a same-origin window far cheaper than today's isolate-per-window.
-      def create_window_realm(url, body, content_type, opener_id: nil, window_name: nil, doc_origin: nil, location_origin: nil, about_base: nil, about_origin: nil)
-        realm = seed_realm_bridge(ctx.create_context)
-        # Mark it a top-level window realm so its location setter routes to
-        # __csimWindowRealmNavigate (reload THIS realm) rather than the frame-nav or
-        # top-page path — top === self here, so neither default branch fits. Also give
-        # it the window-lifecycle surface a popup needs but a frame realm doesn't:
-        # `window.closed` (flag-backed) and `window.close()` (marks closed; the realm
-        # lingers inert until the Browser tears the isolate down — matching a real
-        # closed window whose proxy stays valid and reports closed === true).
-        realm.eval_void(<<~JS)
-          globalThis.__csimIsWindowRealm = true;
-          globalThis.__csimWindowClosedFlag = false;
-          try {
-            Object.defineProperty(globalThis, 'closed', {
-              configurable: true,
-              get() { return !!globalThis.__csimWindowClosedFlag; }
-            });
-          } catch (_) {}
-          globalThis.close = function () { globalThis.__csimWindowClosedFlag = true; };
-        JS
-        # window.opener → a WindowProxy for the opener realm. opener_id is the opener's
-        # context id (0 = the main realm, a VALID opener); nil means "no opener", so the
-        # guard is on nil, not on 0 (0 is falsy but real here). Assigning globalThis.opener
-        # routes through the bridge's opener setter (stores the override the getter returns).
-        unless opener_id.nil?
-          realm.eval_void(<<~JS)
-            if (typeof globalThis.__csimFrameWindowProxyFor === 'function') {
-              var __op = globalThis.__csimFrameWindowProxyFor(#{opener_id.to_i});
-              if (__op) globalThis.opener = __op;
-            }
-          JS
-        end
+      # (…`retarget_from` the realm whose document this one replaces — its window the same WindowProxy wherever a realm
+      # holds one, retargeted before the document's scripts run: `realmHooks.retargetWindowProxy` — `init` what a
+      # navigation's document is made of (Browser#document_init), `client_id` the client its navigation reserved;
+      # `window_name` a new window's target name, its session history's to keep from then on, as a navigation of it hands
+      # it on: navigables.rs `window_name`)
+      def create_window_realm(
+        url,
+        body,
+        opener_id: nil,
+        window_name: nil,
+        window_key: nil,
+        retarget_from: nil,
+        client_id: nil,
+        viewport: nil,
+        group: page_group,
+        init: nil
+      )
+        realm = seed_realm_bridge(ctx.create_context, group)
+        # (…the host's clock's offset its opener's time origin holds, for its initial about:blank: agent_clock.rs `TimeOrigin`)
+        V8Runtime.engine_call(realm, 'timeTravelFrom', opener_id.to_i) if opener_id
+        # (…its viewport the window's — the one it was made with, a navigation's the document's before it had — which its
+        # document loads at: viewport.rs)
+        V8Runtime.engine_call(realm, 'viewportSet', viewport[0].to_i, viewport[1].to_i, true) if viewport
+        # Mark it a top-level window realm: its location's navigations planned in its own realm's plan, which the host
+        # takes for it (`consume_pending_window_nav`), as the page's are its own. That a script may close it, and the
+        # realm that opened it (its `window.opener`), are the engine's (`setSteppedWindow` below), by the window's key:
+        # the realm of its first document, which a document it navigates to keeps (navigables.rs `window_key`).
+        window_key ||= realm.id
+        V8Runtime.engine_call(realm, 'realmIdentify', 'windowKey', window_key.to_i)
         # `window.open()` with no URL opens about:blank — that IS the new document's URL, and a
         # realm built from the snapshot would otherwise keep reporting the OPENER's (making the
         # popup a phantom duplicate of its opener everywhere a document URL is read, the service-
-        # worker client set included). Its ORIGIN and its BASE url are inherited from the opener,
-        # exactly as an empty <iframe>'s are (create_frame_realm's frame_about_base): the origin
-        # so the popup isn't cross-origin to the window that opened it, the base so relative
-        # resolution inside it still targets the opener's document.
-        if url.to_s.empty?
-          realm.call('__csimUpdateLocation', 'about:blank')
-          realm.call('__csimSetAboutBaseURL', about_base.to_s)   unless about_base.to_s.empty?
-          doc_origin      ||= about_origin unless about_origin.to_s.empty?
-          location_origin ||= about_origin unless about_origin.to_s.empty?
-        else
-          realm.call('__csimUpdateLocation', url.to_s)
-        end
-        realm.call('__csimSetWindowName', window_name.to_s) unless window_name.nil?
-        realm.call('__csimSetDocumentOrigin', doc_origin.to_s)         unless doc_origin.nil?
-        realm.call('__csimSetLocationOrigin', location_origin.to_s)    unless location_origin.nil?
+        # worker client set included). What it is made of — its opener's origins, base URL and policy container — is
+        # `init`'s, as any document's (document_init.rs `opener`), created as it loads below: its sandboxing the
+        # window's popup sandboxing flag set, which `setSteppedWindow` records first.
+        initial = url.to_s.empty?
+        V8Runtime.engine_call(realm, 'updateLocation', 'about:blank') if initial
         # Register the realm as alive BEFORE its document loads: its inline scripts run
-        # synchronously inside __csimLoadDocument and may post to a BroadcastChannel the
+        # synchronously inside loadDocument and may post to a BroadcastChannel the
         # opener listens on (a blob popup that posts then self.close()s). The delivery
         # path gates on `frame_realm_alive?`, so the realm must already be tracked or its
         # own load-time post is dropped. Mirrors create_frame_realm seeding its depth /
         # parent maps before the load for the same reason.
-        frame_realms[realm.id]        = realm
-        frame_realm_parents[realm.id] = 0   # top-level (no parent frame)
-        # Register with the opener (main) realm's child-realm set so `drainChildRealms`
-        # steps THIS realm's event loop too — otherwise its queued tasks (e.g. a
+        frame_realms[realm.id] = realm
+        # Register with the page's (main) realm's stepped windows so the event loop
+        # runs THIS realm's tasks too — otherwise its queued tasks (e.g. a
         # BroadcastChannel delivery from a blob document) never fire.
-        ctx.eval_void("(globalThis.__csimChildRealmIds || (globalThis.__csimChildRealmIds = new Set())).add(#{realm.id});")
-        # Remember the window's opener / name so a self-navigation (reload_window_realm
-        # builds a FRESH realm) can carry them across — a real popup keeps window.opener
-        # and window.name through its own navigation.
-        window_realm_meta[realm.id] = {opener_id: opener_id, window_name: window_name, about_base: about_base, about_origin: about_origin}
-        realm.call('__csimLoadDocument', body.to_s, content_type.to_s)
-        # As in create_frame_realm: an auxiliary window is a client of its origin too.
-        realm.call('__csim_swReportClient') rescue nil
-        realm.call('__csimFireWindowLoad') rescue nil
+        V8Runtime.engine_call(ctx, 'setSteppedWindow', realm.id, true, opener_id&.to_i, window_key.to_i)
+        V8Runtime.engine_call(realm, 'setWindowName', window_name.to_s) unless window_name.nil?
+        window_realms << realm.id
+        window_realms_changed
+        retarget_window_proxies(retarget_from, realm.id) if retarget_from
+        if initial
+          load_document(realm, body, init)
+          # (…a new window's initial about:blank completely loaded as it is made, firing no load: bridge.entry.js
+          # `completeInitialDocument`)
+          V8Runtime.engine_call(realm, 'completeInitialDocument') rescue nil
+        else
+          load_window_document(realm, body, init, client_id: client_id)
+        end
         realm.id
       rescue StandardError => e
         @browser.log_console('warn', "window realm load failed: #{e.message}")
         if realm
-          # The realm is registered (frame_realms / parents / __csimChildRealmIds)
+          # The realm is registered (frame_realms / parents / the stepped windows)
           # BEFORE the document loads, so a load-time throw must roll all of that back
-          # — otherwise frame_realm_alive? and drainChildRealms keep treating a
+          # — otherwise frame_realm_alive? and the event loop keep treating a
           # disposed context as live. dispose_frame_realm unwinds the registries (and
           # disposes if registered); the explicit dispose is the backstop for a throw
           # that happened before registration.
@@ -1091,213 +1586,143 @@ module Capybara
         nil
       end
 
-      # `target` is the context the module graph compiles + evaluates in,
-      # `handles` its module-handle cache — the main ctx + `native_module_handles`
-      # by default, or a frame realm + its realm-local cache (Module handles are
-      # context-bound; sharing the main cache would link a frame's imports
-      # against main-context modules).
-      def eval_esm_module(url, inline_src = nil, target: nil, handles: nil, sw: nil)
-        target  ||= ctx
-        handles ||= native_module_handles
-        # A CONTROLLED document's module-graph source fetches dispatch SW fetch
-        # events (destination 'script', mode 'cors'). The context is recorded per
-        # REALM (not scoped to this call) so a dynamic `import()` resolved later
-        # by the isolate resolver still finds it; `root` carries the entry URL,
-        # whose fetch alone uses the element's own `integrity` attribute.
-        # KNOWN LOSS (documented divergence): one slot per realm means the LAST
-        # evaluated script's fetch options win — a deferred import() from an
-        # earlier script picks up the later script's credentials/root. Spec wants
-        # per-referring-script options; no vendored test observes the difference.
-        module_sw_ctxs[realm_key(target)] = sw&.merge(root: url.to_s)
-        m = native_module_for(url, inline_src, target, handles)
-        return nil unless m
-        begin
-          instantiate_native_module(m, url, target, handles)
-          m.evaluate
-        rescue RustyRacer::ParseError, RustyRacer::RuntimeError => e
-          # A top-level module throw belongs on the page console
-          # (trace-visible diagnostics), like a classic script's error —
-          # not just safe_call's truncated stderr warn. ScriptTerminatedError
-          # deliberately propagates (a watchdog terminate must escalate).
-          @browser.log_console('error', "module evaluate error in #{url}: #{e.message}")
-        end
-        nil
-      end
+      # ── Module scripts ──
+      #
+      # The engine keeps each document's module map and fetches its module graphs (module_map.rs); the host compiles each
+      # module that comes in into a record of its realm (`module_record`) — the map keeps its number — and, as a module
+      # script runs, links its graph by the links the map hands over and evaluates it (`eval_module_graph`). `target` is
+      # the realm: nil for the main one, or a frame's / a window's context (a Module is bound to its context).
 
-      # A `.json` module is exposed as the default export of its parsed value;
-      # every other body is the fetched source as-is. Module SOURCE is text,
-      # but it arrives as the raw Rack / File.binread body — tagged
-      # ASCII-8BIT (see `RuntimeShared.utf8_text`).
-      def module_body(url, src)
-        src = RuntimeShared.utf8_text(src)
-        url.to_s.match?(/\.json(?:\?|$)/) ? "export default #{src};" : src
-      end
-
-      # `RustyRacer::Module` handles are bound to their realm; both rebuild
-      # paths invalidate them. The key carries `Ctx#generation` because a
-      # warm reset keeps the same Ctx OBJECT — object_id alone can't see it.
-      def native_module_handles
-        @native_module_handles ||= {}
-        key = [ctx.object_id, ctx.generation]
-        if @native_module_handles_key != key
-          @native_module_handles     = {}
-          @native_module_handles_key = key
+      # What a module of `target` came in as — `source`, its base URL `base` (its response's URL; an inline one's its
+      # document's), its module type `type` (module_map.rs `ModuleType`) — made a module script (HTML "create a … module
+      # script", `RuntimeShared.module_record_of`), its record carrying the referring script of the fetch options `plan`
+      # and its base its `import()`s name: `[record, requests, base, script id]` (its requests the map takes: `RuntimeShared.module_requests`; its
+      # script id what a stack frame of it names it by, module_map.rs `activeScript`); or its parse error
+      # `[name, message, filename, lineno]`.
+      def module_record(target, source, base, type, plan, inline: false)
+        target ||= ctx
+        base = base.to_s
+        m = RuntimeShared.module_record_of(target, source, base, type, plan) do |body, host_defined|
+          inline ? compile_inline_module(body, base, target, host_defined) : compile_fetched_module(body, base, target, host_defined)
         end
-        @native_module_handles
-      end
-
-      def native_module_for(url, inline_src, target, handles)
-        return handles[url] if handles.key?(url)
-        url_s = url.to_s
-        src   = inline_src
-        if src.nil? && (sw = module_sw_ctxs[realm_key(target)])
-          # Only the graph's ENTRY fetch carries the element's integrity
-          # attribute; every other module resolves integrity from the import map
-          # (HTML "resolve a module integrity metadata").
-          integ = url_s == sw[:root] ? sw[:integrity].to_s : ''
-          integ = @browser.importmap_integrity(url_s) if integ.empty?
-          r = @browser.sw_script_subresource_fetch(
-            sw[:handle],
-            url_s,
-            sw[:client_id],
-            sw[:referrer],
-            'script',
-            'cors',
-            sw[:credentials] || 'same-origin',
-            integrity: integ
-          )
-          return handles[url] = nil if r && r['blocked']   # respondWith failed the load
-          src = r && r['body']
-        end
-        if src.nil?
-          src = @browser.rack_fetch_body(url_s)
-          @browser.note_module_fetch(url_s) if src   # its Resource Timing entry ('script')
-        end
-        return handles[url] = nil unless src
-        body = module_body(url_s, src)
-        # No-cd warm path: once this isolate has compiled a URL, its in-memory
-        # compilation cache holds the bytecode keyed by source — skip
-        # `cached_data` so V8 hits that cache directly (~0.04 ms/module)
-        # instead of paying the forced kConsumeCodeCache deserialize
-        # (~0.15 ms/module). The first compile of each URL goes through the
-        # on-disk bytecode cache and warms it. The in-memory cache is
-        # source-keyed and re-populated by every compile, so a changed body
-        # or a GC-aged-out entry costs ONE re-parse and is warm again — no
-        # sticky cliff. (Only the on-disk blob for a changed body stays
-        # unwarmed; acceptable, module URLs here are fingerprinted-
-        # immutable.) Realms share the isolate's cache, so the tracking
-        # applies to frame-realm compiles too. On a cold rebuild
-        # `@compiled_module_urls` is cleared and everything returns to the
-        # `cached_data` path.
-        if inline_src.nil? && @compiled_module_urls.key?(url_s)
-          m = target.compile_module(body, filename: url_s)
-        else
-          sha     = Digest::SHA256.hexdigest(body)
-          version = self.class.cached_data_version_tag
-          cached  = ScriptCache.lookup(sha, version, kind: :module)
-          m       = target.compile_module(body, filename: url_s, cached_data: cached)
-          if cached.nil? || m.cache_rejected?
-            ScriptCache.queue_warm(target, sha, url_s, body, version, kind: :module, stale: !cached.nil?)
-          end
-          @compiled_module_urls[url_s] = true if inline_src.nil?
-        end
-        handles[url] = m
+        id = (@module_record_seq += 1)
+        module_table(target)[:records][id] = m
+        [id, RuntimeShared.module_requests(m, source, type), base, m.script_id]
       rescue RustyRacer::ParseError => e
-        @browser.log_console('error', "module parse error in #{url}: #{e.message}")
-        handles[url] = nil
+        RuntimeShared.module_error(e.message, base)
       end
 
-      def instantiate_native_module(m, importer_url, target, handles)
-        return unless m.status == :uninstantiated
-        browser = @browser
-        m.instantiate do |specifier, referrer|
-          resolved = browser.resolve_module_specifier(specifier, referrer || importer_url)
-          child = native_module_for(resolved, nil, target, handles)
-          raise "module not found: #{resolved}" unless child
-          child
+      # A module script's graph run (bridge.entry.js `runModuleScript`), as the map handed it over (`moduleGraphResult`):
+      # its links taken — `[root, base, [specifier, record, …], …]` — its root linked and evaluated: true where it ran (a
+      # throw in it, or its top-level await's rejection, reported at its window, `error` event and all, as HTML "run a
+      # module script" reports it: the realm's own `reportError` step), or its link's error to rethrow (an export none of
+      # its modules has), `RuntimeShared.module_error`'s.
+      def eval_module_graph(target, result)
+        m = linked_module(target || ctx, result) or return false
+        m.evaluate(report: '@steps.reportError')
+        true
+      rescue RustyRacer::ParseError, RustyRacer::RuntimeError => e
+        # (ScriptTerminatedError deliberately propagates: a watchdog terminate must escalate)
+        RuntimeShared.module_error(e.message)
+      end
+      # …its root's record, linked (RuntimeShared.linked_module).
+      def linked_module(target, result) = RuntimeShared.linked_module(module_table(target), result)
+
+      ModuleLinkFailed = RuntimeShared::ModuleLinkFailed
+
+      # A fetched module's body compiled under its URL. No-cd warm path: once this isolate has compiled a URL, its in-memory
+      # compilation cache holds the bytecode keyed by source — skip `cached_data` so V8 hits that cache directly (~0.04
+      # ms/module) instead of paying the forced kConsumeCodeCache deserialize (~0.15 ms/module). The first compile of each
+      # URL goes through the on-disk bytecode cache and warms it. The in-memory cache is source-keyed and re-populated by
+      # every compile, so a changed body or a GC-aged-out entry costs ONE re-parse and is warm again — no sticky cliff.
+      # (Only the on-disk blob for a changed body stays unwarmed; acceptable, module URLs here are fingerprinted-immutable.)
+      # Realms share the isolate's cache, so the tracking applies to frame-realm compiles too. On a cold rebuild, and
+      # once a collection has cleared the cache, `@compiled_module_urls` is cleared and everything returns to the
+      # `cached_data` path.
+      def compile_fetched_module(body, url, target, host_defined)
+        clears = Native.compilation_cache_clears
+        unless clears == @compiled_module_clears
+          @compiled_module_urls.clear
+          @compiled_module_clears = clears
         end
+        return target.compile_module(body, filename: url, host_defined: host_defined) if @compiled_module_urls.key?(url)
+
+        sha     = Digest::SHA256.hexdigest(body)
+        version = self.class.cached_data_version_tag
+        cached  = ScriptCache.lookup(sha, version, kind: :module)
+        m       = target.compile_module(body, filename: url, cached_data: cached, host_defined: host_defined)
+        ScriptCache.queue_warm(target, sha, url, body, version, kind: :module, stale: !cached.nil?) if cached.nil? || m.cache_rejected?
+        @compiled_module_urls[url] = true
+        m
+      end
+      # …an inline one's under its document's base URL: a script of its own each time, in no module map (HTML "create a
+      # JavaScript module script"), cached by its source alone.
+      def compile_inline_module(body, url, target, host_defined)
+        sha     = Digest::SHA256.hexdigest(body)
+        version = self.class.cached_data_version_tag
+        cached  = ScriptCache.lookup(sha, version, kind: :module)
+        m       = target.compile_module(body, filename: url, cached_data: cached, host_defined: host_defined)
+        ScriptCache.queue_warm(target, sha, url, body, version, kind: :module, stale: !cached.nil?) if cached.nil? || m.cache_rejected?
+        m
       end
 
-      # `import('x')` routes through this callback; rusty's native side
-      # finishes the dynamic import per the V8 host contract — it
-      # instantiates + evaluates the returned Module (TLA-aware, via the
-      # evaluation promise) before resolving the outer `import()` promise.
-      # The resolver is per-ISOLATE; rusty hands it the INITIATING realm's
-      # Context as the third argument, so a frame realm's `import()`
-      # compiles + links in that realm with its own handle cache — same
-      # realm-correctness as static `<script type=module>` via
-      # `attach_realm_esm_entry`.
-      def attach_native_module_loader(c)
-        c.attach('__csim_evalEsmEntry', ->(url, inline, *sw) {
-          RuntimeShared.safe_call { eval_esm_module(url, inline, sw: esm_sw_ctx(sw)) }
-          nil
-        })
-        c.dynamic_import_resolver = ->(specifier, referrer, initiating) {
-          target, handles =
-            if initiating && initiating.id != 0
-              [initiating, realm_module_handles(initiating.id)]
-            else
-              [ctx, native_module_handles]
-            end
-          resolved = @browser.resolve_module_specifier(specifier, referrer)
-          m = native_module_for(resolved, nil, target, handles)
-          raise "module not found: #{resolved}" unless m
-          instantiate_native_module(m, resolved, target, handles)
-          m
-        }
-      end
+      # A realm's module records, by the number the map keeps, the links of each module the map handed over, by its base
+      # URL, and the `import()`s it waits on its graphs for, by their token: the main realm's until a rebuild or a warm reset
+      # makes it again (the key carries `Ctx#generation`: a warm reset keeps the same Ctx OBJECT), a frame's or a window's
+      # until its realm is disposed.
+      def module_table(target)
+        return (@realm_module_tables ||= {})[target.id] ||= {records: {}, links: {}, imports: {}} unless target.equal?(ctx)
 
-      # Per-realm module-handle caches, keyed by realm id (Module handles are
-      # context-bound). Shared by the realm's static `__csim_evalEsmEntry`
-      # and the isolate resolver's dynamic-import routing; dropped with the
-      # realm in the dispose paths.
-      def realm_module_handles(realm_id)
-        (@realm_module_handles ||= {})[realm_id] ||= {}
-      end
-
-      # realm -> SW fetch context for module-source fetches (see eval_esm_module).
-      # Invalidated exactly like native_module_handles (a service worker OUTLIVES
-      # navigation, so a stale entry would be ACTIVE, not inert: the next page's
-      # dynamic import would dispatch fetch events for an uncontrolled document);
-      # frame-realm entries also drop with their realm in the dispose paths.
-      def module_sw_ctxs
-        @module_sw_ctxs ||= {}
         key = [ctx.object_id, ctx.generation]
-        if @module_sw_ctxs_key != key
-          @module_sw_ctxs     = {}
-          @module_sw_ctxs_key = key
-        end
-        @module_sw_ctxs
+        @main_module_table = {records: {}, links: {}, imports: {}} if @main_module_table_key != key
+        @main_module_table_key = key
+        @main_module_table
       end
 
-      def realm_key(target)
-        target.equal?(ctx) ? 0 : target.id
-      end
-
-      # The optional [handle, clientId, referrer, credentials, integrity] tail
-      # moduleSwCtx (bridge.entry.js) appends to __csim_evalEsmEntry, or nil.
-      def esm_sw_ctx(sw)
-        return nil unless sw && sw[0].to_i.positive?
-        {
-          handle:      sw[0].to_i,
-          client_id:   sw[1].to_s,
-          referrer:    sw[2].to_s,
-          credentials: sw[3].to_s,
-          integrity:   sw[4].to_s
-        }
-      end
-
-      # Frame-document `<script type=module>` entry, bound to the realm.
-      def attach_realm_esm_entry(realm)
-        realm.attach('__csim_evalEsmEntry', ->(url, inline, *sw) {
+      # The host's steps of a realm's module scripts (subresource-host.js, bridge.entry.js), bound to it — nil the main
+      # realm, whichever Ctx it is when they are called: a module's fetch landed and made a record (`H_MODULE_TAKE`), one
+      # whose source the engine has made one (`H_MODULE_RECORD`), a module script's graph run, an `import()`'s graph come to what
+      # it settles it with (`settleImport`).
+      def attach_module_steps(c, realm = nil)
+        c.attach('@moduleFetchTake', ->(r) {
           RuntimeShared.safe_call {
-            eval_esm_module(url, inline, target: realm, handles: realm_module_handles(realm.id), sw: esm_sw_ctx(sw))
+            answer = @browser.module_fetch_take(r)
+            answer.is_a?(Hash) ? module_record(realm, answer[:source], answer[:base], r['type'], r['plan']) : answer
           }
+        })
+        c.attach('@moduleRecord', ->(source, base, type, plan, inline) {
+          RuntimeShared.safe_call {
+            @browser.note_module_source_map(base, source) unless inline
+            module_record(realm, source, base, type, plan, inline: inline)
+          }
+        })
+        c.attach('@evalModuleGraph', ->(result) { RuntimeShared.safe_call { eval_module_graph(realm, result) } })
+        c.attach('@settleImport', ->(token, result) {
+          import = module_table(realm || ctx)[:imports].delete(token)
+          RuntimeShared.settle_import(import, module_table(realm || ctx), result) if import
           nil
         })
       end
 
-      # Override the JS-side `__csim_runScript` fallback with a Ruby host fn
+      # `import('x')` (rusty's dynamic-import hook, which hands over its RustyRacer::DynamicImport — of the realm the
+      # import was called in, a frame's fetched and linked in that frame): its graph begun in that realm (bridge.entry.js
+      # `moduleImport`, its module type by its `type` import attribute, the referring script its referrer's record
+      # carries) under a token of the realm's module table, which settles it as its graph comes to what it does
+      # (`settleImport`) — its promise pending meanwhile, the event loop running on.
+      def attach_dynamic_imports(c)
+        c.dynamic_import_handler = lambda do |import|
+          type = RuntimeShared.import_type(import)
+          next if type == false
+
+          context = import.context
+          target = context.id.zero? ? ctx : context
+          token = (@import_seq = (@import_seq || 0) + 1)
+          module_table(target)[:imports][token] = import
+          V8Runtime.engine_call(target, 'moduleImport', token, import.specifier, type, import.host_defined || 0)
+        end
+      end
+
+      # Override the JS-side `runScript` fallback with a Ruby host fn
       # that bytecode-caches each script body in a process-wide hash + on-disk
       # store (`Context#compile` + `Script#cached_data`). Discourse's main
       # chunk is ~140 ms of parse + JIT per visit otherwise; the cache reduces
@@ -1307,8 +1732,8 @@ module Capybara
       # intentionally skips this attach.
       # V8's bytecode cache only pays off above a body-size threshold
       # — the rendezvous round-trip + Ruby-side SHA256 + compile +
-      # dispose runs ~150–300 µs, while `(0, eval)(body)` at V8
-      # globalThis for a tiny script is sub-microsecond. Above the
+      # dispose runs ~150–300 µs, while compiling a tiny script in the
+      # realm (`runClassicScript`) is a few µs. Above the
       # threshold, V8 parse + JIT cold-path is multiple ms — worth
       # the cache. Redmine's jQuery + Stimulus inline scripts
       # (median ~400 B) dominated the regression: pre-threshold,
@@ -1323,7 +1748,7 @@ module Capybara
       #
       # 64 KB keeps Discourse's main Ember chunk (140 KB+) on the
       # cache path while Stimulus / Trix / etc. shorts stay on the
-      # JS-only fast path. `CSIM_SCRIPT_CACHE_MIN_BYTES=0` forces
+      # in-engine path. `CSIM_SCRIPT_CACHE_MIN_BYTES=0` forces
       # the cache for everything (debug / cross-process bench).
       SCRIPT_CACHE_MIN_BYTES = (ENV['CSIM_SCRIPT_CACHE_MIN_BYTES'] || '65536').to_i
 
@@ -1331,281 +1756,109 @@ module Capybara
         version_tag = self.class.cached_data_version_tag
         debug = ENV['CSIM_SCRIPT_CACHE_DEBUG']
         # Big bodies → Ruby-side bytecode cache. The dispatcher below
-        # routes small bodies to a JS-only `(0, eval)` so they don't
-        # pay the rendezvous round-trip.
-        c.attach('__csim_runScriptCached', ->(label, body) {
-          RuntimeShared.safe_call {
-            src = body.to_s
-            # No-cd warm path, mirroring `native_module_for`: once this
-            # isolate has compiled a (label, bytesize), re-visits compile
-            # straight against V8's source-keyed in-memory cache — skipping
-            # the SHA256 of a 140KB+ chunk per visit (rbspy: ~4.8% of the
-            # Discourse perf sample was Digest#update) AND the disk lookup.
-            # The key is a heuristic, but a false positive only costs a
-            # plain recompile of the true source — never wrong code.
-            key = [label.to_s, src.bytesize]
-            if @compiled_script_keys.key?(key)
-              script = c.compile(src, filename: label.to_s)
-            else
-              sha    = Digest::SHA256.hexdigest(src)
-              cached = ScriptCache.lookup(sha, version_tag)
-              script = c.compile(src, filename: label.to_s, cached_data: cached)
-              $stderr.puts "[runScript] label=#{label.to_s[0,60]} hit=#{!cached.nil?} rejected=#{script.cache_rejected?}" if debug
-              # V8 forbids `produce_cache: true` from inside a host-fn
-              # callback so we queue misses + rejects for top-level
-              # produce via `ScriptCache.warm_pending!` after the
-              # current `V8Runtime#call` returns.
-              if cached.nil? || script.cache_rejected?
-                ScriptCache.queue_warm(c, sha, label, src, version_tag, stale: !cached.nil?)
-              end
-              @compiled_script_keys[key] = true if key
-            end
-            begin
-              # run_void, not run: a `<script>`'s completion value is nobody's
-              # answer, and marshalling it would drag a large inline script's
-              # trailing jQuery-ish expression (a non-cloneable `ce.fn.init`)
-              # through the deep-copy filter for nothing. This is why `src` is
-              # the body verbatim — it used to carry a `;undefined` suffix, which
-              # then had to be hashed into the bytecode-cache key as well.
-              script.run_void
-            ensure
-              script.dispose
-            end
-          }
+        # runs small bodies in the engine (`runClassicScript`) so they
+        # don't pay the rendezvous round-trip.
+        c.attach('@runScriptCached', ->(label, body, referring) {
+          src = body.to_s
+          # (…its record carrying the referring script its `import()`s name: script.rs `scriptEnter`)
+          host_defined = referring.to_i.zero? ? nil : referring
+          # Only a script this isolate has not compiled before comes here: the dispatcher compiles one it has in the
+          # engine, against V8's source-keyed in-memory cache (script.rs `scriptCompiledBefore`) — none of a 19 MB
+          # chunk's text copied out of V8 and back (~30 ms a visit), nor its SHA256 taken, nor the disk read.
+          #
+          # No `safe_call`: a compile or
+          # run error raises RustyRacer::ParseError / RuntimeError, which rusty
+          # throws on at the call site as the value the script threw (its
+          # SyntaxError, its Error, its `42`), so bridge.entry.js's
+          # `try { runScript(…) } catch` reports it (`window.onerror`)
+          # as it does a small script's. Swallowed here, a big bundle that
+          # threw at load fired no ErrorEvent at all.
+          sha    = Digest::SHA256.hexdigest(src)
+          cached = ScriptCache.lookup(sha, version_tag)
+          script = c.compile(src, filename: label.to_s, cached_data: cached, host_defined: host_defined)
+          $stderr.puts "[runScript] label=#{label.to_s[0,60]} hit=#{!cached.nil?} rejected=#{script.cache_rejected?}" if debug
+          # V8 forbids `produce_cache: true` from inside a host-fn
+          # callback so we queue misses + rejects for top-level
+          # produce via `ScriptCache.warm_pending!` after the
+          # current `V8Runtime#call` returns.
+          if cached.nil? || script.cache_rejected?
+            ScriptCache.queue_warm(c, sha, label, src, version_tag, stale: !cached.nil?)
+          end
+          # (…its code's script id the referring script a frame of it is: module_map.rs `activeScript`)
+          V8Runtime.engine_call(c, 'noteReferringScript', script.script_id, host_defined) if host_defined
+          begin
+            # run_void, not run: a `<script>`'s completion value is nobody's
+            # answer, and marshalling it would drag a large inline script's
+            # trailing jQuery-ish expression (a non-cloneable `ce.fn.init`)
+            # through the deep-copy filter for nothing. This is why `src` is
+            # the body verbatim — it used to carry a `;undefined` suffix, which
+            # then had to be hashed into the bytecode-cache key as well.
+            script.run_void
+          ensure
+            script.dispose
+          end
           nil
         })
-        # Small bodies normally run JS-side via `(0, eval)(body)` — fast,
-        # no Ruby↔V8 boundary. But `(0, eval)` block-scopes a script's
-        # top-level `const`/`let`/`class` to the eval, so they vanish
-        # instead of landing in the realm's *shared* global lexical
-        # environment where a later `<script>` would see them. Real
-        # browsers (and our big-body `compile().run` path above) keep
-        # them. The shape that needs this is a leading lexical
-        # declaration: `<script>const CFG=…</script><script>…use CFG…` and
-        # every WPT helper pulled in via `// META: script=` that starts
-        # `const TABLE = […]` (sab.js's `createBuffer`, encodings.js's
-        # `encodings_table`, …). So route ONLY scripts whose first real
-        # statement is a top-level `const`/`let`/`class` through `ctx.eval`
-        # (a top-level V8 script → shared lexical env); everything else
-        # (IIFEs, `var`/`function` — which already leak to globalThis
-        # under `(0, eval)` — and plain calls) stays on the fast path. A
-        # later `(0, eval)` script can READ those bindings from the global
-        # lexical environment fine; only DEFINING them needed the
-        # real-script path. No bytecode cache here — the SHA + compile +
-        # dispose is the part that regressed tiny-script-heavy suites
-        # (Redmine 56→224 s); plain `ctx.eval` is rendezvous-cheap, and
-        # the leading-lexical gate keeps the boundary off the hot path for
-        # the ~95% of inline scripts that don't lead with a declaration.
-        # Limitation: a top-level `const` that is NOT the first statement
-        # (after other top-level code) won't be shared — rare, and the
-        # WPT helper corpus + the `<script>const CFG…` pattern both lead
-        # with the declaration.
-        # NOTE: do NOT wrap in `safe_call`. A JS throw from `c.eval`
-        # raises RustyRacer::RuntimeError, which rusty re-raises as a
-        # JS exception at the call site — so bridge.entry.js's
-        # `try { __csim_runScript(…) } catch (e)` sees it and runs its
-        # normal path (console diagnostic, `_ok=false`, fire the script
-        # `error` event), exactly as the JS-side `(0, eval)` does and
-        # as the QuickJS runner does. Swallowing here would turn a
-        # throwing leading-`const` inline script into a silent `load`.
-        c.attach('__csim_runScriptEval', ->(label, body) {
-          # A `<script>`'s completion value is nobody's answer, and reading it is
-          # not free: a leading-lexical inline script ending in a jQuery-ish
-          # expression (`const cfg=…; $(…)`) evaluates to a `ce.fn.init`
-          # (array-like, non-cloneable) that drags through the deep-copy filter,
-          # and a hostile getter in there would raise an error this call has no
-          # business raising. `eval_void` says so outright, replacing the trailing
-          # `;undefined` this used to append. Lexical declarations persist as a
-          # side effect of eval, independent of the completion value.
-          c.eval_void("#{body}\n//# sourceURL=#{label.to_s.tr("\n", ' ')}")
-        })
+        # A javascript: URL's source (url-parse.js `evaluateJavascriptSource`), run as a top-level Script, as HTML runs it — its
+        # declarations the global's wherever they sit — its completion value handed back only where it is a primitive:
+        # a string replaces the document, and an object it ends with (`javascript:window.open(…)`'s Window) is never
+        # walked. A throw is rethrown as the value thrown, which the caller reports.
+        c.attach('@runJavascriptURL', ->(label, body) { c.eval_primitive(body.to_s, filename: label.to_s) })
         install_run_script_dispatcher(c)
       end
 
-      # The JS-side `__csim_runScript` dispatcher routes each inline-script body
-      # to the bytecode-cache path, the shared-lexical `ctx.eval` path, or the
-      # JS-only `(0, eval)` fast path. It snapshots the CURRENT
-      # `__csim_runScriptCached` / `__csim_runScriptEval` host fns, so it must
-      # run after the attaches it captures (`attach_run_script_with_cache`
+      # The JS-side `runScript` dispatcher: a body past the bytecode-cache threshold to the cache path above, any
+      # other run as a classic Script of the realm in the engine (script.rs `runClassicScript`: HTML "run a classic
+      # script" — its top-level declarations the global ones, its `let` / `const` / `class` in the global lexical
+      # environment the realm's scripts share, a redeclaration a SyntaxError before any of it runs; named its label, which
+      # its errors' stacks and its `import()`s' referrer report): engine.js `installRunScript`. It snapshots the CURRENT
+      # `runScriptCached` host fn, so it must run after the attach it captures (`attach_run_script_with_cache`
       # installs it last for exactly that reason).
       def install_run_script_dispatcher(c)
-        c.eval_void(<<~JS)
-          (function () {
-            const cached    = globalThis.__csim_runScriptCached;
-            const runEval   = globalThis.__csim_runScriptEval;
-            const threshold = #{SCRIPT_CACHE_MIN_BYTES};
-            // Leading top-level lexical declaration, after optional BOM /
-            // whitespace / line+block comments / a "use strict" prologue.
-            const LEADS_LEXICAL = /^[\\s\\uFEFF]*(?:(?:\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)\\s*)*(?:["']use strict["'];?\\s*)?(?:export\\s+)?(?:const|let|class)[\\s{\\[]/;
-            // A top-level lexical declaration can also sit MID-file (WPT's
-            // cookie-helper.sub.js opens with an IIFE and declares `const
-            // wait_for_message` at line 129) — under `(0, eval)` it block-scopes
-            // and later <script>s see a ReferenceError. Detect it by a
-            // declaration at COLUMN 0 of any line: real top-level declarations
-            // in unminified files start unindented, function-body ones are
-            // indented. Residual known gap: a one-line `stmt; const CFG = …`
-            // (declaration mid-LINE) still takes the fast path and loses the
-            // binding — no observed page does this. A false positive (a template
-            // literal's line starting with `const `) merely routes through the
-            // always-correct ctx.eval path.
-            const MID_LEXICAL = /^(?:const|let|class)[\\s{\\[]/m;
-            // A "use strict" directive prologue. A classic <script> evaluates as a
-            // top-level Script, where top-level `var` / `function` declarations
-            // bind on the global object even in strict mode — but the JS-only
-            // `(0, eval)(body)` fast path runs them as an INDIRECT eval, and a
-            // strict indirect eval gets its OWN variable environment, so those
-            // declarations never reach globalThis (a later <script> can't see
-            // them). Route strict-prologue scripts through the real top-level
-            // `ctx.eval` path too, same as leading lexical declarations.
-            const LEADS_USE_STRICT = /^[\\s\\uFEFF]*(?:(?:\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)\\s*)*["']use strict["']/;
-            globalThis.__csim_runScript = function (label, body) {
-              if (body.length >= threshold) return cached(label, body);
-              if (LEADS_LEXICAL.test(body) || LEADS_USE_STRICT.test(body) || MID_LEXICAL.test(body)) return runEval(label || 'csim-eval', body);
-              (0, eval)(body + '\\n//# sourceURL=' + (label || 'csim-eval'));
-            };
-          })();
-        JS
+        V8Runtime.engine_call(c, 'installRunScript', SCRIPT_CACHE_MIN_BYTES)
       end
 
-      # A fresh per-frame realm boots from the snapshot, so every
-      # `globalThis.…` assignment csim ran *post-snapshot* in `build_ctx` is
-      # missing (realm state). Re-seed the `__csim_yield` alias and the
-      # `__csim_installWorker()` post-snapshot init; the `__csim_runScript`
-      # dispatcher comes from `attach_run_script_with_cache` (realm-bound).
-      def reseed_realm_js(c)
-        c.eval_void("globalThis.__csim_yield = globalThis.#{HOST_NAMESPACE_NAME}.drainMicrotasks;")
-        c.eval_void('__csim_installWorker();')
+      # A fresh per-frame realm boots from the snapshot, so the realm's own state is seeded as the page's is
+      # (`init_realm`), and its layout; the `runScript` dispatcher comes from `attach_run_script_with_cache`
+      # (realm-bound).
+      def reseed_realm_js(c, group = nil)
+        init_realm(c, group)
+        seed_layout(c)
       end
 
-      # Class-level attach so Worker isolates (Ruby-thread-owned
-      # contexts that don't have a Runtime instance wrapping them)
-      # reuse the same `BROWSER_HOST_FNS` + `STDLIB_HOST_FNS` table
-      # the main runtime wires up.
-      def self.attach_host_fns(c, browser)
-        fns = {}
-        RuntimeShared::BROWSER_HOST_FNS.each {|name, body|
-          fns[name] = ->(*a) { RuntimeShared.safe_call { body.call(browser, *a) } }
-        }
-        fns.update(RuntimeShared::STDLIB_HOST_FNS)
-        # One rendezvous for the whole table (~50 fns) — this runs per cold
-        # build, per worker, and per warm realm reset.
-        c.attach_many(fns)
-        # `dispatchEventForUserAction` calls `__csim_yield` between listener
-        # invocations to match HTML spec "clean up after running script"
-        # microtask-checkpoint semantics. Alias it to the namespace's native
-        # in-isolate checkpoint so callers pay ~sub-µs instead of an
-        # attached-fn cross-thread round-trip.
-        c.eval_void("globalThis.__csim_yield = globalThis.#{HOST_NAMESPACE_NAME}.drainMicrotasks;")
+      # The host functions of the table (HostFns), and the window's or worker's own beside them (`own`, by name — over the
+      # table's of a name), on `c`'s host object at one rendezvous: this runs per cold build, per worker, and per warm
+      # realm reset. Class-level, as a worker isolate has no Runtime instance wrapping it.
+      def self.attach_host_fns(c, browser, own = {}, except: [])
+        c.attach_many(HostFns.browser(browser, except: except).merge(own.transform_keys {|name| "@#{name}" }))
         # Register the bridge's recorder for V8's promise-reject notifications
-        # — the channel that surfaces rejections NO handler ever sees
-        # (fire-and-forget async functions, bare `Promise.reject`); the
-        # bridge's `.then`-wrap can't observe those. Post-snapshot: the host
-        # namespace doesn't exist while the snapshot is built, which is why
-        # unhandled-rejection.js leaves registration to us. Main realm only —
+        # — the one channel that surfaces rejections no handler sees by HTML's
+        # notify task (fire-and-forget async functions, bare `Promise.reject`,
+        # a throwing `then` callback with nothing downstream): unhandled-rejection.js
+        # `watchPromiseRejections`. Post-snapshot: the host namespace doesn't exist
+        # while the snapshot is built, which is why it is ours to ask. Main realm only —
         # the recorder routes per-realm via `contextGlobal` itself, and a
         # frame-realm registration would dangle once that realm is disposed.
-        c.eval_void(<<~JS)
-          if (typeof globalThis.#{HOST_NAMESPACE_NAME}.setPromiseRejectHandler === 'function' &&
-              typeof globalThis.__csimPromiseRejected === 'function') {
-            globalThis.#{HOST_NAMESPACE_NAME}.setPromiseRejectHandler(globalThis.__csimPromiseRejected);
-          }
-        JS
+        V8Runtime.engine_call(c, 'watchPromiseRejections')
       end
 
-      # Worker-isolate factory: fresh isolate from the shared
-      # snapshot, host fns attached, `__csim_isWorker` flag set, +
-      # the per-worker postMessage host fn closed over `post_back`.
-      # Returns a uniform `WorkerRuntime` adapter that
-      # `Browser#run_worker` drives.
-      def self.build_worker(browser, post_back, broadcast_out = nil, sw_hooks = {})
+      # Worker-isolate factory: fresh isolate from the shared snapshot, the host functions attached — the table's and the
+      # worker's own (`worker_fns`, Browser#run_worker's: what rides its outbox to the window's thread) — and its worker
+      # scope installed. Returns the `WorkerRuntime` that `Browser#run_worker` drives.
+      def self.build_worker(browser, worker_fns, kind:, name: '', isolated: false, secure: true)
         c = Ctx.new(snapshot: snapshot)
-        attach_host_fns(c, browser)
-        c.attach('__csim_workerPostMessage', ->(data) { post_back.call(data); nil })
-        # Service-worker → main-thread signals route through the thread-safe outbox (delivered by
-        # deliver_worker_messages): client.postMessage, clients.claim (set the client's controller),
-        # and a controlled fetch's respondWith result. See run_worker for the closures.
-        c.attach('__csim_swPostToClient', ->(client_id, data) { sw_hooks[:post_to_client]&.call(client_id, data); nil }) if sw_hooks[:post_to_client]
-        c.attach('__csim_swFocusClient',   ->(client_id)       { sw_hooks[:focus_client]&.call(client_id);       nil }) if sw_hooks[:focus_client]
-        c.attach('__csim_swNavigateClient', ->(client_id, url, nav_id) { sw_hooks[:navigate_client]&.call(client_id, url, nav_id); nil }) if sw_hooks[:navigate_client]
-        c.attach('__csim_swClaim',        ->                  { sw_hooks[:claim]&.call; nil }) if sw_hooks[:claim]
-        c.attach('__csim_swSkipWaitingRequest', ->             { sw_hooks[:skip_waiting]&.call; nil }) if sw_hooks[:skip_waiting]
-        c.attach('__csim_swNoteRouterRules',    ->             { sw_hooks[:router]&.call; nil }) if sw_hooks[:router]
-        c.attach('__csim_swRaceNetwork', ->(fetch_id, realm_id, url, method) { sw_hooks[:race_network]&.call(fetch_id, realm_id, url, method); nil }) if sw_hooks[:race_network]
-        c.attach('__csim_swUnregisterRequest',  ->             { sw_hooks[:unregister]&.call; nil }) if sw_hooks[:unregister]
-        c.attach('__csim_swExtendedChanged',    ->(n)          { sw_hooks[:extended]&.call(n); nil }) if sw_hooks[:extended]
-        c.attach('__csim_swFetchRespond', ->(fetch_id, resp, realm_id) { sw_hooks[:fetch_respond]&.call(fetch_id, resp, realm_id); nil }) if sw_hooks[:fetch_respond]
-        c.attach('__csim_swFetchStream',  ->(fetch_id, kind, payload, realm_id) { sw_hooks[:fetch_stream]&.call(fetch_id, kind, payload, realm_id); nil }) if sw_hooks[:fetch_stream]
-        # Cross-isolate MessagePort channel signals (a worker/SW port endpoint + its outbound messages).
-        c.attach('__csim_workerPortPost',     ->(channel, data) { sw_hooks[:port_post]&.call(channel, data); nil }) if sw_hooks[:port_post]
-        c.attach('__csim_workerPortEndpoint', ->(channel)       { sw_hooks[:port_endpoint]&.call(channel); nil }) if sw_hooks[:port_endpoint]
-        # A worker is a SEPARATE isolate: its BroadcastChannel fan-out to the main + frame realms +
-        # other workers can't run `browser.broadcast_to_windows` inline (that would mutate the main
-        # browser's inbox from the worker thread). Route it through the thread-safe outbox instead
-        # (the shared BROWSER_HOST_FNS `__csimBroadcast` above, bound to `browser`, is overridden
-        # here). Same-worker-context delivery already happened in-VM via `_bcChannels`.
-        c.attach('__csimBroadcast', ->(name, data, _rid, origin) { broadcast_out&.call(name, data, origin); nil }) if broadcast_out
-        # Worker's timer table is independent from main's; routing the
-        # worker's `setTimersActive` through `browser.timers_active=`
-        # races the main isolate's polling? gate, dropping main-thread
-        # pending XHRs the moment the worker's queue empties. The settle
-        # loop already polls `worker_pending?` for worker thread activity.
-        c.attach('__setTimersActive', ->(_flag) { nil })
-        # `importScripts` runs a classic script at the worker's TOP-LEVEL script scope,
-        # so its top-level `const`/`let`/`class` (dispatcher.js's `const send`/`receive`)
-        # join the realm's shared global lexical environment where later code sees them.
-        # `(0, eval)` would block-scope them to the eval and they'd vanish. `c.eval` is
-        # the top-level-script path (same as the worker's own body eval).
-        c.attach('__csim_workerImportEval', ->(src) { c.eval_void(src.to_s) })
-        c.eval_void('__csim_installWorkerScope();')
-        WorkerRuntime.new(
-          eval_void_fn:      ->(s)     { c.eval_void(s.to_s) },
-          call_fn:           ->(n, *a) { c.call(n.to_s, *a) },
-          drain_microtasks:  ->        { c.perform_microtask_checkpoint },
-          drain_timers:      ->        { c.call('__drainTimers', 50) },
-          has_ready_timer:   ->        { !!c.call('__hasReadyTimer') },
-          dispose:           ->        { c.dispose rescue nil },
-          # Called from the SESSION BOUNDARY's thread, not this worker's: V8's terminate is
-          # thread-safe by design, and it is the only way to end a call that is already running.
-          terminate:         ->        { c.terminate rescue nil },
-          # A `{type: 'module'}` service worker's main script + static import graph,
-          # via V8's native module API (the same surface the main realm's
-          # eval_esm_module uses). The whole graph resolves through the root's
-          # instantiate callback (V8 calls it per unresolved edge, transitively);
-          # `fetch_import` runs on the worker's own thread and raises to fail the
-          # evaluation. Specifier resolution is PLAIN URL resolution — a worker has
-          # no document, so the page's importmap does not apply, and a bare
-          # specifier is a resolution failure per the spec.
-          eval_module_graph: lambda {|src, url, fetch_import|
-            src_text = RuntimeShared.utf8_text(src.to_s.dup)
-            handles = {}
-            root = c.compile_module(src_text, filename: url.to_s)
-            handles[url.to_s] = root
-            root.instantiate do |spec, ref|
-              s = spec.to_s
-              resolved =
-                if s.match?(%r{\A[a-z]+://}i)
-                  s
-                elsif s.start_with?('/', './', '../')
-                  URI.join((ref || url).to_s, s).to_s
-                else
-                  raise "Failed to resolve module specifier '#{s}'"
-                end
-              handles[resolved] ||= c.compile_module(RuntimeShared.utf8_text(fetch_import.call(resolved).to_s.dup), filename: resolved)
-            end
-            # Top-level await is disallowed in a service worker module ("Run Service
-            # Worker" fails the script; Chrome rejects the registration). V8's
-            # IsGraphAsync (Module#graph_async?) answers it for the WHOLE
-            # instantiated graph, which is what the spec asks: TLA hiding in an
-            # imported module fails too. Per-module `[[HasTLA]]` would name the
-            # offender but not this question — it can't see an imported module's
-            # await. This lambda serves service workers only; a dedicated module
-            # worker, where TLA is legal, would need the check parameterized.
-            raise 'Top-level await is disallowed in a service worker' if root.graph_async?
-
-            root.evaluate
-            nil
-          }
-        )
+        # (…but no hijackable fetch: a held response is delivered to a window's realm alone, so a worker's XHR goes the
+        # way every request did before one could be held — answered at once)
+        attach_host_fns(c, browser, worker_fns, except: ['rackFetchAsync'])
+        # The worker's scope, of its KIND — 'dedicated', 'shared' or 'service' — and name (worker-globals.js).
+        # (…cross-origin isolated as the context that made it is — a service worker by no document's headers: not)
+        V8Runtime.engine_call(c, 'installWorkerScope', kind, name.to_s, isolated, secure)
+        # …its blob URLs entered in its window's registry, as the page's are (`init_page_realm`).
+        V8Runtime.engine_call(c, 'setBlobWindow', browser.blob_window)
+        # …and the user agent a test set, which its navigator answers as its requests send it.
+        V8Runtime.engine_call(c, 'setUserAgent', browser.default_user_agent) if browser.default_user_agent
+        network_conditions(c, browser)
+        WorkerRuntime.new(c)
       end
     end
   end

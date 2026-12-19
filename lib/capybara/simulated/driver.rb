@@ -4,40 +4,61 @@ require 'capybara/driver/base'
 require 'capybara/server/animation_disabler'
 require 'weakref'
 require_relative 'browser'
+require_relative 'realm_window'
 require_relative 'node'
 
 module Capybara
   module Simulated
-    # User-intent `sleep(n)` from a test forwards to the active driver
-    # so any `setTimeout(n')` callbacks the user is waiting on fire on
-    # the next tick. The JS clock is otherwise wall-clock-independent
-    # for determinism; this is the bridge that lets `reload`-style
-    # specs still pace via `sleep`.
+    # A test's `sleep(n)` is time its page lives through, as a browser's
+    # does: it forwards to the driver, so any `setTimeout(n')` callbacks
+    # the test is waiting on fire. The JS clock is otherwise
+    # wall-clock-independent for determinism; this is the bridge that
+    # lets a test pace itself via `sleep`, whatever the length — a helper's
+    # `sleep(0.05)` between two looks is 50 ms of the page's.
     #
-    # Capybara's internal `sleep(retry_interval)` is 10–50 ms and
-    # doesn't represent test-author intent; forwarding it would add
-    # per-poll drain overhead. Test pacing sleeps (e.g. `sleep(0.3)`)
-    # land above the threshold.
-    USER_SLEEP_THRESHOLD_S = 0.1
+    # Capybara's own sleep between two tries of a matcher
+    # (its session's `default_retry_interval`) is not that: the page gets the
+    # step its failed try owed it (`Driver#retry_slept`) — a sleep of that
+    # length right after the matcher asked whether to try again
+    # (`Driver#wait?`), and no other.
     module SleepHook
       def sleep(seconds = nil)
         return super if seconds.nil?
+
         n = super
-        if seconds.to_f >= Capybara::Simulated::USER_SLEEP_THRESHOLD_S
-          # Broadcast to every Driver constructed on the current
-          # thread. Background threads (`MessageBus::TimerThread`,
-          # etc.) sleep too, but their Drivers — if any — were
-          # registered under a different thread, so they skip; the
-          # filter is load-bearing because rusty_racer / quickjs.rb
-          # VMs aren't thread-safe. Idle Drivers no-op
-          # (`tick_real_time` short-circuits when `@timers_active`
-          # is false), so the broadcast is cheap.
-          ms = (seconds.to_f * 1000).to_i
+        SleepHook.slept(seconds)
+        n
+      end
+
+      # What `seconds` slept on this thread is: a server's time, or a test's pacing. Called by a sleep once it is over, and
+      # by a server that models one without running it (the WPT harness's handlers' `time.sleep`, its `trickle` pipe).
+      def self.slept(seconds)
+        # (…inside a fetch whose server's time is counted, whatever its length — a script's, which lands that far after it
+        # began by, an XMLHttpRequest's, a frame navigation's: Browser#script_fetch_start, #server_timed)
+        if (slept = Thread.current.thread_variable_get(:csim_server_slept))
+          slept[:slept] += (seconds.to_f * 1000).round(3)
+          return
+        end
+        # Broadcast to every Driver constructed on the current thread. Background threads (`MessageBus::TimerThread`, etc.)
+        # sleep too, but their Drivers — if any — were registered under a different thread, so they skip; the filter is
+        # load-bearing because rusty_racer VMs aren't thread-safe. An idle Driver's clock moves all the same — the time
+        # slept passes for its page's `Date` — a step with nothing due, so the broadcast is cheap.
+        # (…the app's own, called on this thread in the middle of a fetch of that driver's, whatever its length — the server's
+        # time, which a counted fetch counts the same: Browser#server_slept_ms; to another session's, and a
+        # test's own, any time passing)
+        # (…to the microsecond, as the count is: `sleep(0.03)` is 30 ms on both)
+        # (…and a matcher's retry interval the step its failed try owed its page: Driver#retry_slept)
+        ms = (seconds.to_f * 1000).round(3)
+        if ms.positive?
           Capybara::Simulated::Driver.each_live_on_thread(Thread.current) {|d|
-            d.browser.advance_virtual_clock_ms(ms)
+            if Capybara::Simulated::Browser.in_app_call?(d)
+              d.browser.server_slept_ms(ms)
+            elsif !d.retry_slept(seconds == d.retry_interval)
+              d.browser.slept_ms(ms)
+            end
           }
         end
-        n
+        nil
       end
     end
     Kernel.prepend(SleepHook)
@@ -48,11 +69,25 @@ module Capybara
       @@live_lock = Mutex.new
       @@live      = []  # [WeakRef<Driver>] — dead refs filtered on read.
 
-      def self.each_live_on_thread(thread)
-        drivers = @@live_lock.synchronize {
+      # Every driver still live at exit is disposed — its windows', workers' and sockets' threads stopped the way a
+      # dropped session's are — before V8Runtime's sweep disposes the isolates (this hook, registered after that one,
+      # runs first). A worker's isolate disposed from the main thread while its own thread still waits on its inbox
+      # hung the process's exit.
+      at_exit do
+        drivers = @@live_lock.synchronize { @@live.filter_map {|ref| ref.__getobj__ rescue nil } }
+        drivers.each {|d| d.dispose rescue nil }
+      end
+
+      def self.live
+        @@live_lock.synchronize {
           @@live.select!(&:weakref_alive?)
           @@live.filter_map {|ref| ref.__getobj__ rescue nil }
         }
+      end
+      private_class_method :live
+
+      def self.each_live_on_thread(thread)
+        drivers = live
         # A DISPOSED driver is not live: its runtime context is gone, so calling into it raises
         # (`undefined method 'call' for nil` out of `run_loop_step`). `dispose` deregisters, but the
         # predicate is the belt — a WeakRef stays in the list until GC actually collects.
@@ -66,8 +101,24 @@ module Capybara
       # so `matchMedia` / mobile-breakpoint branches and server-side
       # UA-based mobile detection both resolve before any document
       # loads. The Browser tracks both as "defaults" so `reset!`
-      # (per-test teardown) restores them between specs.
-      def initialize(app, js_engine: nil, viewport: nil, user_agent: nil)
+      # (per-test teardown) restores them between specs. `touch: true` is a
+      # session whose pointer is a touchscreen, as Playwright's `hasTouch`
+      # emulates a phone's: `(pointer: coarse)` and nothing hovers, in the
+      # page's CSS and its `matchMedia` alike.
+      # `external_network: true` lets a request of a host the app does not serve
+      # — any kind: a page, a frame, a subresource, a worker's, a WebSocket —
+      # go to the network; by default it is a network error (Browser#dispatched).
+      # An Array of `host` / `host:port` lets those alone (a local streaming
+      # server: `['localhost:4020']`).
+      # `autoplay: true` lets a media element play with no user having interacted with the page, audible or not — as
+      # Chrome's `--autoplay-policy=no-user-gesture-required` and Firefox's `media.autoplay.default` 0 do, which the
+      # web-platform-tests' runner sets; by default an audible one's play() is rejected (media.rs `allowed_to_play`).
+      # `popup_blocking: true` turns the pop-up blocker on, as the browsers a user runs have it: a `window.open`, a
+      # `target=_blank` link's `click()` or such a form's `submit()` made with no transient activation opens nothing
+      # (navigables.rs `popup_allowed`). Off by default, as a test driver's browser is — Chrome's
+      # `--disable-popup-blocking` and Firefox's `dom.disable_open_during_load` false, which Selenium, Playwright, Cuprite
+      # and the web-platform-tests' runner all set.
+      def initialize(app, viewport: nil, user_agent: nil, touch: false, external_network: false, autoplay: false, popup_blocking: false)
         # `Capybara.disable_animation` is delivered to the real drivers by a SERVER
         # middleware (session.rb adds AnimationDisabler to the Puma stack), which
         # injects `animation-duration: 0s !important` CSS into every HTML response.
@@ -77,59 +128,99 @@ module Capybara
         # run sees, or every `await`-on-animation close path (FloatKit's menu) parks
         # on a full-length animation-fallback timer no user action waits for.
         @app             = Capybara.disable_animation ? Capybara::Server::AnimationDisabler.new(app) : app
-        @js_engine       = js_engine
+        # Capture the universal-server flag ONCE, at session construction — the WPT
+        # runner sets CSIM_LOCAL_ALL_HOSTS only while building the session, then
+        # restores it. Every window (incl. aux windows opened later) inherits this so
+        # another host's request is served by the app consistently across the whole session.
+        @all_hosts_local = ENV['CSIM_LOCAL_ALL_HOSTS'] == '1'
+        # …and the session's device, every window's: its viewport, its user agent and whether its pointer is a
+        # touchscreen.
+        @viewport        = viewport
+        @user_agent      = user_agent
+        @touch           = touch
+        @autoplay        = autoplay
+        @popup_blocking  = popup_blocking
+        # …and whether its requests may go to hosts the app does not serve (Browser#dispatched).
+        @external_network = external_network
+        # …and how many windows it has opened, each one's handle its number: no handle names two windows, a browser
+        # launched after a `quit` counting on.
+        @next_window_seq = 0
+        launch
+      end
+
+      # The session's browser, launched: its profile — cookies, caches, storage, service workers — empty, and its one
+      # window, whose isolate is built as its first page is (V8Runtime#ctx). A driver's first, and the one a driver
+      # whose browser closed is asked for next (`browser`).
+      private def launch
+        # The thread its isolates are built on and stepped from (`each_live_on_thread`) — the one that launches it.
+        @owner_thread    = Thread.current
+        # The modal handlers of the `accept_*` / `dismiss_*` blocks open, the innermost last, each with the window it is for
+        # — the current one as its block opened, by its traversable's number — the session's: whichever Browser hosts the
+        # window that raises the dialog (Browser#handle_modal, `take_modal_handler`).
+        @modal_handlers  = []
         # Cookies + localStorage are origin-shared across windows
         # (real browser semantics), so we own the jars at the Driver
         # level and inject them into every per-window Browser. Each
         # Browser still has its own sessionStorage + DOM + JS VM.
-        @cookies         = {}
-        @cookie_flags    = {}   # (host \0 name) => {secure: true} — attribute sidecar for the shared jar
-        @auth_cache      = {}
-        @local_storage   = {}
-        # Cache Storage (caches/Cache) is origin-shared like localStorage — owned at the
-        # Driver level and injected, so a service worker and every same-origin window see
-        # the same caches (partitioned by origin key within the store).
-        @cache_storage   = {}
-        # Capture the universal-server flag ONCE, at session construction — the WPT
-        # runner sets CSIM_LOCAL_ALL_HOSTS only while building the session, then
-        # restores it. Every window (incl. aux windows opened later) inherits this so
-        # cross-origin iframes eager-build consistently across the whole session.
-        @all_hosts_local = ENV['CSIM_LOCAL_ALL_HOSTS'] == '1'
+        # Cookies: the session's cookie store in the engine (cookie_jar.rs), every window's.
+        @cookie_jar      = Native.cookie_jar_new
+        # The HTTP cache: the session's — a browser profile's — every window's and worker's, kept across `reset!`
+        # (`clear_http_cache`), never another session's: a second session, of this app or another one, starts with its own.
+        @http_cache      = Native::HttpCache.new
+        # HTTP authentication: the session's entries in the engine (http_auth.rs), every window's.
+        @auth_cache      = Native.http_auth_new
+        # localStorage: the session's storage shed in the engine (storage_areas.rs), an area per origin, every window's.
+        @local_storage   = Native.storage_partition_new
+        # …and IndexedDB, Cache Storage and the system clipboard, the session's partition of the engine's registries,
+        # which a service worker and every same-origin window share — and every window and frame and the next visit the
+        # clipboard (idb_databases.rs, cache_storage.rs, system_clipboard.rs).
+        @session_partition = Native.session_partition_new
+        # …and its service workers: their registrations, jobs and clients, each of a storage key, in the engine's
+        # registry (sw_registry.rs), every window's — and the workers themselves, which one window's Browser hosts
+        # (`sw_host`).
+        @sw_partition      = Native.sw_partition_new
+        # …and how many windows it has made: each mints its contexts' ids in a space of its own (worker_host.rs `client_id`),
+        # and is known by its number (Browser#window_number: what the engine's registries keep a realm of it by), each
+        # window's Browser by its number as long as it is open (`browser_of_window`), and the number of the one with the
+        # system focus (`sw_window_activated`).
+        @client_spaces        = 0
+        @windows_by_number    = {}
+        @active_window_number = 0
         @browser         = build_window_browser
         @browser.window_handle = PRIMARY_HANDLE
-        @aux_windows     = []  # [{handle:, browser:, name:, opener:}, …]
-        # Browsers whose WINDOW closed while they still host an active service-worker
-        # registration. A registration is profile-wide state independent of the document
-        # that created it (a page registers, closes, and the SW keeps controlling
-        # navigations elsewhere), so the Browser is parked — keeping its SW worker
-        # thread + scope registry alive for sw_navigation_fetch — instead of disposed.
-        # Reclaimed by reset_windows!.
-        @sw_parked       = []
+        # The session's other windows, `{handle:, window:}` each: a window a Browser of its own hosts — its own isolate, a
+        # browsing context group of its own (a `noopener` pop-up, the driver's `open_new_window`) — or a pop-up of a
+        # Browser's browsing context group, a realm of its isolate (RealmWindow), addressed in its host.
+        @aux_windows     = []
+        # Browsers whose own window closed while windows `window.open` made in their isolates are open still: those
+        # windows' hosts, stepped with them, retired with the last (`reap_closed_windows`).
+        @hosts           = []
         @active_handle   = nil
-        @next_window_seq = 0
-        # Driver-level blob URL partition map: url => {browser:, site:}. A blob URL's
-        # storage partition is its creating context's top-level SITE; another window
-        # can resolve the blob only from the same partition (and same origin, which
-        # the blob: URL embeds). Bytes aren't copied here — they're read back from the
-        # creating Browser's own store, so this stays a light reference map.
-        @blob_partitions      = {}
-        @blob_partitions_lock = Mutex.new
-        @owner_thread    = Thread.current
+        @reaped_gens     = nil
+        @disposed        = false
         @@live_lock.synchronize { @@live << WeakRef.new(self) }
-        @browser.default_viewport   = viewport   if viewport
-        @browser.default_user_agent = user_agent if user_agent
       end
 
       private def build_window_browser
         Browser.new(@app,
                     driver:          self,
-                    js_engine:       @js_engine,
-                    cookies:         @cookies,
-                    cookie_flags:    @cookie_flags,
+                    cookie_jar:      @cookie_jar,
                     auth_cache:      @auth_cache,
                     local_storage:   @local_storage,
-                    cache_storage:   @cache_storage,
-                    all_hosts_local: @all_hosts_local)
+                    session_partition: @session_partition,
+                    sw_partition:    @sw_partition,
+                    all_hosts_local: @all_hosts_local,
+                    external_network: @external_network,
+                    http_cache:      @http_cache,
+                    client_space:    (@client_spaces += 1) == 1 ? '' : "w#{@client_spaces}-",
+                    window_number:   @client_spaces - 1).tap do |b|
+          @windows_by_number[b.window_number] = b
+          b.touch_input        = @touch
+          b.autoplay           = @autoplay
+          b.popup_blocking     = @popup_blocking
+          b.default_viewport   = @viewport   if @viewport
+          b.default_user_agent = @user_agent if @user_agent
+        end
       end
 
       # Per-test trace recording. Mirrors capybara-playwright-driver's
@@ -138,38 +229,88 @@ module Capybara
       def start_tracing(**metadata) = browser.start_trace(metadata)
 
       def stop_tracing(path: nil)
-        active = current_trace or return nil
+        active = current_trace&.resolve! or return nil
         result = path ? browser.finish_trace_to(path, active) : active
         browser.clear_trace!
         result
       end
 
-      # Which JS engine is behind this driver (`:v8` / `:quickjs`), for a trace's metadata.
-      def js_engine = browser.js_engine
-
       # The ACTIVE window's page, painted for the trace's final state (`TracePersistence`) —
       # `current_browser`, like every other user-facing read here, not the primary `browser`: a
       # test that ended inside `switch_to_window` would otherwise be handed a picture of the
-      # window it was not looking at.
-      def trace_screenshot = current_browser.trace_screenshot
+      # window it was not looking at. (…the primary's where the active window closed: the test ended on none)
+      def trace_screenshot = (active_browser || @browser).trace_screenshot
 
+      # (…none of a closed browser's: asked of every live driver as each test ends, which launches none to answer)
       def tracing?      = !current_trace.nil?
-      def current_trace = browser.trace || browser.pending_trace
+      def current_trace = (@browser.trace || @browser.pending_trace unless @disposed)
 
-      attr_reader :browser
+      # The session's primary window's Browser — launched anew where the last one closed (`quit`, `dispose`), as
+      # Selenium's and Cuprite's drivers launch theirs when next asked for one: a closed browser stays closed, no window,
+      # isolate or clock of its own, until a command needs one — every one that addresses a page or a window (`browser`,
+      # `current_browser`, `window_browser!`, `window_handles`, `open_new_window`, `run_event_loop_frame`), none that only
+      # ends something (`reset!`, a switch back to the top frame, `close_window`) or asks what a closed browser answers
+      # as well (`tracing?`, `trace_screenshot`). The steps a Browser asks of its driver (`window_browsers`, `window_browser`,
+      # `sw_host`, `window_gone`) launch none: they run as it closes.
+      def browser
+        relaunch_closed
+        @browser
+      end
+      private def relaunch_closed = (launch if @disposed)
 
       # Active window's Browser. Primary by default; switches when the
       # test calls `switch_to_window(aux_handle)`. Every DOM / URL /
       # JS-touching driver method routes through here so per-window
       # state (DOM, sessionStorage, history) stays window-scoped.
+      # The active window closed — by Capybara's `Window#close`, or its own script's `close()` — every command is
+      # `no_such_window_error` until another window is switched to (Capybara::Window#close), as WebDriver's "no such
+      # window": none falls back to the primary, nor reaches the unloaded document.
       def current_browser
+        relaunch_closed
+        reap_changed_windows
+        active_browser or raise Capybara::WindowError, "Window #{@active_handle} is closed; switch to another window"
+      end
+      # The windows whose close ran let go of as the next command begins (`reap_closed_windows`) — a pop-up its script
+      # closed holding its realms, megabytes a page, no longer than that — where a window of the session changed since
+      # the last time (a host's window generation, Browser#window_realm_gen): a session of one window pays nothing.
+      private def reap_changed_windows
+        return if @aux_windows.empty?
+
+        gens = window_browsers.map {|b| [b.object_id, b.window_realm_gen] }
+        return if gens == @reaped_gens
+
+        reap_closed_windows
+        @reaped_gens = window_browsers.map {|b| [b.object_id, b.window_realm_gen] }
+      end
+      # …nil for one closed: its close run (Browser#discard_due?), or discarded.
+      private def active_browser
         return @browser unless @active_handle
-        w = @aux_windows.find {|win| win[:handle] == @active_handle }
-        w ? w[:browser] : @browser
+
+        window = @aux_windows.find {|w| w[:handle] == @active_handle }&.fetch(:window) or return
+        settle_close(window)
+        window unless window.discard_due?
+      end
+      # A window `window.open` made in a Browser's isolate whose script asked to close it, its close a task of its host's
+      # event loop due now: run, as the driver is between calls (Browser#run_due_tasks) — as a Browser's own page's close
+      # is taken as the action that asked for it ends (Browser#take_window_tasks).
+      private def settle_close(window)
+        window.host.run_due_tasks if window.is_a?(RealmWindow) && window.closing? && !window.discard_due?
       end
 
       def needs_server?       = false
       def javascript_enabled? = true
+
+      # What the app raised under any request, as a browser run's server has it (Capybara::Server::Middleware), from any
+      # thread — a service worker's fetch is its worker's — for the session to raise the first of what its `server_errors`
+      # names at its next `raise_server_error!` (capybara/simulated.rb): the first of each class, in order, so that a page
+      # raising in a loop with no navigation holds no more than that.
+      def app_raised(error) = (@app_errors ||= {})[error.class] ||= error
+
+      def take_app_errors
+        errors = @app_errors
+        @app_errors = nil
+        errors
+      end
 
       # Playwright-driver compatibility shim. Discourse's system-spec
       # `before(:each)` calls `page.driver.with_playwright_page` to
@@ -185,8 +326,38 @@ module Capybara
         yield FakePlaywrightPage.new(current_browser) if block_given?
       end
 
+      # What a browser's automation grants a page, here the session's: `clipboard-read` and `clipboard-write`, without which
+      # a script reads no clipboard and writes it only with a user activation, as in a browser.
+      #
+      #   page.driver.grant_permissions('clipboard-read', 'clipboard-write')
+      def grant_permissions(*names)
+        names.flatten.each {|name| current_browser.set_permission(name.to_s, 'granted') }
+      end
+
+      # …and back to what the browser gives a page itself.
+      def clear_permissions
+        current_browser.clear_permissions
+      end
+
       class FakePlaywrightPage
         def initialize(browser) = (@browser = browser)
+
+        # (…`pw_page.context`, a Playwright test's way to the browser: its permissions and cookies the session's, a CDP
+        # session to say what our engine has no use for — and nothing else, which raises)
+        FakeContext = Struct.new(:browser) do
+          def grant_permissions(names, **) = Array(names).each {|name| browser.set_permission(name.to_s, 'granted') }
+          def clear_permissions = browser.clear_permissions
+          def add_cookies(cookies) = browser.add_cookies(cookies)
+          def cookies(urls = nil) = browser.cookies(urls)
+          def new_cdp_session(*) = FakeCdpSession.new
+        end
+        # (…a CDP session's messages — a timezone override, a debugger — taken and answered with nothing)
+        class FakeCdpSession
+          def send_message(*, **) = {}
+          def detach = nil
+        end
+
+        def context = FakeContext.new(@browser)
         # Playwright's `page.evaluate` takes either a string expression
         # or a function literal — when given a function it calls it
         # and returns the result. The simulated driver's underlying
@@ -223,63 +394,93 @@ module Capybara
         end
       end
 
+      # A Playwright Locator: `first` and `all` pick the selector's matches by their place among the matches (`@index`),
+      # as `nth(i)` does — not by their place among their siblings, which `:nth-of-type` would.
       class FakePlaywrightLocator
-        def initialize(selector, scope = nil)
+        def initialize(selector, scope = nil, index = nil)
           @selector = selector
           @scope    = scope
+          @index    = index
         end
         def locator(child)    = FakePlaywrightLocator.new(child, self)
         def click             = node.click
         def fill(value)       = node.set(value)
         def click_via_js      = node.click
-        def count             = nodes.size
-        def first             = FakePlaywrightLocator.new("#{@selector}:first-of-type", @scope)
+        def count             = @index ? (nodes.size > @index ? 1 : 0) : nodes.size
+        def first             = FakePlaywrightLocator.new(@selector, @scope, 0)
         def text_content      = node.text
         def inner_text        = node.text
         def visible?          = node.visible?
         def hover             = node.hover
         def press(key)        = node.send_keys(key)
         def get_attribute(name) = node[name]
-        def all               = nodes.each_with_index.map {|_, i| FakePlaywrightLocator.new("#{@selector}:nth-of-type(#{i + 1})", @scope) }
+        def all               = Array.new(nodes.size) {|i| FakePlaywrightLocator.new(@selector, @scope, i) }
         private
         def session = Capybara.current_session
         def context = @scope ? @scope.send(:node) : session
-        def node    = context.find(:css, @selector)
+        def node    = @index ? context.all(:css, @selector, minimum: @index + 1)[@index] : context.find(:css, @selector)
         def nodes   = context.all(:css, @selector)
       end
-      # Dynamic wait?: only poll when there's pending timer work that
-      # real-time advancement could resolve. With no timers queued,
-      # polling can't change anything, so we fail fast via the
-      # `wait? = false` synchronize path.
-      def wait?               = current_browser.polling?
+      # Whether a matcher whose try failed tries again: while the page has work
+      # under way that could change the answer — with nothing left to run,
+      # polling changes nothing, so it fails fast via the `wait? = false`
+      # synchronize path — the sleep before the next try owing the page the
+      # time it stands for (`Browser#retry_wait?`, `#retry_slept`).
+      def wait?               = retry_asked(current_browser, :retry_wait?)
+      # …and whether a modal not raised yet still may be (`Browser#modal_wait?`), the sleep before the next look owing the
+      # page as a matcher's does.
+      private def modal_wait? = retry_asked(current_browser, :modal_wait?)
+      # (…the window asked, whose page the sleep to come may owe)
+      private def retry_asked(window, question)
+        @retry_asked_of = window
+        window.public_send(question)
+      end
+      # What Capybara sleeps between two tries of a matcher: its session's `default_retry_interval`, or the 10 ms a
+      # Capybara older than the option (3.40) sleeps.
+      def retry_interval
+        options = session_options
+        options.respond_to?(:default_retry_interval) ? options.default_retry_interval : 0.01
+      end
+      # A sleep on this driver's thread over, `matcher` one of a retry interval's length: whether it was a matcher's —
+      # of the window asked last, if it is open still — which got its page what the matcher owed it.
+      def retry_slept(matcher)
+        window, @retry_asked_of = @retry_asked_of, nil
+        window && window_browsers.include?(host_of(window)) ? window.retry_slept(matcher) : false
+      end
 
       # Run one real-cadence event-loop frame and return the loop's observable
       # state. Drives "advance the page one frame" without the full poll tick
       # `evaluate_script` would incur per read; the wpt_runner uses it to drain a
       # page to completion at browser cadence.
       #
-      # EVERY live window steps, not just the active one: an auxiliary window is a
-      # separate VM, but the cross-context orchestration the dispatcher framework
-      # builds on (a popup running an executor that polls a shared queue while the
-      # opener waits) needs those background windows to make progress autonomously.
-      # The active window's state leads; each aux window folds its progress / raf /
-      # async / nearest-timer in so the caller keeps pumping while any window works.
+      # EVERY live window steps, not just the active one — the primary too while a
+      # pop-up is the active window: an auxiliary window is a separate VM, but the
+      # cross-context orchestration the dispatcher framework builds on (a popup running
+      # an executor that polls a shared queue while the opener waits) needs those
+      # background windows to make progress autonomously. The active window's state
+      # leads; each other window folds its progress / raf / async / nearest-timer in so
+      # the caller keeps pumping while any window works. The windows a `close()` closed
+      # are discarded after (`reap_closed_windows`), none of theirs on the stack.
       def run_event_loop_frame(frame_ms)
-        state = current_browser.run_event_loop_frame(frame_ms)
+        relaunch_closed
+        reap_closed_windows
+        # (…the primary's where the active window closed: no command of the test's, which alone are refused then)
+        current = host_of(active_browser || @browser)
+        state = current.run_event_loop_frame(frame_ms)
         # Iterate a SNAPSHOT: a window's drain can open or close windows mid-loop (a
-        # popup spawning another, or window.close disposing one). Re-check each window
-        # is still open before stepping it, and isolate a per-window failure so one
-        # dead/half-torn-down VM can't abort the whole frame pump.
-        @aux_windows.dup.each do |w|
-          b = w[:browser]
-          next if b.equal?(current_browser)
-          next unless @aux_windows.include?(w)   # closed earlier this loop → skip
+        # popup spawning another). Re-check each window is still open before stepping
+        # it, and isolate a per-window failure so one dead/half-torn-down VM can't abort
+        # the whole frame pump.
+        window_browsers.each do |b|
+          next if b.equal?(current) || !window_browsers.include?(b)
+
           begin
             state = merge_frame_state(state, b.run_event_loop_frame(frame_ms))
           rescue StandardError
             next
           end
         end
+        reap_closed_windows
         state
       end
 
@@ -288,10 +489,7 @@ module Capybara
       # caller distinguishing "waiting on a worker thread" from other async channels
       # (the wpt_runner's clock-hold) sees a popup-hosted worker/SW round trip too,
       # not just the active window's.
-      def worker_drive_pending?
-        return true if current_browser.worker_drive_pending?
-        @aux_windows.any? {|w| !w[:browser].equal?(current_browser) && w[:browser].worker_drive_pending? }
-      end
+      def worker_drive_pending? = window_browsers.any?(&:worker_drive_pending?)
 
       # Fold an aux window's frame state into the running aggregate: any window that
       # progressed / has a queued rAF / has an async channel in flight keeps the
@@ -320,20 +518,36 @@ module Capybara
 
       def visit(path)          = current_browser.visit(path)
       def refresh              = current_browser.refresh
+      # (…a closed browser has nothing to reset — Capybara resets a session whose suite quit its driver all the same — and
+      # is launched for no reset, as Selenium's driver starts none for one)
       def reset!
+        return if @disposed
+
         reset_windows!
-        browser.reset!
+        @browser.reset!
       end
 
-      # Start the next fetches from a cold HTTP cache. `reset!` keeps what a persistent
-      # browser profile would — fresh `Cache-Control: immutable` responses, plus the
-      # still-fresh script / stylesheet sources and @font-face files — so a test whose
-      # app serves new bytes at a cacheable URL it already served (a stylesheet digested
-      # from a DB row that a rolled-back example reuses) asks for the cold cache a fresh
-      # Playwright / Cuprite context starts with. Process-wide: every session shares the
-      # one cache (`Capybara::Simulated.clear_http_cache` is the same call for a hook
-      # that runs before any session exists).
-      def clear_http_cache = Browser.clear_http_cache
+      # Start the next fetches from a cold HTTP cache: the session's RFC 9111 store behind `rack_fetch`, with what it keeps
+      # of its responses (http_cache.rs: script / stylesheet source, @font-face files), and the source maps. `reset!`
+      # keeps the cache, as Chrome's and Firefox's profiles keep theirs across Capybara's reset — what a response's own
+      # Cache-Control / Expires / validators allow is reused, a page Rails serves `max-age=0, must-revalidate` asked of
+      # the app again — so a test whose app serves NEW bytes at a URL it said would stay fresh (Discourse's colour-palette
+      # stylesheet, `immutable` and digested from a DB row's id + version, both reused across rolled-back examples) asks
+      # for the cold cache a fresh Playwright / Cuprite context starts with. Content-addressed caches (bytecode, parsed
+      # sheets, decoded images, font files) stay: they can't go stale. Documents already loaded keep their in-memory
+      # subresources, as a browser's per-document memory cache does — the next fetch is what hits the network.
+      def clear_http_cache
+        @http_cache.clear
+        StackResolver.clear
+        nil
+      end
+
+      # Every live session's (`Capybara::Simulated.clear_http_cache`).
+      def self.clear_http_caches
+        live.each(&:clear_http_cache)
+        StackResolver.clear
+        nil
+      end
 
       # Join every window's background app-request threads (async <img> loads,
       # keepalive fetches) without resetting anything else. The test harness calls
@@ -342,25 +556,29 @@ module Capybara
       # not interleave with a still-running background request on the same raw
       # socket — `reset!`'s drain alone runs after those hooks.
       def drain_background_requests
-        @aux_windows.each {|w| w[:browser].drain_app_request_threads rescue nil }
-        browser.drain_app_request_threads
+        window_browsers.each {|b| b.drain_app_request_threads rescue nil }
       end
 
       # Dispose every auxiliary window and return focus to the primary — a fresh
       # browsing context has no sibling windows. Disposing each aux Browser tears
       # down its worker / SSE / websocket threads and its V8 isolate eagerly; left
-      # alone they pile into V8Runtime's process-wide `@@live` set and are only
-      # reclaimed by the at_exit hook, which on a long-lived multi-file session
-      # (the WPT runner) means a slow — sometimes minutes-long — process exit. Split
+      # alone they are reclaimed by nothing until the at_exit hook (the engine
+      # roots every attached host fn — see V8Runtime's `@@live`), which on a
+      # long-lived multi-file session (the WPT runner) means a slow — sometimes
+      # minutes-long — process exit. Split
       # out of `reset!` so a caller can drop windows WITHOUT resetting the primary's
       # page state (the WPT runner rebuilds the primary itself, per file, via visit).
+      # (…a window `window.open` made in a Browser's isolate, which outlives its page's navigations, let go of in its host)
       def reset_windows!
-        @aux_windows.each {|w| w[:browser].dispose rescue nil }
+        @aux_windows.each do |w|
+          window = w[:window]
+          window.is_a?(Browser) ? (window.dispose rescue nil) : window.discard!
+        end
         @aux_windows.clear
-        @sw_parked.each {|b| b.dispose rescue nil }
-        @sw_parked.clear
+        @hosts.each {|b| b.dispose rescue nil }
+        @hosts.clear
         @active_handle = nil
-        @blob_partitions_lock.synchronize { @blob_partitions.clear }
+        sw_window_activated
       end
 
       # Full teardown of the whole driver: aux windows AND the primary browser's
@@ -368,7 +586,8 @@ module Capybara
       # per-test reset path rebuilds only its page); this is for permanently
       # DROPPING a session. A caller that nils its session without this leaks the
       # primary isolate — with its heap, canvas pixel buffers, and worker threads —
-      # into V8Runtime's process-wide `@@live` until at_exit. The WPT runner recycles
+      # until at_exit, no GC being able to reach it (V8Runtime's `@@live` explains
+      # why: the engine roots the attached host fns). The WPT runner recycles
       # the cross-origin session per `.sub.`/`.https.` file, so that leak is ~one
       # isolate per cross-origin file (hundreds over the suite); disposing here
       # incrementally is what reset_windows! already does for aux windows.
@@ -377,17 +596,44 @@ module Capybara
         @disposed = true
         # Drop out of the live registry FIRST: everything below tears down the runtime this driver
         # would be asked to step if `each_live_on_thread` still yielded it.
-        @@live_lock.synchronize { @@live.reject! {|ref| (ref.__getobj__ rescue nil).equal?(self) } }
+        @@live_lock.synchronize {
+          @@live.select!(&:weakref_alive?)
+          @@live.reject! {|ref| (ref.__getobj__ rescue nil).equal?(self) }
+        }
         reset_windows!
         @browser.dispose rescue nil
+        # …and the session's IndexedDB databases, caches and localStorage, its cookies and its HTTP authentication entries,
+        # which outlive every window but not the session.
+        Native.session_partition_clear(@session_partition)
+        Native.storage_clear(@local_storage)
+        Native.cookie_jar_clear(@cookie_jar)
+        Native.http_auth_clear(@auth_cache)
       end
 
-      # Has this driver been permanently dropped? (A `reset!` between examples does NOT set this —
-      # that rebuilds the page on a live runtime.)
+      # The browser closed — what Capybara's `Session#quit` asks of a driver that has one, and a suite's own
+      # `page.driver.quit`: every window, worker and isolate of the session's, and its profile with them, as a real
+      # driver's `quit` ends its browser's process. Capybara drops the driver it quit and builds the next; one a suite
+      # keeps launches a browser anew as it is next asked for one (`browser`). Without it `Session#quit` dropped the
+      # driver as it was: its isolate, heap and all, lived on beside the next one's until a collection happened to
+      # reach it (an Avo helper quits between examples: five isolates at a time).
+      alias quit dispose
+
+      # Whether the session has a window besides the primary (Browser#background_windows) — the common session's none.
+      # (…a Browser of its own: a window `window.open` made in this one's isolate is stepped with it)
+      def several_windows? = !@hosts.empty? || @aux_windows.any? {|w| w[:window].is_a?(Browser) }
+
+      # The session's windows' browsers — the primary's, then each auxiliary window's own, then the hosts of windows whose
+      # own closed (`@hosts`) — the isolates whose event loops step every window (a window `window.open` made in one its
+      # host's): none whose close ran, which waits only to be discarded (`reap_closed_windows`).
+      def window_browsers = [@browser] + @aux_windows.filter_map {|w| w[:window] if w[:window].is_a?(Browser) && !w[:window].discard_due? } + @hosts
+      # …the one whose event loop window `window` is stepped by: its own, or its host's.
+      private def host_of(window) = window.is_a?(RealmWindow) ? window.host : window
+
+      # Whether this driver's browser is closed. (A `reset!` between examples does NOT close it — that rebuilds the page
+      # on a live runtime.)
       def disposed? = @disposed == true
       def go_back              = current_browser.go_back
       def go_forward           = current_browser.go_forward
-      def reset_history!       = current_browser.reset_history!
       def current_url          = current_browser.current_url || ''
       def html                 = current_browser.html
       def title                = current_browser.title
@@ -395,19 +641,28 @@ module Capybara
       def response_headers     = current_browser.response_headers
       def header(name, value)  = current_browser.set_header(name, value)
 
-      def find_xpath(query, **_)
-        current_browser.find_xpath(query).map {|id| Node.new(self, id) }
-      end
+      def find_xpath(query, **_) = nodes_of(current_browser.find_xpath(query))
+      def find_css(query, **_)   = nodes_of(current_browser.find_css(query))
 
-      def find_css(query, **_)
-        current_browser.find_css(query).map {|id| Node.new(self, id) }
+      # The nodes of a find's results — the driver's and a node's scoped one (`Node#find_css`), of `browser` — each looking
+      # itself up for a few, made knowing whether it is alive for more, asked of `browser` for them all at once
+      # (`Browser#alive_among`, `ALIVE_BATCH_MIN`).
+      def nodes_of(handles, browser = current_browser)
+        return handles.map { Node.new(self, _1, browser: browser) } if handles.size < Browser::ALIVE_BATCH_MIN
+
+        alive = browser.alive_among(handles)
+        i = -1
+        handles.map { Node.new(self, _1, browser: browser, alive: alive[i += 1]) }
       end
 
       # Capybara `within_frame` / `switch_to_frame`. `frame` is the iframe
       # `Capybara::Node::Element` (its `.native` is our driver Node), or the
       # `:parent` / `:top` symbols. The block's finds + actions then route into
       # the frame's own V8 realm via the Browser's `@current_realm_id`.
+      # (…`:top` and `:parent` of a closed browser's nothing to do: it has no frame entered, and Capybara's reset asks)
       def switch_to_frame(frame)
+        return if @disposed && frame.is_a?(Symbol)
+
         target = frame.is_a?(Symbol) ? frame : frame.native.handle_id
         current_browser.switch_to_frame(target)
       end
@@ -419,174 +674,237 @@ module Capybara
       # ops route through `current_browser`. sessionStorage + DOM +
       # history + the JS VM stay per-window.
       PRIMARY_HANDLE = 'csim-window-0'
+      # Whether `browser` hosts the session's primary window — the Capybara session's own, which every later command
+      # addresses: no script closes it (Browser#script_close).
+      def primary_window?(browser) = browser.equal?(@browser)
       def current_window_handle    = @active_handle || PRIMARY_HANDLE
       def window_handles
+        relaunch_closed
+        # (…a pop-up a navigation every window's documents left planned opens — `window_opened_by` polls here:
+        # Browser#take_plans_left)
+        window_browsers.each(&:take_plans_left)
+        reap_closed_windows
         [PRIMARY_HANDLE] + @aux_windows.map {|w| w[:handle] }
       end
 
-      # All window entries (primary + aux) as `{handle:, browser:, name:, opener:}`.
+      # All window entries (primary + aux) as `{handle:, window:}`.
+      # (…none whose close ran: no window of the session reaches it, its opener's `opener` of it none — Browser#close_steps)
       private def window_entries
-        [{handle: PRIMARY_HANDLE, browser: @browser, name: '', opener: nil}] + @aux_windows
+        [{handle: PRIMARY_HANDLE, window: @browser}] + @aux_windows.reject {|w| w[:window].discard_due? }
       end
-
       # The Browser backing a handle, or nil if the window is closed/unknown.
+      # (…a window `window.open` made in a Browser's isolate its RealmWindow)
       def window_browser(handle)
-        window_entries.find {|w| w[:handle] == handle }&.fetch(:browser)
+        window_entries.find {|w| w[:handle] == handle }&.fetch(:window)
       end
 
       # Same, but for the operations that ADDRESS a window rather than probe for one: a closed or
       # unknown handle is Capybara's `WindowError`, never a silent fall back to the current window.
       def window_browser!(handle)
+        relaunch_closed
         window_browser(handle) or raise Capybara::WindowError, "Unknown window handle: #{handle}"
       end
 
-      # Open (or, by `name`, reuse) an auxiliary window. `target="_blank"`
-      # clicks and `window.open` both land here. A non-empty `name` that
-      # matches an existing window navigates that window instead of opening a
-      # new one (HTML window-name targeting); `opener_handle` records the
-      # opener so the new window's `window.opener` resolves back to it.
-      # `defer_load`: the caller will fire the new window's `load` itself, one task
-      # later, so that a handler either side registers right after `window.open()` is
-      # in place first (platform-globals' `fireAuxLoadSoon`). ONLY the JS `window.open`
-      # path does that — a `target=_blank` click or `open_new_window` hands nobody a
-      # reference to hook, so their window announces its own load like any other.
-      def open_aux_window(url = nil, name: nil, opener_handle: nil, source: nil, blob_snapshot: nil, post: nil, opener: false, referrer: nil, defer_load: false)
-        name = name.to_s
-        # A blob: URL opened from a different storage partition is forced noopener
-        # (cross-partition-navigation), overriding an explicit rel=opener — the new
-        # top-level window is the blob's own partition (so the blob still loads), but
-        # the opener relationship is severed.
-        opener = false if opener && url.to_s.start_with?('blob:') && source && cross_partition_blob?(url, source)
-        # A `<form target>` keeps its opener by default (unlike a `target=_blank`
-        # LINK, which is noopener) — resolve the opener handle from the source.
-        opener_handle ||= handle_for(source) if opener && source
-        if !name.empty? && (existing = @aux_windows.find {|w| w[:name] == name })
-          if post
-            existing[:browser].navigate_post(url, post[:body], post[:content_type], referer: referrer, initiator: source&.raw_current_url)
-          else
-            navigate_window(existing[:browser], url, source: source)
-          end
-          return existing[:handle]
+      # Open a new top-level window. `target="_blank"` clicks, a name no window has, and `window.open` land here — the
+      # engine has chosen no navigable of its browsing context group by that name already (navigables.rs `find_navigable`),
+      # and says how the window is made (`made`, its `opener`, `name` and `sandbox`: navigables.rs `new_window`). With its opener
+      # (a script's `window.open`, a hyperlink's or a form's whose noopener HTML "get an element's noopener" leaves unset —
+      # `rel=opener`, a named target), a window of `source`'s browsing context group: a realm of its isolate
+      # (`open_realm_window`), whatever its site — its opener reaching it through a WindowProxy gated by the
+      # CrossOriginProperties as a frame's is, its storage partitioned by its own top-level site (realm_location.rs
+      # `storage_key`). Without one, a browsing context group of its own: a Browser of its own, which no script of
+      # another window reaches — sandboxed as the document that opened it is, where that one's sandbox propagates to the
+      # windows it opens (HTML's popup sandboxing flag set, its every document's).
+      # (…`realm` the realm of `source`'s whose document opened it, and `activated` whether that document's window had
+      # transient activation as it chose the window, which the choice consumed: the source snapshot's of the window's
+      # own navigation, and what gives the window the system focus — the driver's own window as a user's gesture's)
+      # (…`by_script` whether web content made it — a script's `window.open`, a link's or a form's target — which a script
+      # may close, not the driver's `open_new_window`: HTML "is created by web content", its traversable's)
+      # (…`element_policy` the referrer policy the element that opened it sets — a link's `referrerpolicy`, `noreferrer`'s
+      # `no-referrer` — '' for its document's own: the engine refers by that document under it, Browser#navigation_initiator)
+      def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, element_policy: '',
+                          by_script: true, planned: false)
+        opener, name, sandbox = made.values_at('opener', 'name', 'sandbox')
+        about_blank = url.to_s.empty? || Native.about_blank_url(url.to_s)
+        # A window of its opener's browsing context group: a realm of the opener's isolate, its documents that isolate's —
+        # its initial about:blank made with it (HTML "create a new auxiliary browsing context"), and the navigation it was
+        # opened for, if any, its own: planned as a task of its event loop — a script's `open()` (`planned`, the script
+        # that called it still on the stack) and a hyperlink followed alike (`open_realm_window`); a form's submission,
+        # which opens it for none (Browser#open_form_window), planned there by the engine. None where the isolate made
+        # no realm for it.
+        if opener && source
+          return open_realm_window(
+            source,
+            url.to_s,
+            name:            name.to_s,
+            opener_realm:   realm.to_i,
+            planned:        planned,
+            element_policy: element_policy,
+            activated:      activated
+          )
         end
         @next_window_seq += 1
         handle = "csim-window-#{@next_window_seq}"
         aux = build_window_browser
-        aux.defer_window_load = defer_load
         aux.window_handle = handle
-        # Register BEFORE visiting: the opened document's own boot scripts read
-        # `window.opener`, which resolves through this entry — so the entry
-        # (with its opener) must exist before `visit` runs those scripts.
-        @aux_windows << {handle: handle, browser: aux, name: name, opener: opener_handle}
-        if url && !url.empty?
+        aux.window_name = name.to_s
+        aux.traversable.by_web_content = by_script
+        aux.traversable.popup_sandbox = sandbox.to_i
+        @aux_windows << {handle: handle, window: aux}
+        # (…another window of the session now, which may resolve the URLs the others made before it: their bytes entered in
+        # the registry, for its workers' threads to read — Browser#partition_blob)
+        window_browsers.each {|b| b.fill_blob_markers unless b.equal?(aux) }
+        # Its initial about:blank, made with it (HTML "create a new top-level traversable"), firing no load — and the
+        # navigation it was opened for, if any, planned: a task of the window's own that its event loop takes once this
+        # one's script is done (Browser#take_window_tasks), its document parsed, its scripts run and its load fired there,
+        # as any of its navigations' are (HTML "window open steps": "navigate" the new navigable) — a
+        # `<form target=_blank method=post>`'s a POST carrying its form's document's origin, a blob: URL's the blob of the
+        # click-time snapshot (a link's whose URL its page may revoke first) or of the source's store, the source's
+        # document its initiator either way. (…an about:blank one's none: the initial document at its URL — HTML's "URL
+        # and history update steps" in its place)
+        aux.open_initial_document(about_blank && !url.to_s.empty? ? url.to_s : 'about:blank')
+        # (…and the window manager's focus: the new window's where a user's gesture opened it, the other isolates' windows
+        # losing it — else it stays where it was, the new window's documents without it; focus_update.rs `windowOpened`
+        # decides it so for a window of the opener's isolate)
+        if activated
+          window_browsers.map {|b| host_of(b) }.uniq.each {|b| b.lose_system_focus unless b.equal?(aux) }
+        else
+          aux.lose_system_focus
+        end
+        unless about_blank
+          plan = {
+            source:          source,
+            initiator_realm: realm,
+            element_policy:  element_policy,
+            user_activated:  activated
+          }
           if post
-            # A `<form target=_blank method=post>` loads the new window via POST,
-            # carrying the opener's URL as referrer (unless rel=noreferrer → '').
-            aux.navigate_post(url, post[:body], post[:content_type], referer: referrer, initiator: source&.raw_current_url)
-          # A blob: URL isn't rack-navigable and its bytes live in the OPENER's
-          # isolate — load the document directly from a click-time snapshot (a
-          # deferred target=_blank nav may revoke the URL first) or, failing that,
-          # the opener's blob store.
-          elsif !(url.to_s.start_with?('blob:') && load_blob_into_window(aux, url, source, snapshot: blob_snapshot))
-            # A form submission carries a referrer (the opener's URL) unless the
-            # form opted out via rel=noreferrer (referrer: '').
-            # The OPENER's document is the navigation initiator — it seeds the popup
-            # load's Sec-Fetch-Site (the SameSite cookie gate reads it).
-            # The OPENER's document is the navigation initiator — it seeds the popup
-            # load's Sec-Fetch-Site (the SameSite cookie gate reads it). raw_current_url:
-            # the ticking `current_url` must not run re-entrantly inside window.open.
-            aux.visit(url, referer: referrer, initiator: source&.raw_current_url)
+            post_window(aux, url, post, **plan)
+          else
+            blob = {bytes: blob_snapshot['bytes'], type: blob_snapshot['type'].to_s} if blob_snapshot.is_a?(Hash) && blob_snapshot['bytes']
+            navigate_window(aux, url, blob: blob, **plan)
           end
         end
         handle
-      rescue StandardError => e
-        # Aux window URL-load failure (binary content, network error, …)
-        # shouldn't tear down the test — the handle is already recorded so
-        # `window_opened_by` succeeds; within_window assertions on
-        # `current_url` may still pass through whatever `visit` managed to set
-        # before raising.
-        warn "[csim] open_aux_window(#{url.inspect}) raised: #{e.class}: #{e.message[0, 200]}"
-        handle
       end
 
-      # ── JS-facing window routing (called via Browser host fns) ──────
-      # Each window is a separate Browser/VM, so a cross-window reference is a
-      # proxy that forwards here; the Driver routes to the target Browser.
+      # A new window of `host`'s browsing context group, opened by the document of its realm `opener_realm`, in its
+      # isolate: its initial about:blank of its creator's origin and base URL, named `name` — at `url` where that is
+      # about:blank or none (Browser#initial_document_at), its initial about:blank still — or, opened for another, that
+      # navigation, by the same document, its source snapshot's activation `activated`: planned for the window, which its event loop takes as a task of its own
+      # (Browser#consume_pending_window_nav) — HTML's window open steps and "follow the hyperlink" both "navigate" the
+      # navigable they chose, the rest of which runs in parallel: what the opener queued before it comes first, a zero
+      # timer its click handler set before the new document's script (Chrome 158 and Firefox 159: rvw `L01`, `L05`,
+      # `K02`) — a `blob:` URL's of the blob its plan takes as it is made, the click's (blob_urls.rs `navigation_blob`), a
+      # `javascript:` URL's run as the window's own task (location_navigation.rs `navigateFrom`) — under the referrer policy a
+      # hyperlink set (`element_policy`), a script's `open()` its document's. Its handle returned, nil where the isolate
+      # made no realm for it.
+      private def open_realm_window(host, url, name:, opener_realm:, planned:, element_policy:, activated:)
+        realm = host.open_window_realm(name: name, opener_realm_id: opener_realm)
+        return unless realm
 
-      # `window.open(url, name)` from the `opener` window's JS. Resolves the URL
-      # against the opener's document and records the opener relationship.
-      def open_window_from_js(opener_browser, url, name, opener_realm_id = 0, about_base = nil, about_origin = nil)
-        resolved = url.to_s.empty? ? nil : opener_browser.resolve_document_url(url)
-        # Opening a blob: URL whose storage partition differs from the opener's
-        # top-level site is forced NOOPENER (cross-partition-navigation): the new
-        # auxiliary window is its own top-level context in the blob's partition, so the
-        # blob still loads — but there is no opener relationship and `window.open`
-        # returns null. Same-partition keeps the normal opener.
-        if resolved.to_s.start_with?('blob:') && cross_partition_blob?(resolved, opener_browser)
-          open_aux_window(resolved, name: name, source: opener_browser)   # no opener_handle ⇒ window.opener null
-          return nil                                                      # window.open(...) === null
+        window = add_realm_window(host, realm)
+        if url.empty? || Native.about_blank_url(url)
+          host.initial_document_at(realm, url)
+        else
+          host.plan_window_realm_navigation(realm, url, opener_realm, activated == true, planned ? '' : element_policy.to_s)
         end
-        # Same-origin window → a realm in the opener's isolate (shared heap); the
-        # returned realm-id context becomes a native WindowProxy on the JS side, so
-        # cross-window scripting/adoption need no cross-isolate RPC. The opener's realm
-        # id wires the popup's window.opener. Falls through to the separate-VM aux path
-        # (cross-origin, or a URL we don't yet realm-load).
-        if (rid = opener_browser.open_window_realm(resolved, name: name, opener_realm_id: opener_realm_id, about_base: about_base, about_origin: about_origin))
-          return rid
-        end
-        open_aux_window(resolved, name: name, opener_handle: handle_for(opener_browser), source: opener_browser, defer_load: true)
+        window.window_handle
       end
 
-      # The storage-partition site a blob: URL was created in (its creator's top-level
-      # site), or nil for an unknown / revoked / unpartitioned URL.
-      def blob_partition_site_of(url)
-        e = @blob_partitions_lock.synchronize { @blob_partitions[url.to_s] }
-        e && e[:site]
+      # A window `window.open` made in `host`'s isolate whose navigation response, at `url`, needs a browsing context group
+      # switch (navigation_fetch.rs `CoopEnforcement`): the browsing context it was discarded — its document unloaded, the
+      # opener's WindowProxy of it `closed`, its own `opener` none — and the window a new browsing context of a group of its
+      # own, a Browser of its own: its handle the same, its name, its sandboxing and its session history kept — the entry
+      # the navigation committed in it — the document it makes the response's (`response` its status and headers, `body`,
+      # `made` the request's Referer, the blob a `blob:` URL's is made of). HTML "obtain a browsing context to use for a
+      # navigation response".
+      def move_window_to_new_group(host, realm, url, response, body, made)
+        entry = @aux_windows.find {|w| w[:window].is_a?(RealmWindow) && w[:window].host.equal?(host) && w[:window].realm == realm } or return
+        aux = build_window_browser
+        aux.window_handle = entry[:handle]
+        # (…its traversable the window's still — its session history, its name, its session storage, the sandboxing its
+        # documents are made with: a switch replaces the browsing context, not the traversable — the Browser's from now on)
+        traversable = host.hand_over_window_traversable(realm) || aux.traversable
+        traversable.by_web_content = true
+        host.close_window_realm(entry[:window].key)
+        entry[:window] = aux
+        window_browsers.each {|b| b.fill_blob_markers unless b.equal?(aux) }
+        aux.adopt_navigation_response(url, response, body, made, traversable: traversable)
+        nil
+      end
+
+      # A window `window.open` made in `host`'s isolate, its first document's realm `realm` — the key it is known by after
+      # (RealmWindow) — a window of the session from now on, with a handle of its own. (…its opener the engine's to know:
+      # navigables.rs `window_opener`)
+      private def add_realm_window(host, realm)
+        window = RealmWindow.new(host, realm)
+        window.window_handle = "csim-window-#{@next_window_seq += 1}"
+        @aux_windows << {handle: window.window_handle, window: window}
+        window
+      end
+
+      # `window.open` from the JS of `source`'s realm `realm`, which chose a new window (platform-globals.js
+      # `openNewWindow`), `made` as the engine says (navigables.rs `windowOpen`) — at its `url`, the one the call parsed
+      # ('' for none): the window a realm of its isolate — its number returned, which the script's `open()` hands out as
+      # a WindowProxy of that realm, its navigation, if any, planned as a task of its own — or, without its opener, a
+      # Browser of its own, nil returned: `window.open` returns null, its about:blank document a new opaque origin, not
+      # the opener's. (…its navigation referred by the calling document, under `element_policy`: `noreferrer`'s, or '')
+      def open_script_window(source, made, realm:, element_policy:)
+        handle = open_aux_window(
+          made['url'].to_s,
+          made:           made,
+          source:         source,
+          realm:          realm,
+          activated:      made['activated'] == true,
+          element_policy: element_policy,
+          planned:        true
+        )
+        window = window_browser(handle)
+        # (…its content area the size its features asked for, the default's for a dimension they left at 0)
+        size = made['size']
+        window.set_viewport(size[0] || window.viewport_width, size[1] || window.viewport_height) if size && window
+        window.realm if window.is_a?(RealmWindow)
+      end
+
+      # The Browser whose window's registry is number `window` — the window a blob URL's
+      # maker is in — among the open and the primary.
+      private def browser_of_blob_window(window)
+        window_browsers.find {|b| b.blob_window == window }
+      end
+      # Whether a window of this session other than `browser`'s is open (Browser#blob_shared?).
+      def other_windows?(browser)
+        window_browsers.any? {|b| !b.equal?(browser) }
       end
 
       # Is this blob: URL in a different storage partition than `accessor`'s top-level
       # site? Unknown blobs (no entry) are treated as same-partition (no extra gating
       # beyond the existing same-origin behaviour).
-      def cross_partition_blob?(url, accessor)
-        site = blob_partition_site_of(url)
-        !site.nil? && site != accessor.blob_partition_site
+      # (…`accessor` a window of this session, the document of whose realm `realm` asks: blob_registry.rs)
+      def cross_partition_blob?(url, accessor, realm = 0)
+        Native.blob_registry_cross_partition?(accessor.blob_window, url.to_s, accessor.blob_partition_site(realm))
       end
 
       # Resolve a blob: URL's bytes from whichever Browser created it (the bytes live
       # in the creator's isolate, not necessarily the navigator's). Used to load a blob
       # document into a TOP-LEVEL window (window.open / a window navigation): that new
       # context is the blob's own partition, so no partition gate applies here — the
-      # cross-partition rule for windows is the noopener severing above, and for nested
-      # frames it is enforced at the frame-navigation site. Falls back to the
-      # accessor's own store for an unpartitioned URL (worker / legacy path).
+      # cross-partition rule for windows is the engine's noopener severing (navigables.rs `new_window`). (A nested frame
+      # resolves another window's URL only in its own partition: Browser#partition_blob.)
+      # Falls back to the accessor's own store for an unpartitioned URL (worker / legacy
+      # path).
       def blob_bytes_for(url, accessor)
-        entry = @blob_partitions_lock.synchronize { @blob_partitions[url.to_s] }
-        creator = entry ? entry[:browser] : accessor
+        maker = Native.blob_registry_maker(accessor.blob_window, url.to_s)
+        creator = (maker && browser_of_blob_window(maker)) || accessor
         creator.respond_to?(:read_blob_for_window) ? creator.read_blob_for_window(url) : nil
       end
 
-      # Record / drop a blob URL's storage partition (called by Browser#blob_register /
-      # #blob_unregister). `site` is the creating context's top-level site.
-      def register_blob_partition(url, browser, site)
-        @blob_partitions_lock.synchronize { @blob_partitions[url.to_s] = {browser: browser, site: site.to_s} }
-      end
-
-      def unregister_blob_partition(url)
-        @blob_partitions_lock.synchronize { @blob_partitions.delete(url.to_s) }
-      end
-
-      # A user `URL.revokeObjectURL(url)` from `source`. Storage-partitioned: a revoke
-      # from a different top-level site than the blob's is a NO-OP (cross-partition.https
-      # "shouldn't be revocable from a cross-partition iframe/worker"). A same-partition
-      # revoke drops the Driver entry AND invalidates the blob in the CREATOR's isolate
-      # (the blob may have been created in another window), so every window stops
-      # resolving it. Returns false when vetoed (caller leaves its local copy intact).
-      def revoke_blob_partitioned(url, source)
-        entry = @blob_partitions_lock.synchronize { @blob_partitions[url.to_s] }
-        return false if entry && entry[:site] != source.blob_partition_site
-        @blob_partitions_lock.synchronize { @blob_partitions.delete(url.to_s) }
-        creator = entry && entry[:browser]
-        creator.drop_local_blob(url.to_s) if creator && creator.respond_to?(:drop_local_blob) && !creator.equal?(source)
-        true
+      # A same-partition `URL.revokeObjectURL(url)` from `source` (Browser#blob_unregister, which let it through: the
+      # partition the registry names for it, blob_registry.rs `partition`, the revoker's) of a URL another window's
+      # context made: the blob dropped in THAT window's isolate too, so every window stops resolving it.
+      def drop_blob_in_window(window, url, source)
+        creator = browser_of_blob_window(window)
+        creator.drop_local_blob(url.to_s) if creator && !creator.equal?(source)
       end
 
       # Load a blob: document into top-level window `target`. The bytes live in
@@ -595,8 +913,8 @@ module Capybara
       # the caller falls back. A click-time `snapshot` is the navigating context's own
       # blob captured before a deferred nav could revoke it.
       private def load_blob_into_window(target, url, source, snapshot: nil)
-        data = if snapshot.is_a?(Hash) && snapshot['b64']
-          { bytes: Base64.decode64(snapshot['b64'].to_s), type: snapshot['type'].to_s }
+        data = if snapshot.is_a?(Hash) && snapshot['bytes']
+          {bytes: snapshot['bytes'], type: snapshot['type'].to_s}
         else
           blob_bytes_for(url, source)
         end
@@ -607,127 +925,54 @@ module Capybara
         false
       end
 
-      # `targetWindow.postMessage(data, targetOrigin)` — queue on the target window's
-      # Browser, tagged with the source window's handle. The targetOrigin travels with
-      # the message and gates delivery in the target VM (where its current origin is
-      # known); the sender's origin becomes the delivered event.origin.
-      def window_post_message(source_browser, target_handle, data, target_origin, sender_origin)
-        target = window_browser(target_handle) or return
-        target.enqueue_window_message(data, target_origin, sender_origin, handle_for(source_browser))
-      end
-
-      # `BroadcastChannel.postMessage` — deliver to every OTHER window's channels
-      # with the same name (same-window delivery is handled in-VM by the sender).
-      def broadcast_channel(source_browser, name, data, origin = nil)
-        # An opaque origin is unique to its own agent cluster; its key is a token ('opaque:…') minted
-        # per-realm and therefore only unique WITHIN one isolate — two unrelated opaque contexts in
-        # DIFFERENT windows could mint the same token. A BroadcastChannel never bridges two distinct
-        # opaque origins, and no opaque origin spans separate top-level windows here, so a cross-
-        # WINDOW post from an opaque origin reaches no one: drop it rather than risk a cross-isolate
-        # token collision. (Same-isolate opaque peers are reached in-VM / via enqueue_broadcast; an
-        # inherited-origin blob worker via its own inbox — neither goes through this cross-window path.)
-        return if origin.to_s.start_with?('opaque:')
-        window_entries.each do |w|
-          next if w[:browser].equal?(source_browser)
-          w[:browser].enqueue_broadcast(name, data, nil, origin)
-        end
-      end
-
-      # A localStorage change fans out to every OTHER window (localStorage spans same-origin
-      # browsing contexts). Every window shares the Driver's one `@local_storage` jar, so all
-      # windows are same-origin peers here (cross-origin storage partitioning is a separate
-      # backlog item); a nil source realm reaches each target's every realm. sessionStorage is
-      # per-context and never reaches this path.
-      def storage_broadcast(source_browser, kind, key, old, new, url)
-        window_entries.each do |w|
-          next if w[:browser].equal?(source_browser)
-          w[:browser].enqueue_storage_event(kind, key, old, new, url, nil)
-        end
-      end
-
-      # raw_: an identity read — this runs inside host-fn callbacks (a popup's boot
-      # script reading opener.location), where the ticking current_url must not re-enter.
-      def window_location(handle)        = (window_browser(handle)&.raw_current_url).to_s
-      # A cross-window property read (`win.foo` / `win.document.foo`) — read the
-      # primitive off the target window's VM.
-      def window_read(handle, prop, doc: false)
-        b = window_browser(handle) or return nil
-        b.read_property(prop, doc: doc)
-      end
-      # Cross-window remote-ref RPC: route a node/object proxy op to the window
-      # that owns the ref (handle), executing in that window's VM.
-      def fire_aux_window_load(handle)             = ((b = window_browser(handle)) && b.fire_own_window_load)
-      def window_ref_get(handle, id, prop)         = (b = window_browser(handle)) ? b.remote_ref_get(id, prop) : nil
-      def window_ref_set(handle, id, prop, value)  = ((b = window_browser(handle)) && b.remote_ref_set(id, prop, value))
-      def window_ref_call(handle, id, method, args) = (b = window_browser(handle)) ? b.remote_ref_call(id, method, args) : nil
-      def window_set_location(handle, url)
-        b = window_browser(handle) or return
-        # Per HTML, `w.location = url` parses `url` relative to the ENTRY settings
-        # object — the document of the script doing the assignment (the active
-        # window) — NOT the target window's current document. So a cross-window
-        # `w.location.href = 'resources/x.html'` resolves against the opener's
-        # base, not the aux's (which would double a shared path segment).
-        navigate_window(b, current_browser.resolve_document_url(url), source: current_browser)
-      end
-      # A cross-window `w.history.back()/forward()/go(n)`: traverse the target
-      # window's history. The opener's VM is the one executing, so a non-active
-      # target can rebuild eagerly (like `navigate_window`); an active target
-      # (e.g. `opener.history.back()` from an aux) defers to avoid tearing down
-      # the running VM mid-call. Returns true when the traversal crossed a
-      # document boundary — the JS proxy then fires the target's deferred `load`
-      # (the same deferral as `navAux`) so the restored page's `window.onload`
-      # runs after the opener's current task. False for a same-document
-      # (pushState) traversal — popstate already fired — or a no-op.
-      def window_history_go(handle, delta)
-        b = window_browser(handle) or return false
-        if b.equal?(current_browser)
-          # `opener.history.back()` targeting the active window: defer (can't
-          # rebuild the running VM mid-call) and return false — the active
-          # window's load fires through its own navigation path when the pending
-          # traversal drains, NOT via the aux-load deferral the caller would run.
-          b.history_go(delta)
-          false
-        else
-          b.history_go(delta, force: true) == :cross_document
-        end
-      end
-      def window_closed?(handle)         = window_browser(handle).nil?
-      def opener_handle_of(browser)
-        handle = handle_for(browser)
-        window_entries.find {|w| w[:handle] == handle }&.fetch(:opener)
-      end
-      private def handle_for(browser) = browser.window_handle
-
-      # Navigate an existing window. If it's the window whose JS is currently
-      # executing — a self-targeted `window.open(url, ownName)` or
-      # `someProxyToSelf.location = …` — DEFER via the location-assign queue:
-      # navigating it synchronously (`visit` → `rebuild_ctx`) would dispose the
-      # V8 context mid-call and abort the running handler. A non-active window
-      # can navigate immediately (its VM isn't on the stack).
-      private def navigate_window(browser, url, source: nil)
+      # The navigation a window of a browsing context group of its own was opened for (`open_aux_window`), by the document
+      # of `source`'s realm `initiator_realm`: HTML "navigate", whose source snapshot — the Referer, the initiator (that
+      # document — a frame's, not its page's — whose site Sec-Fetch-Site and the SameSite cookie gate measure from, of none
+      # where its origin is opaque, a sandboxed one's: Browser#navigation_initiator), the activation — is taken here, and
+      # whose navigation the window begins as a task of its own event loop (Browser#take_window_tasks), never while the
+      # script that opened it is on the stack. (…`user_activated` whether the opening document's window had transient
+      # activation as it began)
+      # A blob: URL's blob is resolved here too, in the source's blob URL store (`blob_bytes_for`), as HTML resolves a URL's
+      # blob URL entry as it is parsed: one the source revokes after still loads; none, a revoked one's, is a network error.
+      # (…`blob` the one a snapshot taken before already holds: a link's, as it was clicked)
+      private def navigate_window(browser, url, source:, initiator_realm: 0, element_policy: '', user_activated: false, blob: nil)
         return if url.nil? || url.to_s.empty?
-        # A blob: navigation loads directly from the opener's blob bytes (not
-        # rack-navigable, cross-isolate). Only when the target isn't the active
-        # window (boot rebuilds its ctx — unsafe mid-call on the running window).
-        if url.to_s.start_with?('blob:') && !browser.equal?(current_browser) &&
-           load_blob_into_window(browser, url, source)
-          return
-        end
-        if browser.equal?(current_browser)
-          browser.location_assign(url)
-        else
-          # A cross-window navigation's initiator is the SETTING window's document
-          # (seeds Sec-Fetch-Site → the SameSite cookie gate); raw_ — no re-entrant tick.
-          browser.visit(url, initiator: source&.raw_current_url)
-        end
+
+        blob ||= blob_bytes_for(url, source) if url.to_s.start_with?('blob:')
+        initiator = source.navigation_initiator(initiator_realm.to_i, element_policy)
+        browser.traversable.plan_navigation(
+          url.to_s,
+          false,
+          user_activated == true,
+          initiator,
+          blob&.fetch(:bytes),
+          blob&.fetch(:type)
+        )
       end
+
+      # …a form's submission that opened it, with a POST resource (HTML "navigate", `documentResource` a POST resource: its
+      # encoded body and content type, from the form's document's origin — the initiator's), planned likewise.
+      private def post_window(browser, url, post, source:, initiator_realm:, element_policy:, user_activated:)
+        initiator = source.navigation_initiator(initiator_realm.to_i, element_policy)
+        browser.traversable.plan_post(
+          url.to_s,
+          post[:body].to_s,
+          post[:content_type].to_s,
+          user_activated == true,
+          initiator
+        )
+      end
+      # A blob: document loaded into window `target` from the blob the navigation it was opened for resolved
+      # (`navigate_window`) — false for none.
+      def load_blob_document(target, url, bytes, type) = !bytes.nil? && load_blob_into_window(target, url, target, snapshot: {'bytes' => bytes, 'type' => type})
 
       # Capybara `Session#open_new_window(:tab)` entry point — opens at
       # `about:blank` (so `current_url`/title match a real new tab) and the
       # test then `switch_to_window` + `visit`s the real URL. We don't
       # distinguish `:tab` from `:window` (no window-chrome semantics here).
       def open_new_window(_kind = :tab)
-        open_aux_window('about:blank')
+        relaunch_closed
+        open_aux_window('about:blank', made: {'opener' => false, 'name' => '', 'sandbox' => 0}, by_script: false)
       end
       # Every window has its own viewport, so these address the window the
       # handle names — not the active one. `Capybara::Window#resize_to` on a
@@ -737,90 +982,96 @@ module Capybara
         b = window_browser!(handle)
         [b.viewport_width, b.viewport_height]
       end
+      # Capybara `Window#close`: the window closed now, the driver's own act — its document unloaded first (HTML "close a
+      # browsing context": the teardown events, pagehide+unload, this window and every nested frame, theirs first, fire
+      # while the VM still works — a nested iframe's unload keepalive beacon depends on it). The primary is the session's.
       def close_window(h)
         return if h == PRIMARY_HANDLE
-        @aux_windows.reject! {|w|
-          next false unless w[:handle] == h
-          # HTML "close a browsing context": the teardown events (pagehide+unload,
-          # this window and every nested frame, parent-first) fire while the VM
-          # still works — a nested iframe's unload keepalive beacon depends on it.
-          w[:browser].fire_document_teardown if w[:browser].respond_to?(:fire_document_teardown)
-          if w[:browser].sw_registrations_active?
-            # Still hosting a live service-worker registration — park (see @sw_parked):
-            # tear down the document-scoped machinery, retire older parked browsers
-            # whose scopes this one re-registered (the newest registration for a scope
-            # is THE registration, as in a real profile), and keep the browser alive.
-            w[:browser].park_for_service_workers!
-            retire_shadowed_parked(w[:browser])
-            @sw_parked << w[:browser]
-          else
-            drop_blob_partitions_for(w[:browser])   # don't leave entries pointing at a disposed VM
-            w[:browser].dispose rescue nil
-          end
-          true
-        }
-        @active_handle = nil if @active_handle == h
+
+        w = @aux_windows.find {|win| win[:handle] == h } or return
+        window = w[:window]
+        # (…its page asked first, as a browser's tab closing asks it: none closed where the user declines — as the window
+        # it is, its prompt answered by the block the close was asked in: `take_modal_handler`)
+        return unless window.discard_due? || closing_as(window) { window.may_close? }
+
+        window.close! unless window.discard_due?
+        discard_window(w)
       end
 
-      # Dispose parked browsers whose live scopes are ALL re-registered by `newcomer` —
-      # their registrations are replaced, so keeping the old worker would let a stale
-      # SW shadow the new one in sw_navigation_fetch. A partially-overlapping parked
-      # browser stays (its non-shadowed scopes are still the live registrations; the
-      # newest-first search below picks the newcomer for the shared ones).
-      private def retire_shadowed_parked(newcomer)
-        fresh = newcomer.sw_live_scopes
-        @sw_parked.reject! {|b|
-          scopes = b.sw_live_scopes
-          next false if scopes.empty? || !(scopes - fresh).empty?
-          drop_blob_partitions_for(b)
-          b.dispose rescue nil
-          true
-        }
+      private def closing_as(window)
+        was, @closing_as = @closing_as, [window.traversable_id, (active_browser || window).traversable_id]
+        yield
+      ensure
+        @closing_as = was
       end
 
-      # Dispose parked browsers whose service workers have all died since parking
-      # (the SW unregistered itself / closed) — nothing routes to them anymore, and
-      # each pins a whole V8 isolate until reset otherwise.
-      private def sweep_dead_parked
-        @sw_parked.reject! {|b|
-          next false if b.sw_registrations_active?
-          drop_blob_partitions_for(b)
-          b.dispose rescue nil
-          true
-        }
-      end
-
-      # The fetch-event round-trip for a controlled NAVIGATION, resolved across the whole
-      # window set: a service-worker registration is profile-wide, so the Browser hosting
-      # the controlling SW may be any window's — or a parked one whose window already
-      # closed (searched newest-parked first: a re-registered scope's newest worker is
-      # the active registration). Returns the owner's respondWith wire hash, or nil
-      # (uncontrolled → load from the network).
-      def sw_navigation_fetch(url, **kw)
-        sweep_dead_parked
-        owner = ([@browser] + @aux_windows.map {|w| w[:browser] } + @sw_parked.reverse).find {|b|
-          b.sw_controls_navigation?(url)
-        }
-        return nil unless owner
-
-        resp = owner.service_worker_navigation_fetch(url, **kw)
-        # Nobody pumps a parked browser — drop what the handler queued for its dead
-        # clients so the outbox can't grow across a long test.
-        owner.drop_dead_letter_worker_messages if @sw_parked.include?(owner)
-        resp
-      end
-
-      # Drop every blob-partition entry created by `browser` — its isolate is being
-      # disposed, so the bytes are gone and the reference must not linger (a stale
-      # entry would pin the dead Browser and route blob_bytes_for to a dead VM).
-      private def drop_blob_partitions_for(browser)
-        @blob_partitions_lock.synchronize do
-          @blob_partitions.reject! {|_url, e| e[:browser].equal?(browser) }
+      # Discard the windows whose close ran (Browser#discard_due?) — as the driver is between calls, none of their own
+      # on the stack (Browser#window_busy?) — and retire the hosts whose last window that was.
+      # (…a window `window.open` made in a Browser's isolate whose script asked to close it closed first: `settle_close`)
+      private def reap_closed_windows
+        @aux_windows.each {|w| settle_close(w[:window]) }
+        @aux_windows.select {|w| w[:window].discard_due? && !w[:window].window_busy? }.each do |w|
+          discard_window(w)
         end
+        retired, @hosts = @hosts.partition {|b| !hosts_windows?(b) }
+        retired.each {|b| retire_browser(b) }
       end
+
+      # Discard window `w`, taking it out of the session's windows: a window `window.open` made in a Browser's isolate let
+      # go of there; a Browser's retired — or, its isolate the host of windows `window.open` made in it, kept as theirs
+      # (`@hosts`): a pop-up outlives the window that opened it (Chrome and Firefox; WPT opener-closed.html), its opener
+      # none then (navigables.rs `opener_now`).
+      private def discard_window(w)
+        @aux_windows.delete(w)
+        b = w[:window]
+        return b.discard! if b.is_a?(RealmWindow)
+        if hosts_windows?(b)
+          b.destroy_page
+          return @hosts << b
+        end
+
+        retire_browser(b)
+      end
+      # Whether windows `window.open` made in Browser `b`'s isolate are open.
+      private def hosts_windows?(b) = @aux_windows.any? {|o| o[:window].is_a?(RealmWindow) && o[:window].host.equal?(b) }
+      # A Browser no window of the session is of any more: disposed. (…its service workers none: the session's are the
+      # primary window's Browser's, which no window's closing retires — Browser#sw_host)
+      private def retire_browser(b)
+        b.dispose rescue nil
+      end
+
+      # The Browser that hosts the session's service workers (Browser#sw_host) — the primary window's, which lasts as
+      # long as the session.
+      def sw_host = @browser
+      # The Browser of window number `number` (Browser#window_number), nil once it is gone (`window_gone`).
+      def browser_of_window(number) = @windows_by_number[number]
+      def window_gone(number)
+        @windows_by_number.delete(number)
+        sw_window_activated if number == @active_window_number
+      end
+      # The window with the system focus as the active one (`WindowClient.focused`: sw_registry.rs `focused`) — the
+      # primary's where the active one is gone.
+      private def sw_window_activated
+        @active_window_number = host_of(active_browser || @browser).window_number
+        @active_window_number = 0 unless @windows_by_number.key?(@active_window_number)
+        Native.sw_set_active_window(@sw_partition, @active_window_number)
+      end
+
       def switch_to_window(h)
-        window_browser!(h)   # unknown / already-closed handle → WindowError
+        relaunch_closed
+        reap_closed_windows
+        target = window_browser!(h)   # unknown / already-closed handle → WindowError
         @active_handle = (h == PRIMARY_HANDLE ? nil : h)
+        activate_window(target)
+        sw_window_activated
+      end
+      # The system focus the window switched to's, as WebDriver's "switch to window" activates it: its isolate's engine
+      # gives it to it (its Windows focused, the one that had it blurred), and every other isolate's windows lose it — only
+      # one window's documents have focus (`document.hasFocus()`).
+      private def activate_window(target)
+        here = host_of(target)
+        window_browsers.map {|b| host_of(b) }.uniq.each {|b| b.lose_system_focus unless b.equal?(here) }
+        target.take_system_focus
       end
       def resize_window_to(handle, w, h) = window_browser!(handle).set_viewport(w, h)
       # Forem's ahoy-tracking spec calls `driver.resize(w, h)` directly
@@ -856,21 +1107,28 @@ module Capybara
         unwrap(current_browser.evaluate_async_script(script, args))
       end
 
-      private def unwrap(value)
-        case value
-        when Hash
-          if (h = value['__elementHandle']) then Node.new(self, h)
-          else value.transform_values {|v| unwrap(v) }
-          end
-        when Array then value.map {|v| unwrap(v) }
-        else value
+      # A script's answer as Capybara hands it back: element handles as nodes, through hashes and arrays. One that holds
+      # itself (a Window, an object with a reference back to it) has no answer: Capybara walks it as a tree.
+      private def unwrap(value, path = nil)
+        return value unless value.is_a?(Hash) || value.is_a?(Array)
+        return Node.new(self, value['__elementHandle']) if value.is_a?(Hash) && value['__elementHandle']
+
+        # (…the containers on the way down, made at the first one: most answers are scalars)
+        path ||= {}.compare_by_identity
+        raise Capybara::Simulated::CyclicScriptResult, 'cyclic object value' if path.key?(value)
+
+        path[value] = true
+        begin
+          value.is_a?(Hash) ? value.transform_values {|v| unwrap(v, path) } : value.map {|v| unwrap(v, path) }
+        ensure
+          path.delete(value)
         end
       end
 
-      def invalid_element_errors = [Capybara::Simulated::StaleElement, Capybara::Simulated::ClickIntercepted]
+      def invalid_element_errors = [Capybara::Simulated::StaleElement, Capybara::Simulated::ClickIntercepted, Capybara::Simulated::ElementNotInteractable]
       def no_such_window_error   = Capybara::WindowError
 
-      # A real raster of the laid-out page (see js/src/paint.js), not a serialization of it: the
+      # A real raster of the laid-out page (see ext/csim_native/src/paint.rs), not a serialization of it: the
       # painter reads the same boxes every geometry query reads, so a screenshot can only show
       # what the driver already believes. `full: true` paints the whole document rather than the
       # viewport.
@@ -887,7 +1145,7 @@ module Capybara
         handle ? Node.new(self, handle) : nil
       end
 
-      # CDP-ish geolocation override (Capybara driver-level API).
+      # The session's emulated position (Capybara driver-level API; WebDriver BiDi "set emulated position data").
       #
       #   page.driver.set_geolocation(latitude: 35.6, longitude: 139.7)
       #   page.driver.set_geolocation(denied: true)  # PERMISSION_DENIED
@@ -922,19 +1180,26 @@ module Capybara
           captured = msg
           case actual_type.to_sym
           when :alert   then nil
-          when :confirm then accept
+          when :confirm, :beforeunload then accept
           when :prompt  then accept ? (with.nil? ? default_value.to_s : with.to_s) : nil
           end
         }
-        current_browser.with_modal(handler) do
+        entry = [current_browser.traversable_id, handler]
+        @modal_handlers.push(entry)
+        begin
           yield if block_given?
-          # Pump timers so a setTimeout-driven alert can land.
+          # Waited for as a matcher waits for what it looks for, so a setTimeout-driven alert can land: the page living
+          # through each sleep, for as long as it has work under way that could still raise one, up to the wait
+          # (`modal_wait?`). A page with nothing left to run raises nothing however long it is watched, so `expect {
+          # accept_alert }.to raise_error(Capybara::ModalNotFound)` on an idle page answers at once, where it sat out the
+          # whole wait (Avo's app_spec, 5 s each) — after a click too, whose page the grace of a matcher's re-read does
+          # not make raise one, where nothing the page does not show under way is left to. Asking spends the polls of an
+          # idle page, as a matcher's own would.
           timeout = (wait || Capybara.default_max_wait_time).to_f
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-          while captured.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
-            sleep 0.01
-            current_browser.send(:tick_real_time)
-          end
+          sleep retry_interval while captured.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline && modal_wait?
+        ensure
+          @modal_handlers.delete(entry)
         end
         if captured.nil?
           raise Capybara::ModalNotFound, "Unable to find modal dialog with #{text.inspect}"
@@ -944,6 +1209,16 @@ module Capybara
             "Unable to find modal dialog with #{text.inspect} (got #{captured.inspect})"
         end
         captured
+      end
+
+      # The handler of the innermost block open for the window of top-level traversable `window` — taken: none where none
+      # is (selenium's `switch_to.alert` finds the current window's dialog alone; another window's takes the default
+      # policy). A window being closed by the driver is the current one as it closes (`closing_as`), as selenium's
+      # `close_window` switches to the window it closes: its `beforeunload` prompt answered by the block that closes it.
+      def take_modal_handler(window)
+        window = @closing_as[1] if @closing_as && @closing_as[0] == window
+        at = @modal_handlers.rindex {|(tag, _)| tag == window } or return nil
+        @modal_handlers.delete_at(at)[1]
       end
 
       private def modal_text_matches?(matcher, message)

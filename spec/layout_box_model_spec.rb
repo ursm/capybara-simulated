@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 
 # The box model: padding, border and margin participate in geometry. Before this
 # the layout produced content-only boxes — a padded block measured its text and
@@ -62,13 +63,25 @@ RSpec.describe 'layout box model' do
     expect(big[3]).to be_within(1).of(23)
   end
 
+  # `contain: size | strict` sizes the box as if it had no contents at all (CSS Containment 2 §3.1), which still lay out and
+  # overflow it: Chrome and Firefox put the block below a contained 50px child at 0, and the `clear` box below a contained
+  # 50px float at its own 30px margin.
+  it 'sizes a box under size containment as if it held nothing' do
+    %w[size strict].each do |kind|
+      b = boxes(%(<div id="a" style="contain:#{kind}"><div style="height:50px"></div></div><div id="b"></div>), ['#a', '#b'])
+      expect([kind, b[0][3], b[1][1]]).to eq([kind, 0, 0])
+    end
+    f = boxes('<div id="a" style="contain:strict"><div style="float:left;width:50px;height:50px"></div></div>' \
+              '<div id="b" style="clear:left;margin-top:30px;height:5px"></div>', ['#a', '#b'])
+    expect([f[0][3], f[1][1]]).to eq([0, 30])
+  end
+
   # WHICH FACE a CSS family resolves to decides every width on the page, and
   # fontconfig makes that harder than it looks: it answers every name, so a name it
   # SUBSTITUTED (`Arial` → the metric-compatible Liberation Sans, which is what a
   # browser on the same machine draws) is indistinguishable from a name it ignored
   # unless you ask it. Getting that wrong is silent — text is simply measured in the
-  # fallback serif — so these are relationships rather than pixel figures, and hold
-  # whatever faces happen to be installed.
+  # fallback serif — so these are relationships rather than pixel figures.
   it 'resolves a font stack to the face a browser would use' do
     body = %w[Arial sans-serif serif].each_with_index.map {|f, i| %(<span id="f#{i}" style="font-family:#{f}">Wm second</span><br>) }.join +
            %(<span id="fall" style="font-family:'No Such Family XY', Arial">Wm second</span><br>) +
@@ -158,6 +171,46 @@ RSpec.describe 'layout box model' do
         })()
       JS
     end
+
+    # CSSOM-View: for a STATIC element, a td / th / table HTML ANCESTOR is an offsetParent as well — so a
+    # cell's descendant reports the cell, and a cell / caption / row reports the table, rather than skipping
+    # straight to the body. (offsetLeft is measured from that offsetParent's padding edge.)
+    it 'makes a td / table an offsetParent for its static descendants' do
+      body = <<~HTML
+        <table id="tbl" style="border-spacing:0"><caption id="cap">c</caption>
+        <tr><td id="td" style="padding:7px"><div id="in" style="width:5px;height:5px"></div></td></tr></table>
+      HTML
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [%(<body style="margin:0">#{body}</body>)]] })
+      s.visit '/'
+      expect(s.evaluate_script("document.getElementById('in').offsetParent.id")).to eq('td')
+      expect(s.evaluate_script("document.getElementById('td').offsetParent.id")).to eq('tbl')
+      expect(s.evaluate_script("document.getElementById('cap').offsetParent.id")).to eq('tbl')
+      expect(s.evaluate_script("document.getElementById('in').offsetLeft")).to eq(7)   # from the td's padding edge
+    end
+
+    # …but ONLY when the element itself is static: a POSITIONED cell ignores the td/th/table rule and reports
+    # the body (Chrome). And the rule is keyed on the HTML ELEMENT, not `display`.
+    it 'ignores the td/th/table rule for a positioned element, and keys it on the tag not the display' do
+      body = <<~HTML
+        <table style="border-spacing:0"><tr><td id="posTd" style="position:relative"></td></tr></table>
+        <div style="display:table"><div style="display:table-cell"><div id="inDcell" style="width:5px;height:5px"></div></div></div>
+        <table style="border-spacing:0"><tr><td id="tdBlock" style="display:block"><div id="inTdBlock" style="width:5px;height:5px"></div></td></tr></table>
+      HTML
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [%(<body style="margin:0">#{body}</body>)]] })
+      s.visit '/'
+      expect(s.evaluate_script("document.getElementById('posTd').offsetParent.tagName")).to eq('BODY')      # positioned → the table doesn't count
+      expect(s.evaluate_script("document.getElementById('inDcell').offsetParent.tagName")).to eq('BODY')    # display:table-cell DIV is not a <td>
+      expect(s.evaluate_script("document.getElementById('inTdBlock').offsetParent.id")).to eq('tdBlock')    # a real <td> counts even as display:block
+    end
+
+    # A `display: contents` td generates no box, so it is not in the box tree — Chrome skips it and returns the
+    # next qualifying ancestor (the table), not the box-less cell.
+    it 'skips a box-less (display:contents) td as an offsetParent' do
+      body = '<table id="tbl" style="border-spacing:0"><tr><td id="td" style="display:contents"><div id="in" style="width:5px;height:5px"></div></td></tr></table>'
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [%(<body style="margin:0">#{body}</body>)]] })
+      s.visit '/'
+      expect(s.evaluate_script("document.getElementById('in').offsetParent.id")).to eq('tbl')
+    end
   end
 
   # `overflow` clips per AXIS. After the CSS Overflow 3 computed-value rule the only box that clips
@@ -242,4 +295,366 @@ RSpec.describe 'layout box model' do
     end
   end
 
+  # clientLeft/clientTop = the used top/left border width (rounded); clientWidth/clientHeight = the padding box
+  # (border box minus borders) — EXCEPT a table box, whose clientWidth/clientHeight Blink reports as the whole
+  # border box (== offsetWidth/offsetHeight), and a border-collapse table, whose clientLeft/clientTop are the
+  # outer HALF of the collapsed border. All Chrome 137.
+  describe 'clientLeft/clientTop/clientWidth/clientHeight' do
+    def client(body, sel)
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<html><body style='margin:0'>#{body}</body></html>"]] })
+      s.visit '/'
+      s.evaluate_script(<<~JS)
+        (function () { var e = document.querySelector(#{sel.to_json});
+          return [e.clientLeft, e.clientTop, e.clientWidth, e.clientHeight]; })()
+      JS
+    end
+
+    it 'reports a block box border in clientLeft/clientTop and its padding box in clientWidth/clientHeight' do
+      expect(client('<div id="t" style="border-left:5px solid;border-top:7px solid;border-right:3px solid;border-bottom:9px solid;padding:10px;width:100px;height:20px"></div>', '#t'))
+        .to eq([5, 7, 120, 40])   # borders 5/7; client = 100+20 x 20+20
+    end
+
+    it 'reports a table box clientWidth/clientHeight as the whole border box (Blink quirk)' do
+      # separate table: border 4, cell 40x20, spacing 0 -> offsetWidth 48; clientWidth is ALSO 48, not 40.
+      expect(client('<table id="t" style="border:4px solid;border-collapse:separate;border-spacing:0"><tr><td style="width:40px;height:20px;padding:0">a</td></tr></table>', '#t'))
+        .to eq([4, 4, 48, 28])
+    end
+
+    it 'reports a collapse table clientLeft/clientTop as the outer half of the collapsed border' do
+      # table border 6 vs cells 2 -> outer half max(6,2)/2 = 3; clientWidth == offsetWidth (52).
+      expect(client('<table id="t" style="border-collapse:collapse;border:6px solid"><tr><td style="border:2px solid;width:40px;height:20px;padding:0">a</td></tr></table>', '#t'))
+        .to eq([3, 3, 52, 32])
+    end
+
+    it 'reports zero for a non-rendered element' do
+      expect(client('<div id="t" style="display:none;border:5px solid">x</div>', '#t')).to eq([0, 0, 0, 0])
+    end
+
+    it 'reports zero for a box-less (display:contents) or non-replaced inline element' do
+      # neither generates a border box, so all four metrics are 0 (Chrome) — a replaced/inline-block box does not.
+      expect(client('<div id="t" style="display:contents;border:5px solid">x</div>', '#t')).to eq([0, 0, 0, 0])
+      expect(client('<span id="t" style="border:5px solid;padding:10px">hi</span>', '#t')).to eq([0, 0, 0, 0])
+      expect(client('<span id="t" style="display:inline-block;border:5px solid;padding:10px;width:100px;height:20px">x</span>', '#t')).to eq([5, 5, 120, 40])
+    end
+  end
+
+  # A box's own min-width / max-width clamp its intrinsic width — its OUTER min/max-content contribution (CSS
+  # Sizing 3 §5.1) — so a shrink-to-fit ancestor grows to a descendant's min-width and shrinks to its max-width.
+  # Chrome 137-measured (16px monospace). Before this only a child's declared `width` reached the container.
+  describe 'a child min/max-width sizes its shrink-to-fit container' do
+    def w(body) = boxes(%(<div id="t" style="display:inline-block;font:16px monospace">#{body}</div>), ['#t']).first[2]
+
+    it 'grows an inline-block to a block child min-width' do
+      expect(w('<div style="min-width:130px">A</div>')).to eq(130)
+    end
+    it 'caps an inline-block at a block child max-width, below content' do
+      expect(w('<div style="max-width:40px">wwwwwwww</div>')).to eq(40)
+    end
+    it 'propagates a grandchild min-width through an auto child' do
+      expect(w('<div><div style="min-width:110px">A</div></div>')).to eq(110)
+    end
+    it 'grows a left float to a child min-width' do
+      x, _y, fw = boxes('<div style="width:0"><div id="t" style="float:left;font:16px monospace"><div style="min-width:120px">A</div></div></div>', ['#t']).first
+      expect(fw).to eq(120)
+    end
+  end
+
+  # A block in a VERTICAL writing mode fills its containing block along its INLINE axis (the height) and
+  # is SHRINK-TO-FIT along its BLOCK axis (the physical width) — the mirror of a horizontal block, which
+  # fills its width and fits its height to content. So its width comes from the content, then its own
+  # min/max-width (which are in its block axis and DO apply to an ordinary block) clamp it. Chrome-measured.
+  describe 'vertical writing-mode block width' do
+    def vw(style, inner = '<div style="width:40px;height:90px"></div>')
+      boxes(%(<div id="t" style="writing-mode:vertical-lr;#{style}">#{inner}</div>), ['#t']).first
+    end
+
+    it 'shrink-wraps the width to content instead of filling the container' do
+      expect(vw('')[2]).to eq(40)                        # not the ~1024 a horizontal block would fill to
+    end
+    it 'clamps the shrink-wrapped width up to min-width' do
+      expect(vw('min-width:70px')[2]).to eq(70)
+    end
+    it 'clamps the shrink-wrapped width down to max-width' do
+      expect(vw('max-width:30px')[2]).to eq(30)
+    end
+    it 'floors then caps, min-width winning content and max-width capping it' do
+      expect(vw('min-width:70px;max-width:150px')[2]).to eq(70)
+    end
+    it 'leaves an explicit width alone' do
+      expect(vw('width:200px')[2]).to eq(200)
+    end
+    it 'centres a shrink-wrapped vertical block under auto horizontal margins' do
+      x, _y, w = boxes('<div style="width:300px"><div id="t" style="writing-mode:vertical-lr;margin:0 auto"><div style="width:40px;height:90px"></div></div></div>', ['#t']).first
+      expect([x, w]).to eq([130, 40])                    # (300 - 40) / 2 = 130
+    end
+  end
+
+  # (CSS Sizing 4 §4.4: the transferred minimum over the transferred maximum, its own bounds over both. Chrome and Firefox.)
+  it 'transfers a minimum and a maximum height through a ratio to an automatic width' do
+    expect_boxes(
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;min-width:30px">ab</div></div>' =>
+        [[0, 0, 30, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;margin:auto">ab</div></div>' =>
+        [[19, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;max-width:70px">ab</div></div>' =>
+        [[0, 0, 70, 41]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;padding:3px">ab</div></div>' =>
+        [[0, 0, 88, 47]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:auto 2;min-height:41px;padding:3px;box-sizing:border-box">ab</div></div>' =>
+        [[0, 0, 76, 41]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px">abcdef</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;min-height:0">abcdef</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px;display:flex;flex-direction:column"><div class="m" style="aspect-ratio:2;min-height:41px;align-self:start">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px;display:flex;flex-direction:column"><div class="m" style="aspect-ratio:2;max-height:11px;align-self:start">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px;display:flow-root"><div class="m" style="aspect-ratio:2;max-height:11px;float:left">ab</div></div>' =>
+        [[0, 0, 19, 11]],
+      '<div style="width:60px;display:flex"><div class="m" style="aspect-ratio:2;max-height:11px;flex:1">ab</div></div>' =>
+        [[0, 0, 60, 11]],
+      '<div style="width:60px;display:flex"><div class="m" style="aspect-ratio:2;min-height:41px;flex:1">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px;position:relative;height:60px"><div class="m" style="position:absolute;left:0;right:0;aspect-ratio:2;max-height:11px">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px;position:relative;height:60px"><div class="m" style="position:absolute;left:0;right:0;aspect-ratio:2;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px;height:100px"><div class="m" style="aspect-ratio:2;max-height:11%">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11%">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;height:50%">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;width:100%">ab</div></div>' =>
+        [[0, 0, 60, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;width:fit-content">ab</div></div>' =>
+        [[0, 0, 19, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;width:max-content">ab</div></div>' =>
+        [[0, 0, 19, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;display:flex">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;display:grid">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:fit-content">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]]
+    )
+  end
+
+  # (CSS Sizing 3 §3.1, §5.1: `min-content`, `max-content` and `fit-content`, in every place a box is sized. Chrome and Firefox.)
+  it 'bounds a width by the content, where a `min-width` or a `max-width` says so' do
+    expect_boxes(
+      '<div class="m" style="max-width:max-content">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:min-content">abc de</div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="max-width:fit-content">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="min-width:max-content;width:10px">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="min-width:min-content;width:10px">abc de</div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="min-width:fit-content;width:10px">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:max-content;padding:0 5px;box-sizing:border-box">abc de</div>' =>
+        [[0, 0, 68, 22]],
+      '<div class="m" style="max-width:max-content;padding:0 5px;margin:auto">abc de</div>' =>
+        [[116, 0, 68, 22]],
+      '<div class="m" style="max-width:max-content;float:left">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:min-content;float:left;clear:both">abc de</div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="max-width:min-content;display:inline-block">abc de</div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="max-width:max-content;display:flex"><div class="m">abc</div><div class="m">de</div></div>' =>
+        [[0, 0, 48, 22], [0, 0, 29, 22], [29, 0, 19, 22]],
+      '<div class="m" style="max-width:min-content;display:flex"><div class="m">abc de</div><div class="m">de</div></div>' =>
+        [[0, 0, 48, 44], [0, 0, 29, 44], [29, 0, 19, 44]],
+      '<div class="m" style="max-width:max-content;display:grid"><div class="m">abc</div><div class="m">de</div></div>' =>
+        [[0, 0, 29, 44], [0, 0, 29, 22], [0, 22, 29, 22]],
+      '<div style="display:flex"><div class="m" style="max-width:min-content">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex"><div class="m" style="max-width:max-content;flex:1">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="display:flex"><div class="m" style="min-width:max-content;flex:0 1 5px">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="display:flex;width:30px"><div class="m" style="min-width:min-content">abc de</div><div class="m" style="min-width:max-content">abc de</div></div>' =>
+        [[0, 0, 29, 44], [29, 0, 58, 44]],
+      '<div style="display:flex;flex-direction:column"><div class="m" style="max-width:min-content">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column"><div class="m" style="max-width:max-content">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="display:grid"><div class="m" style="max-width:max-content">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="display:grid;grid-template-columns:auto 1fr"><div class="m" style="max-width:min-content">abc de</div><div class="m">x</div></div>' =>
+        [[0, 0, 29, 44], [29, 0, 271, 44]],
+      '<div style="position:relative;height:30px"><div class="m" style="max-width:max-content;position:absolute;left:0;right:0">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="position:relative;height:30px"><div class="m" style="max-width:min-content;position:absolute">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="width:40px"><div class="m" style="max-width:fit-content">abc de</div></div>' =>
+        [[0, 0, 40, 44]],
+      '<div style="width:40px"><div class="m" style="min-width:fit-content;width:5px">abc de</div></div>' =>
+        [[0, 0, 40, 44]],
+      '<div style="width:40px"><div class="m" style="min-width:max-content">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div style="float:left"><div class="m" style="max-width:min-content">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="float:left"><div class="m" style="min-width:max-content;width:10px">abc de</div></div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:max-content;width:100%">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<div class="m" style="max-width:max-content;width:200px">abc de</div>' =>
+        [[0, 0, 58, 22]],
+      '<table class="m" style="max-width:min-content;border-spacing:0"><td style="padding:0">abc de</table>' =>
+        [[0, 0, 29, 44]],
+      '<table class="m" style="width:100%;max-width:max-content;border-spacing:0"><td style="padding:0">abc de</table>' =>
+        [[0, 0, 58, 22]],
+      '<img class="m" style="max-width:max-content;width:400px;height:5px">' =>
+        [[0, 12, 0, 5]],
+      '<canvas class="m" width=20 height=20 style="max-width:max-content;width:100%"></canvas>' =>
+        [[0, 0, 20, 20]],
+      '<canvas class="m" width=20 height=20 style="min-width:max-content;width:5px"></canvas>' =>
+        [[0, 0, 20, 20]],
+      '<button class="m" style="max-width:min-content;padding:0;border:0;font:inherit">abc de</button>' =>
+        [[0, 0, 29, 44]]
+    )
+  end
+
+  # (Chrome and Firefox.)
+  it 'bounds it so in the boxes that size their content themselves, and where a ratio makes the height' do
+    expect_boxes(
+      '<div class="m" style="display:flex;height:100px;max-height:min-content"><div class="m">abc</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 29, 100]],
+      '<div style="display:flex;flex-direction:column;height:10px"><div class="m" style="min-height:min-content">abc</div><div class="m" style="min-height:0">abc</div></div>' =>
+        [[0, 0, 300, 22], [0, 22, 300, 0]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="max-width:max-content"><div class="m" style="width:50%">abc de</div></div></div>' =>
+        [[0, 0, 58, 44], [0, 0, 29, 44]],
+      '<div style="display:flex;max-width:max-content" class="m"><div class="m" style="flex:1">abc de</div><div class="m" style="flex:1">a</div></div>' =>
+        [[0, 0, 67, 44], [0, 0, 34, 44], [34, 0, 34, 44]],
+      '<div style="display:inline-flex" class="m"><div class="m" style="flex:0 1 50px;max-width:min-content">abc de</div></div>' =>
+        [[0, 0, 29, 44], [0, 0, 29, 44]],
+      '<div style="display:grid;grid-template-columns:auto auto;width:100px" class="m"><div class="m" style="min-width:max-content">abc de</div><div class="m">abc de</div></div>' =>
+        [[0, 0, 100, 44], [0, 0, 58, 44], [58, 0, 42, 44]],
+      '<div style="width:100px"><div class="m" style="max-width:max-content;width:100%;padding:10%">abc de</div></div>' =>
+        [[0, 0, 78, 42]],
+      '<div style="width:100px"><div class="m" style="max-width:fit-content;padding:10%">abc de fgh ij</div></div>' =>
+        [[0, 0, 100, 64]],
+      '<div style="width:100px"><div class="m" style="display:inline-block;max-width:max-content;width:500px">abc de fgh ij</div></div>' =>
+        [[0, 0, 125, 22]],
+      '<div style="width:100px"><div class="m" style="max-width:max-content"><div class="m" style="max-width:min-content">abc de fgh ij</div></div></div>' =>
+        [[0, 0, 29, 88], [0, 0, 29, 88]],
+      '<div style="width:100px;position:relative"><div class="m" style="max-width:fit-content;width:400px;position:absolute;left:20px">abc de fgh ij</div></div>' =>
+        [[20, 0, 80, 44]],
+      '<div style="width:100px;position:relative"><div class="m" style="max-width:fit-content;width:400px;position:absolute;left:20px;right:30px">abc de fgh ij</div></div>' =>
+        [[20, 0, 50, 88]],
+      '<table class="m" style="border-spacing:0"><caption class="m" style="max-width:min-content">ab cd</caption><td class="m" style="padding:0">abc de</table>' =>
+        [[0, 0, 58, 66], [0, 0, 19, 44], [0, 44, 58, 22]],
+      '<fieldset class="m" style="width:10px;margin:0;border:0;padding:0">abcd ef</fieldset>' =>
+        [[0, 0, 38, 44]],
+      '<div style="float:left;max-width:60px" class="m"><div class="m" style="min-width:max-content">abc de fgh</div></div>' =>
+        [[0, 0, 60, 22], [0, 0, 96, 22]],
+      '<div class="m" style="max-width:max-content;aspect-ratio:2;height:50px">a</div>' =>
+        [[0, 0, 100, 50]],
+      '<div class="m" style="max-width:max-content;aspect-ratio:2">abc de</div>' =>
+        [[0, 0, 58, 29]],
+      '<div class="m" style="max-width:max-content;contain:size;width:100px">abc de</div>' =>
+        [[0, 0, 0, 0]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:min-content;align-self:start">abc de</div></div>' =>
+        [[0, 0, 29, 14]]
+    )
+  end
+
+  # In the block axis every intrinsic-size keyword is the content's height, the height an `auto` one would have (CSS Sizing 3
+  # §3.2): a `min-height: min-content` box of a smaller declared height grows to its lines, a `max-height: max-content` one of a
+  # larger one shrinks to them — a block, an inline block, a flex item, a grid item stretched or not. Chrome's figures; Firefox
+  # takes the keywords for `auto` and `none`.
+  it 'sizes a box by its content where its min-height or max-height is a keyword' do
+    expect_boxes(
+      '<div class="m" style="width:300px"><div class="m" style="height:40px;min-height:min-content">hello<br>world<br>foo</div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="height:400px;max-height:max-content">hello<br>world<br>foo</div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="height:400px;max-height:fit-content">hello<br>world<br>foo</div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="max-height:min-content;overflow:auto;height:300px">hello<br>world</div></div>' =>
+        [[0, 0, 300, 44], [0, 0, 300, 44]],
+      '<div class="m" style="display:flex;flex-direction:column;height:300px"><div class="m" style="flex:1;max-height:min-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 300], [0, 0, 300, 44]],
+      '<div class="m" style="display:flex;flex-direction:column;height:10px"><div class="m" style="min-height:max-content;height:0">a<br>b</div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 300, 44]],
+      '<div class="m" style="display:grid;height:300px"><div class="m" style="max-height:max-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 300], [0, 0, 300, 44]],
+      '<div class="m" style="display:grid;height:10px;grid-template-rows:10px"><div class="m" style="min-height:max-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 300, 44]],
+      '<div class="m" style="width:300px"><div class="m" style="display:inline-block;height:400px;max-height:max-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 44], [0, 0, 10, 44]],
+      '<div class="m" style="width:300px"><div class="m" style="display:grid;height:400px;max-height:max-content">a<br>b</div></div>' =>
+        [[0, 0, 300, 400], [0, 0, 300, 400]],
+      '<div class="m" style="width:300px"><div class="m" style="height:400px;max-height:max-content;padding:5px;box-sizing:border-box">a<br>b</div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 300, 54]],
+      '<div class="m" style="width:300px"><div class="m" style="height:4px;min-height:fit-content;border:3px solid">a<br>b</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 300, 50]]
+    )
+  end
+
+  # A keyword `min-height` or `max-height` of a box of block children is the height they come to, which a declared height
+  # lays them out to tell all the same: Chrome's `height: 40px; min-height: min-content` block of three lines is as tall as
+  # they are, an inline-block's and a grid item's likewise. (Firefox takes the keywords for `auto` and `none`.)
+  it 'sizes a box of block children by them where its min-height or max-height is a keyword' do
+    expect_boxes(
+      '<div class="m" style="width:300px"><div class="m" style="height:40px;min-height:min-content"><div>a</div><div>b</div><div>c</div></div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="height:400px;max-height:max-content"><div>a</div><div>b</div><div>c</div></div></div>' =>
+        [[0, 0, 300, 66], [0, 0, 300, 66]],
+      '<div class="m" style="width:300px"><div class="m" style="display:inline-block;height:10px;min-height:fit-content"><div>a</div><div>b</div></div></div>' =>
+        [[0, 0, 300, 44], [0, 0, 10, 44]],
+      '<div class="m" style="display:grid;grid-template-rows:10px;width:300px"><div class="m" style="min-height:max-content"><p>a</p><p>b</p></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 300, 92]],
+      '<div class="m" style="width:300px"><div class="m" style="height:10px;min-height:max-content;padding:3px"><div>a</div><div>b</div></div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 300, 50]]
+    )
+  end
+
+  # `stretch` (and `-webkit-fill-available`) is the containing block's room less the box's margins, its border box (CSS Sizing 4
+  # §3.1: the stretch-fit size): a 400px block of `max-width: stretch` with 10px margins in 200px is 180 wide, a 20px one of
+  # `min-width: stretch` 180 too, a float, a flex item, an inline block and an out-of-flow box alike — and in a shrink-to-fit
+  # container it bounds nothing of the container's size. Chrome's figures; Firefox does not know the keyword on these.
+  it 'bounds a box by the room it is in where its min-width or max-width is stretch' do
+    expect_boxes(
+      '<div class="m" style="width:200px"><div class="m" style="max-width:stretch;width:400px;margin:0 10px">x</div></div>' =>
+        [[0, 0, 200, 22], [10, 0, 180, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="float:left;max-width:stretch;width:400px;margin:0 10px">x</div></div>' =>
+        [[0, 0, 200, 0], [10, 0, 180, 22]],
+      '<div class="m" style="display:flex;width:200px"><div class="m" style="max-width:stretch;width:400px;flex-shrink:0;margin:0 10px">x</div></div>' =>
+        [[0, 0, 200, 22], [10, 0, 180, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="max-width:-webkit-fill-available;width:400px;padding:0 5px">x</div></div>' =>
+        [[0, 0, 200, 22], [0, 0, 200, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="min-width:stretch;width:20px;margin:0 10px">x</div></div>' =>
+        [[0, 0, 200, 22], [10, 0, 180, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="min-width:stretch;width:20px;padding:0 5px;border:2px solid">x</div></div>' =>
+        [[0, 0, 200, 26], [0, 0, 200, 26]],
+      '<div class="m" style="width:200px"><div class="m" style="min-width:stretch;width:20px;padding:0 5px;box-sizing:border-box">x</div></div>' =>
+        [[0, 0, 200, 22], [0, 0, 200, 22]],
+      '<div class="m" style="width:200px"><div class="m" style="display:inline-block;max-width:stretch;width:400px">x</div></div>' =>
+        [[0, 0, 200, 22], [0, 0, 200, 22]],
+      '<div class="m" style="display:inline-block"><div class="m" style="min-width:stretch">x</div><div class="m" style="width:50px">y</div></div>' =>
+        [[0, 0, 50, 44], [0, 0, 50, 22], [0, 22, 50, 22]],
+      '<div class="m" style="width:200px;position:relative;height:50px"><div class="m" style="position:absolute;left:10px;max-width:stretch;width:400px">x</div></div>' =>
+        [[0, 0, 200, 50], [10, 0, 190, 22]],
+      # (…a length once it has its room, which no ratio makes of a height: a content keyword's is, `stretch`'s not)
+      '<div class="m" style="width:200px"><div class="m" style="aspect-ratio:1;height:50px;min-width:stretch"></div></div>' =>
+        [[0, 0, 200, 50], [0, 0, 200, 50]],
+      '<div class="m" style="width:200px"><div class="m" style="aspect-ratio:1;height:300px;max-width:stretch"></div></div>' =>
+        [[0, 0, 200, 300], [0, 0, 200, 300]],
+      '<div class="m" style="width:200px"><div class="m" style="float:left;aspect-ratio:1;height:50px;min-width:stretch"></div></div>' =>
+        [[0, 0, 200, 0], [0, 0, 200, 50]]
+    )
+  end
 end

@@ -8,16 +8,21 @@ this provides just enough of the request/response API the vendored handlers use
 .status/headers/content/writer) to run the common "echo / set headers / return
 (headers, body)" handlers faithfully.
 
-Protocol: the handler path is argv[1]; the request comes via env (WPT_METHOD,
-WPT_URL, WPT_HEADERS as JSON) + the raw body on stdin. We print one JSON metadata
-line ({"status", "headers", "body_len"}) then the raw body bytes on stdout. A
-handler exception → status 500 with the traceback as the body (the harness logs it).
+Protocol: one long-lived process serves the runner's requests in turn, over its stdin and
+stdout. A request is one JSON line ({"handler", "method", "url", "headers", "doc_root",
+"stash_dir", "body_len"}) then its raw body bytes; the answer one JSON metadata line
+({"status", "status_text", "headers", "body_len"}) then the raw body bytes. A handler
+exception → status 500 with the traceback as the body (the harness logs it). Each request
+runs as a fresh process ran it: the handler module loaded anew, and every module of the WPT
+tree it imported let go of after it and sys.path as it was, so no handler's module-level state outlives its request
+(request.server.stash, which is meant to, is file-backed per test file).
 
-Out of scope (best-effort stubs, won't pass but won't crash): request.server.stash
-(cross-request state — each call is a fresh subprocess) and deep server config.
+Out of scope (best-effort stubs, won't pass but won't crash): deep server config.
 """
 import sys
-sys.dont_write_bytecode = True   # never litter __pycache__ into the vendored WPT tree
+# Never litter __pycache__ into the vendored WPT tree: bytecode is written only under a cache prefix outside it (the
+# runner's PYTHONPYCACHEPREFIX), which caches the standard library's too.
+sys.dont_write_bytecode = sys.pycache_prefix is None
 import os, json, io, re, base64, hashlib, importlib.util, pickle, posixpath
 import time as _time_mod
 from email.utils import formatdate
@@ -157,11 +162,12 @@ class Headers:
 
 class RequestHeaders(dict):
     # A DICT SUBCLASS whose base storage is {LOWERCASED name: [values]} in first-seen order —
-    # exactly wptserve's RequestHeaders (`key = isomorphic_encode(header).lower()`), whose dict
-    # fast path (`dict(request.headers)[name][0]`, access-control-allow-lists.py) and items()
-    # therefore yield lowercase names (test-request-headers-worker reads ["referer"]). The
-    # on-the-wire ordered pairs (original case + duplicates) live in `_raw` for
-    # raw_items()/__str__ — that is where echo-headers' verbatim casing comes from.
+    # exactly wptserve's RequestHeaders (`key = isomorphic_encode(header).lower()`). Its dict fast
+    # path (`dict(request.headers)[name][0]`, access-control-allow-lists.py) and its items(), not
+    # overridden as wptserve's is not, yield lowercase names (test-request-headers-worker reads
+    # ["referer"]) each with its LIST of values (subresource.py reads `val[0]`, record-headers.py
+    # json-dumps them). The on-the-wire ordered pairs (original case + duplicates) live in `_raw`
+    # for raw_items()/__str__ — that is where echo-headers' verbatim casing comes from.
     def __init__(self, pairs):
         self._raw = [(_b(k), _b(v)) for k, v in pairs]
         for bk, bv in self._raw:
@@ -189,11 +195,6 @@ class RequestHeaders(dict):
 
     def __contains__(self, name):
         return dict.__contains__(self, _b(name).lower())
-
-    def items(self):
-        # (name, value) per distinct header — repeated values comma-joined. fetch-access-control.py does
-        # `{... for key, value in request.headers.items()}`.
-        return [(k, (v[0] if len(v) == 1 else b', '.join(v))) for k, v in dict.items(self)]
 
     def __str__(self):
         # wptserve's raw_headers stringifies to the on-the-wire header block; echo-headers.py returns
@@ -226,8 +227,8 @@ class _NullLock:
 
 
 class Stash:
-    """wptserve request.server.stash: a per-test key→value store. Each .py runs in its
-    own subprocess, so persist across them via files in WPT_STASH_DIR (the runner makes
+    """wptserve request.server.stash: a per-test key→value store. Each request runs as its
+    own process would, so persist across them via files in WPT_STASH_DIR (the runner makes
     one dir per test file and clears it between files). take() is a pop (read+remove),
     put() writes. Values are arbitrary Python objects (preflight.py stashes a dict of
     counters, other handlers a bytes flag), so they are pickled — matching wptserve,
@@ -281,6 +282,18 @@ class Server:
         self.stash = Stash(stash_path)
 
 
+# A handler that streams for good — an event stream's `while True: write(…); time.sleep(2)` (eventsource
+# message2.py) — never returns here, where its sleeps take no time and its body is buffered whole: it is cut
+# off, as a server whose client stopped waiting closes the connection, once it has slept past any test's
+# timeout or written more than any test reads. A BaseException, so a handler's own `except Exception`
+# cannot swallow it.
+class _PastTheHorizon(BaseException):
+    pass
+
+HORIZON_SECONDS = 120.0
+HORIZON_BYTES = 16 * 1024 * 1024
+
+
 class Writer:
     """wptserve response.writer: handlers that stream status/headers/body directly."""
     def __init__(self):
@@ -310,6 +323,8 @@ class Writer:
     def write(self, data):
         self.used = True
         self.body += _to_bytes(data)
+        if len(self.body) > HORIZON_BYTES:
+            raise _PastTheHorizon()
 
 
 class _H2Frame:
@@ -322,9 +337,18 @@ class _H2Frame:
 
 
 class CookieValue:
-    """wptserve request.cookies value: `.value` is the cookie's bytes."""
+    """wptserve request.cookies value: `.value` is the cookie's bytes — and, as wptserve's, it compares equal to
+    those bytes (eventsource status-reconnect.py: `request.cookies.first(name, b"") == status_code`)."""
     def __init__(self, value):
         self.value = value
+
+    def __eq__(self, other):
+        if isinstance(other, CookieValue):
+            return self.value == other.value
+        return self.value == _b(other)
+
+    def __hash__(self):
+        return hash(self.value)
 
 
 class Cookies:
@@ -343,6 +367,11 @@ class Cookies:
         return iter(self._d)
 
     def get(self, name, default=None):
+        return self._d.get(_b(name), default)
+
+    def first(self, name, default=None):
+        # wptserve's MultiDict.first: the first value for `name` (one per name here — see get_list), else `default`
+        # (eventsource reconnect-fail.py / status-reconnect.py).
         return self._d.get(_b(name), default)
 
     def get_list(self, name):
@@ -468,6 +497,11 @@ class Response:
         if httponly:             parts.append(b'HttpOnly')
         self.headers.append(b'Set-Cookie', b'; '.join(parts))
 
+    def delete_cookie(self, name, path=b'/', domain=None):
+        # wptserve's: the cookie set again empty, expired a day ago (eventsource status-reconnect.py / reconnect-fail.py).
+        import datetime as _dt
+        self.set_cookie(name, b'', path=path, domain=domain, max_age=0, expires=_dt.timedelta(days=-1))
+
 
 def _to_bytes(v):
     if v is None:
@@ -591,22 +625,31 @@ def register_wptserve_stub():
             return json.dumps(rv)
         return handler
     handlers.json_handler = json_handler
+    # wptserve's `pipes.sub(request, response)`: the response's content with its `{{GET[name]}}` / `{{headers[name]}}`
+    # tokens replaced by the request's (eventsource cors.py's cache-control run) — the tokens the runner's static
+    # `pipe=sub` also resolves; any other left as it is, so it shows up in the assertion that reads it.
+    pipes = types.ModuleType('wptserve.pipes')
+    def sub(request, response):
+        def token(m):
+            kind, name = m.group(1), m.group(2).encode('latin-1')
+            value = request.GET.first(name, b'') if kind == 'GET' else request.headers.get(name, b'')
+            return _b(value).decode('latin-1')
+        text = _to_bytes(response.content).decode('latin-1')
+        response.content = re.sub(r'\{\{(GET|headers)\[([^\]]+)\]\}\}', token, text).encode('latin-1')
+        return response
+    pipes.sub = sub
     pkg = types.ModuleType('wptserve')
     pkg.utils = utils
     pkg.handlers = handlers
+    pkg.pipes = pipes
     sys.modules['wptserve'] = pkg
     sys.modules['wptserve.utils'] = utils
     sys.modules['wptserve.handlers'] = handlers
+    sys.modules['wptserve.pipes'] = pipes
 
 
-def main():
-    handler_path = sys.argv[1]
-    method = os.environ.get('WPT_METHOD', 'GET')
-    url = os.environ.get('WPT_URL', 'http://web-platform.test/')
-    doc_root = os.environ.get('WPT_DOC_ROOT', '')
-    headers = json.loads(os.environ.get('WPT_HEADERS', '[]'))
-    body = sys.stdin.buffer.read()
-
+def handle(handler_path, method, url, headers, doc_root, body):
+    """One request: its (meta, body bytes)."""
     request = Request(method, url, headers, body, doc_root)
     response = Response()
 
@@ -614,10 +657,16 @@ def main():
     # A handler that `time.sleep`s to delay/trickle its response (delay.py, trickle.py) would block
     # the runner for REAL wall-time AND never advance the driver's VIRTUAL clock — so an async XHR's
     # timeout (also virtual) could never fire. Intercept sleep: accumulate the requested seconds and
-    # emit them as `X-Csim-Server-Delay-Ms`; the async XHR defers delivery by that many VIRTUAL ms, so
-    # a shorter x.timeout wins the race (xhr timeout cluster). The handler returns immediately.
+    # answer them as the meta's `slept`, which the runner hands the driver as the server's sleep
+    # (wpt_runner.rb `run_py_handler`, SleepHook.slept) — an async XHR's response then comes in that
+    # many VIRTUAL ms later, so a shorter x.timeout wins the race (xhr timeout cluster). The handler
+    # returns immediately.
     _accum_sleep = [0.0]
-    _time_mod.sleep = lambda s=0: _accum_sleep.__setitem__(0, _accum_sleep[0] + (float(s) if s else 0.0))
+    def _virtual_sleep(s=0):
+        _accum_sleep[0] += float(s) if s else 0.0
+        if _accum_sleep[0] > HORIZON_SECONDS:
+            raise _PastTheHorizon()
+    _time_mod.sleep = _virtual_sleep
     # wptserve runs handlers with the WPT root on sys.path, so a handler can do the
     # package-style `from cookies.resources.helpers import …` (namespace packages —
     # no __init__.py needed). Mirror that here or any such import 500s the handler.
@@ -627,7 +676,11 @@ def main():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     if callable(getattr(module, 'main', None)):
-        result = module.main(request, response)
+        try:
+            result = module.main(request, response)
+        except _PastTheHorizon:
+            # (…what it wrote by then its response, the connection closed after it)
+            result = None
     elif hasattr(module, 'handle_data') or hasattr(module, 'handle_headers'):
         # HTTP/2 frame handler (e.g. echo-content.h2.py): emulate a single-frame buffered
         # request — deliver the headers, then the whole body as one DATA frame. True
@@ -707,31 +760,53 @@ def main():
         if b'content-length' not in have:
             hdrs.append((b'Content-Length', str(len(out_body)).encode('latin-1')))
 
-    # Surface the handler's accumulated `time.sleep` as a virtual server delay (see the sleep
-    # interception above). The async XHR reads this, defers delivery, and strips it before script sees it.
-    if _accum_sleep[0] > 0:
-        hdrs.append((b'X-Csim-Server-Delay-Ms', str(int(round(_accum_sleep[0] * 1000))).encode('latin-1')))
-
     meta = {
         'status': status,
         'status_text': status_reason,
         'headers': [[k.decode('latin-1'), v.decode('latin-1')] for k, v in hdrs],
         'body_len': len(out_body),
+        'slept': _accum_sleep[0],
     }
-    sys.stdout.write(json.dumps(meta) + '\n')
-    sys.stdout.flush()
-    sys.stdout.buffer.write(out_body)
-    sys.stdout.buffer.flush()
+    return meta, out_body
+
+
+def _of_tree(module, root):
+    """Whether a module was loaded from the WPT tree (a handler's helper, or a namespace package of it)."""
+    paths = [getattr(module, '__file__', None) or ''] + list(getattr(module, '__path__', None) or [])
+    return any(p and (os.path.abspath(p) == root or os.path.abspath(p).startswith(root + os.sep)) for p in paths)
+
+
+def serve():
+    inp, out = sys.stdin.buffer, sys.stdout.buffer
+    while True:
+        line = inp.readline()
+        if not line:
+            return
+        req = json.loads(line)
+        body = inp.read(req['body_len']) if req['body_len'] else b''
+        doc_root = req.get('doc_root', '')
+        os.environ['WPT_STASH_DIR'] = req.get('stash_dir', '')
+        before, path = set(sys.modules), list(sys.path)
+        # (…stdout the protocol's: what a handler prints goes to stderr)
+        sys.stdout = sys.stderr
+        try:
+            meta, out_body = handle(req['handler'], req.get('method', 'GET'), req.get('url', 'http://web-platform.test/'),
+                                    req.get('headers', []), doc_root, body)
+        except Exception:
+            import traceback
+            out_body = traceback.format_exc().encode('utf-8')
+            meta = {'status': 500, 'headers': [['content-type', 'text/plain']], 'body_len': len(out_body)}
+        finally:
+            sys.stdout = sys.__stdout__
+            sys.path[:] = path
+            root = os.path.abspath(doc_root) if doc_root else None
+            for name in set(sys.modules) - before:
+                if name == 'wpt_handler' or (root and _of_tree(sys.modules[name], root)):
+                    del sys.modules[name]
+        out.write(json.dumps(meta).encode('utf-8') + b'\n')
+        out.write(out_body)
+        out.flush()
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except Exception:
-        import traceback
-        tb = traceback.format_exc().encode('utf-8')
-        meta = {'status': 500, 'headers': [['content-type', 'text/plain']], 'body_len': len(tb)}
-        sys.stdout.write(json.dumps(meta) + '\n')
-        sys.stdout.flush()
-        sys.stdout.buffer.write(tb)
-        sys.stdout.buffer.flush()
+    serve()

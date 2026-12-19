@@ -1,6 +1,6 @@
 require 'capybara/simulated'
-require_relative 'support/js_engine'
 require_relative 'support/session_teardown'
+require_relative 'support/poll_until'
 
 # `new FormData(form)` must mirror real-browser submission semantics:
 # the option's `value` attribute, NOT its visible text. Most apps put
@@ -89,6 +89,93 @@ RSpec.describe 'FormData "formdata" event, USV conversion, _charset_' do
     expect(result).to eq('fired' => 1, 'bubbles' => true, 'cancelable' => false, 'n1' => 'v1', 'added' => 'x')
   end
 
+  # Each field's value is the one its `value` getter returns, sanitized for its type (HTML "construct the entry list":
+  # "the value of the field element"). Chrome 2026-10-10: the same seven.
+  it "takes each field's value sanitized for its type" do
+    result = session.evaluate_script(<<~JS)
+      (function () {
+        const f = document.createElement('form');
+        f.innerHTML = '<input type=email name=e value=" a@b "><input type=number name=n value="1x">' +
+          '<input type=color name=c value="#ABCDEF"><input name=t value="a\\nb">' +
+          '<input type=range name=r min=0 max=10 value=50><input type=date name=d value="2020-13-01">' +
+          '<input type=hidden name=h value=" kept ">';
+        document.body.appendChild(f);
+        return [...new FormData(f)];
+      })()
+    JS
+    expect(result).to eq([%w[e a@b], ['n', ''], %w[c #abcdef], %w[t ab], %w[r 10], ['d', ''], ['h', ' kept ']])
+  end
+
+  # The controls an entry list takes are the form's by its form owner — the parser's form element pointer's too
+  # (`<table><form>…<input>`, foster-parented out of the form) — a detached form's its own subtree's, none in a
+  # `<datalist>`, and a disabled one only as the submitter (HTML "construct the entry list").
+  it 'takes the controls whose form owner the form is' do
+    session.execute_script(<<~JS)
+      document.body.insertAdjacentHTML('beforeend',
+        '<table><form id=t><tr><td><input name=fostered value=1></td></tr></form></table>');
+    JS
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const detached = document.createElement('form');
+        detached.innerHTML = '<input name=a value=1><datalist><input name=b value=2></datalist>' +
+          '<button name=s value=go disabled>s</button><input name=d value=3 disabled>';
+        const entries = (fd) => [...fd].map((e) => e.join('=')).join('&');
+        return [entries(new FormData(t)), entries(new FormData(detached, detached.querySelector('button')))];
+      })()
+    JS
+    expect(got).to eq(['fostered=1', 'a=1&s=go'])
+  end
+
+  # The form the document parser's form element pointer gave a control (`<table><form>…<input>`: the form no ancestor of
+  # it) is its form owner until the control, or an ancestor of it, is taken out of the form's tree — HTML's removing
+  # steps reset it, its insertion steps leave it be — whether it is put back in place, moved into a frame's document and
+  # back, or moved inside a wrapper. (A fragment's parse — `insertAdjacentHTML` — gives such a control no form owner in
+  # Chrome or Firefox: another case.) Chrome 155, the markup parsed with the page: [[true, true, true, true], nil, nil,
+  # nil, nil].
+  it 'keeps a parser-given form owner until the control leaves its form\'s tree' do
+    page = '<!DOCTYPE html><meta charset="utf-8"><body><table><form id=f><tr><td><input id=a><input id=b>' \
+           '<div id=w><input id=i></div><input id=j></td></tr></form></table><iframe id=fr srcdoc="<p>f</p>"></iframe>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|ss| ss.visit '/' }
+    s.within_frame('fr') { s.has_text?('f') }
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const f = document.getElementById('f'), [a, b, i, j] = ['a', 'b', 'i', 'j'].map((id) => document.getElementById(id));
+        const before = [a, b, i, j].map((c) => c.form === f);
+        a.parentNode.appendChild(a);
+        document.getElementById('fr').contentDocument.body.append(b);
+        document.body.append(b);
+        j.remove();
+        document.body.appendChild(document.getElementById('w'));
+        return [before, a.form, b.form, j.form, i.form];
+      })()
+    JS
+    expect(got).to eq([[true, true, true, true], nil, nil, nil, nil])
+  end
+
+  # A move (`moveBefore`) runs HTML's moving steps: "If movedNode is a form-associated element with a non-null form owner
+  # and movedNode and its form owner are no longer in the same tree, then reset the form owner of movedNode." So a
+  # parser-given owner is kept by a move within its form's tree — the control alone, or inside a moved wrapper — and lost
+  # by one into a shadow tree, which a move back out does not restore. Chrome 155 and Firefox reset it on every move,
+  # same tree or not ([nil, nil, nil, "g"]); the spec says otherwise, and the spec wins.
+  it "resets a parser-given form owner as a move takes the control out of its form's tree" do
+    page = '<!DOCTYPE html><meta charset="utf-8"><body><table><form id=f><tr><td><input id=a><input id=b>' \
+           '<div id=w><input id=i></div><input id=j></td></tr></form></table><div id=host></div><form id=g></form>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|ss| ss.visit '/' }
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const [a, b, i, j] = ['a', 'b', 'i', 'j'].map((id) => document.getElementById(id));
+        const sr = document.getElementById('host').attachShadow({ mode: 'open' });
+        document.body.moveBefore(a, null);
+        sr.moveBefore(b, null);
+        document.body.moveBefore(b, null);
+        document.body.moveBefore(document.getElementById('w'), null);
+        document.getElementById('g').moveBefore(j, null);
+        return [a, b, i, j].map((c) => c.form && c.form.id);
+      })()
+    JS
+    expect(got).to eq(['f', nil, 'f', 'g'])
+  end
+
   it 'gives a hidden _charset_ control the UTF-8 encoding name' do
     charset = session.evaluate_script(<<~JS)
       (function () {
@@ -168,7 +255,6 @@ RSpec.describe 'named-frame submit threads the constructed entry list' do
   before { session.visit '/' }
 
   it 'fires formdata once and submits the handler-appended entry' do
-    skip 'within_frame needs the V8 engine' unless CsimEngine.v8?
     session.evaluate_script("document.getElementById('f').requestSubmit()")
     expect(session.evaluate_script('window.formdataFires')).to eq(1)
     session.within_frame('resultframe') do
@@ -243,7 +329,6 @@ RSpec.describe 'named-frame form submit during parse' do
   before { session.visit '/' }
 
   it 'navigates the named iframe, leaving the top page intact' do
-    skip 'within_frame needs the V8 engine' unless CsimEngine.v8?
     # Top page must NOT have navigated to the action URL.
     expect(session).to have_current_path('/')
     expect(session).to have_css('form')
@@ -403,5 +488,135 @@ RSpec.describe 'FormData select entries (option value falls back to the collapse
       ['scr',    'AB'],
       ['nested', 'Foo Bar']
     ])
+  end
+end
+
+# FormData, generated from its IDL: its overloads told apart (a Blob's and a string's), its arguments converted
+# (USVStrings), its pair iterator Web IDL's — and its entry list a slot, which a body and a submission encode as it is,
+# whatever a page does to the iterator. The figures are headless Chrome's.
+RSpec.describe 'FormData binding' do
+  let(:app) {
+    lambda do |env|
+      if env['REQUEST_METHOD'] == 'POST'
+        [200, {'content-type' => 'text/plain'}, [env['rack.input'].read]]
+      else
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!doctype html><meta charset="utf-8">
+          <form id="f" method="post" action="/echo"><input name="a" value="1"><button id="b" name="s" value="v">go</button></form>
+        HTML
+      end
+    end
+  }
+  let(:session) { simulated_session(app) }
+  before { session.visit '/' }
+
+  it "throws Chrome's errors" do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const error = (f) => { try { f(); return 'none'; } catch (e) { return e.message; } };
+        return [
+          error(() => new FormData().append('a', 'b', 'c')),
+          error(() => new FormData(null)),
+          error(() => new FormData(document.getElementById('f'), document.createElement('div'))),
+          error(() => new FormData().append('a')),
+          error(() => new FormData().entries().next.call(new Headers().entries()))
+        ];
+      })()
+    JS
+    expect(got).to eq([
+      "Failed to execute 'append' on 'FormData': parameter 2 is not of type 'Blob'.",
+      "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
+      "Failed to construct 'FormData': The specified element is not a submit button.",
+      "Failed to execute 'append' on 'FormData': 2 arguments required, but only 1 present.",
+      'Illegal invocation'
+    ])
+  end
+
+  it 'makes its entries of a Blob a File and its strings scalar values' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const fd = new FormData(document.getElementById('f'), document.getElementById('b'));
+        const file = new File(['x'], 'n.txt');
+        fd.append('file', file);
+        fd.append('blob', new Blob(['x']));
+        fd.append('named', new Blob(['x']), 'z.bin');
+        fd.append('a\\uD800', 'b\\uDC00');
+        return [[...fd].map(([k, v]) => [k, typeof v === 'string' ? v : v.name]), fd.get('file') === file,
+                Object.prototype.toString.call(fd.entries()), FormData.length, FormData.prototype.append.length];
+      })()
+    JS
+    expect(got).to eq([
+      [%w[a 1], %w[s v], %w[file n.txt], %w[blob blob], %w[named z.bin], ["a\u{FFFD}", "b\u{FFFD}"]],
+      true, '[object FormData Iterator]', 0, 2
+    ])
+  end
+
+  it 'encodes its entry list as it is, whatever a page does to its iterator' do
+    session.execute_script(<<~JS)
+      FormData.prototype.forEach = FormData.prototype.entries = FormData.prototype[Symbol.iterator] = function () { return [][Symbol.iterator](); };
+      const fd = new FormData();
+      fd.append('k', 'v');
+      fetch('/echo', {method: 'POST', body: fd}).then((r) => r.text()).then((t) => { window.got = t; });
+    JS
+    poll_until { session.evaluate_script('window.got') }
+    expect(session.evaluate_script('window.got')).to include("name=\"k\"\r\n\r\nv\r\n")
+    session.find(:css, '#b').click
+    expect(session.text).to eq('a=1&s=v')
+  end
+
+  # (HTML "construct the entry list": a hidden `_charset_` field submits the encoding whatever its value; Chrome
+  # 2026-10-10: UTF-8)
+  it 'gives a hidden _charset_ control the encoding whatever its value' do
+    result = session.evaluate_script(<<~JS)
+      (function () {
+        const f = document.createElement('form');
+        f.innerHTML = '<input type=hidden name=_charset_ value=keep>';
+        return [...new FormData(f)];
+      })()
+    JS
+    expect(result).to eq([%w[_charset_ UTF-8]])
+  end
+end
+
+# An image button submits its selected coordinate: where a user's click selected it — the point's offset in the button,
+# from its padding edge as Chrome measures it — and the origin for a click a script made (HTML: a coordinate the user
+# "explicitly selected"; Firefox: 0,0 for any script's, Chrome 0,0 for `click()`).
+RSpec.describe 'Image button selected coordinate' do
+  let(:html) {
+    <<~HTML
+      <!doctype html><meta charset=utf-8><style>body{margin:0}</style>
+      <form action="/r"><input id=i type=image name=im style="width:40px;height:20px;border:3px solid;padding:2px;display:block;margin:10px"></form>
+    HTML
+  }
+  let(:app) {
+    lambda {|env|
+      body = env['PATH_INFO'] == '/r' ? "q=#{env['QUERY_STRING']}" : html
+      [200, {'content-type' => env['PATH_INFO'] == '/r' ? 'text/plain' : 'text/html'}, [body]]
+    }
+  }
+  let(:session) { simulated_session(app) }
+
+  it "submits the point a user's click selected" do
+    session.visit '/'
+    session.find('#i').click
+    expect(session.text).to eq('q=im.x=22&im.y=12')
+  end
+
+  it "submits the origin for a script's click" do
+    session.visit '/'
+    session.execute_script('setTimeout(() => i.click())')
+    expect(session).to have_text('q=im.x=0&im.y=0')
+  end
+
+  # (…and the origin for a key's activation, and for a submission after the user's: Chrome 155, 0,0 each)
+  it "submits the origin for a key's activation and for a later submission" do
+    session.visit '/'
+    session.find('#i').send_keys(:enter)
+    expect(session).to have_text('q=im.x=0&im.y=0')
+    session.visit '/'
+    session.execute_script("i.form.addEventListener('submit', (e) => { if (!window.once) { window.once = true; e.preventDefault(); } })")
+    session.find('#i').click
+    session.execute_script('setTimeout(() => i.form.requestSubmit(i))')
+    expect(session).to have_text('q=im.x=0&im.y=0')
   end
 end

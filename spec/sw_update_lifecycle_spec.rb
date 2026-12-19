@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
-require_relative 'support/js_engine'
 require 'rack'
 require 'json'
 require_relative 'support/session_teardown'
@@ -32,16 +31,6 @@ RSpec.describe 'Service Worker update lifecycle' do
       }
     }.to_app
   }
-
-  before { skip 'Service Worker lifecycle needs per-frame realms (V8 engine)' unless CsimEngine.v8? }
-
-  around do |example|
-    prev = ENV['CSIM_LOCAL_ALL_HOSTS']
-    ENV['CSIM_LOCAL_ALL_HOSTS'] = '1'
-    example.run
-  ensure
-    ENV['CSIM_LOCAL_ALL_HOSTS'] = prev
-  end
 
   # Registers v1, activates it, and puts a CONTROLLED frame under it — the controllee is what makes
   # the incoming worker wait. Then registers `update_url`.

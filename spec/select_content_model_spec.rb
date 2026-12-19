@@ -7,8 +7,7 @@ require_relative 'support/session_teardown'
 # insertion modes were removed, so a `<select>`'s content is parsed with the
 # in-body rules. Flow content (`<div>`, `<button>`, …) and `<textarea>` /
 # `<keygen>` are KEPT inside the select; only `<input>` and a nested `<select>`
-# still break out. We emulate this over parse5@8 (parse5-adapter.js
-# RelaxedSelectParser); each expectation below mirrors Google Chrome 149's
+# still break out. html5ever implements it; each expectation below mirrors Google Chrome 149's
 # observable parse. The DOM-side select machinery already collects options via
 # `querySelectorAll('option')`, so options nested under wrappers still work.
 RSpec.describe 'customizable-select content model' do
@@ -106,9 +105,44 @@ RSpec.describe 'customizable-select content model' do
                '<select id=d disabled><div><option id=od>x</option></div></select>' \
                '<select id=e><div><option id=oe>y</option></div></select></body></html>'
 
-    # The owning-select disabled walk (host-queries.js __csimDisabled, backing
+    # The owning-select disabled walk (host-queries.js disabled, backing
     # Capybara's `disabled?`) now steps past the wrapper to the select.
     expect(session.find('#od', visible: :all).disabled?).to be(true)
     expect(session.find('#oe', visible: :all).disabled?).to be(false)
+  end
+
+  # A `<button>` whose parent is a `<select>` — a customizable select's — is no submit button in the Auto state (HTML: "and
+  # the parent node is not a select element"): its `type` is `button`, it is barred from constraint validation, and a
+  # click submits nothing. One deeper in the select is a submit button as any is. (Chrome 155 still answers
+  # `["submit", true]` and submits — the spec wins.)
+  it "takes a select's own button for no submit button" do
+    visit_html('<!DOCTYPE html><form><select><button id=own>x</button><div><button id=deep>y</button></div><option>a</select></form>')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const own = document.getElementById('own'), deep = document.getElementById('deep'), submits = [];
+        document.forms[0].addEventListener('submit', (e) => { e.preventDefault(); submits.push(e.submitter.id); });
+        own.click();
+        deep.click();
+        return [own.type, own.willValidate, deep.type, deep.willValidate, submits];
+      })()
+    JS
+    expect(got).to eq(['button', false, 'submit', true, ['deep']])
+  end
+
+  # An option inserted in a wrapper into a customizable select's wrapper is inserted into its select all the same (its
+  # insertion steps run for every inclusive descendant): a selected one wins the select's selectedness over the
+  # incumbent (Chrome: `[1, "0d1"]`).
+  it 'asks a select for a reset of an option a wrapper holds' do
+    visit_html('<!DOCTYPE html><select id=s><div><option selected>a</option></div></select>')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const s = document.getElementById('s'), d = document.createElement('div'), o = document.createElement('option');
+        o.selected = true;
+        d.append(o);
+        s.firstElementChild.append(d);
+        return [s.selectedIndex, [...s.options].map((x) => x.selected ? 1 : 0).join('d')];
+      })()
+    JS
+    expect(got).to eq([1, '0d1'])
   end
 end

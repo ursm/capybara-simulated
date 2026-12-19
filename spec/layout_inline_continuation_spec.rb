@@ -12,7 +12,7 @@ require_relative 'support/layout_measure'
 # is `<p>…<a>…</a>…</p>`, that was most real text on a page.
 #
 # Every expectation is Chrome 137-measured (headless, 1024x768) and written as a formula
-# over widths measured in the page itself, so it holds whatever face fontconfig serves.
+# over widths measured in the page itself, so it holds whatever face it is set in.
 # One thing here is NOT modelled: baseline alignment. Chrome sits an inline box's
 # fragment on the line's baseline (its `<span>` around a 60px image starts 46px down the
 # line); ours sits at the line's top. The SIZES below are Chrome's; that offset is not.

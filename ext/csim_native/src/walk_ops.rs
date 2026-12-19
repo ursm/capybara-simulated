@@ -1,0 +1,432 @@
+// The layout of a realm's document: the pass the Rust walk builds from the style engine's values, made where a read of
+// its geometry finds it due, the faces it asks for resolved on the way (font_resolve.rs).
+
+use crate::deep_stack::on_deep_stack;
+use crate::dom::{dom, realm, realm_id, register, NodeId, RealmArena, GEN_CASCADE, GEN_DIRTY, GEN_SCROLL, GEN_SETTLE};
+use crate::font_files::Terminated;
+use crate::walk::{self, Basis, Face, Outcome};
+use crate::walk_reuse;
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "ensureLayout", ensure_layout);
+    register(scope, ns, "layoutStats", layout_stats);
+    register(scope, ns, "verifyLayoutReuse", verify_layout_reuse);
+    register(scope, ns, "forgetLayout", forget_layout);
+    register(scope, ns, "noteScrolled", note_scrolled_op);
+}
+
+// What a pass reads: the settle generation (a mutation), the rule set's, and the layout dirty sequence — the marks a
+// restyle made, which move neither of the two.
+pub(crate) fn layout_state(realm: &crate::dom::RealmState) -> [u32; 3] {
+    [GEN_SETTLE, GEN_CASCADE, GEN_DIRTY].map(|w| realm.generations.get(w))
+}
+// Whether the last layout is of the realm's document as it is.
+pub(crate) fn laid_out(arena: &RealmArena) -> bool {
+    arena.laid_out_at == Some(layout_state(arena))
+}
+// __dom.forgetLayout(): the next layout read lays the document out whatever the generations say — a viewport moved
+// (the window's, or the frame's container), which moves none of them, or a pass recording what it lays out.
+fn forget_layout(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    realm(scope, cid).laid_out_at = None;
+}
+// The generation realm `cid`'s geometry is valid for, its document styled as it stands: two reads of one value cannot see
+// different boxes, so a repeated observer pass over unchanged geometry returns at once — the settle, rule set, scroll and
+// layout dirty generations' sum, which moves whenever one does (each only counts up). Styled first, as a restyle moves the dirty sequence alone: a flip nobody read geometry after would
+// otherwise sit undetected behind that early return. A scroll moves every rendered box without touching the others, so it
+// has a generation of its own.
+pub(crate) fn geometry_generation(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<u32, Terminated> {
+    crate::sheet_feed::styled(scope, cid)?;
+    let g = &realm(scope, cid).generations;
+    Ok([GEN_SETTLE, GEN_CASCADE, GEN_SCROLL, GEN_DIRTY].iter().fold(0, |sum, &w| u32::wrapping_add(sum, g.get(w))))
+}
+// __dom.noteScrolled(): a scroll into view was asked for (`note_scrolled`), whether or not it moved anything: a pagination
+// sentinel in view already gates on the intersection recheck it asks for.
+fn note_scrolled_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    note_scrolled(scope, cid);
+}
+// Realm `cid`'s scroll generation moved, and the rendering update asked for that answers it, as in a browser: the
+// intersection observations it owes — and the loop woken for one that resumes a lazy image the scroll brought near, a
+// frame's among them.
+pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let arena = realm(scope, cid);
+    arena.generations.bump(GEN_SCROLL);
+    if arena.lazy_pending(None) {
+        crate::timers::wake(scope);
+    }
+    crate::observations::owe(scope, cid, crate::observations::INTERSECTION);
+}
+
+// __dom.ensureLayout(records): the realm's document styled and laid out as it stands — what a read of its geometry is in
+// a browser (`lay_out`) — `records` its text pieces asked for besides: `RECORD_GEOMETRY` the text geometry's
+// (text_geometry.rs), which is this layout's then, `RECORD_PAINT` the painter's, the document laid out again for them.
+fn ensure_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let _ = match args.get(0).integer_value(scope).unwrap_or(0) {
+        RECORD_PAINT => pass(scope, cid, RECORD_PAINT, true),
+        RECORD_GEOMETRY => lay_out_text(scope, cid),
+        _ => lay_out(scope, cid, 0),
+    };
+}
+// …the text geometry this layout's: one made before without recording followed by one that does.
+pub(crate) fn lay_out_text(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    lay_out(scope, cid, RECORD_GEOMETRY)?;
+    if crate::text_geometry::current(scope, cid) {
+        return Ok(());
+    }
+    pass(scope, cid, RECORD_GEOMETRY, true)
+}
+// …realm `cid`'s, whichever realm's code reads it: the current one's here, another's by its own bindings, whose steps
+// fetch its sheets and settle its faces.
+pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    if crate::dom::current_realm(scope) == Some(cid) {
+        return lay_out(scope, cid, 0);
+    }
+    let Some(doc) = realm(scope, cid).realm_document(cid) else { return Ok(()) };
+    let doc = crate::dom::node_value(scope, Some(doc));
+    crate::dom::call_host_step(scope, "ensureLayoutOf", &[doc]).map(|_| ()).ok_or(Terminated)
+}
+// Realm `cid`'s document — where it has a document element — styled as it stands (`styled`) and laid out where what a pass
+// reads moved since the last (`laid_out`): by the Rust walk from its root element, its boxes kept in the arena for the
+// geometry (geometry.rs `store_layout`). What the walk lays nothing out for — an SVG or other XML document's root, which
+// is no box it lays out, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box alone.
+pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64) -> Result<(), Terminated> {
+    pass(scope, cid, records, false)
+}
+// …or, `again`, laid out whether anything moved or not, for what the last pass did not record. (Styled first all the same:
+// its container queries' settling lays it out too, recording nothing.)
+fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64, again: bool) -> Result<(), Terminated> {
+    let root = |scope: &mut v8::PinScope<'_, '_>| {
+        let arena = realm(scope, cid);
+        arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc))
+    };
+    if root(scope).is_none() {
+        return Ok(());
+    }
+    crate::sheet_feed::styled(scope, cid)?;
+    // (…and what the streaming parser inserted since the last pass marked; a `dir=auto` scope a mutation turned around is
+    // the style engine's restyle, its `direction` changed)
+    crate::mutation_observers::mark_parsed(scope, cid);
+    let Some(root) = root(scope) else { return Ok(()) };
+    let arena = realm(scope, cid);
+    if !again && laid_out(arena) {
+        return Ok(());
+    }
+    arena.laid_out_at = Some(layout_state(arena));
+    arena.layout_counts.passes += 1;
+    if arena.get(root).is_some_and(|n| n.is_html()) {
+        let declined = walk_pass(scope, cid, root, records)?;
+        let counts = &mut realm(scope, cid).layout_counts;
+        match declined {
+            None => {
+                counts.walked += 1;
+                return Ok(());
+            }
+            Some(why) => *counts.declined.entry(why).or_default() += 1,
+        }
+    }
+    crate::geometry::lay_out_root_alone(scope, cid, root);
+    Ok(())
+}
+// The whole pass the Rust walk builds from the arena and the style engine — its records, runs and tables — laid out
+// against the realm's viewport (viewport.rs, the root placed natively): why it declined, or None for one built. The faces
+// it needs are told on the way (font_resolve.rs `teach`), the document styled with them before it is built again: a
+// fourth time is one too many — counted again from the pass laid out once more for the `unicode-range` faces its text
+// asked for, where one's file was there at once (font_resolve.rs `faces_wanted`), which is done once. A measure put back
+// that laid out differently, under the reuse check (`verifyLayoutReuse`), is thrown: a decline would hide it.
+fn walk_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, records: i64) -> Result<Option<String>, Terminated> {
+    let [w, h] = crate::viewport::of(scope, cid);
+    let check = realm(scope, cid).verify_layout_reuse;
+    let (mut wanted, mut told) = (false, 0);
+    loop {
+        match build_pass(scope, cid, root, Basis { w, h }, records, check) {
+            Pass::Built if !wanted && crate::font_resolve::faces_wanted(scope, cid) => (wanted, told) = (true, 0),
+            Pass::Built => return Ok(None),
+            Pass::NeedsFaces(faces) => {
+                crate::font_resolve::teach(scope, cid, &faces, true)?;
+                if told == FACE_ROUNDS {
+                    return Ok(Some("faces unresolved".to_owned()));
+                }
+                told += 1;
+                // (…a face a font metric was computed without restyles the realm: `walk_face`)
+                crate::sheet_feed::styled(scope, cid)?;
+            }
+            Pass::Declined(why) => return Ok(Some(why)),
+            Pass::Mismatch(why) => {
+                let words = v8::String::new(scope, &format!("reuse mismatch: {why}")).ok_or(Terminated)?;
+                let error = v8::Exception::error(scope, words);
+                scope.throw_exception(error);
+                return Err(Terminated);
+            }
+            Pass::Gone => return Ok(Some("no realm".to_owned())),
+        }
+    }
+}
+const FACE_ROUNDS: u32 = 3;
+
+// The layouts of a realm's document since its page began: how many passes, how many of them the Rust walk built, and its
+// declines by reason.
+#[derive(Default)]
+pub(crate) struct LayoutCounts {
+    passes: u32,
+    walked: u32,
+    declined: std::collections::BTreeMap<String, u32>,
+}
+// __dom.layoutStats() -> `{passes, rust, rustFellBack}`: the realm's `LayoutCounts` — the host's to read after each spec
+// session (spec/support/session_teardown.rb), and the perf gate's count of the passes (spec/support/perf_gate.rb).
+fn layout_stats(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let counted = &realm(scope, cid).layout_counts;
+    let (passes, walked) = (counted.passes, counted.walked);
+    let declined: Vec<_> = counted.declined.iter().map(|(why, &n)| (why.clone(), n)).collect();
+    let counts = |scope: &mut v8::PinScope<'_, '_>, object: v8::Local<'_, v8::Object>, entries: &[(&str, u32)]| {
+        for &(name, n) in entries {
+            let Some(key) = v8::String::new(scope, name) else { continue };
+            let n = v8::Integer::new_from_unsigned(scope, n).into();
+            object.set(scope, key.into(), n);
+        }
+    };
+    let stats = v8::Object::new(scope);
+    counts(scope, stats, &[("passes", passes), ("rust", walked)]);
+    let reasons = v8::Object::new(scope);
+    counts(scope, reasons, &declined.iter().map(|(why, n)| (why.as_str(), *n)).collect::<Vec<_>>());
+    if let Some(key) = v8::String::new(scope, "rustFellBack") {
+        stats.set(scope, key.into(), reasons.into());
+    }
+    rv.set(stats.into());
+}
+// __dom.verifyLayoutReuse(on): the reuse check (`CSIM_NL_REUSE_VERIFY`) — every pass walked and laid out again with no
+// reuse, every record built and no block put back, and what that answered held against the reusing pass's, box by box and
+// fragment by fragment. It checks what a kept block does end to end, its placing included; a difference in an input that
+// moves no box is not one it can see, and needs none. The kept MEASURES are checked besides, against laying the subtree
+// out again on the spot, which sees what a measure writes that no box shows (a record, a count).
+fn verify_layout_reuse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    realm(scope, cid).verify_layout_reuse = args.get(0).is_true();
+}
+// What a build came to: built and kept, the faces it needs first, its decline, what reusing the last pass got wrong — or
+// nothing, the realm gone.
+enum Pass {
+    Built,
+    NeedsFaces(Vec<walk::FaceKey>),
+    Declined(String),
+    Mismatch(String),
+    Gone,
+}
+const RECORD_GEOMETRY: i64 = 1;
+const RECORD_PAINT: i64 = 2;
+fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: Basis, records: i64, check: bool) -> Pass {
+    let (texts, paints) = (records >= RECORD_GEOMETRY, records == RECORD_PAINT);
+    let generation = crate::font_resolve::generation(scope, cid);
+    let d = dom(scope);
+    let Some(arena) = d.arena.enter_known(cid) else { return Pass::Gone };
+    // (…a pass that paints keeps the pieces it placed, or none where it lays nothing out)
+    if paints {
+        arena.painted.replace(None);
+    }
+    // (…and its style engine, for a style the traversal leaves to whoever asks: a `::placeholder`'s)
+    let engine = d.styles.get(&cid);
+    // (…the edge of the initial containing block the root sits at: `walk::principal_starts_right`)
+    let root_rtl = walk::principal_starts_right(arena, root);
+    // (…splicing back from the last kept pass what did not change since it: `Walk::splice`; under the check, the pass is
+    // walked whole as well, and the two held against each other)
+    // (…a pass that paints splicing only what the last kept whole, the marks of its text runs included)
+    let (maths, prior) = d.walk_reuse.entry(cid).or_default().for_walk(generation);
+    let (built, whole) = loop {
+        arena.faces.with(|faces| faces.at_generation(generation));
+        let built = on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, prior, texts));
+        let whole = (check && prior.is_some()).then(|| on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, None, texts)));
+        // (…the generated boxes it met that render with no slot to name them by: made, and the pass walked again)
+        let Outcome::NeedsBoxes(boxes) = &built else { break (built, whole) };
+        for &(el, which) in boxes {
+            arena.link_generated(el, which);
+        }
+    };
+    // (…a whole walk that could not build what the spliced one built — it asked for a face, a box, or declined — is a
+    // difference as much as a record that differs: the spliced one got past what the whole walk met)
+    let mismatch = match (&built, &whole) {
+        (Outcome::Built(spliced), Some(Outcome::Built(whole))) => walk_reuse::splice_mismatch(spliced, whole),
+        (Outcome::Built(_), Some(_)) => Some("the whole walk built no pass".to_owned()),
+        _ => None,
+    };
+    if let Some(why) = mismatch {
+        return Pass::Mismatch(why);
+    }
+    let built = match built {
+        Outcome::Built(built) => built,
+        Outcome::Declined(why) => return Pass::Declined(why.to_owned()),
+        Outcome::NeedsBoxes(_) => unreachable!("the loop above made every generated box the walk asked for"),
+        Outcome::NeedsFaces => return Pass::NeedsFaces(arena.faces.with(|faces| faces.missing.clone())),
+    };
+    let walk::Built { mut inputs, runs, run_texts, inlines, grids, anon, inline_nids, extents, spliced, walked, paint } = built;
+    // The layout of every subtree built as the last pass built it is the measure cache's to put back (`walk_reuse`) — for
+    // a pass that answers its text pieces, a measure that holds them (`layout::Measured::texts`).
+    let reuse = dom(scope).walk_reuse.entry(cid).or_default();
+    let streams = walk_reuse::Streams { inputs: &inputs, runs: &runs, run_texts: &run_texts, grids: &grids, inlines: &inlines, extents: &extents, spliced: &spliced };
+    let walk_reuse::Pass { roots, ends, ids } = reuse.chunks(&streams);
+    let built_inputs = inputs.clone();
+    let mut measure = std::mem::take(&mut reuse.measure);
+    let maths = std::mem::take(&mut reuse.maths);
+    let cache = Some((&mut measure, roots, check));
+    let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl, cache, texts));
+    // (…and a pass that paints answers each text piece as the painter draws it — beside the rows that index the runs, which
+    // only this side has: its row, its text and its pen steps, the baseline's run shift taken back off and a hyphen's owner
+    // the character's before it)
+    let painted = match &out {
+        crate::layout::Outcome::LaidOut(laid) if paints => Some(paint_rows(&laid.texts, &paint, &runs, &run_texts)),
+        _ => None,
+    };
+    // (…and, under the check, the pass laid out again with nothing kept, from one pass to the next or within one)
+    let afresh = check.then(|| {
+        let inputs = &built_inputs;
+        on_deep_stack(|| crate::layout::layout_block(inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl))
+    });
+    let mismatch = measure.mismatch.take().or_else(|| out.differs_from(&afresh?));
+    let reuse = dom(scope).walk_reuse.entry(cid).or_default();
+    reuse.measure = measure;
+    reuse.maths = maths;
+    let kept = walk_reuse::KeptPass {
+        inputs: built_inputs,
+        runs,
+        run_texts,
+        grids,
+        inlines,
+        extents,
+        anon: anon.clone(),
+        inline_nids: inline_nids.clone(),
+        walked,
+        paint,
+    };
+    reuse.keep(kept, ends, ids);
+    if let Some(why) = mismatch {
+        return Pass::Mismatch(why);
+    }
+    let crate::layout::Outcome::LaidOut(mut laid) = out else { return Pass::Declined("native declined".to_owned()) };
+    // (…and each box's `position`, which the walk read off the same style: the writer's own question of it, answered
+    // by the style engine here — and the root and the viewport the geometry reads the boxes against)
+    // (…each scroller's anchor held on the boxes this pass replaces, and the offsets it moved its scrollers to on them:
+    // scroll_anchoring.rs)
+    let mut anchored = Vec::new();
+    if let Some(arena) = dom(scope).arena.enter_known(cid) {
+        for b in laid.boxes.iter_mut().filter(|b| b.nid >= 0.0) {
+            b.position = NodeId::from_i64(b.nid as i64)
+                .and_then(|id| crate::geometry::box_style(arena, id))
+                .map_or(0, |s| walk::position_code(s.get_box().clone_position()));
+        }
+        crate::scroll_anchoring::hold(arena);
+        arena.begin_layout(root, [basis.w, basis.h]);
+        crate::geometry::store_layout(arena, &laid, &inline_nids, &anon);
+        anchored = crate::scroll_anchoring::adjust(arena);
+        // (…and where its text is, with the runs the walk kept: text_geometry.rs)
+        if texts {
+            *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts)));
+        }
+    }
+    // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
+    if let (Some((rows, texts, steps)), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {
+        arena.painted.replace(Some(crate::paint::Painted { rows, texts, steps }));
+    }
+    for (scroller, to) in anchored {
+        crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
+    }
+    Pass::Built
+}
+
+// A face learnt for a family and a styling, laid out by the metrics its file has (`FontMetrics::face`) or the
+// `@font-face` overrides of them — none the layout can measure with where it has no handle.
+pub(crate) fn learn_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: String, styling: crate::font_faces::Styling, (handle, overrides): crate::font_resolve::Resolved) {
+    let metrics = crate::font::with_font(handle, |fm| fm.face(overrides)).flatten();
+    let face = match metrics {
+        Some((v, space, xh)) => Face { handle, asc: v.asc, desc: v.desc, gap: v.gap, space, xh: if xh > 0.0 { xh } else { 0.5 } },
+        None => Face { handle: -1, asc: f64::NAN, desc: f64::NAN, gap: f64::NAN, space: f64::NAN, xh: 0.5 },
+    };
+    let usable = face.handle >= 0;
+    // (…a face the style engine computed a font metric without: its styles are computed again, `ex` and `ch` from it)
+    let d = dom(scope);
+    let Some(arena) = d.arena.enter_known(cid) else { return };
+    let told = arena.faces.with(|faces| faces.learn((family, styling), usable.then_some(face)));
+    if told.root_line {
+        if let Some(engine) = d.styles.get(&cid) {
+            engine.root_line_told(arena);
+        }
+    }
+    if told.restyle {
+        if let Some(engine) = d.styles.get_mut(&cid) {
+            engine.faces_told();
+        }
+        // (…and nothing a walk built before is spliced back: its font metrics were a stand-in's)
+        if let Some(reuse) = d.walk_reuse.get_mut(&cid) {
+            reuse.forget();
+        }
+    }
+}
+
+// The rows a painter draws, a word each: a row the line made of several pieces across plain spaces (layout.rs, which keeps
+// one for them) split back at its spaces, each word where the pen over the run's text puts it — the flow's own advance,
+// the figure a painter condenses a word to.
+fn words(rows: &[crate::layout::TextRow], runs: &[crate::layout::Run], run_texts: &[crate::layout::RunText]) -> Vec<crate::layout::TextRow> {
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let (run, start, end) = (r[0] as usize, r[1] as usize, r[2] as usize);
+        let piece = run_texts.get(run).and_then(|t| t.as_deref()).and_then(|t| t.get(start..end)).unwrap_or(&[]);
+        let per = (start < end && piece.contains(&0x20))
+            .then(|| runs.get(run).and_then(|ri| crate::font::with_font(ri.font, |fm| fm.pen_steps(piece, ri.size, ri.ls, ri.ws, r[7], r[8], ri.tab_px, ri.tab_min))))
+            .flatten();
+        let Some(per) = per else {
+            out.push(*r);
+            continue;
+        };
+        // (…walking its code points: a word from its first unit to the space after it, its width the steps over it)
+        let (mut pen, mut unit, mut word): (f64, usize, Option<(usize, f64, f64)>) = (0.0, 0, None);
+        for (k, cp) in crate::font::code_points(piece).enumerate() {
+            let step = per.get(k * 3 + 1).copied().unwrap_or(0.0);
+            let len = if cp > 0xFFFF { 2 } else { 1 };
+            if cp == 0x20 {
+                if let Some((ws, x, w)) = word.take() {
+                    out.push([r[0], (start + ws) as f64, (start + unit) as f64, r[3] + x, r[4], r[5], w, r[7], r[8] + x, r[9], r[10], r[11], r[12]]);
+                }
+            } else {
+                let (_, _, w) = word.get_or_insert((unit, pen, 0.0));
+                *w += step;
+            }
+            pen += step;
+            unit += len;
+        }
+        if let Some((ws, x, w)) = word {
+            out.push([r[0], (start + ws) as f64, end as f64, r[3] + x, r[4], r[5], w, r[7], r[8] + x, r[9], r[10], r[11], r[12]]);
+        }
+    }
+    out
+}
+
+// Each text row (`layout::TextRow`) as the painter draws it — whether its owner's `::placeholder` is what it is drawn
+// in, and where its characters' pen steps start in the third list and how many there are, for a piece it cannot draw
+// whole (`FontMetrics::pen_steps`): a spaced, justified or tabbed one, or one whose characters a split face spreads
+// over several faces.
+fn paint_rows(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: &[crate::layout::Run], run_texts: &[crate::layout::RunText]) -> (Vec<f64>, Vec<Vec<u16>>, Vec<f64>) {
+    let mut out = Vec::new();
+    let mut strings = Vec::new();
+    let mut steps = Vec::new();
+    for r in &words(rows, runs, run_texts) {
+        let (run, start, end) = (r[0] as usize, r[1] as usize, r[2] as usize);
+        let hyphen = start == end;
+        // (…the marks in run order, as the walk committed them)
+        let mark = paint.binary_search_by_key(&run, |m| m.run).ok().map(|k| &paint[k]);
+        let text = run_texts.get(run).and_then(|t| t.as_deref()).unwrap_or(&[]);
+        let piece = if hyphen { vec![u16::from(b'-')] } else { text.get(start..end).unwrap_or(&[]).to_vec() };
+        let at = if hyphen { start.saturating_sub(1) } else { start } as u32;
+        let owner = mark.and_then(|m| m.owners.iter().rev().find(|&&(o, _)| o <= at)).map_or(-1.0, |&(_, nid)| nid);
+        let from = steps.len();
+        if let Some(run) = runs.get(run) {
+            let by_char = run.ls != 0.0 || run.ws != 0.0 || r[7] != 0.0 || piece.contains(&0x09);
+            if let Some(per) = crate::font::with_font(run.font, |fm| (by_char || fm.splits(&piece)).then(|| fm.pen_steps(&piece, run.size, run.ls, run.ws, r[7], r[8], run.tab_px, run.tab_min))).flatten() {
+                steps.extend(per);
+            }
+        }
+        let placeholder = f64::from(u8::from(mark.is_some_and(|m| m.placeholder)));
+        out.extend([r[3], r[4], r[5] - mark.map_or(0.0, |m| m.shift), r[6], r[7], owner, placeholder, from as f64, ((steps.len() - from) / 3) as f64]);
+        strings.push(piece);
+    }
+    (out, strings, steps)
+}

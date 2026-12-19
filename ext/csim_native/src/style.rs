@@ -1,0 +1,4777 @@
+// The style engine: Servo's stylo over the arena. The arena is stylo's DOM — `StyleNode` is its node and element
+// handle, the way `NodeRef` is the query matcher's — and a realm's `StyleEngine` holds what stylo keeps per
+// document: the lock its rules are read under, the `Stylist` (the user-agent sheet and the page's sheets, bucketed
+// and ready to match), and each element's computed style, which lives beside the node in its `StyleSlot`.
+
+use std::cell::{Cell, OnceCell, RefCell, UnsafeCell};
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::ptr::NonNull;
+
+use selectors::attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint};
+use selectors::bloom::{BloomFilter, BLOOM_HASH_MASK};
+use selectors::matching::{ElementSelectorFlags, MatchingContext, VisitedHandlingMode};
+use selectors::sink::Push;
+use selectors::OpaqueElement;
+use style::applicable_declarations::ApplicableDeclarationBlock;
+use style::bloom::each_relevant_element_hash;
+use style::computed_value_flags::ComputedValueFlags;
+use style::context::{
+    QuirksMode, RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext, StyleContext,
+    CascadeInputs, ThreadLocalStyleContext, TreeCountingCaches, UpdateAnimationsTasks,
+};
+use style::data::{ElementDataMut, ElementDataRef, ElementDataWrapper};
+use style::dom::{DummyElementContext, LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
+use style::global_style_data::GLOBAL_STYLE_DATA;
+use style::device::Device;
+use style::media_queries::{MediaList, MediaType};
+use style::invalidation::element::element_wrapper::ElementSnapshot;
+use style::invalidation::element::invalidator::{InvalidationResult, SiblingTraversalMap};
+use style::invalidation::element::relative_selector::{DomMutationOperation, RelativeSelectorInvalidator};
+use style::invalidation::element::restyle_hints::RestyleHint;
+use style::invalidation::stylesheets::StylesheetInvalidationSet;
+use style::parser::ParserContext;
+use style::properties::animated_properties::AnimationValue;
+use style::properties::{
+    parse_one_declaration_into, parse_property_declaration_list, parse_style_attribute, AnimationDeclarations,
+    ComputedValues, LonghandId, OwnedPropertyDeclarationId,
+    PropertyDeclarationBlock, PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration, StyleBuilder,
+};
+use style::rule_cache::RuleCacheConditions;
+use style::parser::Parse;
+use style::values::computed::easing::ComputedTimingFunction;
+use style::values::generics::easing::TimingKeyword;
+use style::values::specified::easing::TimingFunction as SpecifiedTimingFunction;
+use style::rule_tree::RuleCascadeFlags;
+use style::style_resolver::{PrimaryStyle, PseudoElementResolution, ResolvedStyle, StyleResolverForElement};
+use style::stylesheets::container_rule::ContainerSizeQuery;
+use style::values::computed::Context;
+use style::rule_tree::{CascadeLevel, CascadeOrigin};
+use style::stylesheets::layer_rule::LayerOrder;
+use style::selector_parser::SnapshotMap;
+use style::servo::attr::{AttrIdentifier, AttrValue as SnapshotValue};
+use style::stylesheets::keyframes_rule::KeyframesStepValue;
+use style::values::specified::animation::{AnimationComposition, AnimationDirection, AnimationFillMode, AnimationPlayState};
+use style::values::specified::TransitionBehavior;
+use style::stylesheets::OriginSet;
+use cssparser::{Parser, ParserInput};
+use style_traits::ParsingMode;
+use style::queries::values::PrefersColorScheme;
+use style::selector_parser::{AttrValue, Lang, NonTSPseudoClass, PseudoElement, RestyleDamage, SelectorImpl};
+use style::servo_arc::{Arc, ArcBorrow};
+use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
+use style::stylesheets::scope_rule::ImplicitScopeRoot;
+use style::stylesheets::{AllowImportRules, CssRuleType, DocumentStyleSheet, Origin, UrlExtraData};
+use style::animation::DocumentAnimationSet;
+use style::author_styles::AuthorStyles;
+use style::stylist::{RuleInclusion, Stylist};
+use style::traversal::{recalc_style_at, DomTraversal, PerLevelTraversalData};
+use style::traversal_flags::TraversalFlags;
+use style::values::{AtomIdent, AtomString, GenericAtomIdent};
+use style::{Atom, LocalName};
+use stylo_dom::ElementState;
+use web_atoms::{local_name, ns, LocalNameStaticSet, Namespace, NamespaceStaticSet};
+
+use crate::animations as waapi;
+use crate::css_animations::CssAnimationStyle;
+use crate::css_transitions::TransitionChange;
+use crate::dom::{NodeId, NodeKind, RealmArena};
+use crate::walk::PSEUDOS;
+
+
+// A realm's style lock: every block the engine parses — a sheet, a `style` attribute, a hint — is wrapped in it and
+// read under it, so there is ONE for the realm's life (the arena holds it), whatever becomes of the engine. The
+// user-agent sheets parsed under it go with it: ONE pair for every engine of the arena's documents, whose user-agent
+// cascade data stylo then builds once and shares (its `UA_CASCADE_DATA_CACHE` knows a sheet by its identity) — not a
+// parse and a build per frame's document.
+pub(crate) struct StyleLock(pub(crate) SharedRwLock, std::cell::OnceCell<UaSheets>);
+
+// …that pair: the user-agent sheet, and its quirks-mode half.
+#[derive(Clone)]
+struct UaSheets {
+    sheet: DocumentStyleSheet,
+    quirks: DocumentStyleSheet,
+}
+
+impl Default for StyleLock {
+    fn default() -> Self {
+        StyleLock(SharedRwLock::new(), std::cell::OnceCell::new())
+    }
+}
+
+impl StyleLock {
+    fn ua_sheets(&self) -> UaSheets {
+        self.1
+            .get_or_init(|| {
+                let parse = |css: &str| {
+                    let media = Arc::new(self.0.wrap(MediaList::empty()));
+                    let url = crate::cssom_decl::url_data("about:blank");
+                    let sheet = crate::sheets::parse_sheet(
+                        &self.0, css, url, Origin::UserAgent, media, AllowImportRules::No, None, QuirksMode::NoQuirks,
+                    );
+                    DocumentStyleSheet(Arc::new(sheet))
+                };
+                UaSheets { sheet: parse(UA_SHEET), quirks: parse(UA_QUIRKS_SHEET) }
+            })
+            .clone()
+    }
+}
+
+// What stylo keeps on a node, beside it: an element's id as an atom, its class names and its attributes' names as atoms
+// and its `style` attribute and presentational hints as parsed (each on first read after they changed), the computed
+// style of the last traversal, and the traversal's flags — a shadow root's and a document's slot hold only the flags
+// matching leaves on a parent.
+pub(crate) struct StyleSlot {
+    id: Option<Atom>,
+    // (…the atoms a rule lookup, the bloom filter and the sharing cache ask for each time they meet the element, as
+    // Gecko keeps them on its attributes: interning a name is a lookup in the process-wide atom table) — these two and the
+    // two below each in an UnsafeCell: the verify pass empties them through a shared reference, between traversals.
+    classes: UnsafeCell<OnceCell<Box<[Atom]>>>,
+    attr_names: UnsafeCell<OnceCell<Box<[LocalName]>>>,
+    style_attr: UnsafeCell<OnceCell<Option<Arc<Locked<PropertyDeclarationBlock>>>>>,
+    // The presentational hints its own attributes give it, parsed on first read after any of them changes.
+    hints: UnsafeCell<OnceCell<Option<Arc<Locked<PropertyDeclarationBlock>>>>>,
+    data: UnsafeCell<Option<ElementDataWrapper>>,
+    dirty_descendants: Cell<bool>,
+    // The same for an animation-only restyle (`StyleEngine::advance_to`).
+    animation_dirty_descendants: Cell<bool>,
+    handled_snapshot: Cell<bool>,
+    selector_flags: Cell<ElementSelectorFlags>,
+    // Its state bits (`element_state`) and the arena `mutations` they were derived at…
+    state: Cell<(u64, ElementState)>,
+    // …and the bits its computed style was matched with, which a restyle compares the current ones against.
+    styled_state: Cell<ElementState>,
+    // Whether the engine holds a snapshot of it from before a change (`StyleEngine::snapshots`).
+    has_snapshot: Cell<bool>,
+    // …and, for an element an `:empty` was matched against, whether it WAS empty then — what a child-list change is
+    // held against, so only a change that flips it restyles what read it (`children_changed`).
+    styled_empty: Cell<Option<bool>>,
+    // …and whether it was a FILTERED option then (`hints::filtered_option_hints`): a state stylo's `ElementState` does
+    // not hold, so no state snapshot sees it move.
+    styled_filtered: Cell<bool>,
+}
+
+impl StyleSlot {
+    // `node`'s slot, as its attributes stand.
+    pub(crate) fn of(node: &crate::dom::NodeData) -> StyleSlot {
+        StyleSlot {
+            id: node.plain_attr("id").filter(|v| !v.is_empty()).map(Atom::from),
+            classes: UnsafeCell::new(OnceCell::new()),
+            attr_names: UnsafeCell::new(OnceCell::new()),
+            style_attr: UnsafeCell::new(OnceCell::new()),
+            hints: UnsafeCell::new(OnceCell::new()),
+            data: UnsafeCell::new(None),
+            dirty_descendants: Cell::new(false),
+            animation_dirty_descendants: Cell::new(false),
+            handled_snapshot: Cell::new(false),
+            selector_flags: Cell::new(ElementSelectorFlags::empty()),
+            state: Cell::new((u64::MAX, ElementState::empty())),
+            styled_state: Cell::new(ElementState::empty()),
+            styled_empty: Cell::new(None),
+            styled_filtered: Cell::new(false),
+            has_snapshot: Cell::new(false),
+        }
+    }
+}
+
+impl StyleSlot {
+    // Forget the style the node was given (the engine that gave it is gone).
+    pub(crate) fn forget_style(&self) {
+        // SAFETY: called between traversals, with no borrow of the data outstanding.
+        unsafe { *self.data.get() = None };
+        self.dirty_descendants.set(false);
+        self.animation_dirty_descendants.set(false);
+        self.has_snapshot.set(false);
+        self.handled_snapshot.set(false);
+        self.clear_caches();
+    }
+
+    // Forget what was parsed and derived of the node, so the next read makes it again (the verify mode's full pass).
+    fn clear_caches(&self) {
+        // SAFETY: called between traversals — nothing holds a borrow of any cell's contents.
+        unsafe {
+            *self.classes.get() = OnceCell::new();
+            *self.attr_names.get() = OnceCell::new();
+            *self.style_attr.get() = OnceCell::new();
+            *self.hints.get() = OnceCell::new();
+        }
+        self.state.set((u64::MAX, ElementState::empty()));
+    }
+
+    // The attribute `name` changed (None: any of them may have); `id` is the element's id now when that could have.
+    pub(crate) fn attr_changed(&mut self, name: Option<&str>, id: Option<Atom>) {
+        if name.is_none_or(|n| n == "id") {
+            self.id = id.filter(|v| !v.is_empty());
+        }
+        if name.is_none_or(|n| n == "class") {
+            *self.classes.get_mut() = OnceCell::new();
+        }
+        // (…a written value names no attribute anew, but a write is told with no word of whether it added one)
+        *self.attr_names.get_mut() = OnceCell::new();
+        if name.is_none_or(|n| n == "style") {
+            *self.style_attr.get_mut() = OnceCell::new();
+        }
+        if name.is_none_or(|n| n != "style" && n != "class") {
+            *self.hints.get_mut() = OnceCell::new();
+        }
+    }
+
+    // `node`'s class names (`node` the element this slot is of), as atoms.
+    fn classes(&self, node: &crate::dom::NodeData) -> &[Atom] {
+        // SAFETY: no traversal writes the cell while a read of it is held — it is emptied only between traversals.
+        unsafe { &*self.classes.get() }.get_or_init(|| node.get_attr("class").unwrap_or("").split_ascii_whitespace().map(Atom::from).collect())
+    }
+    // …and its attributes' local names — not the keys they are stored under, which carry a prefix (`xlink:href`) or a
+    // suffix that keeps two of one name apart: an attribute selector is filed in the rule hash and the bloom filter by
+    // its local name, whatever its namespace, as Gecko gives it.
+    fn attr_names(&self, node: &crate::dom::NodeData) -> &[LocalName] {
+        // SAFETY: as `classes`.
+        unsafe { &*self.attr_names.get() }.get_or_init(|| node.attributes.iter().map(|(key, _)| LocalName::from(node.attribute_name(key).1)).collect())
+    }
+}
+
+// A realm document's stylo engine: the lock its rules are read under, the stylist holding the user-agent sheet and
+// the page's, the document's base URL and mode (what a `style` attribute is parsed with), and the imports its sheets
+// are still waiting for.
+pub(crate) struct StyleEngine {
+    // (…the faces of the realm it styles, which its font metrics read)
+    faces: crate::walk::SharedFaces,
+    lock: SharedRwLock,
+    stylist: Stylist,
+    url: UrlExtraData,
+    quirks: QuirksMode,
+    // An HTML document (else an XML one, where no type selector or attribute name folds ASCII case).
+    html_document: bool,
+    screen: Screen,
+    doc: Option<NodeId>,
+    // The properties the animations on each element set as of the last look (`reconcile_animated`) — an element whose
+    // animations set none has no entry — and how many entries there were when the freed ones were last let go of.
+    animated: rustc_hash::FxHashMap<NodeId, Vec<String>>,
+    animated_pruned: usize,
+    // The page's sheets as last set (the realm's `SheetStore` holds them; a set that keeps one keeps its parse).
+    author: Vec<AuthorSheet>,
+    // The identity of each `@font-face` rule they hold, which `document.fonts` connects a face by (`font_faces`).
+    face_ids: FaceIds,
+    // The image URLs of the located ones and of those the sheets import, by identity (`image_referrer`), worked out when
+    // first asked after they change.
+    image_referrers: Option<rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>>,
+    // The arena's `mutations` when it was last styled; None while it has to be styled again whatever they are.
+    styled: Option<u64>,
+    // Each element changed since then, as it was before the first change: its attributes (and its state, which a
+    // restyle fills in when it finds that moved) — what stylo's invalidation holds against it now to tell which
+    // elements' selectors may have started or stopped matching.
+    snapshots: SnapshotMap,
+    // Everything is styled again next time: the sheets changed, or a change reached a `:has()`…
+    restyle_all: bool,
+    // …and the rules did, so what an element's animations are made of may have: its `@keyframes` are looked up again.
+    rules_changed: bool,
+    // Each shadow root's own sheets (its `<style>` elements and adopted sheets), and whether they changed since
+    // their cascade data was built.
+    shadow_styles: rustc_hash::FxHashMap<NodeId, ShadowStyles>,
+    // Whether any sheet (a shadow root's included) has a `:has()`, as of the last flush — and whether one is a
+    // `:host(:has(…))`, or one's argument has an `:empty`, an edge or an `:nth-*()` (`ts_state_to_selector`): what the
+    // relative selector invalidation does not take up, so a change it would have to see restyles the whole document.
+    has_relative: bool,
+    relative_host: bool,
+    relative_structure: bool,
+    // The arena's `state_epoch` when the element states were last compared — and its pointer marks' run (`PointerMarks`)
+    // as it was then: where it began, and how many of its elements were looked at.
+    scanned_epoch: u64,
+    scanned_marks: (u64, usize),
+    // The user-agent sheet's quirks-mode half (`StyleLock::ua_sheets`), and whether the stylist has it: while the
+    // document is in quirks mode.
+    quirks_sheet: DocumentStyleSheet,
+    quirks_sheet_in: bool,
+    // Every presentational-hint block made, by its text: elements with equal hints share one block (the style-sharing
+    // cache compares blocks by identity).
+    hint_blocks: RefCell<std::collections::HashMap<HintKey, Arc<Locked<PropertyDeclarationBlock>>>>,
+    // CSIM_STYLE_VERIFY: every restyle that styled only what the changes reached is held against styling everything,
+    // and each element whose values differ is reported here (`take_verify_failures`).
+    verify: bool,
+    verify_failures: Vec<String>,
+    // The animation clock as of the last flush (ms); and stylo's own model of animations, which runs none here — the
+    // engine runs every one itself, as Gecko does — but which a traversal's context holds all the same.
+    clock: f64,
+    animations: DocumentAnimationSet,
+    // The Web Animations model: every animation on the page — a script's, and the CSS animations and transitions style
+    // makes — and what the traversal left it to do, as Gecko's does (`update_animations`).
+    pub(crate) web_animations: waapi::Animations,
+    animation_tasks: RefCell<Vec<AnimationTask>>,
+    // What it answered the document's container queries (container_queries.rs).
+    pub(crate) containers: crate::container_queries::Containers,
+    // The pseudo-elements whose style has animated values in it, as it was last made (`pseudo_animation_declarations`).
+    animated_pseudos: RefCell<rustc_hash::FxHashSet<waapi::Target>>,
+    // The lazy pseudo-elements a rule of the page's names, of those its style can animate (`STYLE_ANIMATED`), as of the last
+    // flush; the elements the traversal came to while any could be animated, with the style each had before it; and the
+    // style of each that can be (`style_lazy_pseudos`).
+    lazy_ruled: Vec<PseudoElement>,
+    lazy_visited: RefCell<Vec<(NodeId, Option<Arc<ComputedValues>>)>>,
+    lazy_styles: LazyStyles,
+    // The elements the traversal found rendered that were `display: none`: their pseudo-elements' styles before it are no
+    // before-change styles, there having been none to see.
+    redisplayed: RefCell<rustc_hash::FxHashSet<NodeId>>,
+    // Whether a traversal left the root another font or line height since the keyframes in `rem` and `rlh` were last
+    // computed (`compute_effects`).
+    root_font_moved: Cell<bool>,
+    // A change hook panicked (a bug): what the engine holds may be half-updated, so the next style op throws it and
+    // everything it styled away (`poisoned`).
+    poisoned: bool,
+}
+
+// A sheet of the page's, as `set_sheets` keeps it (and `set_shadow_sheets` a shadow root's): its parse, the parse's
+// `version` (sheets.rs `StoredSheet`: two sheets of one text share a parse, and a sheet whose text is set again is
+// another parse), and whether it has a location — a fetched one's, which its images are referred by.
+struct AuthorSheet {
+    sheet: DocumentStyleSheet,
+    version: u32,
+    located: bool,
+    // (…and whether nothing writes to its rules in place: sheets.rs `StoredSheet::fixed`)
+    fixed: bool,
+}
+
+// An `@font-face` rule of the page's, as `font_faces` lists it: its identity, the face font matching reads of it
+// (`font_faces::record`, none where it names no family), and each descriptor it declares, by its name — `src` among
+// them — serialized.
+pub(crate) struct SheetFace {
+    pub(crate) id: u32,
+    pub(crate) record: Option<crate::font_faces::FaceRecord>,
+    pub(crate) declared: Vec<(&'static str, String)>,
+}
+
+// The `@font-face` rules `rules` yields, in order, each with the style resource base URL of the sheet it is in (CSS
+// Values 4): `base`, that of the sheet they are the rules of — an `@import`ed sheet's rules its own location's.
+fn sheet_font_faces<'a>(
+    mut rules: style::stylesheets::EffectiveRulesIterator<'a, '_, &'a style::stylesheets::CustomMediaMap>,
+    at: Option<&'a str>,
+    device: &'a Device,
+    guard: &'a style::shared_lock::SharedRwLockReadGuard<'_>,
+    out: &mut Vec<(&'a style::servo_arc::Arc<style::shared_lock::Locked<style::stylesheets::FontFaceRule>>, Option<&'a str>)>,
+) {
+    use style::stylesheets::{CssRule, StylesheetInDocument};
+    while let Some(rule) = rules.next() {
+        match rule {
+            CssRule::FontFace(face) => out.push((face, at)),
+            CssRule::Import(import) => {
+                let Some(sheet) = import.read_with(guard).stylesheet.as_sheet() else { continue };
+                rules.skip_children();
+                let contents = sheet.contents(guard);
+                sheet_font_faces(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, guard), Some(contents.url_data.as_str()), device, guard, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+// The image URLs the declarations of `rules` resolve — a style rule's, a nested one's, a keyframe's; a
+// `background-image`'s, a `cursor`'s, a `list-style-image`'s, a `content`'s, a `cross-fade()`'s inputs and an
+// `image-set()`'s candidates among them — each by its identity, with the location of the sheet it is in: `at`, that of
+// the sheet they are the rules of — an `@import`ed sheet's its own; none of a sheet of none (a `<style>`'s), whose
+// `@import`s alone are walked.
+fn sheet_image_urls(
+    mut rules: style::stylesheets::EffectiveRulesIterator<'_, '_, &style::stylesheets::CustomMediaMap>,
+    location: Option<&str>,
+    device: &Device,
+    guard: &style::shared_lock::SharedRwLockReadGuard<'_>,
+    out: &mut rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>,
+) {
+    use style::properties::PropertyDeclaration;
+    use style::stylesheets::{CssRule, StylesheetInDocument};
+    use style::values::generics::counters::{GenericContent, GenericContentItem};
+    use style::values::generics::image::{CrossFadeImage, GenericImage};
+    fn image(img: &style::values::specified::Image, at: &str, out: &mut rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>) {
+        match img {
+            GenericImage::Url(u) => {
+                if let Some(url) = u.url() {
+                    out.insert(&**url as *const url::Url as usize, (url.clone(), at.to_owned()));
+                }
+            }
+            GenericImage::CrossFade(fade) => {
+                for e in fade.elements.iter() {
+                    if let CrossFadeImage::Image(i) = &e.image {
+                        image(i, at, out);
+                    }
+                }
+            }
+            GenericImage::ImageSet(set) => {
+                for item in set.items.iter() {
+                    image(&item.image, at, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let block = |block: &style::properties::PropertyDeclarationBlock, at: &str, out: &mut rustc_hash::FxHashMap<usize, (style::servo_arc::Arc<url::Url>, String)>| {
+        for decl in block.declarations() {
+            match decl {
+                PropertyDeclaration::BackgroundImage(v) => v.0.iter().for_each(|i| image(i, at, out)),
+                PropertyDeclaration::Cursor(c) => c.images.iter().for_each(|c| image(&c.image, at, out)),
+                PropertyDeclaration::ListStyleImage(i) => image(i, at, out),
+                PropertyDeclaration::Content(GenericContent::Items(items)) => {
+                    for item in items.items.iter() {
+                        if let GenericContentItem::Image(i) = item {
+                            image(i, at, out);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    while let Some(rule) = rules.next() {
+        // (…a sheet of no location's own declarations none: its document's — its `@import`s' theirs)
+        let Some(at) = location else {
+            if let CssRule::Import(import) = rule {
+                let Some(sheet) = import.read_with(guard).stylesheet.as_sheet() else { continue };
+                let contents = sheet.contents(guard);
+                sheet_image_urls(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, guard), Some(contents.url_data.as_str()), device, guard, out);
+            }
+            rules.skip_children();
+            continue;
+        };
+        match rule {
+            CssRule::Style(rule) => block(rule.read_with(guard).block.read_with(guard), at, out),
+            CssRule::NestedDeclarations(rule) => block(rule.read_with(guard).block.read_with(guard), at, out),
+            CssRule::Keyframes(rule) => {
+                for keyframe in rule.read_with(guard).keyframes.iter() {
+                    block(keyframe.read_with(guard).block.read_with(guard), at, out);
+                }
+            }
+            CssRule::Import(import) => {
+                let Some(sheet) = import.read_with(guard).stylesheet.as_sheet() else { continue };
+                rules.skip_children();
+                let contents = sheet.contents(guard);
+                sheet_image_urls(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, guard), Some(contents.url_data.as_str()), device, guard, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+// The identities the page's `@font-face` rules have (`font_faces`): each rule's by the version of the sheet it is in
+// and the rule itself — its address, the rule kept so that no other one takes it — numbered by the realm
+// (`SheetStore::last_face`). A rule keeps its identity while its sheet's parse is the one it was — a rule inserted
+// before it, a descriptor CSSOM rewrote, its `@media` that stopped and started holding — and a copy CSSOM took of the
+// sheet hands each its own (`swap_sheet`); a sheet whose text is set again is another one's rules, new faces even where
+// the text is the same (CSS Font Loading §2.2: a rule removed is no longer connected, and one added makes a face of its
+// own).
+#[derive(Default)]
+struct FaceIds {
+    by_rule: rustc_hash::FxHashMap<(u32, usize), (Arc<Locked<style::stylesheets::FontFaceRule>>, u32)>,
+}
+
+// …a rule's address, which its `FaceIds` entry keeps it at.
+fn face_address(rule: &Arc<Locked<style::stylesheets::FontFaceRule>>) -> usize {
+    &**rule as *const Locked<style::stylesheets::FontFaceRule> as usize
+}
+
+// Every `@font-face` rule of `sheet`, in the order a CSSOM walk finds them — inside every grouping rule and `@import`,
+// whether it holds or not.
+fn all_face_rules(
+    sheet: &DocumentStyleSheet,
+    device: &Device,
+    guard: &style::shared_lock::SharedRwLockReadGuard,
+) -> Vec<Arc<Locked<style::stylesheets::FontFaceRule>>> {
+    use style::stylesheets::{AllRules, CssRule, StylesheetInDocument};
+    let rules = sheet.contents(guard).iter_rules::<AllRules, _>(device, &*NO_CUSTOM_MEDIA, guard);
+    rules.filter_map(|rule| if let CssRule::FontFace(face) = rule { Some(face.clone()) } else { None }).collect()
+}
+
+// Whether `sheet` names a cascade layer — in a named `@layer` block or statement, or a named `@import … layer()` — in
+// any grouping rule or `@import`, whether it holds or not.
+fn names_layers(sheet: &DocumentStyleSheet, device: &Device, guard: &style::shared_lock::SharedRwLockReadGuard) -> bool {
+    use style::stylesheets::import_rule::ImportLayer;
+    use style::stylesheets::{AllRules, CssRule, StylesheetInDocument};
+    let mut rules = sheet.contents(guard).iter_rules::<AllRules, _>(device, &*NO_CUSTOM_MEDIA, guard);
+    rules.any(|rule| match rule {
+        CssRule::LayerBlock(block) => block.name.is_some(),
+        CssRule::LayerStatement(_) => true,
+        CssRule::Import(import) => matches!(import.read_with(guard).layer, ImportLayer::Named(_)),
+        _ => false,
+    })
+}
+
+// One shadow root's sheets, as the page last gave them, and the cascade data stylo built of them.
+struct ShadowStyles {
+    sheets: Vec<AuthorSheet>,
+    styles: AuthorStyles<DocumentStyleSheet>,
+    dirty: bool,
+    // Whether a sheet reads the host's light DESCENDANTS through `:host(:has(…))` (`host_reads_descendants`), which the
+    // relative-selector invalidation maps do not record: a `:has()` inside `:host()` is collected nowhere, so a class
+    // written under the host restyled nothing in its tree.
+    host_has: bool,
+}
+
+impl Default for ShadowStyles {
+    fn default() -> Self {
+        ShadowStyles { sheets: Vec::new(), styles: AuthorStyles::new(), dirty: false, host_has: false }
+    }
+}
+
+// The `@custom-media` a shadow root's sheets can see: none, as no browser ships them (`enable_properties`).
+static NO_CUSTOM_MEDIA: std::sync::LazyLock<style::stylesheets::CustomMediaMap> = std::sync::LazyLock::new(Default::default);
+
+// Every property stylo can parse, whichever of Servo's layout switches it waits behind — this engine's layout is
+// its own, so a switch Servo keeps off for its own layout's sake says nothing about ours — and every feature the
+// browsers ship that stylo keeps behind a switch of its own. (What stays off is what no browser ships yet: `alpha()`,
+// `progress()`, custom media, `light-dark()` images, elliptical corners, cross-document view transitions.)
+pub(crate) fn enable_properties() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        use stylo_static_prefs::set_pref;
+        set_pref!("layout.unimplemented", true);
+        set_pref!("layout.grid.enabled", true);
+        set_pref!("layout.columns.enabled", true);
+        set_pref!("layout.variable_fonts.enabled", true);
+        set_pref!("layout.container-queries.enabled", true);
+        set_pref!("layout.writing-mode.enabled", true);
+        set_pref!("layout.css.has-selector.enabled", true);
+        set_pref!("layout.css.nth-child-of.enabled", true);
+        set_pref!("layout.css.at-scope.enabled", true);
+        set_pref!("layout.css.starting-style-at-rules.enabled", true);
+        set_pref!("layout.css.style-queries.enabled", true);
+        set_pref!("layout.css.scroll-state.enabled", true);
+        set_pref!("layout.css.anchor-positioning.enabled", true);
+        set_pref!("layout.css.attr.enabled", true);
+        set_pref!("layout.css.tree-counting-functions.enabled", true);
+        set_pref!("layout.css.scroll-driven-animations.enabled", true);
+        set_pref!("layout.css.content.alt-text.enabled", true);
+        set_pref!("layout.css.font-palette.enabled", true);
+        set_pref!("layout.css.font-tech.enabled", true);
+        set_pref!("layout.css.margin-rules.enabled", true);
+        set_pref!("layout.css.basic-shape-shape.enabled", true);
+        set_pref!("layout.css.background-clip.border-area.enabled", true);
+        set_pref!("layout.css.appearance-base.enabled", true);
+        set_pref!("dom.select.customizable_select.enabled", true);
+    });
+}
+
+// What the page is shown on: its viewport, in CSS px, and whether its pointer is a touchscreen — a session emulating a
+// phone, as Playwright's `hasTouch` does (`(pointer: coarse)`, nothing hovers) — or a mouse (fine, and it hovers).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Screen {
+    pub(crate) viewport: (f32, f32),
+    pub(crate) touch: bool,
+}
+
+fn device(faces: crate::walk::SharedFaces, quirks: QuirksMode, screen: Screen) -> Device {
+    use style::servo::media_features::PointerCapabilities;
+    let (width, height) = screen.viewport;
+    let pointer = if screen.touch { PointerCapabilities::COARSE } else { PointerCapabilities::FINE | PointerCapabilities::HOVER };
+    Device::new(
+        MediaType::screen(),
+        quirks,
+        euclid::Size2D::new(width, height),
+        euclid::Size2D::new(width, height),
+        euclid::Scale::new(1.0),
+        Box::new(crate::style_fonts::Metrics { faces }),
+        ComputedValues::initial_values_with_font_override(style::properties::style_structs::Font::initial_values()),
+        PrefersColorScheme::Light,
+        pointer,
+        pointer,
+    )
+}
+
+// `text` as a CSS `<color>`, resolved: `currentcolor` — the one it names, or one a `color-mix()` or a relative colour
+// names — as `current` is (black where that is none), a system colour as the document's device has it. None where it
+// is no colour.
+pub(crate) fn parse_color(engine: Option<&StyleEngine>, arena: &RealmArena, text: &str, current: &str) -> Option<style::color::AbsoluteColor> {
+    use style::color::AbsoluteColor;
+    use style::values::specified::Color as SpecifiedColor;
+    let url = crate::cssom_decl::url_data("about:blank");
+    let context = crate::cssom_decl::rule_context(&url, CssRuleType::Style, false);
+    let made;
+    let device = match engine {
+        Some(engine) => engine.stylist.device(),
+        None => {
+            made = device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), touch: false });
+            &made
+        }
+    };
+    let compute = |text: &str| {
+        let mut input = ParserInput::new(text);
+        SpecifiedColor::parse_and_compute(&context, &mut Parser::new(&mut input), Some(device)).ok()
+    };
+    if let Some(system) = system_color(text) {
+        return Some(system);
+    }
+    let black = AbsoluteColor::BLACK;
+    let current = compute(current).map_or(black, |c| c.resolve_to_absolute(&black));
+    Some(compute(text)?.resolve_to_absolute(&current))
+}
+// A CSS system colour named alone, as Chrome's light theme has it — the values a canvas and an `<input type=color>`
+// read. (BACKLOG: the engine's own device answers Servo's table, `ButtonFace` #dcdcdc where Chrome says #efefef, which
+// is what the cascade computes; the fork's `Device::system_color` should give these, and this table go.)
+fn system_color(text: &str) -> Option<style::color::AbsoluteColor> {
+    let hex = match text.trim().to_ascii_lowercase().as_str() {
+        "canvas" | "field" | "appworkspace" | "threedhighlight" | "window" => 0xffffff,
+        "canvastext" | "buttontext" | "fieldtext" | "highlighttext" | "selecteditemtext" | "marktext" | "captiontext" | "inactivecaptiontext"
+        | "infotext" | "menutext" | "windowtext" => 0x000000,
+        "linktext" => 0x0000ee,
+        "visitedtext" => 0x551a8b,
+        "activetext" => 0xff0000,
+        "buttonface" | "threedface" => 0xefefef,
+        "buttonborder" => 0x767676,
+        "highlight" | "selecteditem" => 0xb3d7ff,
+        "mark" => 0xffff00,
+        "graytext" => 0x808080,
+        "accentcolor" => 0x0078d4,
+        "accentcolortext" => 0xffffff,
+        "activeborder" => 0xb4b4b4,
+        "activecaption" => 0xcccccc,
+        "background" => 0x6363ce,
+        "buttonhighlight" => 0xdddddd,
+        "buttonshadow" => 0x888888,
+        "inactiveborder" | "inactivecaption" => 0xf4f7fc,
+        "infobackground" => 0xfbfcc5,
+        "menu" | "scrollbar" => 0xf0f0f0,
+        "threeddarkshadow" => 0x696969,
+        "threedlightshadow" => 0xe3e3e3,
+        "threedshadow" => 0xa0a0a0,
+        "windowframe" => 0x646464,
+        _ => return None,
+    };
+    Some(style::color::AbsoluteColor::srgb_legacy((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 1.0))
+}
+
+// Whether the media query list `media` matches on `screen`: as the document's device answers it where the engine shows
+// the page on that screen, else as one made for it (a sheet list built before the engine was told of a resize).
+pub(crate) fn media_matches(engine: Option<&StyleEngine>, arena: &RealmArena, screen: Screen, media: &str) -> bool {
+    if let Some(engine) = engine.filter(|e| e.screen == screen) {
+        return engine.media_matches(media);
+    }
+    let quirks = engine.map_or(QuirksMode::NoQuirks, |e| e.quirks);
+    let url = crate::cssom_decl::url_data("about:blank");
+    let device = device(arena.faces.clone(), quirks, screen);
+    crate::sheets::media_list(media, &url, quirks).evaluate(&device, quirks, &mut style::stylesheets::CustomMediaEvaluator::none())
+}
+
+impl StyleEngine {
+    fn new(arena: &RealmArena, quirks: QuirksMode, html_document: bool, screen: Screen, url: UrlExtraData) -> StyleEngine {
+        enable_properties();
+        let ua = arena.style_lock.ua_sheets();
+        let mut engine = StyleEngine {
+            faces: arena.faces.clone(),
+            lock: arena.style_lock.0.clone(),
+            stylist: Stylist::new(device(arena.faces.clone(), quirks, screen), quirks),
+            url,
+            quirks,
+            html_document,
+            screen,
+            doc: None,
+            animated: rustc_hash::FxHashMap::default(),
+            animated_pruned: 0,
+            author: Vec::new(),
+            face_ids: FaceIds::default(),
+            image_referrers: None,
+            styled: None,
+            snapshots: SnapshotMap::new(),
+            restyle_all: true,
+            rules_changed: true,
+            shadow_styles: Default::default(),
+            has_relative: false,
+            relative_host: false,
+            relative_structure: false,
+            scanned_epoch: u64::MAX,
+            scanned_marks: (0, 0),
+            quirks_sheet: ua.quirks,
+            quirks_sheet_in: false,
+            hint_blocks: Default::default(),
+            verify: std::env::var_os("CSIM_STYLE_VERIFY").is_some_and(|v| v != "0"),
+            verify_failures: Vec::new(),
+            poisoned: false,
+            clock: 0.0,
+            animations: Default::default(),
+            web_animations: waapi::Animations::default(),
+            animation_tasks: RefCell::new(Vec::new()),
+            containers: Default::default(),
+            animated_pseudos: Default::default(),
+            lazy_ruled: Vec::new(),
+            lazy_visited: Default::default(),
+            lazy_styles: Default::default(),
+            redisplayed: Default::default(),
+            root_font_moved: Cell::new(false),
+        };
+        engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
+        engine.set_quirks(quirks);
+        engine
+    }
+
+    // The engine of `arena`'s document at `base`, in `quirks` mode, an HTML document or not, shown on `screen`:
+    // `current`, told what changed, or a new one. It is never REPLACED — the elements' styles hold its rule tree.
+    pub(crate) fn for_document(
+        current: Option<StyleEngine>,
+        arena: &RealmArena,
+        base: &str,
+        quirks: bool,
+        html_document: bool,
+        screen: Screen,
+    ) -> StyleEngine {
+        let quirks = if quirks { QuirksMode::Quirks } else { QuirksMode::NoQuirks };
+        let url = UrlExtraData::from(url::Url::parse(base).unwrap_or_else(|_| url::Url::parse("about:blank").unwrap()));
+        let Some(mut engine) = current else { return StyleEngine::new(arena, quirks, html_document, screen, url) };
+        engine.url = url;
+        if engine.html_document != html_document {
+            engine.html_document = html_document;
+            engine.styled = None;
+            engine.restyle_all = true;
+        }
+        if engine.quirks != quirks || engine.screen != screen {
+            engine.quirks = quirks;
+            engine.screen = screen;
+            // …and the origins whose media queries now answer differently are rebuilt (the stylist says which).
+            let guard = engine.lock.read();
+            let changed =
+                engine.stylist.set_device(device(engine.faces.clone(), quirks, screen), &StylesheetGuards::same(&guard));
+            drop(guard);
+            engine.media_moved(changed);
+            engine.set_quirks(quirks);
+        }
+        engine
+    }
+
+    // `url` resolved against the document's base URL, as the engine resolves a presentational hint's.
+    pub(crate) fn resolve_url(&self, url: &str) -> Option<String> {
+        self.url.0.join(url).ok().map(|u| u.as_str().to_owned())
+    }
+
+    // The user-agent sheet's quirks-mode half goes in or out with the mode.
+    fn set_quirks(&mut self, quirks: QuirksMode) {
+        self.stylist.set_quirks_mode(quirks);
+        let on = quirks == QuirksMode::Quirks;
+        if on == self.quirks_sheet_in {
+            return;
+        }
+        let guard = self.lock.read();
+        if on {
+            self.stylist.append_stylesheet(self.quirks_sheet.clone(), &guard);
+        } else {
+            self.stylist.remove_stylesheet(self.quirks_sheet.clone(), &guard);
+        }
+        self.quirks_sheet_in = on;
+        self.rules_changed = true;
+    }
+
+    // The realm's nodes were freed for a new page: nothing the engine held of them means anything now.
+    pub(crate) fn reset(&mut self) {
+        self.doc = None;
+        self.web_animations = waapi::Animations::default();
+        self.animation_tasks.borrow_mut().clear();
+        self.containers = Default::default();
+        self.animated_pseudos.borrow_mut().clear();
+        self.lazy_visited.borrow_mut().clear();
+        self.lazy_styles.clear();
+        self.redisplayed.borrow_mut().clear();
+        self.snapshots.clear();
+        self.shadow_styles.clear();
+        self.hint_blocks.borrow_mut().clear();
+        self.styled = None;
+        self.restyle_all = true;
+        self.rules_changed = true;
+        self.scanned_epoch = u64::MAX;
+    }
+
+    // The block of `hints` for the hint level, or None when none of them is a declaration of its property. Each is
+    // parsed ALONE, as the user agent writes it (its internal keywords allowed; an SVG attribute's length may be a
+    // bare number), and kept only when it declared its own property and nothing else — so no attribute can write
+    // two declarations. Equal hints are one block, which the style-sharing cache needs (it compares blocks by
+    // identity).
+    fn hint_block(&self, hints: &[crate::hints::Hint], svg: bool) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+        if hints.is_empty() {
+            return None;
+        }
+        // Keyed on everything its parse read: the declarations, the SVG mode, and the base URL a `url()` resolved
+        // against and the mode (both of which can change in place, `for_document`).
+        let key = (hints.to_vec(), svg, self.url.0.as_str().to_owned(), self.quirks == QuirksMode::Quirks);
+        if let Some(block) = self.hint_blocks.borrow().get(&key) {
+            return Some(block.clone());
+        }
+        let mode = if svg { ParsingMode::ALLOW_UNITLESS_LENGTH } else { ParsingMode::DEFAULT };
+        let context = ParserContext::new(
+            Origin::UserAgent,
+            &self.url,
+            Some(CssRuleType::Style),
+            mode,
+            self.quirks,
+            Default::default(),
+            None,
+            None,
+            Default::default(),
+        );
+        let mut block = PropertyDeclarationBlock::new();
+        for (prop, value) in hints {
+            let Ok(id) = PropertyId::parse_enabled_for_all_content(prop) else { continue };
+            let text = format!("{prop}: {value}");
+            let mut input = ParserInput::new(&text);
+            let parsed = parse_property_declaration_list(&context, &mut Parser::new(&mut input), &[]);
+            let own = |d: &style::properties::PropertyDeclaration| match (id.as_shorthand(), d.id()) {
+                (Ok(shorthand), PropertyDeclarationId::Longhand(l)) => shorthand.longhands().any(|s| s == l),
+                (Err(longhand), declared) => declared == longhand,
+                _ => false,
+            };
+            if parsed.len() != 0 && parsed.declarations().iter().all(own) {
+                for d in parsed.declarations() {
+                    block.push(d.clone(), style::properties::Importance::Normal);
+                }
+            }
+        }
+        if block.len() == 0 {
+            return None;
+        }
+        let block = Arc::new(self.lock.wrap(block));
+        let mut blocks = self.hint_blocks.borrow_mut();
+        if blocks.len() >= HINT_BLOCK_LIMIT {
+            blocks.clear();
+        }
+        blocks.insert(key, block.clone());
+        Some(block)
+    }
+
+    // Whether the media query list `media` matches the document's device now (a `<source media>`).
+    pub(crate) fn media_matches(&self, media: &str) -> bool {
+        let list = self.media_list(media, &self.url);
+        list.evaluate(self.stylist.device(), self.stylist.quirks_mode(), &mut style::stylesheets::CustomMediaEvaluator::none())
+    }
+
+    fn media_list(&self, media: &str, url: &UrlExtraData) -> MediaList {
+        if media.is_empty() {
+            return MediaList::empty();
+        }
+        let mut context = ParserContext::new(
+            Origin::Author,
+            url,
+            Some(CssRuleType::Media),
+            ParsingMode::DEFAULT,
+            self.quirks,
+            Default::default(),
+            None,
+            None,
+            Default::default(),
+        );
+        let mut input = ParserInput::new(media);
+        MediaList::parse(&mut context, &mut Parser::new(&mut input))
+    }
+
+    // The document `doc`'s sheets become `sheets` — the realm's (`SheetStore`), in document order.
+    pub(crate) fn set_sheets(&mut self, doc: NodeId, sheets: &[&crate::sheets::StoredSheet]) {
+        if self.doc != Some(doc) {
+            self.doc = Some(doc);
+            self.styled = None;
+            self.restyle_all = true;
+        }
+        let same = |a: &DocumentStyleSheet, b: &DocumentStyleSheet| Arc::ptr_eq(&a.0, &b.0);
+        // The same sheets again (a rebuild the rule set did not need) change nothing — but the sheets they are of, a
+        // `<style>` given its text again (the same parse, another version), whose faces are new ones (`FaceIds`).
+        if sheets.len() == self.author.len() && sheets.iter().zip(&self.author).all(|(s, a)| same(&s.sheet, &a.sheet)) {
+            for (s, a) in sheets.iter().zip(&mut self.author) {
+                a.version = s.version;
+                a.fixed = s.fixed();
+            }
+            return;
+        }
+        let guard = self.lock.read();
+        let new = sheets.iter().map(|s| AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located, fixed: s.fixed() }).collect();
+        let old = std::mem::replace(&mut self.author, new);
+        // The sheets that go are removed and the new ones put in where they go among those that stay — a page's `<link>`s
+        // arriving one after another, a `<style>` a script puts first in the head — which stylo does without building the
+        // rules again where the new ones come after all the others, and notes what their selectors can reach: the
+        // elements restyled at the next flush (`invalidate_for_sheets`), as Firefox's sheets added and removed are.
+        // (…where a parse is in either list twice, or those that stay are in another order, or a sheet put in before one
+        // that stays or taken out names a cascade layer — whose order is where each name first appears, so every rule of
+        // that layer can move, which no selector of the sheet's own says (`names_layers`) — all of them are put in
+        // again, and everything is styled again)
+        let unique = |list: &[AuthorSheet]| list.iter().enumerate().all(|(i, a)| !list[..i].iter().any(|b| same(&a.sheet, &b.sheet)));
+        let stays = |a: &AuthorSheet, list: &[AuthorSheet]| list.iter().any(|b| same(&a.sheet, &b.sheet));
+        let staying = |of: &[AuthorSheet], in_: &[AuthorSheet]| of.iter().filter(|a| stays(a, in_)).map(|a| a.sheet.clone()).collect::<Vec<_>>();
+        let ordered = staying(&old, &self.author).iter().zip(staying(&self.author, &old)).all(|(a, b)| same(a, &b));
+        let last_staying = self.author.iter().rposition(|a| stays(a, &old));
+        let mut put_before = self.author.iter().enumerate().filter(|&(i, a)| last_staying.is_some_and(|l| i < l) && !stays(a, &old));
+        let mut taken_out = old.iter().filter(|a| !stays(a, &self.author));
+        let device = self.stylist.device();
+        let moves_layers = put_before.any(|(_, a)| names_layers(&a.sheet, device, &guard)) || taken_out.any(|a| names_layers(&a.sheet, device, &guard));
+        if unique(&old) && unique(&self.author) && ordered && !moves_layers {
+            for a in old.iter().filter(|a| !stays(a, &self.author)) {
+                self.stylist.remove_stylesheet(a.sheet.clone(), &guard);
+            }
+            // (…from the last one back, each put before the one after it that the rules have by then)
+            let mut next: Option<&DocumentStyleSheet> = None;
+            for a in self.author.iter().rev() {
+                if !stays(a, &old) {
+                    match next {
+                        Some(before) => self.stylist.insert_stylesheet_before(a.sheet.clone(), before.clone(), &guard),
+                        None => self.stylist.append_stylesheet(a.sheet.clone(), &guard),
+                    }
+                }
+                next = Some(&a.sheet);
+            }
+            drop(guard);
+            self.rules_moved();
+            return;
+        }
+        for a in old {
+            self.stylist.remove_stylesheet(a.sheet, &guard);
+        }
+        for a in &self.author {
+            self.stylist.append_stylesheet(a.sheet.clone(), &guard);
+        }
+        drop(guard);
+        self.sheets_changed();
+    }
+
+    // The engine cascades `new` where it cascaded `old` as the sheet of `version` (one CSSOM took a copy of its parse
+    // for, sheets.rs `own`; one that is the kept parse of its text now, sheets.rs `import`), in its place — the other
+    // sheets sharing that parse keep it — and the faces it held are the new one's, in the same places; whether it is
+    // `fixed` (`AuthorSheet`), which is all a swap of a sheet for itself changes.
+    pub(crate) fn swap_sheet(&mut self, old: &DocumentStyleSheet, new: &DocumentStyleSheet, version: u32, fixed: bool) {
+        let owned = |s: &DocumentStyleSheet, v: u32| v == version && Arc::ptr_eq(&s.0, &old.0);
+        if Arc::ptr_eq(&old.0, &new.0) {
+            let shadows = self.shadow_styles.values_mut().flat_map(|sh| sh.sheets.iter_mut());
+            for a in self.author.iter_mut().chain(shadows).filter(|a| owned(&a.sheet, a.version)) {
+                a.fixed = fixed;
+            }
+            return;
+        }
+        let guard = self.lock.read();
+        {
+            let device = self.stylist.device();
+            for (was, is) in all_face_rules(old, device, &guard).into_iter().zip(all_face_rules(new, device, &guard)) {
+                if let Some((_, id)) = self.face_ids.by_rule.remove(&(version, face_address(&was))) {
+                    self.face_ids.by_rule.insert((version, face_address(&is)), (is, id));
+                }
+            }
+        }
+        let in_document = self.author.iter().any(|a| owned(&a.sheet, a.version));
+        if in_document {
+            for a in &self.author {
+                self.stylist.remove_stylesheet(a.sheet.clone(), &guard);
+            }
+            for a in &mut self.author {
+                if owned(&a.sheet, a.version) {
+                    a.sheet = new.clone();
+                    a.fixed = fixed;
+                }
+                self.stylist.append_stylesheet(a.sheet.clone(), &guard);
+            }
+        }
+        let device = self.stylist.device();
+        for shadow in self.shadow_styles.values_mut().filter(|sh| sh.sheets.iter().any(|a| owned(&a.sheet, a.version))) {
+            for a in std::mem::take(&mut shadow.sheets) {
+                shadow.styles.stylesheets.remove_stylesheet(Some(device), &NO_CUSTOM_MEDIA, a.sheet.clone(), &guard);
+                let (sheet, fixed) = if owned(&a.sheet, a.version) { (new.clone(), fixed) } else { (a.sheet, a.fixed) };
+                shadow.styles.stylesheets.append_stylesheet(Some(device), &NO_CUSTOM_MEDIA, sheet.clone(), &guard);
+                shadow.sheets.push(AuthorSheet { sheet, fixed, ..a });
+            }
+            shadow.dirty = true;
+            self.styled = None;
+            self.rules_changed = true;
+            self.image_referrers = None;
+        }
+        drop(guard);
+        if in_document {
+            self.sheets_changed();
+        }
+    }
+
+    // Whether `sheet` is one the engine cascades — the document's, or a shadow root's.
+    pub(crate) fn uses_sheet(&self, sheet: &DocumentStyleSheet) -> bool {
+        self.author.iter().any(|a| Arc::ptr_eq(&a.sheet.0, &sheet.0))
+            || self.shadow_styles.values().any(|shadow| shadow.sheets.iter().any(|a| Arc::ptr_eq(&a.sheet.0, &sheet.0)))
+    }
+
+    // A sheet's rules moved under the engine — an `@import`ed one arrived, CSSOM edited one — so the rules are built
+    // again, and everything is styled again.
+    pub(crate) fn sheets_changed(&mut self) {
+        self.stylist.force_stylesheet_origins_dirty(OriginSet::all());
+        self.restyle_all = true;
+        self.rules_moved();
+    }
+
+    // The rules the engine cascades are other ones now: what they reach is styled again — what the sheets added and
+    // removed reach (`invalidate_for_sheets`), or everything.
+    fn rules_moved(&mut self) {
+        self.image_referrers = None;
+        for shadow in self.shadow_styles.values_mut() {
+            shadow.dirty = true;
+        }
+        self.styled = None;
+        self.rules_changed = true;
+    }
+
+    // The `@font-face` rules the document's sheets hold that apply — inside an `@media` / `@supports` that holds and an
+    // `@import` that does — in the order of their sheets (a sheet adopted twice once, two of one text, one parse, twice):
+    // each its identity (`FaceIds`), the declarations it holds, its sources' URLs resolved, and the first of those URLs —
+    // and the referrer its downloads are requested with: the location of the sheet it is in (`sheet_font_faces`).
+    pub(crate) fn font_faces(&mut self, store: &crate::sheets::SheetStore) -> Vec<SheetFace> {
+        use style::font_face::DescriptorId;
+        use style::stylesheets::StylesheetInDocument;
+        const DESCRIPTORS: [DescriptorId; 13] = [
+            DescriptorId::FontFamily, DescriptorId::FontStyle, DescriptorId::FontWeight, DescriptorId::FontStretch,
+            DescriptorId::FontDisplay, DescriptorId::UnicodeRange, DescriptorId::FontFeatureSettings,
+            DescriptorId::FontVariationSettings, DescriptorId::FontLanguageOverride, DescriptorId::AscentOverride,
+            DescriptorId::DescentOverride, DescriptorId::LineGapOverride, DescriptorId::SizeAdjust,
+        ];
+        let guard = self.lock.read();
+        let device = self.stylist.device();
+        let ids = &mut self.face_ids;
+        // (…what a sheet no longer in the document held is no face of its now)
+        ids.by_rule.retain(|&(version, _), _| self.author.iter().any(|a| a.version == version));
+        let mut faces = Vec::new();
+        let mut seen = Vec::new();
+        for a in &self.author {
+            if seen.contains(&a.version) || !a.sheet.is_effective_for_device(device, &NO_CUSTOM_MEDIA, &guard) {
+                continue;
+            }
+            seen.push(a.version);
+            let contents = a.sheet.contents(&guard);
+            let mut rules = Vec::new();
+            // (…referred by its location — a `<style>`'s faces by their document: its base URL is no style resource's)
+            let at = a.located.then(|| contents.url_data.as_str());
+            sheet_font_faces(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, &guard), at, device, &guard, &mut rules);
+            for (rule, at) in rules {
+                let (_, id) = *ids.by_rule.entry((a.version, face_address(rule))).or_insert_with(|| {
+                    store.last_face.set(store.last_face.get() + 1);
+                    (rule.clone(), store.last_face.get())
+                });
+                let face = rule.read_with(&guard);
+                let d = &face.descriptors;
+                let mut declared = Vec::new();
+                for id in DESCRIPTORS {
+                    let mut value = String::new();
+                    if d.get(id, &mut value).is_ok() && !value.is_empty() {
+                        declared.push((id.name(), value));
+                    }
+                }
+                if let Some(src) = &d.src {
+                    declared.push(("src", font_face_src(src)));
+                }
+                faces.push(SheetFace { id, record: crate::font_faces::record(d, at), declared });
+            }
+        }
+        faces
+    }
+
+    // The location of the sheet whose declaration the computed image URL `url` came from — what a CSS image is referred
+    // by (CSS Values 4 "fetch a style resource": its style resource's location) — where that is a located sheet of the
+    // document's (a `<link>`'s, an `<?xml-stylesheet?>`'s, an `@import`ed one's own): the URL a declaration resolves is
+    // the one its computed value keeps (stylo `ComputedUrl::Valid` clones the specified `Arc`), so it is found by
+    // identity — the document's sheets' and its shadow trees' alike. None for any other — a `<style>`'s own (an `@import`
+    // of one's is located), an inline style's, a presentational hint's, one a `var()` substituted (parsed anew) — whose
+    // request the document's is.
+    // The URLs are gathered when first asked after the sheets or the device change, each pinned so no other takes its
+    // address; the request is made under the policy its sheet's response set (url_ops.rs `note_sheet_policy`).
+    pub(crate) fn image_referrer(&mut self, url: &style::servo_arc::Arc<url::Url>) -> Option<&str> {
+        if self.image_referrers.is_none() {
+            use style::stylesheets::StylesheetInDocument;
+            let guard = self.lock.read();
+            let device = self.stylist.device();
+            let mut map = rustc_hash::FxHashMap::default();
+            // (…a parse many shadow roots share walked once)
+            let mut walked = rustc_hash::FxHashSet::default();
+            for a in self.author.iter().chain(self.shadow_styles.values().flat_map(|shadow| &shadow.sheets)) {
+                if !walked.insert(&*a.sheet.0 as *const _ as usize) {
+                    continue;
+                }
+                let contents = a.sheet.contents(&guard);
+                let at = a.located.then(|| contents.url_data.as_str());
+                sheet_image_urls(contents.effective_rules(device, &*NO_CUSTOM_MEDIA, &guard), at, device, &guard, &mut map);
+            }
+            self.image_referrers = Some(map);
+        }
+        let key = &**url as *const url::Url as usize;
+        self.image_referrers.as_ref().and_then(|m| m.get(&key)).map(|(_, at)| at.as_str())
+    }
+
+    // The shadow root `root`'s sheets become `sheets` (the realm's, as `set_sheets` takes them), in its tree order; its
+    // host and everything under it is styled again.
+    pub(crate) fn set_shadow_sheets(&mut self, arena: &RealmArena, root: NodeId, sheets: &[&crate::sheets::StoredSheet]) {
+        let mut shadow = self.shadow_styles.remove(&root).unwrap_or_default();
+        let guard = self.lock.read();
+        for a in std::mem::take(&mut shadow.sheets) {
+            shadow.styles.stylesheets.remove_stylesheet(Some(self.stylist.device()), &NO_CUSTOM_MEDIA, a.sheet, &guard);
+        }
+        shadow.host_has = sheets.iter().any(|s| s.host_has);
+        for s in sheets {
+            shadow.styles.stylesheets.append_stylesheet(Some(self.stylist.device()), &NO_CUSTOM_MEDIA, s.sheet.clone(), &guard);
+            shadow.sheets.push(AuthorSheet { sheet: s.sheet.clone(), version: s.version, located: s.located, fixed: s.fixed() });
+        }
+        drop(guard);
+        shadow.dirty = true;
+        self.shadow_styles.insert(root, shadow);
+        self.image_referrers = None;
+        self.styled = None;
+        self.rules_changed = true;
+        if let Some(host) = arena.get(root).and_then(|r| r.host) {
+            in_arena(arena, self, || hint_element(StyleNode::new(arena, host), RestyleHint::restyle_subtree()));
+        }
+    }
+
+    // Style the document as it stands in `arena`, when anything moved since it last was: what the changes since
+    // then reached (the snapshots and hints the change hooks below left, and the elements whose state moved), or
+    // everything when the sheets changed.
+    fn ensure_styled(&mut self, arena: &RealmArena) {
+        if self.styled == Some(arena.mutations) {
+            return;
+        }
+        let Some(doc) = self.doc else { return };
+        let _layout = LayoutThreadState::enter();
+        let sheets_moved = {
+            let guard = self.lock.read();
+            // (…the rules built for these very sheets before taken again — their parses are shared across the realm's
+            // pages, sheets.rs `parsed` — where no write reaches any of them in place, which a sheet's identity alone
+            // would not tell)
+            self.stylist.set_author_cascade_data_cache(self.author.iter().all(|a| a.fixed));
+            let sheets_moved = self.stylist.flush(&StylesheetGuards::same(&guard));
+            self.shadow_styles.retain(|&root, _| arena.get(root).is_some());
+            for shadow in self.shadow_styles.values_mut().filter(|s| s.dirty) {
+                shadow.styles.flush(&mut self.stylist, &guard);
+                shadow.dirty = false;
+            }
+            // (…a `:has()` whose argument is a type or `*` alone is noted in the ADDITIONAL map only, and `used` says so)
+            let relative = |data: &style::stylist::CascadeData| {
+                data.relative_selector_invalidation_map().len() != 0 || data.relative_invalidation_map_attributes().used
+            };
+            let all = || self.stylist.iter_origins().map(|(data, _)| data).chain(self.shadow_styles.values().map(|s| &*s.styles.data));
+            self.relative_host = self.shadow_styles.values().any(|s| s.host_has);
+            self.has_relative = self.relative_host || all().any(relative);
+            self.relative_structure =
+                self.relative_host || all().any(|data| !data.relative_invalidation_map_attributes().ts_state_to_selector.is_empty());
+            let page = self.stylist.iter_origins().filter(|(_, origin)| *origin == Origin::Author).map(|(data, _)| data);
+            let data: Vec<&style::stylist::CascadeData> = page.chain(self.shadow_styles.values().map(|s| &*s.styles.data)).collect();
+            self.lazy_ruled = STYLE_ANIMATED
+                .into_iter()
+                .filter(|pseudo| {
+                    let pseudo = std::slice::from_ref(pseudo);
+                    data.iter().any(|d| d.normal_rules(pseudo).is_some() || d.slotted_rules(pseudo).is_some() || d.part_rules(pseudo).is_some())
+                })
+                .collect();
+            sheets_moved
+        };
+        self.snapshot_moved_states(arena);
+        if self.has_relative && !self.restyle_all {
+            let changed: Vec<NodeId> = self.snapshots.keys().map(|opaque| node_of(opaque.0)).collect();
+            for id in changed {
+                self.invalidate_relative_for_changes(arena, id);
+            }
+        }
+        if !self.restyle_all {
+            self.invalidate_for_sheets(arena, doc, &sheets_moved);
+        }
+        let restyle_all = std::mem::take(&mut self.restyle_all);
+        let flags = match std::mem::take(&mut self.rules_changed) {
+            true => TraversalFlags::ForCSSRuleChanges,
+            false => TraversalFlags::empty(),
+        };
+        self.traverse(arena, doc, restyle_all, flags);
+        self.style_lazy_pseudos(arena, false);
+        for opaque in self.snapshots.keys() {
+            if let Some(slot) = arena.style_slot(node_of(opaque.0)) {
+                slot.has_snapshot.set(false);
+                slot.handled_snapshot.set(false);
+            }
+        }
+        self.snapshots.clear();
+        if self.verify && !restyle_all {
+            self.verify_against_restyling_everything(arena, doc);
+        }
+        self.styled = Some(arena.mutations);
+    }
+
+    // What the sheets added to the document's and removed from it since the last flush reach (`set_sheets`), hinted: the
+    // elements their selectors' classes, ids and local names can match — everything where one names none of them, or a
+    // rule of theirs reaches every element (`@keyframes`, `@property`, a `@layer` statement…) — as Firefox's `flush_stylesheets`
+    // does (StylesheetInvalidationSet); and everything where the `@position-try` rules moved, which the layout reads.
+    fn invalidate_for_sheets(&mut self, arena: &RealmArena, doc: NodeId, moved: &StylesheetInvalidationSet) {
+        if moved.is_empty() {
+            return;
+        }
+        if !moved.cascade_data_difference.is_empty() {
+            self.restyle_all = true;
+            return;
+        }
+        // (…the classes and the id of a changed element are read off its snapshot too, as it was: one that holds a moved
+        // state alone is given the attributes as they stand, which did not change)
+        for (opaque, snapshot) in self.snapshots.iter_mut().filter(|(_, s)| s.attrs.is_none()) {
+            if let Some(node) = arena.get(node_of(opaque.0)) {
+                snapshot.attrs = Some(node.attributes.iter().map(|(k, v)| snapshot_attr(node, k, v)).collect());
+            }
+        }
+        in_arena(arena, self, || {
+            if let Some(root) = StyleNode::new(arena, doc).first_child_element() {
+                moved.process_style(root, Some(&self.snapshots));
+            }
+        });
+    }
+
+    // Every element's computed values, as `getComputedStyle` serializes them, and then everything styled again from
+    // the sheets: an element whose values differ was one the changes reached that the restyle before did not reach.
+    fn verify_against_restyling_everything(&mut self, arena: &RealmArena, doc: NodeId) {
+        let values = |arena: &RealmArena| -> Vec<(NodeId, Vec<String>)> {
+            arena
+                .element_ids()
+                .filter_map(|id| Some((id, primary_style(arena, id)?)))
+                .map(|(id, style)| {
+                    let longhands = ShorthandId::All
+                        .longhands()
+                        .chain([LonghandId::Direction, LonghandId::UnicodeBidi])
+                        .map(|l| style.computed_value_to_string(PropertyDeclarationId::Longhand(l)));
+                    (id, longhands.collect())
+                })
+                .collect()
+        };
+        let before = values(arena);
+        // Every element of the flat tree was styled — one that was not would have read nothing, and been answered by
+        // whatever else could.
+        in_arena(arena, self, || {
+            let Some(root) = StyleNode::new(arena, doc).first_child_element() else { return };
+            let mut stack = vec![root];
+            while let Some(el) = stack.pop() {
+                let styled = arena.existing_style_slot(el.id).is_some_and(|s| unsafe { &*s.data.get() }.is_some());
+                if !styled {
+                    self.verify_failures.push(format!("<{}> is in the flat tree but has no style", el.node().local_name));
+                    continue;
+                }
+                let display_none = primary_style(arena, el.id).is_some_and(|s| s.get_box().clone_display().is_none());
+                if !display_none {
+                    stack.extend(el.traversal_children().filter_map(|c| c.as_element()));
+                }
+            }
+        });
+        // …and what the element caches of its own (its class and attribute names, its parsed `style` attribute and hints,
+        // its state bits) is made again for the comparison, so a stale cache cannot agree with itself.
+        for id in arena.element_ids() {
+            if let Some(slot) = arena.existing_style_slot(id) {
+                slot.clear_caches();
+            }
+        }
+        // (What the full restyle leaves the animations to do is not done: looking changes nothing — nor what the
+        // incremental restyles keep of each element to compare with next time, its state and its emptiness, which a
+        // full restyle rewrites everywhere and so would hide every change the next incremental one missed.)
+        let tasks = std::mem::take(&mut *self.animation_tasks.borrow_mut());
+        let kept: Vec<(NodeId, ElementState, Option<bool>, bool)> = arena
+            .element_ids()
+            .filter_map(|id| {
+                arena.existing_style_slot(id).map(|s| (id, s.styled_state.get(), s.styled_empty.get(), s.styled_filtered.get()))
+            })
+            .collect();
+        self.traverse(arena, doc, true, TraversalFlags::empty());
+        for (id, state, empty, filtered) in kept {
+            if let Some(slot) = arena.existing_style_slot(id) {
+                slot.styled_state.set(state);
+                slot.styled_empty.set(empty);
+                slot.styled_filtered.set(filtered);
+            }
+        }
+        *self.animation_tasks.borrow_mut() = tasks;
+        let after: rustc_hash::FxHashMap<NodeId, Vec<String>> = values(arena).into_iter().collect();
+        let names: Vec<LonghandId> =
+            ShorthandId::All.longhands().chain([LonghandId::Direction, LonghandId::UnicodeBidi]).collect();
+        for (id, old) in before {
+            let Some(new) = after.get(&id) else { continue };
+            if let Some(i) = (0..old.len()).find(|&i| old[i] != new[i]) {
+                let node = arena.get(id).map_or(String::new(), |n| n.local_name.to_string());
+                self.verify_failures.push(format!(
+                    "<{node}> {}: restyled {:?}, everything restyled {:?}",
+                    names[i].name(),
+                    old[i],
+                    new[i]
+                ));
+            }
+        }
+    }
+
+    // What the verify mode found since it was last asked.
+    pub(crate) fn take_verify_failures(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.verify_failures)
+    }
+
+    // Whether a style read the line height the root's restyle computed — an `rlh`, whichever style it is in: a
+    // traversal's, an undisplayed element's, a pseudo-element's computed when asked — for its face to be noted
+    // (`Faces::root_line_read`). Asked before the faces the engine computed a metric without are told.
+    pub(crate) fn note_root_line_read(&self, arena: &RealmArena) {
+        if self.stylist.device().used_root_line_height() {
+            arena.faces.with(|faces| faces.root_line_read());
+        }
+    }
+    // The root's line height computed again, from the faces as they are told now (`walk::Told`): `rlh` resolves against
+    // the one its restyle computed, and a restyle of a root whose font did not change computes none.
+    pub(crate) fn root_line_told(&self, arena: &RealmArena) {
+        let Some(style) = self.doc.and_then(|doc| crate::scroll_boxes::document_element(arena, doc)).and_then(|root| primary_style(arena, root)) else { return };
+        let device = self.stylist.device();
+        arena.faces.with(|faces| faces.styling_root());
+        let line = device.calc_line_height(style.get_font(), style.writing_mode, None).0;
+        arena.faces.with(|faces| faces.styled_root(Some(crate::walk::face_key(style.get_font())), false));
+        device.set_root_line_height(style.effective_zoom.unzoom(line.px()));
+    }
+    // Faces it computed a font metric without were told: the media queries evaluated again, whose `ex` and `lh` resolve by
+    // the initial font's face, and everything styled again.
+    pub(crate) fn faces_told(&mut self) {
+        let changed = {
+            let guard = self.lock.read();
+            self.stylist.media_features_change_changed_style(&StylesheetGuards::same(&guard), self.stylist.device())
+        };
+        self.media_moved(changed);
+    }
+    // What the media queries answer may have moved — the device's, or the faces their font-relative units resolve by:
+    // the document's origins whose answers did (`changed`, as the stylist says) and the shadow roots' whose answers did
+    // rebuilt, and everything styled again. (…and where any did, the rules that hold now are others: the image URLs of
+    // the located sheets gathered anew)
+    fn media_moved(&mut self, changed: OriginSet) {
+        let mut moved = !changed.is_empty();
+        self.stylist.force_stylesheet_origins_dirty(changed);
+        let guard = self.lock.read();
+        let (device, quirks) = (self.stylist.device(), self.stylist.quirks_mode());
+        for shadow in self.shadow_styles.values_mut() {
+            let styles = &mut shadow.styles;
+            if styles.stylesheets.iter().any(|sheet| !styles.data.media_feature_affected_matches(sheet, &guard, device, quirks)) {
+                styles.stylesheets.force_dirty();
+                shadow.dirty = true;
+                moved = true;
+            }
+        }
+        drop(guard);
+        if moved {
+            self.image_referrers = None;
+            self.rules_changed = true;
+        }
+        self.styled = None;
+        self.restyle_all = true;
+    }
+
+    // One traversal over the document: what the hints and snapshots reach, or everything.
+    fn traverse(&self, arena: &RealmArena, doc: NodeId, restyle_all: bool, traversal_flags: TraversalFlags) {
+        let engine: &StyleEngine = self;
+        in_arena(arena, engine, || {
+            let guard = engine.lock.read();
+            let guards = StylesheetGuards::same(&guard);
+            let Some(root) = StyleNode::new(arena, doc).first_child_element() else { return };
+            if restyle_all {
+                if let Some(mut data) = root.mutate_data() {
+                    data.hint.insert(RestyleHint::restyle_subtree());
+                }
+            }
+            let context = SharedStyleContext {
+                traversal_flags,
+                stylist: &engine.stylist,
+                options: GLOBAL_STYLE_DATA.options.clone(),
+                guards,
+                visited_styles_enabled: false,
+                animations: engine.animations.clone(),
+                current_time_for_animations: engine.clock / 1000.0,
+                snapshot_map: &engine.snapshots,
+                registered_speculative_painters: &NoPainters,
+            };
+            let token = Recalc::pre_traverse(root, &context);
+            if token.should_traverse() {
+                style::driver::traverse_dom(&Recalc { context }, token, None);
+            }
+        });
+    }
+
+    // A styled element whose state bits moved since its style was matched is held against its old bits — looked for
+    // only when something a state reads was written since the last look (`state_epoch`): where all that was written
+    // since is the focus's, the hover's and the press's, among the elements they were written on, their flat-tree
+    // ancestors and the labeled controls that followed them (`PointerMarks`) — a click's or a hover's look at
+    // a 2000-element page is a look at a dozen — and among every element otherwise.
+    fn snapshot_moved_states(&mut self, arena: &RealmArena) {
+        if self.scanned_epoch == arena.state_epoch {
+            return;
+        }
+        let marks = &arena.pointer_marks;
+        let targeted = self.scanned_epoch != u64::MAX && marks.from <= self.scanned_epoch && marks.to == arena.state_epoch;
+        let looked = if marks.from == self.scanned_marks.0 { self.scanned_marks.1.min(marks.ids.len()) } else { 0 };
+        let candidates: Vec<NodeId> = if targeted {
+            // (…up the flat tree, which `:hover`, `:active` and `:focus-within` match along — and which passes every shadow
+            // host whose tree holds the focus, which `:focus` matches)
+            let mut chains: Vec<NodeId> = marks.ids[looked..]
+                .iter()
+                .flat_map(|&id| std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(arena, n)))
+                .filter(|&n| arena.is_element(n))
+                .collect();
+            chains.sort_unstable_by_key(|n| (n.idx, n.generation));
+            chains.dedup();
+            chains
+        } else {
+            arena.element_ids().collect()
+        };
+        self.scanned_epoch = arena.state_epoch;
+        self.scanned_marks = (marks.from, marks.ids.len());
+        let this: *const StyleEngine = self;
+        let has_relative = self.has_relative;
+        let snapshots = &mut self.snapshots;
+        in_arena(arena, this, || {
+            for id in candidates {
+                let Some(slot) = arena.existing_style_slot(id) else { continue };
+                let el = StyleNode::new(arena, id);
+                // (…one nothing styles has a state only a `:has()` that searched it reads, which it is held against for)
+                if unsafe { &*slot.data.get() }.is_none() {
+                    if has_relative && slot.selector_flags.get().intersects(SEARCHED) {
+                        note_moved_state(snapshots, el, slot);
+                    }
+                    continue;
+                }
+                // (…a filtered option's hint moved: its own style is all it reaches)
+                let filtered = arena.is_filtered(id);
+                if filtered != slot.styled_filtered.get() {
+                    slot.styled_filtered.set(filtered);
+                    mark_ancestors_dirty(el);
+                    hint_element(el, RestyleHint::RESTYLE_SELF);
+                }
+                if !note_moved_state(snapshots, el, slot) {
+                    continue;
+                }
+                mark_ancestors_dirty(el);
+                restyle_nth_of_siblings(el);
+            }
+        });
+    }
+
+    // The attributes `names` of `id` are about to change: the element is snapshotted as it stands, and the level the
+    // change lands on is hinted — a `style` attribute re-cascades that one block, `class` and `id` are the snapshot's
+    // alone, any other may be a presentational hint of the element; a language, a direction and `exportparts`
+    // (which of a shadow tree's parts an outer `::part()` reaches) reach its whole subtree, and a table's
+    // `cellpadding` its cells.
+    pub(crate) fn attributes_will_change(&mut self, arena: &RealmArena, id: NodeId, names: &[&str]) {
+        self.guarded(|engine| engine.attributes_will_change_unguarded(arena, id, names));
+    }
+    fn attributes_will_change_unguarded(&mut self, arena: &RealmArena, id: NodeId, names: &[&str]) {
+        // (…a `:has()` reads it styled or not: an element nothing styles — under a `display: none`, or a host's light
+        // child no slot takes — still decides the match of one above it)
+        let styled = arena.existing_style_slot(id).is_some_and(|slot| unsafe { &*slot.data.get() }.is_some());
+        self.restyle_all |= self.relative_reads_attributes_unseen(arena, id, names);
+        let Some(node) = arena.get(id) else { return };
+        if node.is_html_named("source") {
+            if let Some(picture) = arena.parent_of(id) {
+                self.restyle_picture_images(arena, picture);
+            }
+        }
+        // (…one nothing styles snapshotted all the same where a `:has()` searched it: what the change makes of the anchors
+        // above it is held against the snapshot, `invalidate_relative_for_changes`)
+        if !styled {
+            if self.has_relative && !self.restyle_all {
+                self.snapshot_unstyled(arena, id, names);
+            }
+            return;
+        }
+        let Some(slot) = arena.existing_style_slot(id) else { return };
+        let this: *const StyleEngine = self;
+        let snapshots = &mut self.snapshots;
+        in_arena(arena, this, || {
+            let el = StyleNode::new(arena, id);
+            snapshot_attributes(snapshots, el, node, names);
+            let mut hint = RestyleHint::empty();
+            for &name in names {
+                hint |= match name {
+                    "style" => RestyleHint::RESTYLE_STYLE_ATTRIBUTE,
+                    "lang" | "dir" | "xml:lang" | "exportparts" | "cellpadding" => RestyleHint::restyle_subtree(),
+                    "class" | "id" => RestyleHint::empty(),
+                    _ => RestyleHint::RESTYLE_SELF,
+                };
+            }
+            slot.has_snapshot.set(true);
+            slot.handled_snapshot.set(false);
+            mark_ancestors_dirty(el);
+            hint_element(el, hint);
+            restyle_nth_of_siblings(el);
+        });
+    }
+
+    // `picture`'s images, where it is a `<picture>`: which `<source>` each selects — and so the dimensions its hints map
+    // (`hints::picture_hints`) — reads its siblings, whose writes restyle nothing of the img's own.
+    fn restyle_picture_images(&self, arena: &RealmArena, picture: NodeId) {
+        let Some(p) = arena.get(picture).filter(|p| p.is_html_named("picture")) else { return };
+        in_arena(arena, self, || {
+            for &c in &p.children {
+                let styled = arena.existing_style_slot(c).is_some_and(|s| unsafe { &*s.data.get() }.is_some());
+                if styled && arena.get(c).is_some_and(|n| n.is_html_named("img")) {
+                    let el = StyleNode::new(arena, c);
+                    mark_ancestors_dirty(el);
+                    hint_element(el, RestyleHint::RESTYLE_SELF);
+                }
+            }
+        });
+    }
+
+    // Whether an attribute write in `names` to `id` can move a `:has()`'s match where the relative selector invalidation
+    // cannot see it (`invalidate_relative_for_changes`): a `lang` / `dir` (`:lang()` and `:dir()` read them through no
+    // attribute selector, and reach every descendant), and anything under a `:host(:has(…))`, which no map records —
+    // in a tree the engine styles (`styles_tree_of`). Those restyle the whole document.
+    fn relative_reads_attributes_unseen(&self, arena: &RealmArena, id: NodeId, names: &[&str]) -> bool {
+        self.has_relative
+            && (self.relative_host || names.iter().any(|&n| matches!(n, "lang" | "xml:lang" | "dir")))
+            && self.styles_tree_of(arena, id)
+    }
+
+    // Whether `node` is in a tree the engine styles — its document's, or a shadow tree in that. A change to a node of
+    // none — one a script made and has not inserted yet, one of a document it parsed (a router's next page) — reaches
+    // no `:has()` anchor of the document's: what one of those sees of it is its insertion (`nodes_inserted`).
+    fn styles_tree_of(&self, arena: &RealmArena, node: NodeId) -> bool {
+        self.doc == Some(arena.shadow_including_root(node))
+    }
+
+    // `id`, which nothing styles, snapshotted before its attributes `names` change as a styled one is, with no hint: the
+    // traversal has nothing of it to restyle, the snapshot is what the anchors a `:has()` searched it from are held
+    // against. Only where a `:has()` did search it (its selector flags say so); a state the write moves is
+    // `snapshot_moved_states`'s, as any other move of one.
+    fn snapshot_unstyled(&mut self, arena: &RealmArena, id: NodeId, names: &[&str]) {
+        let Some(node) = arena.get(id) else { return };
+        let Some(slot) = arena.style_slot(id) else { return };
+        if !slot.selector_flags.get().intersects(SEARCHED) {
+            return;
+        }
+        let this: *const StyleEngine = self;
+        let snapshots = &mut self.snapshots;
+        in_arena(arena, this, || {
+            snapshot_attributes(snapshots, StyleNode::new(arena, id), node, names);
+        });
+        slot.has_snapshot.set(true);
+    }
+
+    // The `:has()` anchors whose match a change of `id` since its snapshot can have flipped, invalidated (Firefox's
+    // `Servo_StyleSet_MaybeInvalidateRelativeSelector{ID,Class,Attribute,State}Dependency`): the dependencies of the
+    // ids, the classes and the attributes that changed and of the states that moved, held against the snapshot on the way
+    // up the search path to each anchor — the relative selector invalidation, where a change a `:has()` can read restyled
+    // the whole document.
+    fn invalidate_relative_for_changes(&self, arena: &RealmArena, id: NodeId) {
+        in_arena(arena, self, || {
+            let el = StyleNode::new(arena, id);
+            let Some(snapshot) = self.snapshots.get(&el) else { return };
+            let moved = snapshot.state.map_or(ElementState::empty(), |was| was ^ el.state());
+            // (…the ids and the classes it gained or lost, and the attributes written)
+            let mut ids: Vec<Atom> = Vec::new();
+            let mut classes: Vec<Atom> = Vec::new();
+            if snapshot.has_attrs() {
+                let now = TElement::id(&el);
+                if snapshot.id_changed() && snapshot.id_attr() != now {
+                    ids.extend(snapshot.id_attr().cloned());
+                    ids.extend(now.cloned());
+                }
+                if snapshot.class_changed() {
+                    let (mut was, mut is) = (Vec::new(), Vec::new());
+                    snapshot.each_class(|c| was.push(c.0.clone()));
+                    TElement::each_class(&el, |c| is.push(c.0.clone()));
+                    classes.extend(was.iter().filter(|c| !is.contains(c)).cloned());
+                    classes.extend(is.iter().filter(|c| !was.contains(c)).cloned());
+                }
+            }
+            let attrs = &snapshot.changed_attrs;
+            if moved.is_empty() && ids.is_empty() && classes.is_empty() && attrs.is_empty() {
+                return;
+            }
+            relative_invalidator(el, self.stylist.quirks_mode(), Some(&self.snapshots), SiblingTraversalMap::default()).invalidate_relative_selectors_for_this(
+                &self.stylist,
+                |element, scope, data, quirks_mode, collector| {
+                    let map = data.relative_selector_invalidation_map();
+                    for id in &ids {
+                        for dependency in map.id_to_selector.get(id, quirks_mode).into_iter().flatten() {
+                            collector.add_dependency(dependency, *element, scope);
+                        }
+                    }
+                    for class in &classes {
+                        for dependency in map.class_to_selector.get(class, quirks_mode).into_iter().flatten() {
+                            collector.add_dependency(dependency, *element, scope);
+                        }
+                    }
+                    for name in attrs {
+                        for dependency in map.other_attribute_affecting_selectors.get(name).into_iter().flatten() {
+                            collector.add_dependency(dependency, *element, scope);
+                        }
+                    }
+                    if !moved.is_empty() {
+                        map.state_affecting_selectors.lookup_with_additional(*element, quirks_mode, None, &[], moved, |dependency| {
+                            if dependency.state.intersects(moved) {
+                                collector.add_dependency(&dependency.dep, *element, scope);
+                            }
+                            true
+                        });
+                    }
+                },
+            );
+        });
+    }
+
+    // `id`, an element just inserted, and the `:has()` anchors its arrival can flip (Firefox's
+    // `Servo_StyleSet_MaybeInvalidateRelativeSelectorForInsertion`): none unless it landed on a search path — under an
+    // element a `:has()` searched the descendants of, after one it searched the siblings of; and where it landed between two
+    // siblings, what it parted (`.a:has(+ .b)` with `.a + new + .b`) as well.
+    fn invalidate_relative_for_insertion(&self, arena: &RealmArena, id: NodeId) {
+        in_arena(arena, self, || {
+            let el = StyleNode::new(arena, id);
+            let (prev, next) = (selectors::Element::prev_sibling_element(&el), selectors::Element::next_sibling_element(&el));
+            let inherited = inherited_search_path(selectors::Element::parent_element(&el), prev);
+            if inherited.is_empty() {
+                return;
+            }
+            if let (Some(prev), Some(next)) = (prev, next) {
+                if !prev.relative_selector_search_direction().is_empty() {
+                    selectors::Element::apply_selector_flags(&el, ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING);
+                    let before = selectors::Element::prev_sibling_element(&prev);
+                    self.invalidate_relative_side_effect(prev, SiblingTraversalMap::new(prev, before, Some(next)), DomMutationOperation::SideEffectPrevSibling);
+                    let after = selectors::Element::next_sibling_element(&next);
+                    self.invalidate_relative_side_effect(next, SiblingTraversalMap::new(next, Some(prev), after), DomMutationOperation::SideEffectNextSibling);
+                }
+            }
+            relative_invalidator(el, self.stylist.quirks_mode(), None, SiblingTraversalMap::default()).invalidate_relative_selectors_for_dom_mutation(
+                true,
+                &self.stylist,
+                inherited,
+                DomMutationOperation::Insert,
+            );
+        });
+    }
+
+    // `id`, an element about to leave its parent, and the `:has()` anchors its leaving can flip (Firefox's
+    // `Servo_StyleSet_MaybeInvalidateRelativeSelectorForRemoval`): none unless a `:has()` searched it; and the two
+    // siblings it parted, as an insertion's.
+    fn invalidate_relative_for_removal(&self, arena: &RealmArena, id: NodeId) {
+        in_arena(arena, self, || {
+            let el = StyleNode::new(arena, id);
+            let direction = el.relative_selector_search_direction();
+            if direction.is_empty() {
+                return;
+            }
+            let (prev, next) = (selectors::Element::prev_sibling_element(&el), selectors::Element::next_sibling_element(&el));
+            let inherited = inherited_search_path(selectors::Element::parent_element(&el), prev);
+            if inherited.is_empty() {
+                return;
+            }
+            // (…the next sibling takes up the search where it may have been the element that matched)
+            if let Some(next) = next {
+                selectors::Element::apply_selector_flags(&next, direction);
+            }
+            if let (Some(prev), Some(next)) = (prev, next) {
+                let before = selectors::Element::prev_sibling_element(&prev);
+                self.invalidate_relative_side_effect(prev, SiblingTraversalMap::new(prev, before, Some(next)), DomMutationOperation::SideEffectPrevSibling);
+                let after = selectors::Element::next_sibling_element(&next);
+                self.invalidate_relative_side_effect(next, SiblingTraversalMap::new(next, Some(prev), after), DomMutationOperation::SideEffectNextSibling);
+            }
+            relative_invalidator(el, self.stylist.quirks_mode(), None, SiblingTraversalMap::default()).invalidate_relative_selectors_for_dom_mutation(
+                true,
+                &self.stylist,
+                inherited,
+                DomMutationOperation::Remove,
+            );
+        });
+    }
+
+    // The changes in `id`'s subtree that wait for the next restyle — the attributes written and the states moved since the
+    // last — taken up while it still stands where a `:has()` searched it, before it leaves (their snapshots go with it,
+    // `node_left`): Firefox invalidates for each as it is made. Only those a `:has()` searched — none at all where no
+    // `:has()` searched `id`, and none under an element of the subtree no search reached: a search flags each element
+    // it passes, a parent before its children, and the anchors in the subtree leave with it.
+    fn invalidate_relative_for_pending(&mut self, arena: &RealmArena, id: NodeId) {
+        let this: *const StyleEngine = self;
+        let snapshots = &mut self.snapshots;
+        let pending = in_arena(arena, this, || {
+            if StyleNode::new(arena, id).relative_selector_search_direction().is_empty() {
+                return Vec::new();
+            }
+            let mut pending = Vec::new();
+            let mut stack = vec![id];
+            while let Some(n) = stack.pop() {
+                let Some(node) = arena.get(n) else { continue };
+                let Some(slot) = arena.existing_style_slot(n) else { continue };
+                if !slot.selector_flags.get().intersects(SEARCHED) {
+                    continue;
+                }
+                stack.extend(node.children.iter().copied());
+                if note_moved_state(snapshots, StyleNode::new(arena, n), slot) || slot.has_snapshot.get() {
+                    pending.push(n);
+                }
+            }
+            pending
+        });
+        for n in pending {
+            self.invalidate_relative_for_changes(arena, n);
+        }
+    }
+
+    // …the sibling `el` of one inserted or removed, as the siblings are with it gone (`map`).
+    fn invalidate_relative_side_effect<'a>(&'a self, el: StyleNode<'a>, map: SiblingTraversalMap<StyleNode<'a>>, operation: DomMutationOperation) {
+        relative_invalidator(el, self.stylist.quirks_mode(), None, map).invalidate_relative_selectors_for_dom_mutation(false, &self.stylist, ElementSelectorFlags::empty(), operation);
+    }
+
+    // The elements `nodes` were inserted (those of them still where they landed): the `:has()` anchors that can see them
+    // invalidated, or everything restyled where an anchor can see a child list as such (`relative_structure`).
+    pub(crate) fn nodes_inserted(&mut self, arena: &RealmArena, nodes: &[NodeId]) {
+        self.guarded(|engine| engine.nodes_inserted_unguarded(arena, nodes));
+    }
+    fn nodes_inserted_unguarded(&mut self, arena: &RealmArena, nodes: &[NodeId]) {
+        if !self.has_relative || self.restyle_all {
+            return;
+        }
+        if self.relative_structure {
+            self.restyle_all = nodes.iter().any(|&n| self.styles_tree_of(arena, n));
+            return;
+        }
+        for &n in nodes {
+            if arena.is_element(n) && arena.parent_of(n).is_some() {
+                self.invalidate_relative_for_insertion(arena, n);
+            }
+        }
+    }
+
+    // `parent`'s children changed (an insertion, a removal, a text node's data): what its children's selectors
+    // depend on is in the flags matching left on it — a structural pseudo-class or a sibling combinator somewhere
+    // restyles the children, `:empty` the parent itself — and a child that has never been styled is styled when the
+    // parent is next visited. A shadow root's are its host's flat-tree children; a document's is the root, which
+    // restyles everything.
+    pub(crate) fn children_changed(&mut self, arena: &RealmArena, parent: NodeId, from: usize) {
+        self.guarded(|engine| engine.children_changed_unguarded(arena, parent, from));
+    }
+    fn children_changed_unguarded(&mut self, arena: &RealmArena, parent: NodeId, from: usize) {
+        let Some(p) = arena.get(parent) else { return };
+        self.restyle_picture_images(arena, parent);
+        if p.kind == NodeKind::Document {
+            self.restyle_all |= self.doc == Some(parent);
+            return;
+        }
+        in_arena(arena, self, || {
+            let flags = arena.existing_style_slot(parent).or_else(|| p.style.get().map(|b| &**b)).map(|s| s.selector_flags.get());
+            // The children a selector that read their place among their siblings matches otherwise now, styled again with
+            // their subtrees: every one, where a selector counted them or read the first or the last (`:nth-child()`,
+            // `:last-child`…), or the ones from the change on, where one read only their earlier siblings (`+`, `~`) —
+            // as Firefox's `RestyleForInsertOrChange` and `RestyleForRemove` restyle the siblings after the change.
+            let flags = flags.unwrap_or_else(ElementSelectorFlags::empty);
+            let every = flags.intersects(
+                ElementSelectorFlags::HAS_SLOW_SELECTOR
+                    | ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH
+                    | ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH_OF
+                    | ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR,
+            );
+            let restyled = match (every, flags.contains(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS)) {
+                (true, _) => &p.children[..],
+                (false, true) => &p.children[from.min(p.children.len())..],
+                (false, false) => &[][..],
+            };
+            let restyle_children = || {
+                for &c in restyled.iter().filter(|&&c| arena.is_element(c)) {
+                    hint_element(StyleNode::new(arena, c), RestyleHint::restyle_subtree());
+                }
+            };
+            // (…an `:empty` read of it restyles only where the change FLIPPED what it read: a row appended to a list that
+            // already had rows changes nothing an `:empty` selector saw — Firefox's `RestyleForEmptyChange` is posted
+            // on a flip alone. One never seen empty or not is taken as flipped.)
+            let restyle_self = flags.contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR)
+                && arena.existing_style_slot(parent).is_none_or(|s| s.styled_empty.get() != Some(arena.is_empty(parent)));
+            if p.kind == NodeKind::Element {
+                let Some(slot) = arena.existing_style_slot(parent) else { return };
+                if unsafe { &*slot.data.get() }.is_none() {
+                    return;
+                }
+                restyle_children();
+                let el = StyleNode::new(arena, parent);
+                // …an emptiness a DESCENDANT's selector read too (`:empty p`, and a shadow tree's `:host(:empty) p`): its
+                // whole subtree, as Firefox's `RestyleForEmptyChange` posts it.
+                if restyle_self {
+                    hint_element(el, RestyleHint::restyle_subtree());
+                }
+                mark_ancestors_dirty(el);
+                unsafe { el.set_dirty_descendants() };
+                // …and when its emptiness can have changed under a sibling combinator (`.e:empty + .t`), the siblings
+                // after it, whose matching read it (Firefox's `RestyleForEmptyChange`).
+                if restyle_self {
+                    restyle_later_siblings(arena, parent);
+                }
+            } else if let Some(host) = p.host.filter(|&h| arena.existing_style_slot(h).is_some()) {
+                // A shadow root: its top-level children are the host's flat-tree children.
+                restyle_children();
+                let host = StyleNode::new(arena, host);
+                mark_ancestors_dirty(host);
+                unsafe { host.set_dirty_descendants() };
+            }
+        });
+        // (…what a `:has()` sees of the elements that came or went is `nodes_inserted`'s and `node_left`'s)
+        self.restyle_all |= self.has_relative && self.relative_structure && self.styles_tree_of(arena, parent);
+    }
+
+    // `id` leaves where it was — out of the document, out of its slot, or on its way somewhere else — and its subtree's
+    // styles go with it (Firefox clears them on unbind): what it is styled as next is decided where it lands. The
+    // `:has()` anchors that searched it see it go first, while it still stands where they searched it.
+    pub(crate) fn node_left(&mut self, arena: &RealmArena, id: NodeId) {
+        self.guarded(|engine| engine.node_left_unguarded(arena, id));
+    }
+    fn node_left_unguarded(&mut self, arena: &RealmArena, id: NodeId) {
+        if self.has_relative && !self.restyle_all && arena.is_element(id) && arena.parent_of(id).is_some() {
+            self.invalidate_relative_for_pending(arena, id);
+            self.invalidate_relative_for_removal(arena, id);
+        }
+        let mut stack = vec![id];
+        while let Some(n) = stack.pop() {
+            let Some(node) = arena.get(n) else { continue };
+            if let Some(slot) = node.style.get() {
+                unsafe { *slot.data.get() = None };
+                slot.dirty_descendants.set(false);
+                slot.selector_flags.set(ElementSelectorFlags::empty());
+                if slot.has_snapshot.replace(false) {
+                    self.snapshots.remove(&OpaqueNode(opaque_bits(n)));
+                }
+            }
+            stack.extend(node.children.iter().copied());
+            stack.extend(node.shadow_root);
+        }
+    }
+
+    // `id` gained or lost a custom state (`:state()`), which no snapshot records: it and everything a combinator can
+    // reach from it — its parent's children — are styled again.
+    pub(crate) fn custom_states_changed(&mut self, arena: &RealmArena, id: NodeId) {
+        self.guarded(|engine| engine.custom_states_changed_unguarded(arena, id));
+    }
+    fn custom_states_changed_unguarded(&mut self, arena: &RealmArena, id: NodeId) {
+        in_arena(arena, self, || {
+            let el = StyleNode::new(arena, id);
+            match TElement::traversal_parent(&el) {
+                Some(p) => hint_element(p, RestyleHint::restyle_subtree()),
+                None => hint_element(el, RestyleHint::restyle_subtree()),
+            }
+        });
+        self.restyle_all |= self.has_relative && self.styles_tree_of(arena, id);
+    }
+
+    // `host` has a shadow root now: its light children leave the flat tree (a slot may take them back, and style them
+    // then), and what it renders is its shadow tree.
+    pub(crate) fn shadow_attached(&mut self, arena: &RealmArena, host: NodeId) {
+        self.guarded(|engine| engine.shadow_attached_unguarded(arena, host));
+    }
+    fn shadow_attached_unguarded(&mut self, arena: &RealmArena, host: NodeId) {
+        let Some(node) = arena.get(host) else { return };
+        for &c in &node.children {
+            self.node_left(arena, c);
+        }
+        in_arena(arena, self, || {
+            if arena.existing_style_slot(host).is_some() {
+                let h = StyleNode::new(arena, host);
+                hint_element(h, RestyleHint::restyle_subtree());
+                unsafe { h.set_dirty_descendants() };
+            }
+        });
+        self.restyle_all |= self.has_relative && self.styles_tree_of(arena, host);
+    }
+
+    // `slot`'s assigned nodes changed (the ones that came or went have left where they were, `node_left`): its
+    // flat-tree children are new.
+    pub(crate) fn slot_assignment_changed(&mut self, arena: &RealmArena, slot: NodeId) {
+        self.guarded(|engine| engine.slot_assignment_changed_unguarded(arena, slot));
+    }
+    fn slot_assignment_changed_unguarded(&mut self, arena: &RealmArena, slot: NodeId) {
+        in_arena(arena, self, || {
+            if arena.existing_style_slot(slot).is_some() {
+                let s = StyleNode::new(arena, slot);
+                hint_element(s, RestyleHint::restyle_subtree());
+                unsafe { s.set_dirty_descendants() };
+            }
+        });
+        self.restyle_all |= self.has_relative && self.styles_tree_of(arena, slot);
+    }
+
+    // The style of the box `id`'s box sits in: its flat-tree parent's, looking through any that is `display:
+    // contents` and generates no box of its own.
+    fn box_parent_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        in_arena(arena, self, || {
+            let mut cur = TElement::traversal_parent(&StyleNode::new(arena, id));
+            while let Some(p) = cur {
+                let style = primary_style(arena, p.id)?;
+                if !style.get_box().clone_display().is_contents() {
+                    return Some(style);
+                }
+                cur = TElement::traversal_parent(&p);
+            }
+            None
+        })
+    }
+
+    // Run a change hook, catching a panic (a bug) where it would unwind into V8's callback frame and abort the process:
+    // the engine is marked `poisoned`, and the next style op drops it.
+    fn guarded(&mut self, hook: impl FnOnce(&mut StyleEngine)) {
+        if self.poisoned {
+            return;
+        }
+        let this = &mut *self;
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || hook(this))).is_err() {
+            self.poisoned = true;
+        }
+    }
+
+    pub(crate) fn poisoned(&self) -> bool {
+        self.poisoned
+    }
+
+    pub(crate) fn verifies(&self) -> bool {
+        self.verify
+    }
+
+    // Whether a style flush at `now_ms` has nothing to do: the document styled as it stands, its animations at that time.
+    pub(crate) fn flushed(&self, arena: &RealmArena, now_ms: f64) -> bool {
+        self.styled == Some(arena.mutations) && self.animated_to(now_ms)
+    }
+    // …the second half: its animations at `now_ms`, whatever was written since — in any realm of the arena, whose writes
+    // `mutations` counts all together.
+    pub(crate) fn animated_to(&self, now_ms: f64) -> bool {
+        now_ms == self.clock && (self.containers.settling || !self.containers.owes_animations.get())
+    }
+
+    // A style flush at `now_ms` on the page's clock: the animations move to it and the document is styled as it
+    // stands, which starts, updates and cancels them as their styles say. The events every state change owes wait,
+    // in the order they happened, for the rendering update to take them.
+    pub(crate) fn flush(&mut self, arena: &RealmArena, now_ms: f64) {
+        // (Nothing moved — neither the clock nor the document — nothing to do: the read that asks is a hot path.)
+        if self.flushed(arena, now_ms) {
+            return;
+        }
+        self.advance_to(arena, now_ms);
+        // (Keyframes a change made stale are computed before the traversal it restyles: their values are what that
+        // traversal's before-change and after-change styles hold, so an animation starting starts no transition.)
+        self.compute_effects(arena);
+        self.ensure_styled(arena);
+        // (…the styles of a document being settled are no change its animations see: container_queries.rs)
+        self.containers.owes_animations.set(self.containers.settling);
+        if self.containers.settling {
+            return;
+        }
+        self.update_animations(arena);
+        self.compute_effects(arena);
+        // (…which moved the root's font, and a container condition is in `rem`: `traverse_animated`)
+        if self.styled.is_none() {
+            self.ensure_styled(arena);
+            self.update_animations(arena);
+            self.compute_effects(arena);
+        }
+    }
+
+    // The containers `moved` are another size than their contents were styled with: those are styled again.
+    pub(crate) fn containers_moved(&mut self, arena: &RealmArena, moved: &[NodeId]) {
+        if moved.is_empty() {
+            return;
+        }
+        in_arena(arena, self, || {
+            for &id in moved {
+                hint_element(StyleNode::new(arena, id), RestyleHint::restyle_subtree());
+            }
+        });
+        self.styled = None;
+    }
+
+    // What `commitStyles()` writes for animation `id`: the model's effect stack up to it.
+    pub(crate) fn committed_values(&self, arena: &RealmArena, id: waapi::AnimationId) -> Vec<AnimationValue> {
+        self.web_animations.committed_values(id, Default::default(), &|a, b| tree_order(arena, a, b))
+    }
+
+    // What `getAnimations()` reports: the relevant animations targeting `node` itself (not its pseudo-elements) — with
+    // `subtree`, those targeting its pseudo-elements and its descendants too, in its own tree — a shadow tree's are its
+    // shadow root's, not its host's document's ("the relevant animations for a subtree") — in composite order.
+    pub(crate) fn relevant_animations(&self, arena: &RealmArena, node: NodeId, subtree: bool) -> Vec<waapi::AnimationId> {
+        let order = |a, b| tree_order(arena, a, b);
+        let within = |root: NodeId, node: NodeId| {
+            let mut cur = Some(node);
+            while let Some(c) = cur {
+                if c == root {
+                    return true;
+                }
+                cur = arena.get(c).and_then(|n| n.parent);
+            }
+            false
+        };
+        if subtree {
+            self.web_animations.relevant_animations(|t| within(node, t.node), &order)
+        } else {
+            self.web_animations.relevant_animations(|t| t.node == node && t.pseudo.is_none(), &order)
+        }
+    }
+
+    // `ids` sorted in composite order.
+    pub(crate) fn in_composite_order(&self, arena: &RealmArena, mut ids: Vec<waapi::AnimationId>) -> Vec<waapi::AnimationId> {
+        let model = &self.web_animations;
+        ids.retain(|id| model.animations.contains_key(id));
+        ids.sort_by(|&x, &y| model.composite_order(x, y, &|a, b| tree_order(arena, a, b)));
+        ids
+    }
+
+    // The properties the animations on `element` itself set, as their keyframes declare them (a shorthand expanded)
+    // and under the names of the shorthands those are part of — what `reconcile_animated` keeps of an animated element,
+    // whose longhand can be the engine's shorthand: `white-space`, `vertical-align`.
+    pub(crate) fn animated_properties(&self, element: NodeId) -> Vec<String> {
+        let guard = self.lock.read();
+        let mut out: Vec<String> = Vec::new();
+        for effect in self.effects_on(element) {
+            for keyframe in &effect.keyframes {
+                for declaration in keyframe.block.read_with(&guard).declarations() {
+                    for name in names_of(declaration.id()) {
+                        if !out.iter().any(|n| *n == name) {
+                            out.push(name.into_owned());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+    // What the animations on each element of `ids` set, looked at again — after an animation made, sought, paused, let go,
+    // its effect, keyframes or target changed, a CSS animation or transition — and whether one of them newly animates a
+    // custom property, `display` or `visibility`: what reaches what is keyed on the whole rule set (a `var()` a
+    // descendant reads; the rendered text). (…the entries of elements freed since let go of as they double, not at every
+    // look: a page animating its elements one by one would pay for all of them each time)
+    // …and, of `ids`, those whose animations set — or set until now — something a layout reads: an element whose
+    // animations only paint (a button's colour transition) moves no box (`paint_only_property`).
+    pub(crate) fn reconcile_animated(&mut self, arena: &RealmArena, ids: &[NodeId]) -> (bool, Vec<NodeId>) {
+        let rekeys = |p: &String| p.starts_with("--") || p == "display" || p == "visibility";
+        let mut moved = false;
+        let mut laid_out = Vec::new();
+        for &id in ids {
+            let now = self.animated_properties(id);
+            let was = self.animated.get(&id);
+            moved |= now.iter().any(|p| rekeys(p) && !was.is_some_and(|w| w.contains(p)));
+            // (…by their longhands: a shorthand is among the names only for a longhand of it that is)
+            let longhand = |p: &&String| PropertyId::parse_enabled_for_all_content(p).map_or(true, |id| id.as_shorthand().is_err());
+            if now.iter().chain(was.into_iter().flatten()).filter(longhand).any(|p| !paint_only_property(p)) {
+                laid_out.push(id);
+            }
+            if now.is_empty() {
+                self.animated.remove(&id);
+            } else {
+                self.animated.insert(id, now);
+            }
+        }
+        if self.animated.len() > 2 * self.animated_pruned.max(8) {
+            self.animated.retain(|&id, _| arena.get(id).is_some());
+            self.animated_pruned = self.animated.len();
+        }
+        (moved, laid_out)
+    }
+
+    // Whether an animation on `element` itself that sets one of `properties` is relevant (current, or in effect), and
+    // whether one is in effect.
+    pub(crate) fn animation_activity(&self, element: NodeId, properties: &[String]) -> (bool, bool) {
+        let model = &self.web_animations;
+        let guard = self.lock.read();
+        let (mut relevant, mut in_effect) = (false, false);
+        for effect in self.effects_on(element) {
+            let sets = effect.keyframes.iter().any(|k| {
+                k.block
+                    .read_with(&guard)
+                    .declarations()
+                    .iter()
+                    .any(|d| names_of(d.id()).any(|name| properties.iter().any(|p| *p == name)))
+            });
+            let Some(animation) = effect.animation.filter(|_| sets) else { continue };
+            relevant |= model.relevant(animation);
+            in_effect |= model.computed_timing_of(effect).is_some_and(|t| t.progress.is_some());
+        }
+        (relevant, in_effect)
+    }
+
+    // The effects played by an animation that target `element` itself.
+    fn effects_on(&self, element: NodeId) -> impl Iterator<Item = &waapi::Effect> {
+        self.web_animations.effects_targeting(element).filter(move |e| {
+            e.animation.is_some() && e.target.as_ref().is_some_and(|t| t.pseudo.is_none())
+        })
+    }
+
+    // An effect's keyframes as `getKeyframes()` reports them: each one's offset, easing and composite (None: the
+    // effect's), and its declarations serialized.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn keyframes_text(&self, effect: waapi::EffectId) -> Vec<(Option<f64>, f64, String, Option<String>, Vec<(String, String)>)> {
+        let Some(effect) = self.web_animations.effects.get(&effect) else { return Vec::new() };
+        let guard = self.lock.read();
+        effect
+            .keyframes
+            .iter()
+            .map(|k| {
+                // (…a script's keyframe as it wrote it)
+                if let Some(w) = &k.written {
+                    let easing = w.easing.clone().unwrap_or_else(|| "linear".to_owned());
+                    return (w.offset, k.offset, easing, w.composite.clone(), w.declared.clone());
+                }
+                let easing = k.easing.as_ref().map_or_else(|| "linear".to_owned(), style_traits::ToCss::to_css_string);
+                let composite = k.composite.map(|c| {
+                    match c {
+                        waapi::CompositeOperation::Replace => "replace",
+                        waapi::CompositeOperation::Add => "add",
+                        waapi::CompositeOperation::Accumulate => "accumulate",
+                    }
+                    .to_owned()
+                });
+                // (…a keyframe rule's `animation-timing-function` and `animation-composition` are its easing and composite,
+                // no declarations of its: Chrome reports them as those alone)
+                let declarations = k
+                    .block
+                    .read_with(&guard)
+                    .declarations()
+                    .iter()
+                    .filter(|d| !matches!(&*d.id().name(), "animation-timing-function" | "animation-composition"))
+                    .map(|d| {
+                        let mut value = String::new();
+                        let _ = d.to_css(&mut value);
+                        (d.id().name().to_string(), value)
+                    })
+                    .collect();
+                (Some(k.offset), k.offset, easing, composite, declarations)
+            })
+            .collect()
+    }
+
+    // Web Animations' "remove replaced animations" for the document (§5.5.2), its composite order the tree's.
+    pub(crate) fn remove_replaced_animations(&mut self, arena: &RealmArena) {
+        if self.web_animations.remove_replaced(&|a, b| tree_order(arena, a, b)) {
+            self.styled = None;
+        }
+    }
+
+    // A Web Animations op (`element.animate`, `play()`, a seek…): whatever it did, the next read styles again.
+    pub(crate) fn web_animations_op<R>(&mut self, op: impl FnOnce(&mut waapi::Animations) -> R) -> R {
+        self.styled = None;
+        op(&mut self.web_animations)
+    }
+
+    // A shorthand's value in `style`, as CSSOM's `getPropertyValue` gives it: its longhands' resolved values serialized
+    // as the shorthand — None where they do not make one. …except `text-decoration`'s colour, which Chrome and Firefox
+    // both leave out while it is `currentcolor` (`<del>`'s is `line-through`), however it resolves: taken COMPUTED, it is
+    // the initial the shortest serialization omits. (`text-emphasis` keeps its resolved one in both: `none rgb(0, 0, 0)`.)
+    fn shorthand_value(&self, style: &ComputedValues, shorthand: ShorthandId) -> Option<String> {
+        self.serialize_shorthand(shorthand, |longhand| {
+            Some(if longhand == LonghandId::TextDecorationColor {
+                let mut computed = String::new();
+                style.computed_or_resolved_value(longhand, None, &mut computed).ok()?;
+                computed
+            } else {
+                style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand))
+            })
+        })
+    }
+    // …and a shorthand serialized from its longhands' values as `value_of` gives each: None where one has none, or
+    // they do not make one.
+    pub(crate) fn serialize_shorthand(&self, shorthand: ShorthandId, mut value_of: impl FnMut(LonghandId) -> Option<String>) -> Option<String> {
+        let mut block = PropertyDeclarationBlock::new();
+        let mut parsed = SourcePropertyDeclaration::default();
+        for longhand in shorthand.longhands() {
+            let value = value_of(longhand)?;
+            parse_one_declaration_into(
+                &mut parsed,
+                PropertyId::NonCustom(longhand.into()),
+                &value,
+                Origin::Author,
+                &self.url,
+                None,
+                ParsingMode::DEFAULT,
+                self.quirks,
+                CssRuleType::Style,
+            )
+            .ok()?;
+            block.extend(parsed.drain(), style::properties::Importance::Normal);
+        }
+        let mut out = String::new();
+        block.shorthand_to_css(shorthand, &mut out).ok()?;
+        (!out.is_empty()).then_some(out)
+    }
+
+    // An easing as the page wrote it (validated and made canonical by the JS side), computed; linear where it does not
+    // parse.
+    pub(crate) fn easing(&self, text: &str) -> ComputedTimingFunction {
+        let context = ParserContext::new(
+            Origin::Author,
+            &self.url,
+            Some(CssRuleType::Style),
+            ParsingMode::DEFAULT,
+            self.quirks,
+            Default::default(),
+            None,
+            None,
+            Default::default(),
+        );
+        let mut input = ParserInput::new(text);
+        let parsed = SpecifiedTimingFunction::parse(&context, &mut Parser::new(&mut input));
+        parsed.map_or(ComputedTimingFunction::Keyword(TimingKeyword::Linear), |f| f.to_computed_value_without_context())
+    }
+
+    // A keyframe's declarations, as `element.animate` gives them (property, value): each parsed as an author
+    // declaration, a shorthand into its longhands, and one that does not parse left out (the JS side validated the
+    // keyframes' shape, not their values). Whatever order the page wrote them in, a longhand wins over a shorthand
+    // that sets it, a physical property over a logical one, and a shorthand of fewer longhands over one of more
+    // (web-animations §5.3.3 "computing property values"; css-logical §4): they are taken in that order, the last
+    // one taken winning.
+    pub(crate) fn keyframe_block(&self, declarations: &[(String, String)]) -> Arc<Locked<PropertyDeclarationBlock>> {
+        let mut ordered: Vec<(PropertyId, &str)> = declarations
+            .iter()
+            .filter_map(|(name, value)| Some((PropertyId::parse_enabled_for_all_content(name).ok()?, value.as_str())))
+            .collect();
+        ordered.sort_by_key(|(id, _)| match id.as_shorthand() {
+            Ok(shorthand) => (0, !shorthand.longhands().any(|l| l.is_logical()), usize::MAX - shorthand.longhands().count()),
+            Err(longhand) => (1, longhand.as_longhand().is_some_and(|l| !l.is_logical()), 0),
+        });
+        let mut block = PropertyDeclarationBlock::new();
+        let mut parsed = SourcePropertyDeclaration::default();
+        for (id, value) in ordered {
+            let ok = parse_one_declaration_into(
+                &mut parsed,
+                id,
+                value,
+                Origin::Author,
+                &self.url,
+                None,
+                ParsingMode::DEFAULT,
+                self.quirks,
+                CssRuleType::Keyframe,
+            );
+            if ok.is_ok() {
+                block.extend(parsed.drain(), style::properties::Importance::Normal);
+            }
+        }
+        Arc::new(self.lock.wrap(block))
+    }
+
+    // The style of a connected element the traversal did not style — one under a `display: none`, whose descendants no
+    // traversal styles — resolved on its own, its unstyled ancestors with it, and kept nowhere (Gecko's
+    // `ResolveStyleLazily`): what `getComputedStyle` reports of it, and what a script reading a hidden element's
+    // style (jQuery's `.css()` on a closed dialog) asks for.
+    pub(crate) fn undisplayed_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        if !arena.is_element(id) || !arena.is_connected(id) {
+            return None;
+        }
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let shared = SharedStyleContext {
+                traversal_flags: TraversalFlags::empty(),
+                stylist: &self.stylist,
+                options: GLOBAL_STYLE_DATA.options.clone(),
+                guards: StylesheetGuards::same(&guard),
+                visited_styles_enabled: false,
+                animations: self.animations.clone(),
+                current_time_for_animations: self.clock / 1000.0,
+                snapshot_map: &self.snapshots,
+                registered_speculative_painters: &NoPainters,
+            };
+            let mut thread_local = ThreadLocalStyleContext::new();
+            let mut context = StyleContext { shared: &shared, thread_local: &mut thread_local };
+            let styles = style::traversal::resolve_style(&mut context, StyleNode::new(arena, id), RuleInclusion::All, None, None);
+            Some(styles.primary().clone())
+        })
+    }
+
+    // Whether `target` is rendered by its style WITHOUT the animations and transitions origins: what its CSS animations
+    // are terminated by (css-animations-2 §2.1: "display … none … would compute to none ignoring the Transitions and
+    // Animations origins" — an animation whose keyframe makes it `display: none` terminates none of them; WPT
+    // display-none-to-display-block-dont-cancel). Both are asked: one its animated style renders terminates none.
+    fn rendered_unanimated(&self, arena: &RealmArena, target: &waapi::Target) -> bool {
+        if is_rendered(arena, &self.lazy_styles, target) {
+            return true;
+        }
+        let shown = |target: &waapi::Target| {
+            target_style(arena, &self.lazy_styles, target).is_some_and(|style| !self.base_style(arena, target, &style).get_box().clone_display().is_none())
+        };
+        let element = waapi::Target { node: target.node, pseudo: None };
+        shown(&element) && (target.pseudo.is_none() || shown(target))
+    }
+
+    // The style `id` has without its animations and transitions — its base style (web-animations §5.4.1), which a
+    // neutral keyframe and a composite other than `replace` stand on.
+    fn base_style(&self, arena: &RealmArena, target: &waapi::Target, style: &Arc<ComputedValues>) -> Arc<ComputedValues> {
+        let rules = style.rules();
+        let base_rules = self.stylist.rule_tree().remove_animation_rules(rules);
+        if base_rules == *rules {
+            return style.clone();
+        }
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let shared = SharedStyleContext {
+                traversal_flags: TraversalFlags::empty(),
+                stylist: &self.stylist,
+                options: GLOBAL_STYLE_DATA.options.clone(),
+                guards: StylesheetGuards::same(&guard),
+                visited_styles_enabled: false,
+                animations: self.animations.clone(),
+                current_time_for_animations: self.clock / 1000.0,
+                snapshot_map: &self.snapshots,
+                registered_speculative_painters: &NoPainters,
+            };
+            let mut thread_local = ThreadLocalStyleContext::new();
+            let mut context = StyleContext { shared: &shared, thread_local: &mut thread_local };
+            let inputs = CascadeInputs {
+                rules: Some(base_rules),
+                visited_rules: None,
+                flags: style.flags.for_cascade_inputs(),
+                included_cascade_flags: RuleCascadeFlags::empty(),
+            };
+            let mut resolver = StyleResolverForElement::new(
+                StyleNode::new(arena, target.node),
+                &mut context,
+                RuleInclusion::All,
+                PseudoElementResolution::IfApplicable,
+            );
+            match (&target.pseudo, primary_style(arena, target.node)) {
+                (Some(pseudo), Some(originating)) => {
+                    let originating = PrimaryStyle { style: ResolvedStyle(originating), reused_via_rule_node: false };
+                    resolver.cascade_style_and_visited_for_pseudo_with_default_parents(inputs, pseudo, &originating).0
+                },
+                _ => resolver.cascade_style_and_visited_with_default_parents(inputs).0,
+            }
+        })
+    }
+
+    // Whether an effect's keyframes, computed from its target's style as it was, would compute the same from the style
+    // it has now: nothing they refer to beyond it, the very style it inherits from, and the same base rules and values
+    // they can refer to in it — its font (`em`), color (`currentColor`), custom properties (`var()`) and writing mode
+    // (logical properties).
+    fn keyframe_inputs_hold(&self, arena: &RealmArena, effect: &waapi::Effect) -> bool {
+        let (Some(inputs), Some(target)) = (&effect.computed_from, &effect.target) else { return false };
+        let Some(style) = self.effect_target_style(arena, target).filter(|_| !inputs.contextual) else { return false };
+        let same_parent = match (&inputs.parent, self.target_parent_style(arena, target)) {
+            (Some(was), Some(now)) => Arc::ptr_eq(was, &now),
+            (was, now) => was.is_none() && now.is_none(),
+        };
+        let (was, now) = (&*inputs.style, &*style);
+        let rule_tree = self.stylist.rule_tree();
+        same_parent
+            && rule_tree.remove_animation_rules(was.rules()) == rule_tree.remove_animation_rules(now.rules())
+            && was.writing_mode == now.writing_mode
+            && was.custom_properties() == now.custom_properties()
+            && was.get_font() == now.get_font()
+            && was.get_inherited_text() == now.get_inherited_text()
+    }
+
+    // An effect's keyframes as values of its target (web-animations §5.3.3 "computing property values"): computed
+    // in the target's base style, with its parent's to inherit from — a pseudo-element's parent being its originating
+    // element — and what they were computed from; None while the target has no style.
+    fn compute_keyframes(
+        &self,
+        arena: &RealmArena,
+        effect: &waapi::Effect,
+    ) -> Option<(waapi::ComputedKeyframes, waapi::KeyframeInputs)> {
+        let target = effect.target.as_ref()?;
+        let style = self.effect_target_style(arena, target)?;
+        let base = self.base_style(arena, target, &style);
+        let parent = self.target_parent_style(arena, target);
+        // (…the style of the container a `cqw` is of read out of the arena)
+        let (computed, contextual) = in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let device = self.stylist.device();
+            let mut builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
+            // (…a `rem` of the root's own is of the font it has unanimated, as a `font-size` in one is of the initial one)
+            builder.is_root_element = target.pseudo.is_none() && selectors::Element::is_root(&StyleNode::new(arena, target.node));
+            let mut conditions = RuleCacheConditions::default();
+            let mut counting = TreeCountingCaches::default();
+            let mut context = Context::new_for_animation(
+                builder,
+                self.quirks,
+                &mut conditions,
+                ContainerSizeQuery::for_element(StyleNode::new(arena, target.node), parent.as_deref(), target.pseudo.is_some()),
+                &DummyElementContext,
+                &mut counting,
+            );
+            let mut computed = waapi::ComputedKeyframes::default();
+            let mut contextual = false;
+            for keyframe in &effect.keyframes {
+                let block = keyframe.block.read_with(&guard);
+                contextual = contextual || block.declarations().iter().any(refers_beyond_the_style);
+                // (Each value is of the physical property the target's writing mode maps it to: one keyframe that sets a
+                // property twice — logical and physical — sets it to the value declared last.)
+                let mut values: Vec<AnimationValue> = Vec::new();
+                for value in block.to_animation_value_iter(&mut context, &base, device.default_computed_values()) {
+                    values.retain(|v| v.id() != value.id());
+                    values.push(value);
+                }
+                for value in values {
+                    let id = value.id().to_owned();
+                    let frame = waapi::ComputedFrame {
+                        offset: keyframe.offset,
+                        easing: keyframe.easing.clone(),
+                        composite: keyframe.composite.unwrap_or(effect.composite),
+                        value,
+                    };
+                    match computed.properties.iter_mut().find(|(p, ..)| *p == id) {
+                        Some((_, frames, _)) => frames.push(frame),
+                        None => computed.properties.push((id, vec![frame], None)),
+                    }
+                }
+            }
+            for (id, _, base_value) in &mut computed.properties {
+                *base_value = AnimationValue::from_computed_values(id.as_borrowed(), &base);
+            }
+            (computed, contextual)
+        });
+        Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual }))
+    }
+
+    // The style an effect's target has: what the traversal gave it — or, for a lazy pseudo-element nothing had animated yet,
+    // the one it has now.
+    fn effect_target_style(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
+        target_style(arena, &self.lazy_styles, target).or_else(|| {
+            let originating = primary_style(arena, target.node)?;
+            let pseudo = target.pseudo.as_ref().filter(|pseudo| generates_lazily(arena, target.node, pseudo, &originating))?;
+            self.lazy_pseudo_style(arena, target.node, pseudo, &originating, true)
+        })
+    }
+
+    // The style an effect's target inherits from: its parent's in the flat tree — a pseudo-element's, its originating
+    // element's.
+    fn target_parent_style(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
+        match target.pseudo {
+            Some(_) => primary_style(arena, target.node),
+            None => in_arena(arena, self, || {
+                StyleNode::new(arena, target.node).inheritance_parent().and_then(|p| primary_style(arena, p.id))
+            }),
+        }
+    }
+
+    // Every effect whose keyframes are not computed for its target yet (new, changed, or its target restyled) is
+    // computed now its target is styled, and its target's animated values composed again.
+    // (…and every one whose animations changed otherwise, as an op or a style made them.)
+    fn compute_effects(&mut self, arena: &RealmArena) {
+        self.compute_stale_effects(arena);
+        // (…whose values may move the root's font, which the keyframes in `rem` are then computed from)
+        if self.root_font_moved.get() {
+            self.compute_stale_effects(arena);
+        }
+    }
+
+    fn compute_stale_effects(&mut self, arena: &RealmArena) {
+        if self.root_font_moved.take() {
+            self.web_animations.context_moved();
+        }
+        let stale: Vec<waapi::EffectId> = self
+            .web_animations
+            .effects
+            .iter()
+            .filter(|(_, e)| (e.computed.is_none() || (e.restyled && !e.given)) && e.target.is_some())
+            .map(|(&id, _)| id)
+            .collect();
+        let mut restyle = self.web_animations.take_targets_to_restyle();
+        for id in stale {
+            let effect = &self.web_animations.effects[&id];
+            // (A restyle that left what they were computed from — every `color` change of an animated element that
+            // does not reach its keyframes — leaves them, and what the target shows with them.)
+            if effect.computed.is_some() && self.keyframe_inputs_hold(arena, effect) {
+                self.web_animations.effects.get_mut(&id).unwrap().restyled = false;
+                continue;
+            }
+            let computed = self.compute_keyframes(arena, effect);
+            let effect = self.web_animations.effects.get_mut(&id).unwrap();
+            if computed.is_some() {
+                restyle.extend(effect.target.as_ref().map(|t| t.node));
+            }
+            (effect.computed, effect.computed_from) = computed.unzip();
+            effect.restyled = false;
+        }
+        let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return };
+        self.traverse_animated(arena, doc, &restyle);
+    }
+
+    // The elements of `restyle` take the values their animations have now, and what inherits them does: an animation-only
+    // traversal. It tells no further than the root's children that the root's font moved, so what is in `rem` or `rlh` below a
+    // font of its own, or in a shadow tree, is told here, and takes its values in another — and what a container condition in
+    // those units holds, which no animation-only traversal matches, is left to `ensure_styled`.
+    fn traverse_animated(&mut self, arena: &RealmArena, doc: NodeId, restyle: &[NodeId]) {
+        let _layout = LayoutThreadState::enter();
+        let moved_before = self.root_font_moved.take();
+        in_arena(arena, self, || {
+            for &node in restyle.iter().filter(|&&node| arena.existing_style_slot(node).is_some()) {
+                let animated = RestyleHint::RESTYLE_CSS_ANIMATIONS | RestyleHint::RESTYLE_CSS_TRANSITIONS;
+                hint_animated_values(StyleNode::new(arena, node), animated);
+            }
+        });
+        self.traverse(arena, doc, false, TraversalFlags::AnimationOnly);
+        if self.root_font_moved.get() {
+            in_arena(arena, self, || {
+                for id in arena.element_ids() {
+                    if uses(arena, id, ComputedValueFlags::USES_FONT_RELATIVE_UNITS) || self.lazy_styles.contains_key(&id) {
+                        hint_animated_values(StyleNode::new(arena, id), RestyleHint::RECASCADE_SELF);
+                    }
+                }
+            });
+            self.traverse(arena, doc, false, TraversalFlags::AnimationOnly);
+            let conditional = |&id: &NodeId| uses(arena, id, ComputedValueFlags::USES_FONT_RELATIVE_UNITS_ON_CONTAINER_QUERIES);
+            let conditional: Vec<NodeId> = arena.element_ids().filter(conditional).collect();
+            if !conditional.is_empty() {
+                in_arena(arena, self, || {
+                    for &id in &conditional {
+                        hint_element(StyleNode::new(arena, id), RestyleHint::RESTYLE_SELF);
+                    }
+                });
+                self.styled = None;
+            }
+        }
+        self.root_font_moved.set(moved_before || self.root_font_moved.get());
+        self.style_lazy_pseudos(arena, true);
+    }
+
+    // `task` left to do once the styles it comes of are settled (container_queries.rs).
+    fn owe_animation_task(&self, task: AnimationTask) {
+        self.animation_tasks.borrow_mut().push(self.containers.interim_task(task));
+    }
+
+    // What the traversal left the animations to do (`StyleNode::update_animations`, Gecko's `UpdateAnimations` tasks):
+    // the CSS animations of each element (or pseudo-element) whose new style may change them are built from it, its
+    // transitions started, reversed or canceled from its before-change style to its after-change one, and the
+    // keyframes of each one restyled are computed again. A CSS animation or transition whose owner is no longer
+    // rendered — `display: none` on an ancestor, which leaves the owner's style as it was, or gone from the document —
+    // goes as though its style had listed none.
+    fn update_animations(&mut self, arena: &RealmArena) {
+        self.redisplayed.borrow_mut().clear();
+        let tasks = std::mem::take(&mut *self.animation_tasks.borrow_mut());
+        for task in crate::container_queries::joined(tasks) {
+            let target = task.target();
+            if task.tasks.contains(UpdateAnimationsTasks::CSS_ANIMATIONS) {
+                let styles = self.css_animation_styles(arena, &target);
+                self.web_animations.update_css_animations(&target, styles);
+            }
+            if task.tasks.contains(UpdateAnimationsTasks::CSS_TRANSITIONS) {
+                let running = self.web_animations.transitioning_properties(&target);
+                let (listed, changes) = match (&task.before_change_style, &task.after_change_style) {
+                    (Some(before), Some(after)) if is_rendered(arena, &self.lazy_styles, &target) => {
+                        transition_changes(before, after, &running)
+                    },
+                    _ => (Vec::new(), Vec::new()),
+                };
+                self.web_animations.update_css_transitions(&target, &listed, changes, &self.lock);
+            }
+            if task.tasks.contains(UpdateAnimationsTasks::EFFECT_PROPERTIES) {
+                self.web_animations.target_restyled(task.node);
+            }
+        }
+        self.cancel_unrendered(arena);
+        self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, &self.lazy_styles, owner));
+    }
+    // …those of an owner no longer rendered gone, by the styles as they stand: a rendering update's first, before its
+    // animations' events are sent, where an owner gone from the document since its last — whose style it no longer
+    // has — cancels a transition a script finished in the task that removed it (Chrome 159, Firefox 162 `tcancel`;
+    // `css_transitions::transition_state`), not ended at that update's events first.
+    pub(crate) fn cancel_unrendered(&mut self, arena: &RealmArena) {
+        let model = &self.web_animations;
+        let unrendered: Vec<waapi::AnimationId> = model
+            .css_owners()
+            .flat_map(|node| model.css_by_owner[&node].iter().copied())
+            .filter(|id| {
+                let owner = model.animations[id].css.as_ref().and_then(|css| css.owner.as_ref());
+                owner.is_some_and(|o| !self.rendered_unanimated(arena, o))
+            })
+            .collect();
+        for id in unrendered {
+            self.web_animations.unrendered(id);
+        }
+    }
+
+    // What `target`'s style says of its CSS animations (css-animations-1 §3): one for each `animation-name` a
+    // `@keyframes` rule in its scope names, in `animation-name` order, the other `animation-*` lists repeating to its
+    // length. Each keyframe eases to the next by the `animation-timing-function` it declares, else the animation's,
+    // and composites by the `animation-composition` it declares, else the effect's — the animation's; the effect
+    // itself is linear. None where the target is not rendered.
+    fn css_animation_styles(&self, arena: &RealmArena, target: &waapi::Target) -> Vec<CssAnimationStyle> {
+        let Some(style) = target_style(arena, &self.lazy_styles, target).filter(|_| is_rendered(arena, &self.lazy_styles, target)) else {
+            return Vec::new();
+        };
+        let ui = style.get_ui();
+        let guard = self.lock.read();
+        let guards = StylesheetGuards::same(&guard);
+        in_arena(arena, self, || {
+            let element = StyleNode::new(arena, target.node);
+            ui.animation_name_iter()
+                .enumerate()
+                .filter_map(|(i, name)| {
+                    let name = name.as_atom()?;
+                    let rule = self.stylist.lookup_keyframes(name, element, style.rules(), &guards)?;
+                    let easing = ui.animation_timing_function_mod(i);
+                    let composite = composite_of(ui.animation_composition_mod(i));
+                    let keyframes = rule
+                        .steps
+                        .iter()
+                        .filter_map(|step| {
+                            let KeyframesStepValue::Declarations { block } = &step.value else { return None };
+                            let declared_easing = step.get_animation_timing_function(&guard);
+                            let declared_composite = step.get_animation_composition(&guard);
+                            Some(waapi::Keyframe {
+                                offset: step.start_offset.percentage.0 as f64,
+                                easing: Some(declared_easing.map_or(easing.clone(), |e| e.to_computed_value_without_context())),
+                                composite: declared_composite.map(composite_of),
+                                block: block.clone(),
+                                written: None,
+                            })
+                        })
+                        .collect();
+                    let timing = waapi::EffectTiming {
+                        delay: to_milliseconds(ui.animation_delay_mod(i).seconds()),
+                        duration: to_milliseconds(ui.animation_duration_mod(i).seconds()),
+                        iterations: ui.animation_iteration_count_mod(i).0 as f64,
+                        direction: match ui.animation_direction_mod(i) {
+                            AnimationDirection::Normal => waapi::PlaybackDirection::Normal,
+                            AnimationDirection::Reverse => waapi::PlaybackDirection::Reverse,
+                            AnimationDirection::Alternate => waapi::PlaybackDirection::Alternate,
+                            AnimationDirection::AlternateReverse => waapi::PlaybackDirection::AlternateReverse,
+                        },
+                        fill: match ui.animation_fill_mode_mod(i) {
+                            AnimationFillMode::None => waapi::FillMode::None,
+                            AnimationFillMode::Forwards => waapi::FillMode::Forwards,
+                            AnimationFillMode::Backwards => waapi::FillMode::Backwards,
+                            AnimationFillMode::Both => waapi::FillMode::Both,
+                        },
+                        ..waapi::EffectTiming::default()
+                    };
+                    Some(CssAnimationStyle {
+                        name: name.to_string(),
+                        timing,
+                        keyframes,
+                        implicit_easing: easing,
+                        composite,
+                        paused: ui.animation_play_state_mod(i) == AnimationPlayState::Paused,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    // The document's pending animation events (web-animations §4.2 "update animations and send events", steps 4-5),
+    // taken for the rendering update to dispatch — what each CSS animation and transition owes for where its phase
+    // moved, and the Web Animations' playback events — in the order they are dispatched: by scheduled event time, those
+    // due together by class and the animations' composite order (`animation_ops::event_order`). The CSS events come to
+    // it in the order their own composite order puts them — transitions before animations, then by owning element in
+    // tree order and pseudo-element, then a transition's style change and property and an animation's place in
+    // `animation-name` — which places an animation the engine no longer has (a completed transition nothing holds).
+    pub(crate) fn take_animation_events(&mut self, arena: &RealmArena) -> Vec<AnimationEvent> {
+        let mut css = self.web_animations.take_css_events();
+        // (…the CSS animations and transitions a cancel event was generated for, each with the owning element it was of:
+        // sorted as owned by it still, before those of it not cancelled — css-animations-2 §2.2, "for the purpose of
+        // sorting events", which a released one would otherwise sort after as an animation of no class)
+        let mut cancelled: Vec<(waapi::AnimationId, waapi::Target, bool, u64, String)> = Vec::new();
+        for e in css.iter().filter(|e| e.kind.ends_with("cancel")) {
+            if !cancelled.iter().any(|(id, ..)| *id == e.animation) {
+                cancelled.push((e.animation, e.owner.clone(), e.transition, e.order, e.name.clone()));
+            }
+        }
+        if css.len() > 1 {
+            let mut paths = rustc_hash::FxHashMap::default();
+            for e in &css {
+                paths.entry(e.owner.node).or_insert_with(|| tree_path(arena, e.owner.node));
+            }
+            let live = |e: &crate::css::CssEvent| !cancelled.iter().any(|(id, ..)| *id == e.animation);
+            // (Stable: one animation's events keep the order it queued them in.)
+            let key = |e: &crate::css::CssEvent| to_microseconds(e.scheduled / 1000.0);
+            css.sort_by(|a, b| {
+                key(a).total_cmp(&key(b)).then_with(|| {
+                    (!a.transition, &paths[&a.owner.node], waapi::pseudo_rank(&a.owner.pseudo), live(a), a.order, &a.name).cmp(&(
+                        !b.transition,
+                        &paths[&b.owner.node],
+                        waapi::pseudo_rank(&b.owner.pseudo),
+                        live(b),
+                        b.order,
+                        &b.name,
+                    ))
+                })
+            });
+        }
+        let playback = self.web_animations.take_playback_events();
+        let mut events: Vec<AnimationEvent> = css
+            .into_iter()
+            .map(|e| AnimationEvent {
+                kind: e.kind,
+                node: Some(e.owner.node),
+                pseudo: e.owner.pseudo.as_ref().and_then(pseudo_name),
+                name: e.name,
+                time: Some(to_microseconds(e.elapsed)),
+                timeline_time: None,
+                animation: e.animation,
+                scheduled: e.scheduled,
+                class: if e.transition { 0 } else { 1 },
+            })
+            .chain(playback.into_iter().map(|e| AnimationEvent {
+                kind: e.kind,
+                node: None,
+                pseudo: None,
+                name: String::new(),
+                time: e.current_time,
+                timeline_time: e.timeline_time,
+                animation: e.animation,
+                scheduled: e.scheduled,
+                class: e.class,
+            }))
+            .collect();
+        if events.len() > 1 {
+            let mut ids: Vec<waapi::AnimationId> = events.iter().map(|e| e.animation).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            let mut ordered = self.in_composite_order(arena, ids);
+            let model = &self.web_animations;
+            // (…a cancelled one in the place its owner and its generation or position, as they were immediately before it
+            // was cancelled, give it among the others of its class — css-transitions-2 §6.1, css-animations-2 §2.2 — not
+            // as an animation of no class after them all: Firefox's `cancelRaf:cancel retarget:cancel retarget:run …
+            // hideRaf:cancel plain:run plain:start`, where csim sent every cancel after the started ones' events — and ahead
+            // of one at the same place, the animation that replaced it at its position (WPT css-animations
+            // event-dispatch.tentative). One whose owner left the document after them, as Firefox sorts it.)
+            // (…its key: the owner's tree path, its pseudo-element, its generation or position, and a transition's property
+            // name — what composite order sorts them by, several transitions of one element and generation by their names'
+            // code points, cancelled or not: Firefox's `color opacity width`)
+            let key_of = |x: &waapi::AnimationId| {
+                let css = model.animations.get(x)?.css.as_ref()?;
+                let owner = css.owner.as_ref()?;
+                let (order, name) = match &css.kind {
+                    crate::css::CssKind::Transition(t) => (t.generation, css.name()),
+                    crate::css::CssKind::Animation(a) => (a.position as u64, String::new()),
+                };
+                Some((css.transition().is_some(), (tree_path(arena, owner.node), waapi::pseudo_rank(&owner.pseudo), order, name)))
+            };
+            let mut placing: Vec<_> = cancelled
+                .iter()
+                .map(|(id, owner, transition, order, name)| {
+                    let key = arena.is_connected(owner.node).then(|| {
+                        (tree_path(arena, owner.node), waapi::pseudo_rank(&owner.pseudo), *order, if *transition { name.clone() } else { String::new() })
+                    });
+                    (*id, *transition, key)
+                })
+                .collect();
+            // (…in the order of their keys, each placed after those of its class placed before it)
+            placing.sort_by(|a, b| a.2.cmp(&b.2));
+            let mut placed: rustc_hash::FxHashMap<waapi::AnimationId, (bool, _)> = rustc_hash::FxHashMap::default();
+            for (id, transition, key) in placing {
+                let Some(at) = ordered.iter().position(|x| *x == id) else { continue };
+                ordered.remove(at);
+                let before = match &key {
+                    Some(own) => {
+                        let key_at = |x: &waapi::AnimationId| match placed.get(x) {
+                            Some((t, k)) => Some((*t, Clone::clone(k))),
+                            None if cancelled.iter().any(|(c, ..)| c == x) => None,
+                            None => key_of(x),
+                        };
+                        let same: Vec<(usize, _)> =
+                            (0..ordered.len()).filter_map(|i| key_at(&ordered[i]).filter(|k| k.0 == transition).map(|k| (i, k.1))).collect();
+                        // (…ahead of one at the same place, a live one there the animation that replaced it at its position)
+                        let after = same.iter().find(|(i, k)| if placed.contains_key(&ordered[*i]) { k > own } else { k >= own }).map(|(i, _)| *i);
+                        after.or_else(|| same.last().map(|(i, _)| i + 1)).unwrap_or(at.min(ordered.len()))
+                    },
+                    None => at.min(ordered.len()),
+                };
+                ordered.insert(before, id);
+                if let Some(own) = key {
+                    placed.insert(id, (transition, own));
+                }
+            }
+            let rank: rustc_hash::FxHashMap<waapi::AnimationId, usize> = ordered.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
+            let keys: Vec<_> = events.iter().map(|e| (e.scheduled, e.animation, e.class, e.node.is_none())).collect();
+            let mut slots: Vec<Option<AnimationEvent>> = events.into_iter().map(Some).collect();
+            events = crate::animation_ops::event_order(&keys, &rank).into_iter().filter_map(|i| slots[i].take()).collect();
+        }
+        events
+    }
+
+    // Move the clock to `now_ms`: every element with an animation the time moves takes its values at it — as a frame
+    // or an op moved them in the model (its timeline follows the page's clock).
+    //
+    // They move in an animation-only restyle, as Gecko's do: it cascades what they change to the descendants and
+    // starts nothing, so a value a descendant inherits from an animation is already in its before-change style when
+    // the next traversal compares — and a descendant transitioning the same property does not start a transition of
+    // its own every frame.
+    fn advance_to(&mut self, arena: &RealmArena, now_ms: f64) {
+        self.clock = now_ms;
+        self.web_animations.set_timeline_time(now_ms);
+        let restyle = self.web_animations.take_targets_to_restyle();
+        let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return };
+        self.traverse_animated(arena, doc, &restyle);
+    }
+
+    // `id`'s pseudo-element `pseudo`: its style as `getComputedStyle(el, "::before")` reads it — whether or not it generates
+    // a box, as Firefox computes it (`lazily_compute_pseudo_element_style`) where the traversal did not — and its animations
+    // and transitions applied where it does.
+    fn pseudo_style(&self, arena: &RealmArena, id: NodeId, pseudo: PseudoElement, originating: &ComputedValues) -> Option<Arc<ComputedValues>> {
+        let target = waapi::Target { node: id, pseudo: Some(pseudo) };
+        match target_style(arena, &self.lazy_styles, &target) {
+            // (…an element that is `display: none` has the styles its pseudo-elements were last given)
+            Some(style) if originating.get_box().clone_display().is_none() => Some(self.base_style(arena, &target, &style)),
+            Some(style) => Some(style),
+            None => self.lazy_pseudo_style(arena, id, target.pseudo.as_ref()?, originating, false),
+        }
+    }
+    // The style of a pseudo-element the traversal does not style — what `animated` says whether to add its animations' and
+    // transitions' values to.
+    fn lazy_pseudo_style(&self, arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, originating: &ComputedValues, animated: bool) -> Option<Arc<ComputedValues>> {
+        let origins: &[_] = if animated { LAZY_ORIGINS } else { &[] };
+        self.lazy_pseudo_style_with(arena, id, pseudo, originating, origins)
+    }
+    fn lazy_pseudo_style_with(
+        &self,
+        arena: &RealmArena,
+        id: NodeId,
+        pseudo: &PseudoElement,
+        originating: &ComputedValues,
+        origins: &[(waapi::AnimationOrigin, CascadeOrigin)],
+    ) -> Option<Arc<ComputedValues>> {
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let guards = StylesheetGuards::same(&guard);
+            let element = StyleNode::new(arena, id);
+            let style = self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, false, None)?;
+            if origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
+                return Some(style);
+            }
+            Some(self.lazy_pseudo_style_of(arena, id, pseudo, originating, &style, origins))
+        })
+    }
+    // …the style it has by the rules of `style`, those of `origins` as they are now.
+    fn lazy_pseudo_style_of(
+        &self,
+        arena: &RealmArena,
+        id: NodeId,
+        pseudo: &PseudoElement,
+        originating: &ComputedValues,
+        style: &ComputedValues,
+        origins: &[(waapi::AnimationOrigin, CascadeOrigin)],
+    ) -> Arc<ComputedValues> {
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let guards = StylesheetGuards::same(&guard);
+            let element = StyleNode::new(arena, id);
+            let mut rules = style.rules().clone();
+            for &(origin, level) in origins {
+                let block = element.composed_animations(Some(pseudo.clone()), origin);
+                let tree = self.stylist.rule_tree();
+                rules = tree
+                    .update_rule_at_level(CascadeLevel::new(level), LayerOrder::root(), block.as_ref().map(|b| b.borrow_arc()), &rules, &guards, &mut false)
+                    .unwrap_or(rules);
+            }
+            let inputs = CascadeInputs {
+                rules: Some(rules),
+                visited_rules: None,
+                flags: style.flags.for_cascade_inputs(),
+                included_cascade_flags: RuleCascadeFlags::empty(),
+            };
+            self.stylist.compute_pseudo_element_style_with_inputs(inputs, pseudo, &guards, Some(originating), Some(element))
+        })
+    }
+
+    // Style the lazy pseudo-elements that can be animated (`LAZY_ANIMATED`) of the elements the traversal just came to: one a
+    // rule of the page's names, which may animate it, or an effect targets. The traversal styles the eager ones, and leaves
+    // what their CSS animations and transitions are to do (`StyleNode::update_animations`); this leaves the lazy ones' — but
+    // for a traversal of animated values alone (`values`).
+    fn style_lazy_pseudos(&mut self, arena: &RealmArena, values: bool) {
+        let visited = std::mem::take(&mut *self.lazy_visited.borrow_mut());
+        // (…one whose element is no longer rendered is gone, and begins again where it is)
+        self.lazy_styles.retain(|&node, _| primary_style(arena, node).is_some());
+        let same = |node: NodeId, was: &Option<Arc<ComputedValues>>| {
+            was.as_ref().zip(primary_style(arena, node)).is_some_and(|(was, is)| inherits_same(was, &is))
+        };
+        // (…the root's font and line height among what reaches one, whichever its element's are: `rem`, `rlh`)
+        let root = self.doc.and_then(|doc| crate::scroll_boxes::document_element(arena, doc));
+        let held = values && visited.iter().find(|(node, _)| Some(*node) == root).is_none_or(|(root, was)| same(*root, was));
+        let ruled = LAZY_ANIMATED.map(|pseudo| self.lazy_ruled.contains(&pseudo));
+        for (node, was) in visited {
+            let Some(originating) = primary_style(arena, node) else { continue };
+            let mut styles = self.lazy_styles.remove(&node).unwrap_or_default();
+            let animated = self.web_animations.concerns(node);
+            let had_style = was.is_some();
+            let held = held && same(node, &was);
+            for (pseudo, ruled) in LAZY_ANIMATED.into_iter().zip(ruled) {
+                let generated = generates_lazily(arena, node, &pseudo, &originating);
+                // (…nor does one of an element that had none itself, taken from the document and put back since)
+                let at = styles.iter().position(|(of, _)| *of == pseudo);
+                let old = at.map(|at| styles.swap_remove(at).1).filter(|_| had_style);
+                let first = old.is_none();
+                // (…what most elements have: none, before or now)
+                if first && !animated && !(ruled && generated) {
+                    continue;
+                }
+                let target = waapi::Target { node, pseudo: Some(pseudo.clone()) };
+                let targeted = self.web_animations.effects_targeting(node).any(|e| e.target.as_ref() == Some(&target));
+                // (…the one it has where no animated value reaches it: none of its own, now or before, and none its element hands
+                // it, inherited or by a declared `inherit`)
+                let reached = |old: &ComputedValues| {
+                    !held || targeted || old.flags.contains(ComputedValueFlags::INHERITS_RESET_STYLE) || old.rules().has_animation_or_transition_rules()
+                };
+                if let Some(old) = old.as_ref().filter(|old| generated && !reached(old)) {
+                    styles.push((pseudo, old.clone()));
+                    continue;
+                }
+                let new = ((targeted || ruled) && generated)
+                    .then(|| match &old {
+                        // (…its animated values alone: the rules a change of the document gives it are for the traversal of
+                        // all its styles to find, which its transitions start from)
+                        Some(old) if values => Some(self.lazy_pseudo_style_of(arena, node, &pseudo, &originating, old, LAZY_ORIGINS)),
+                        _ => self.lazy_pseudo_style(arena, node, &pseudo, &originating, true),
+                    })
+                    .flatten();
+                // (…a control's placeholder is laid out in it: walk.rs `control_text`)
+                if pseudo == PseudoElement::Placeholder && (old.is_some() || new.is_some()) {
+                    let was = old.clone().or_else(|| self.lazy_pseudo_style(arena, node, &pseudo, &originating, false));
+                    let is = new.clone().or_else(|| self.lazy_pseudo_style(arena, node, &pseudo, &originating, false));
+                    if was.zip(is).is_some_and(|(was, is)| layout_relevant_change(&was, &is)) {
+                        arena.note_restyled(node);
+                    }
+                }
+                if !values {
+                    self.lazy_animation_task(arena, &target, targeted, had_style, old, new.as_ref(), &originating);
+                }
+                if let Some(new) = new {
+                    if first {
+                        self.containers.pseudo_styled(target);
+                    }
+                    styles.push((pseudo, new));
+                }
+            }
+            if !styles.is_empty() {
+                self.lazy_styles.insert(node, styles);
+            }
+        }
+    }
+    // …what its CSS animations and transitions are to do for its style becoming `new` from `old`.
+    fn lazy_animation_task(
+        &self,
+        arena: &RealmArena,
+        target: &waapi::Target,
+        targeted: bool,
+        had_style: bool,
+        old: Option<Arc<ComputedValues>>,
+        new: Option<&Arc<ComputedValues>>,
+        originating: &ComputedValues,
+    ) {
+        let animates = |style: &Arc<ComputedValues>| style.get_ui().specifies_animations();
+        let transitions = |style: &Arc<ComputedValues>| style.get_ui().specifies_transitions();
+        let mut tasks = UpdateAnimationsTasks::empty();
+        if new.is_some_and(animates) || self.web_animations.has_css_animations(target) {
+            tasks |= UpdateAnimationsTasks::CSS_ANIMATIONS;
+        }
+        // (…one whose element had no style ends none, as that element does)
+        if old.is_some() && new.is_some_and(transitions) || had_style && self.web_animations.has_css_transitions(target) {
+            tasks |= UpdateAnimationsTasks::CSS_TRANSITIONS;
+        }
+        if targeted {
+            tasks |= UpdateAnimationsTasks::EFFECT_PROPERTIES;
+        }
+        if tasks.is_empty() {
+            return;
+        }
+        // (…the after-change style has no transition's values: css-transitions-1 §3)
+        let after = target.pseudo.as_ref().filter(|_| tasks.contains(UpdateAnimationsTasks::CSS_TRANSITIONS) && new.is_some()).and_then(|pseudo| {
+            self.lazy_pseudo_style_with(arena, target.node, pseudo, originating, &[(waapi::AnimationOrigin::Animations, CascadeOrigin::Animations)])
+        });
+        self.owe_animation_task(AnimationTask {
+            node: target.node,
+            pseudo: target.pseudo.clone(),
+            before_change_style: old,
+            after_change_style: after,
+            tasks,
+        });
+    }
+
+    // Whether `id`'s pseudo-element `pseudo` generates a box as the document is styled now: its `display` other than
+    // `none`.
+    pub(crate) fn pseudo_generates_box(&self, arena: &RealmArena, id: NodeId, pseudo: &str) -> bool {
+        primary_style(arena, id)
+            .and_then(|originating| self.pseudo_style(arena, id, pseudo_named(pseudo), &originating))
+            .is_some_and(|values| values.get_box().clone_display() != style::values::computed::Display::None)
+    }
+
+    // `id`'s `::placeholder` as the walk lays its text out (walk.rs `control_text`), the style its originating element has
+    // now.
+    pub(crate) fn placeholder_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_style(arena, id, PseudoElement::Placeholder, &*primary_style(arena, id)?)
+    }
+    // …and a list item's `::marker`.
+    pub(crate) fn marker_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_style(arena, id, PseudoElement::Marker, &*primary_style(arena, id)?)
+    }
+    // …and a file `<input>`'s `::file-selector-button`.
+    pub(crate) fn file_button_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_style(arena, id, PseudoElement::FileSelectorButton, &*primary_style(arena, id)?)
+    }
+    // …and a `<details>`'s `::details-content`.
+    pub(crate) fn details_content_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_style(arena, id, PseudoElement::DetailsContent, &*primary_style(arena, id)?)
+    }
+
+    // Whether `id` is SHOWN, as the engine styled it: 0 where no box is — it has no style (an ancestor is `display:
+    // none`, which styles none of its descendants, or no slot takes it into the flat tree) or its own `display` is
+    // `none`; 1 where it is displayed and visible, 2 where it is displayed but its `visibility` hides it. Content an
+    // ancestor's `content-visibility: hidden` SKIPS is shown — laid out, and measured as Chrome measures it — and is
+    // what `rendered`'s skips leave out (rendered.rs `Skipped`). One question for what the JS cascade answered by
+    // matching the hide rules of every ancestor (`isVisibleNodeImpl`).
+    pub(crate) fn shown(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> u8 {
+        self.flush(arena, now_ms);
+        let Some(style) = primary_style(arena, id) else { return 0 };
+        if style.get_box().clone_display().is_none() {
+            return 0;
+        }
+        if style.get_inherited_box().visibility == style::computed_values::visibility::T::Visible { 1 } else { 2 }
+    }
+
+
+    // Whether `id` SKIPS its contents (`skips_contents`), as the document is styled now — shown itself, and nothing under it.
+    pub(crate) fn skips(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> bool {
+        self.flush(arena, now_ms);
+        primary_style(arena, id).is_some_and(|s| skips_contents(&s))
+    }
+
+    // The computed value of the longhand `name` on `id`, as `getComputedStyle` serializes a computed value; None for
+    // a shorthand, an unknown property, or an element not in the document.
+    pub(crate) fn value(
+        &mut self,
+        arena: &RealmArena,
+        id: NodeId,
+        name: &str,
+        pseudo: Option<&str>,
+        now_ms: f64,
+    ) -> Option<String> {
+        let property = PropertyId::parse_enabled_for_all_content(name).ok()?;
+        self.property_value(arena, id, &property, pseudo, now_ms)
+    }
+    // …of a property already parsed.
+    pub(crate) fn property_value(&mut self, arena: &RealmArena, id: NodeId, property: &PropertyId, pseudo: Option<&str>, now_ms: f64) -> Option<String> {
+        let style = self.computed_style(arena, id, pseudo, now_ms)?;
+        match property.as_shorthand() {
+            Ok(shorthand) => self.shorthand_value(&style, shorthand),
+            Err(longhand) => Some(self.longhand_value(arena, id, &style, longhand)),
+        }
+    }
+    // The metrics of the face `font` resolves to at `size`, as the engine computes `ex`, `ch`, `cap` and `ic` by
+    // (style_fonts.rs).
+    pub(crate) fn font_metrics(
+        &self,
+        font: &style::properties::style_structs::Font,
+        size: style::values::computed::CSSPixelLength,
+        flags: style::values::computed::font::QueryFontMetricsFlags,
+    ) -> style::font_metrics::FontMetrics {
+        self.stylist.device().query_font_metrics(false, font, size, flags, false)
+    }
+    // …and the line height `font` sets, `normal` the face's own (style_fonts.rs) — the one `lh` resolves against.
+    pub(crate) fn line_height(&self, font: &style::properties::style_structs::Font) -> style::values::computed::Length {
+        self.stylist.device().calc_line_height(font, style::logical_geometry::WritingMode::empty(), None).0
+    }
+    // The style `getComputedStyle` reads of `id` — or of its `pseudo`-element — brought up to date: one not rendered
+    // has the style it would have (`undisplayed_style`); None for an element not in the document.
+    pub(crate) fn computed_style(&mut self, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, now_ms: f64) -> Option<Arc<ComputedValues>> {
+        self.flush(arena, now_ms);
+        let primary = primary_style(arena, id).or_else(|| self.undisplayed_style(arena, id))?;
+        match pseudo {
+            None => Some(primary),
+            Some(pseudo) => self.pseudo_style(arena, id, pseudo_named(pseudo), &primary),
+        }
+    }
+    // …and a longhand's computed value in it, serialized.
+    pub(crate) fn longhand_value(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues, longhand: PropertyDeclarationId) -> String {
+        let value = style.computed_value_to_string(longhand);
+        match longhand {
+            // CSSOM's resolved value of an automatic minimum size: the keyword on a flex or grid item, whose layout
+            // gives it meaning, and zero on anything else.
+            PropertyDeclarationId::Longhand(
+                LonghandId::MinWidth | LonghandId::MinHeight | LonghandId::MinInlineSize | LonghandId::MinBlockSize,
+            ) if value == "auto" => {
+                if is_flex_or_grid_item(style, self.box_parent_style(arena, id)) {
+                    value
+                } else {
+                    "0px".to_owned()
+                }
+            }
+            // …and a `line-height` other than `normal` — a length stylo computes zoomed, a number it resolves against the
+            // zoomed font size — in the element's own coordinate space (CSS Viewport 1 §5): Chrome's and Firefox's
+            // `line-height: 15px`, and `1.5` of a 10px font, under `zoom: 2` are `15px`.
+            PropertyDeclarationId::Longhand(LonghandId::LineHeight) => {
+                use style::values::generics::font::LineHeight;
+                let zoomed = match &style.get_font().line_height {
+                    LineHeight::Length(length) => length.0.px(),
+                    LineHeight::Number(number) => number.0 * style.get_font().clone_font_size().computed_size().px(),
+                    LineHeight::Normal => return value,
+                };
+                style_traits::ToCss::to_css_string(&style::values::computed::CSSPixelLength::new(style.effective_zoom.unzoom(zoomed)))
+            }
+            _ => value,
+        }
+    }
+}
+
+// `id`'s state as stylo's bits: every state pseudo-class the arena answers, so that two elements whose bits are equal
+// match the same of them (the style-sharing cache shares on that) and a rule of a rare one is collected at all (the
+// rule map files `:link`, `:focus`, `:target`, … under the bit and asks for it).
+fn element_state(arena: &RealmArena, id: NodeId, link: bool) -> ElementState {
+    let mut s = ElementState::empty();
+    let mut set = |flag: ElementState, on: bool| {
+        if on {
+            s.insert(flag);
+        }
+    };
+    set(ElementState::UNVISITED, link);
+    set(ElementState::FOCUS, arena.is_focused(id));
+    set(ElementState::FOCUSRING, arena.is_focus_visible(id));
+    set(ElementState::FOCUS_WITHIN, arena.has_focus_within(id));
+    set(ElementState::HOVER, arena.is_hovered(id));
+    set(ElementState::ACTIVE, arena.is_active(id));
+    set(ElementState::CHECKED, arena.is_checked(id) || arena.is_selected(id));
+    set(ElementState::INDETERMINATE, arena.is_indeterminate(id));
+    set(ElementState::DISABLED, arena.is_actually_disabled(id));
+    set(ElementState::ENABLED, arena.is_enabled(id));
+    let read_write = arena.is_read_write(id);
+    set(ElementState::READWRITE, read_write);
+    set(ElementState::READONLY, !read_write);
+    set(ElementState::DEFAULT, arena.is_default(id));
+    set(ElementState::OPEN, arena.is_open(id));
+    set(ElementState::PLACEHOLDER_SHOWN, arena.is_placeholder_shown(id));
+    set(ElementState::URLTARGET, arena.is_target(id));
+    set(ElementState::DEFINED, arena.is_defined(id));
+    set(ElementState::MODAL, arena.is_modal(id));
+    set(ElementState::POPOVER_OPEN, arena.is_popover_open(id));
+    set(ElementState::SERVO_LIST_BOX, arena.is_list_box(id));
+    set(ElementState::SERVO_NONZERO_BORDER, arena.has_nonzero_border(id));
+    let rtl = arena.is_rtl(id);
+    set(ElementState::RTL, rtl);
+    set(ElementState::LTR, !rtl);
+    match arena.is_valid_pseudo(id) {
+        Some(true) => set(ElementState::VALID, true),
+        Some(false) => set(ElementState::INVALID, true),
+        None => {}
+    }
+    match arena.is_user_valid_pseudo(id) {
+        Some(true) => set(ElementState::USER_VALID, true),
+        Some(false) => set(ElementState::USER_INVALID, true),
+        None => {}
+    }
+    match arena.is_in_range(id) {
+        Some(true) => set(ElementState::INRANGE, true),
+        Some(false) => set(ElementState::OUTOFRANGE, true),
+        None => {}
+    }
+    match arena.requiredness(id) {
+        Some(true) => set(ElementState::REQUIRED, true),
+        Some(false) => set(ElementState::OPTIONAL_, true),
+        None => {}
+    }
+    s
+}
+
+// An element's `exportparts` mappings, as (inner name, outer name): `inner: outer`, or a bare `name` for both.
+fn export_parts(node: &crate::dom::NodeData) -> impl Iterator<Item = (AtomIdent, AtomIdent)> + '_ {
+    node.plain_attr("exportparts").unwrap_or("").split(',').filter_map(|entry| {
+        let mut halves = entry.splitn(2, ':').map(str::trim);
+        let inner = halves.next().filter(|s| !s.is_empty())?;
+        let outer = halves.next().unwrap_or(inner);
+        (!outer.is_empty()).then(|| (AtomIdent::from(inner), AtomIdent::from(outer)))
+    })
+}
+
+// An animation event the page is owed: its type and the animation it is about — a CSS animation's or transition's, with
+// the element (and pseudo-element) it concerns, the animation's name or the transition's property and its
+// `elapsedTime` in seconds; or a playback event, with the times its `AnimationPlaybackEvent` carries.
+pub(crate) struct AnimationEvent {
+    pub(crate) kind: &'static str,
+    // (…the element a CSS event is fired at, its owner — none for a playback event, which goes to its animation)
+    pub(crate) node: Option<NodeId>,
+    pub(crate) pseudo: Option<&'static str>,
+    pub(crate) name: String,
+    // (…a CSS event's `elapsedTime`, a playback event's `currentTime` and `timelineTime`)
+    pub(crate) time: Option<f64>,
+    pub(crate) timeline_time: Option<f64>,
+    pub(crate) animation: waapi::AnimationId,
+    // (…its scheduled event time at the document's time, ms, and its animation's class: `take_animation_events`'s order)
+    scheduled: f64,
+    class: u8,
+}
+
+// Where `id` stands in shadow-including tree order, as the child indexes down to it (a shadow root comes before its
+// host's children).
+fn tree_path(arena: &RealmArena, id: NodeId) -> Vec<i64> {
+    let mut path = Vec::new();
+    let mut cur = id;
+    while let Some(node) = arena.get(cur) {
+        let (parent, index) = match (node.parent, node.host) {
+            (Some(parent), _) => {
+                let index = arena.get(parent).and_then(|p| p.children.iter().position(|&c| c == cur));
+                (parent, index.map_or(-1, |i| i as i64))
+            },
+            (None, Some(host)) => (host, -1),
+            (None, None) => break,
+        };
+        path.push(index);
+        cur = parent;
+    }
+    path.reverse();
+    path
+}
+
+// A time in seconds as an event reports it: to the microsecond a page's clock is kept in, which drops the tail the
+// arithmetic of it leaves.
+fn to_microseconds(seconds: f64) -> f64 {
+    (seconds * 1e6).round() / 1e6
+}
+
+// A time of a style (seconds, single precision) in the model's milliseconds — to the microsecond, without the tail.
+fn to_milliseconds(seconds: f32) -> f64 {
+    (seconds as f64 * 1e6).round() / 1e3
+}
+
+// What the traversal left the engine to do for an element (or one of its pseudo-elements) once it is over
+// (`StyleNode::update_animations`): which of its animations to update, and the styles a transition goes between.
+pub(crate) struct AnimationTask {
+    node: NodeId,
+    pseudo: Option<PseudoElement>,
+    pub(crate) before_change_style: Option<Arc<ComputedValues>>,
+    pub(crate) after_change_style: Option<Arc<ComputedValues>>,
+    pub(crate) tasks: UpdateAnimationsTasks,
+}
+impl AnimationTask {
+    pub(crate) fn target(&self) -> waapi::Target {
+        waapi::Target { node: self.node, pseudo: self.pseudo.clone() }
+    }
+}
+
+// The properties the after-change style's `transition-property` lists (physical, the last item naming each deciding
+// its duration, delay, timing function and behavior), and what the style change did to each (css-transitions-1 §3):
+// its values before and after — asked only where the change can have moved it or the element transitions it already
+// (`transitioning`), for `transition: all` names every property there is.
+fn transition_changes(
+    before: &ComputedValues,
+    after: &ComputedValues,
+    transitioning: &[OwnedPropertyDeclarationId],
+) -> (Vec<OwnedPropertyDeclarationId>, Vec<TransitionChange>) {
+    let ui = after.get_ui();
+    let mut items: Vec<_> = after.transition_properties().collect();
+    items.reverse();
+    let mut listed: Vec<OwnedPropertyDeclarationId> = Vec::new();
+    let mut changes: Vec<TransitionChange> = Vec::new();
+    for item in items {
+        let property = item.property.as_borrowed().to_physical(after.writing_mode);
+        if listed.iter().any(|p| p.as_borrowed() == property) {
+            continue;
+        }
+        listed.push(property.to_owned());
+        if AnimationValue::same_in(property, before, after) && !transitioning.iter().any(|p| p.as_borrowed() == property)
+        {
+            continue;
+        }
+        let (Some(from), Some(to)) =
+            (AnimationValue::from_computed_values(property, before), AnimationValue::from_computed_values(property, after))
+        else {
+            continue;
+        };
+        let i = item.index;
+        let allow_discrete = ui.transition_behavior_mod(i) == TransitionBehavior::AllowDiscrete;
+        changes.push(TransitionChange {
+            property: property.to_owned(),
+            before: from,
+            after: to,
+            // (A custom property's values say whether they interpolate: a registered one's do, per its syntax.)
+            animatable: property.is_animatable()
+                && (allow_discrete
+                    || matches!(property, PropertyDeclarationId::Custom(_))
+                    || !property.is_discrete_animatable()),
+            allow_discrete,
+            duration: to_milliseconds(ui.transition_duration_mod(i).seconds()),
+            delay: to_milliseconds(ui.transition_delay_mod(i).seconds()),
+            easing: ui.transition_timing_function_mod(i),
+        });
+    }
+    (listed, changes)
+}
+
+// Whether a keyframe's declaration computes from anything beyond its element's own style and rules: its parent
+// (`inherit`, `unset`, `revert`), the root's font or line (`rem`, `rlh`), the viewport or a container (their units), an
+// attribute, an environment variable, an anchor or its place among its siblings.
+fn refers_beyond_the_style(declaration: &style::properties::PropertyDeclaration) -> bool {
+    fn scan(input: &mut Parser) -> bool {
+        use cssparser::Token;
+        while let Ok(token) = input.next_including_whitespace_and_comments() {
+            let found = match token {
+                Token::Ident(ident) => ["inherit", "unset", "revert", "revert-layer"].iter().any(|k| ident.eq_ignore_ascii_case(k)),
+                Token::Dimension { unit, .. } => {
+                    let unit = unit.to_ascii_lowercase();
+                    unit == "rem" || unit == "rlh" || unit.starts_with("cq") || ["vw", "vh", "vi", "vb", "vmin", "vmax"].iter().any(|v| unit.ends_with(v))
+                },
+                Token::Function(name) => {
+                    let name = name.to_ascii_lowercase();
+                    ["attr", "env", "anchor", "anchor-size", "sibling-index", "sibling-count"].contains(&name.as_str())
+                },
+                _ => false,
+            };
+            let nested = matches!(
+                token,
+                Token::Function(_) | Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock
+            );
+            if found || (nested && input.parse_nested_block(|block| Ok::<_, cssparser::ParseError<()>>(scan(block))).unwrap_or(true)) {
+                return true;
+            }
+        }
+        false
+    }
+    let mut text = String::new();
+    if declaration.to_css(&mut text).is_err() {
+        return true;
+    }
+    let mut input = ParserInput::new(&text);
+    scan(&mut Parser::new(&mut input))
+}
+
+// The names a declaration answers to: its property's, and those of the shorthands it is part of.
+fn names_of(id: PropertyDeclarationId<'_>) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    let shorthands = match id {
+        PropertyDeclarationId::Longhand(l) => Some(l.shorthands().map(|s| s.name().into())),
+        PropertyDeclarationId::Custom(_) => None,
+    };
+    std::iter::once(id.name()).chain(shorthands.into_iter().flatten())
+}
+
+// Whether node `a` comes before node `b` in shadow-including tree order.
+fn tree_order(arena: &RealmArena, a: NodeId, b: NodeId) -> std::cmp::Ordering {
+    tree_path(arena, a).cmp(&tree_path(arena, b))
+}
+
+// The styles the lazy pseudo-elements that can be animated were last given (`StyleEngine::style_lazy_pseudos`), by element.
+type LazyStyles = rustc_hash::FxHashMap<NodeId, Vec<(PseudoElement, Arc<ComputedValues>)>>;
+
+fn lazy_style<'a>(lazy: &'a LazyStyles, node: NodeId, pseudo: &PseudoElement) -> Option<&'a Arc<ComputedValues>> {
+    lazy.get(&node)?.iter().find(|(of, _)| of == pseudo).map(|(_, style)| style)
+}
+
+// Whether `a` and `b`, two styles of one element, hand its pseudo-elements the same: what inherits of each.
+fn inherits_same(a: &ComputedValues, b: &ComputedValues) -> bool {
+    macro_rules! same {
+        ($($get:ident)+) => { true $( && (std::ptr::eq(a.$get(), b.$get()) || a.$get() == b.$get()) )+ };
+    }
+    a.writing_mode == b.writing_mode
+        && a.effective_zoom == b.effective_zoom
+        && same!(get_font get_inherited_box get_inherited_svg get_inherited_table get_inherited_text get_inherited_ui get_list)
+        && a.custom_properties() == b.custom_properties()
+}
+
+// The origins their animations' and transitions' values are in.
+const LAZY_ORIGINS: &[(waapi::AnimationOrigin, CascadeOrigin)] =
+    &[(waapi::AnimationOrigin::Transitions, CascadeOrigin::Transitions), (waapi::AnimationOrigin::Animations, CascadeOrigin::Animations)];
+
+// The lazy pseudo-elements — which the traversal gives no style — animations may run on: every tree-abiding one a style may
+// animate, and `::placeholder`, whose style may not (CSS Pseudo-Elements 4 §4.3: it takes `::first-line`'s properties) but
+// a script can. An effect of any other (`::first-letter`, `::selection`, `::highlight()`) shows nothing, as in Chrome.
+const STYLE_ANIMATED: [PseudoElement; 4] =
+    [PseudoElement::Marker, PseudoElement::Backdrop, PseudoElement::FileSelectorButton, PseudoElement::DetailsContent];
+const LAZY_ANIMATED: [PseudoElement; 5] =
+    [PseudoElement::Marker, PseudoElement::Backdrop, PseudoElement::FileSelectorButton, PseudoElement::DetailsContent, PseudoElement::Placeholder];
+
+// Whether `id`, of style `originating`, has a box of its lazy pseudo-element `pseudo`: what there is to animate.
+fn generates_lazily(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, originating: &ComputedValues) -> bool {
+    let display = originating.get_box().clone_display();
+    let html = |name: &str| arena.get(id).is_some_and(|n| n.is_html_named(name));
+    !display.is_none()
+        && match pseudo {
+            PseudoElement::Marker => display.is_list_item(),
+            PseudoElement::Backdrop => arena.is_modal(id) || arena.is_popover_open(id),
+            PseudoElement::FileSelectorButton => html("input") && arena.get(id).is_some_and(|n| n.input_type() == "file"),
+            PseudoElement::DetailsContent => html("details"),
+            PseudoElement::Placeholder => html("input") || html("textarea"),
+            _ => false,
+        }
+}
+
+// The pseudo-element `name` — lowercase, without its colons — names: where no rule here can style one (`spelling-error`,
+// `view-transition`, `column`, `-webkit-…`), one no rule matches, which inherits what it can.
+pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
+    match name {
+        "before" => PseudoElement::Before,
+        "after" => PseudoElement::After,
+        "marker" => PseudoElement::Marker,
+        "placeholder" => PseudoElement::Placeholder,
+        "selection" => PseudoElement::Selection,
+        "first-letter" => PseudoElement::FirstLetter,
+        "first-line" => PseudoElement::FirstLine,
+        "backdrop" => PseudoElement::Backdrop,
+        "file-selector-button" => PseudoElement::FileSelectorButton,
+        "details-content" => PseudoElement::DetailsContent,
+        _ => PseudoElement::UnknownWebkit(Atom::from(name)),
+    }
+}
+
+// The style an effect's target has: its element's, or the pseudo-element's the traversal made for it — or, of a lazy one,
+// `style_lazy_pseudos`.
+fn target_style(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
+    match &target.pseudo {
+        None => primary_style(arena, target.node),
+        Some(pseudo) if pseudo.is_eager() => eager_pseudo(arena, target.node, pseudo),
+        Some(pseudo) => lazy_style(lazy, target.node, pseudo).cloned(),
+    }
+}
+
+// The style an element's data holds for its pseudo-element `pseudo` — one the traversal styles with it, an EAGER one
+// (`::before`, `::after`, `::first-line`, `::first-letter`): none of a lazy one (`::marker`, `::placeholder`, …), which
+// the data has no slot for.
+fn eager_style(data: &style::data::ElementData, pseudo: &PseudoElement) -> Option<Arc<ComputedValues>> {
+    if !pseudo.is_eager() {
+        return None;
+    }
+    data.styles.pseudos.get(pseudo).cloned()
+}
+
+// Whether an effect's target is rendered: neither it nor — a pseudo-element's — its originating element `display: none`
+// (whose pseudo-elements generate no box, whatever styles they were last given). Asked without taking the style, as a sweep
+// over every completed transition asks it on every flush.
+fn is_rendered(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -> bool {
+    let Some(slot) = arena.style_slot(target.node) else { return false };
+    // SAFETY: no traversal runs while a style is read.
+    let Some(data) = unsafe { &*slot.data.get() }.as_ref() else { return false };
+    let data = data.borrow();
+    let shown = |style: &Arc<ComputedValues>| !style.get_box().clone_display().is_none();
+    data.styles.get_primary().is_some_and(shown)
+        && match &target.pseudo {
+            None => true,
+            Some(pseudo) if pseudo.is_eager() => data.styles.pseudos.get(pseudo).is_some_and(shown),
+            Some(pseudo) => lazy_style(lazy, target.node, pseudo).is_some_and(shown),
+        }
+}
+
+// An `animation-composition` as the model composites.
+fn composite_of(composition: AnimationComposition) -> waapi::CompositeOperation {
+    match composition {
+        AnimationComposition::Replace => waapi::CompositeOperation::Replace,
+        AnimationComposition::Add => waapi::CompositeOperation::Add,
+        AnimationComposition::Accumulate => waapi::CompositeOperation::Accumulate,
+    }
+}
+
+// A pseudo-element's name in an event, and as `KeyframeEffect.pseudoElement` names it (`::before`), for the ones a style's
+// animations can run on.
+pub(crate) fn pseudo_name(pseudo: &PseudoElement) -> Option<&'static str> {
+    match pseudo {
+        PseudoElement::Before => Some("::before"),
+        PseudoElement::After => Some("::after"),
+        PseudoElement::Marker => Some("::marker"),
+        PseudoElement::Backdrop => Some("::backdrop"),
+        PseudoElement::FileSelectorButton => Some("::file-selector-button"),
+        PseudoElement::DetailsContent => Some("::details-content"),
+        _ => None,
+    }
+}
+
+// The node an `OpaqueNode` stands for (`opaque_bits`).
+fn node_of(bits: usize) -> NodeId {
+    let bits = bits - 1;
+    NodeId { idx: bits as u32, generation: (bits >> 32) as u32 }
+}
+
+// The siblings after `id` are styled again, subtrees and all, when its parent (a shadow root included) says a sibling
+// combinator's matching read what comes before them (`HAS_SLOW_SELECTOR_LATER_SIBLINGS`).
+fn restyle_later_siblings(arena: &RealmArena, id: NodeId) {
+    let Some(parent) = arena.get(id).and_then(|n| n.parent) else { return };
+    let later = arena.get(parent).and_then(|p| p.style.get()).is_some_and(|s| {
+        s.selector_flags.get().contains(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS)
+    });
+    let Some(siblings) = arena.get(parent).map(|p| &p.children).filter(|_| later) else { return };
+    let Some(at) = siblings.iter().position(|&c| c == id) else { return };
+    for &sibling in &siblings[at + 1..] {
+        if arena.is_element(sibling) && arena.existing_style_slot(sibling).is_some() {
+            hint_element(StyleNode::new(arena, sibling), RestyleHint::restyle_subtree());
+        }
+    }
+}
+
+// `:nth-child(… of S)` counts siblings that match S, which a change to one of them moves for every other: its parent's
+// children are styled again when matching said a selector like that looked at them (Firefox's
+// `RestyleSiblingsForNthOf`).
+fn restyle_nth_of_siblings(el: StyleNode) {
+    let Some(parent) = selectors::Element::parent_element(&el) else { return };
+    if parent.slot().selector_flags.get().contains(ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH_OF) {
+        hint_element(parent, RestyleHint::RESTYLE_DESCENDANTS);
+    }
+}
+
+// The selector flags of an element a `:has()` searched, either way.
+const SEARCHED: ElementSelectorFlags = ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING;
+
+// A relative selector invalidation from `el` — of the changes `snapshots` hold, or of a DOM mutation, as `map` has the
+// siblings around it — whose anchors are told as `relative_invalidated` says.
+fn relative_invalidator<'a, 'b>(
+    el: StyleNode<'a>,
+    quirks_mode: QuirksMode,
+    snapshots: Option<&'b SnapshotMap>,
+    map: SiblingTraversalMap<StyleNode<'a>>,
+) -> RelativeSelectorInvalidator<'a, 'b, StyleNode<'a>> {
+    RelativeSelectorInvalidator {
+        element: el,
+        quirks_mode,
+        snapshot_table: snapshots,
+        invalidated: relative_invalidated,
+        sibling_traversal_map: map,
+        _marker: std::marker::PhantomData
+    }
+}
+
+// The search directions an element inserted under `parent` after `prev` takes up (Firefox's
+// `inherit_relative_selector_search_direction`): a `:has()` searching the parent's descendants searches it, and one
+// searching the previous sibling's later siblings — or their descendants — searches it too.
+fn inherited_search_path(parent: Option<StyleNode>, prev: Option<StyleNode>) -> ElementSelectorFlags {
+    let mut inherited = ElementSelectorFlags::empty();
+    if let Some(parent) = parent {
+        inherited |= parent.relative_selector_search_direction() & ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR;
+    }
+    if let Some(prev) = prev {
+        inherited |= prev.relative_selector_search_direction() & ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING;
+    }
+    inherited
+}
+
+// A `:has()` anchor `el` was invalidated as `result` says (Firefox's `process_relative_selector_invalidation_result`):
+// the traversal is told the way down to what it reaches, and an anchor an `:nth-child(… of S)` or a sibling combinator
+// reads from its siblings restyles them too.
+fn relative_invalidated(el: StyleNode, result: &InvalidationResult) {
+    if result.has_invalidated_siblings() {
+        if let Some(parent) = TElement::traversal_parent(&el) {
+            unsafe { parent.set_dirty_descendants() };
+            mark_ancestors_dirty(parent);
+        }
+        return;
+    }
+    if result.has_invalidated_descendants() {
+        unsafe { el.set_dirty_descendants() };
+    }
+    if result.has_invalidated_descendants() || result.has_invalidated_self() {
+        mark_ancestors_dirty(el);
+    }
+    if result.has_invalidated_self() && !result.has_invalidated_descendants() {
+        let slow = ElementSelectorFlags::HAS_SLOW_SELECTOR | ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS;
+        if let Some(parent) = selectors::Element::parent_element(&el).filter(|p| p.slot().selector_flags.get().intersects(slow)) {
+            hint_element(parent, RestyleHint::RESTYLE_DESCENDANTS);
+        }
+    }
+}
+
+// `el` is styled again as `hint` says, and the traversal is told the way down to it.
+fn hint_element(el: StyleNode, hint: RestyleHint) {
+    if hint.is_empty() {
+        return;
+    }
+    if let Some(mut data) = el.mutate_data() {
+        data.hint.insert(hint);
+    }
+    mark_ancestors_dirty(el);
+}
+
+// `el`'s values (and its pseudo-elements') are to move in the next animation-only restyle, as `hint` says.
+fn hint_animated_values(el: StyleNode, hint: RestyleHint) {
+    match el.mutate_data() {
+        Some(mut data) if data.has_styles() => data.hint.insert(hint),
+        _ => return,
+    }
+    let mut cur = TElement::traversal_parent(&el);
+    while let Some(p) = cur {
+        if p.has_animation_only_dirty_descendants() {
+            break;
+        }
+        unsafe { p.set_animation_only_dirty_descendants() };
+        cur = TElement::traversal_parent(&p);
+    }
+}
+
+// Whether `id`'s style, or an eager pseudo-element's of it, has `flag`.
+fn uses(arena: &RealmArena, id: NodeId, flag: ComputedValueFlags) -> bool {
+    let Some(slot) = arena.existing_style_slot(id) else { return false };
+    // SAFETY: no traversal runs while a style is read.
+    let Some(data) = unsafe { &*slot.data.get() }.as_ref() else { return false };
+    let data = data.borrow();
+    let pseudos = data.styles.pseudos.as_array().iter().flatten();
+    data.styles.get_primary().into_iter().chain(pseudos).any(|style| style.flags.contains(flag))
+}
+
+// Every flat-tree ancestor of `el` has a dirty descendant, up to the first that already knew.
+fn mark_ancestors_dirty(el: StyleNode) {
+    let mut cur = TElement::traversal_parent(&el);
+    while let Some(p) = cur {
+        if p.has_dirty_descendants() {
+            break;
+        }
+        unsafe { p.set_dirty_descendants() };
+        cur = TElement::traversal_parent(&p);
+    }
+}
+
+// `el` (`node`) snapshotted as it stands before its attributes `names` are written — unless it was since it was last
+// styled — and the names noted as written, by the local name a selector names them by (`[xlink|href]` is `href`'s),
+// once each.
+fn snapshot_attributes(snapshots: &mut SnapshotMap, el: StyleNode, node: &crate::dom::NodeData, names: &[&str]) {
+    let snapshot = snapshots.entry(TNode::opaque(&el)).or_default();
+    if snapshot.attrs.is_none() {
+        snapshot.attrs = Some(node.attributes.iter().map(|(k, v)| snapshot_attr(node, k, v)).collect());
+    }
+    for &name in names {
+        let local = LocalName::from(name.rsplit(':').next().unwrap_or(name));
+        if !snapshot.changed_attrs.contains(&local) {
+            snapshot.changed_attrs.push(local);
+        }
+        snapshot.id_changed |= name == "id";
+        snapshot.class_changed |= name == "class";
+        snapshot.other_attributes_changed |= name != "id" && name != "class";
+    }
+}
+
+// `el`'s state, snapshotted where it moved since `slot` last saw it — and the state it is now the one seen from here: the
+// restyle that follows may not reach the element itself (a `:checked ~ .panel` restyles its sibling alone), and a state
+// left at its old value reads as unmoved when it flips BACK. Whether it moved.
+fn note_moved_state(snapshots: &mut SnapshotMap, el: StyleNode, slot: &StyleSlot) -> bool {
+    let before = slot.styled_state.get();
+    if el.state() == before {
+        return false;
+    }
+    snapshots.entry(TNode::opaque(&el)).or_default().state.get_or_insert(before);
+    slot.styled_state.set(el.state());
+    slot.has_snapshot.set(true);
+    true
+}
+
+// One attribute of `node` as a snapshot holds it: its name and namespace, and its value — the id an atom, and the class
+// list and the part names their tokens, as the matcher asks for them.
+fn snapshot_attr(node: &crate::dom::NodeData, key: &str, value: &str) -> (AttrIdentifier, SnapshotValue) {
+    let (ns, local) = match node.attr_ns.iter().find(|(k, _, _)| k == key) {
+        Some((_, ns, local)) => (web_atoms::Namespace::from(ns.as_str()), local.as_str()),
+        None => (web_atoms::Namespace::default(), key),
+    };
+    let ident = AttrIdentifier {
+        local_name: LocalName::from(local),
+        name: LocalName::from(key),
+        namespace: GenericAtomIdent(ns),
+        prefix: None,
+    };
+    let value = match local {
+        "id" => SnapshotValue::Atom(Atom::from(value)),
+        "class" | "part" => SnapshotValue::TokenList(
+            std::sync::OnceLock::from(value.to_owned()),
+            value.split_ascii_whitespace().map(Atom::from).collect(),
+        ),
+        _ => SnapshotValue::String(value.to_owned()),
+    };
+    (ident, value)
+}
+
+// The styles the last traversal gave `id`, and the computed one among them.
+pub(crate) fn element_styles(arena: &RealmArena, id: NodeId) -> Option<ElementDataRef<'_>> {
+    let slot = arena.style_slot(id)?;
+    // SAFETY: no traversal runs while a style is read.
+    Some(unsafe { &*slot.data.get() }.as_ref()?.borrow())
+}
+pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+    element_styles(arena, id)?.styles.get_primary().cloned()
+}
+// Whether a box of `style` skips its contents: `content-visibility: hidden` (a `hidden=until-found`'s, in the UA sheet) on
+// a box that can take size containment, which is what `content-visibility` applies to (CSS Contain 2 §3.1).
+pub(crate) fn skips_contents(style: &ComputedValues) -> bool {
+    use style::computed_values::content_visibility::T as ContentVisibility;
+    style.get_box().content_visibility == ContentVisibility::Hidden && takes_size_containment(&style.get_box().clone_display())
+}
+
+// Whether a (non-replaced) box of display `d` can take size containment: not one with no principal box, a non-atomic inline (a
+// `ruby` container among them), a table, or an internal table or ruby box — a hidden `<span>`, `<tr>`, `<td>` or `<rt>`
+// skips nothing, as Firefox shows.
+pub(crate) fn takes_size_containment(d: &style::values::specified::Display) -> bool {
+    use style::values::specified::box_::{DisplayInside, DisplayOutside};
+    !d.is_none()
+        && !d.is_contents()
+        && !matches!(d.outside(), DisplayOutside::InternalTable | DisplayOutside::InternalRuby)
+        && !matches!(d.inside(), DisplayInside::Table)
+        && !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow | DisplayInside::Ruby))
+}
+
+// …and the style it gave `id`'s EAGER pseudo-element `pseudo` (`::before`, `::after`, …), where it made one.
+pub(crate) fn eager_pseudo(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement) -> Option<Arc<ComputedValues>> {
+    eager_style(&*element_styles(arena, id)?, pseudo)
+}
+
+// Is a box of `style`, under a parent of `parent`, a flex or grid item: its parent a flex or grid container, and
+// itself in flow?
+fn is_flex_or_grid_item(style: &ComputedValues, parent: Option<Arc<ComputedValues>>) -> bool {
+    use style::computed_values::position::T as Position;
+    parent.is_some_and(|p| p.get_box().clone_display().is_item_container())
+        && !matches!(style.get_box().clone_position(), Position::Absolute | Position::Fixed)
+}
+
+// Stylo's thread state is LAYOUT while it styles, and back when it stops — a panic included.
+struct LayoutThreadState;
+impl LayoutThreadState {
+    fn enter() -> LayoutThreadState {
+        style::thread_state::enter(style::thread_state::ThreadState::LAYOUT);
+        LayoutThreadState
+    }
+}
+impl Drop for LayoutThreadState {
+    fn drop(&mut self) {
+        style::thread_state::exit(style::thread_state::ThreadState::LAYOUT);
+    }
+}
+
+struct NoPainters;
+impl RegisteredSpeculativePainters for NoPainters {
+    fn get(&self, _name: &Atom) -> Option<&dyn RegisteredSpeculativePainter> {
+        None
+    }
+}
+
+// Whether `new` differs from `old` in anything a layout, a hit test or a rendered-ness read can see: anything but the
+// values that only paint — the background and the outline whole, and the colours, shadows and caret / scrollbar / cursor
+// looks of the rest. Every one of the style engine's 22 style structs is listed below, and the value flags are not: no
+// layout code reads them. A restyle that moved none of it leaves every box where it was (`Recalc::process_preorder`).
+// A struct the engine adds would go unlisted — so unseen — here: `ComputedValues`' size, the structs' Arcs among it, is
+// held to what it is with these 22 (`COMPUTED_VALUES_SIZE`), and a stylo that changes it fails the build until this list
+// is checked against its `ComputedValuesInner`.
+const COMPUTED_VALUES_SIZE: usize = 248;
+const _: () = assert!(std::mem::size_of::<ComputedValues>() == COMPUTED_VALUES_SIZE, "stylo's ComputedValues changed: check `layout_relevant_change` lists every style struct");
+fn layout_relevant_change(old: &ComputedValues, new: &ComputedValues) -> bool {
+    // (…a struct equal to `new`'s once its paint-only fields are `new`'s)
+    macro_rules! same_but {
+        ($get:ident) => {{
+            let (o, n) = (old.$get(), new.$get());
+            std::ptr::eq(o, n) || o == n
+        }};
+        ($get:ident $(, $field:ident)+) => {{
+            let (o, n) = (old.$get(), new.$get());
+            std::ptr::eq(o, n) || o == n || {
+                let mut o = o.clone();
+                $( o.$field = n.$field.clone(); )+
+                o == *n
+            }
+        }};
+    }
+    // (…and the background and the outline, which no layout reads at all, by nothing)
+    !(old.writing_mode == new.writing_mode
+        && old.effective_zoom == new.effective_zoom
+        && same_but!(get_box)
+        && same_but!(get_column)
+        && same_but!(get_counters)
+        && same_but!(get_font)
+        && same_but!(get_inherited_box)
+        && same_but!(get_inherited_svg)
+        && same_but!(get_inherited_table)
+        && same_but!(get_list)
+        && same_but!(get_margin)
+        && same_but!(get_padding)
+        && same_but!(get_page)
+        && same_but!(get_position)
+        && same_but!(get_svg)
+        && same_but!(get_table)
+        && same_but!(get_ui)
+        && same_but!(get_border, border_top_color, border_right_color, border_bottom_color, border_left_color)
+        && same_but!(get_effects, box_shadow)
+        && same_but!(get_inherited_text, color, text_shadow, text_emphasis_color, _webkit_text_fill_color, _webkit_text_stroke_color)
+        && same_but!(get_inherited_ui, accent_color, caret_color, cursor, scrollbar_color)
+        && same_but!(get_text, text_decoration_color, text_decoration_style))
+}
+
+// …and the longhands of those values, by the names an animation sets them under (`animated_properties`): an animation
+// of them alone moves no box (`reconcile_animated`).
+fn paint_only_property(name: &str) -> bool {
+    name.starts_with("background")
+        || name.starts_with("outline")
+        || matches!(
+            name,
+            "color"
+                | "border-top-color"
+                | "border-right-color"
+                | "border-bottom-color"
+                | "border-left-color"
+                | "border-block-start-color"
+                | "border-block-end-color"
+                | "border-inline-start-color"
+                | "border-inline-end-color"
+                | "box-shadow"
+                | "text-shadow"
+                | "text-emphasis-color"
+                | "-webkit-text-fill-color"
+                | "-webkit-text-stroke-color"
+                | "accent-color"
+                | "caret-color"
+                | "cursor"
+                | "scrollbar-color"
+                | "text-decoration-color"
+                | "text-decoration-style"
+        )
+}
+
+struct Recalc<'a> {
+    context: SharedStyleContext<'a>,
+}
+
+impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
+    fn process_preorder<F: FnMut(StyleNode<'dom>)>(
+        &self,
+        traversal_data: &PerLevelTraversalData,
+        context: &mut StyleContext<StyleNode<'dom>>,
+        node: StyleNode<'dom>,
+        note_child: F,
+    ) {
+        if let Some(el) = node.as_element() {
+            let mut data = unsafe { el.ensure_data() };
+            // (…an element whose values the restyle REPLACED — its own, or its `::before` / `::after` box's — in more than
+            // what only paints is a change a layout walk reads, stamped as a DOM write is, and one the JS side's memos hear
+            // of: `note_restyled`. A `:hover` that only recolours lays nothing out again: `layout_relevant_change`)
+            let styles_of = |data: &style::data::ElementData| {
+                [data.styles.get_primary(), data.styles.pseudos.get(&PSEUDOS[0]), data.styles.pseudos.get(&PSEUDOS[1])]
+                    .map(|v| v.cloned())
+            };
+            let before = styles_of(&data);
+            // (…the root's, whose line height the engine computes for `rlh` whether any style reads it or not:
+            // `Faces::for_line_height`)
+            let root = traversal_data.current_dom_depth == 0 && selectors::Element::is_root(&el);
+            if root {
+                el.arena().faces.with(|faces| faces.styling_root());
+            }
+            recalc_style_at(self, traversal_data, context, el, &mut data, note_child);
+            if root {
+                let primary = data.styles.get_primary();
+                let read = primary.into_iter().chain(data.styles.pseudos.as_array().iter().flatten()).any(|s| {
+                    s.flags.intersects(ComputedValueFlags::DEPENDS_ON_SELF_FONT_METRICS | ComputedValueFlags::DEPENDS_ON_INHERITED_FONT_METRICS)
+                });
+                let own = primary.map(|s| crate::walk::face_key(s.get_font()));
+                el.arena().faces.with(|faces| faces.styled_root(own, read));
+            }
+            let after = styles_of(&data);
+            let engine = el.engine();
+            if let (true, Some(was), Some(is)) = (root, &before[0], &after[0]) {
+                if was.get_font() != is.get_font() {
+                    engine.root_font_moved.set(true);
+                }
+            }
+            engine.containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
+            for (pseudo, (o, n)) in PSEUDOS.iter().zip(before.iter().zip(&after).skip(1)) {
+                if o.is_none() && n.is_some() {
+                    engine.containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });
+                }
+            }
+            if !engine.lazy_ruled.is_empty() || !engine.lazy_styles.is_empty() || engine.web_animations.animates(el.id) {
+                engine.lazy_visited.borrow_mut().push((el.id, before[0].clone()));
+            }
+            let hidden = |style: &Option<Arc<ComputedValues>>| style.as_ref().is_some_and(|s| s.get_box().clone_display().is_none());
+            if hidden(&before[0]) && !hidden(&after[0]) {
+                engine.redisplayed.borrow_mut().insert(el.id);
+                // (…its pseudo-elements' animations start, whatever styles those had while it was hidden: stylo looks for a
+                // change of theirs alone)
+                for (pseudo, style) in PSEUDOS.iter().zip(&after[1..]) {
+                    if style.as_ref().is_some_and(|s| s.get_ui().specifies_animations()) {
+                        let pseudo = Some(pseudo.clone());
+                        let (before_change_style, after_change_style) = (None, None);
+                        let task = AnimationTask { node: el.id, pseudo, before_change_style, after_change_style, tasks: UpdateAnimationsTasks::CSS_ANIMATIONS };
+                        engine.owe_animation_task(task);
+                    }
+                }
+            }
+            let replaced = |o: &Option<Arc<ComputedValues>>, n: &Option<Arc<ComputedValues>>| match (o, n) {
+                (Some(o), Some(n)) => !Arc::ptr_eq(o, n),
+                (None, None) => false,
+                _ => true,
+            };
+            if before.iter().zip(&after).any(|(o, n)| replaced(o, n)) {
+                // (…and a change that suppresses a scroll anchoring adjustment, the element's or a pseudo-element's of it,
+                // where some box holds an offset to adjust)
+                if !el.arena().scrolled_nodes.is_empty() {
+                    for (which, (o, n)) in before.iter().zip(&after).enumerate() {
+                        if let (Some(was), Some(is)) = (o, n) {
+                            if !Arc::ptr_eq(was, is) {
+                                el.arena().scroll_anchors.restyled(el.id, which.checked_sub(1), was, is);
+                            }
+                        }
+                    }
+                }
+                let laid_out = before.iter().zip(&after).any(|(o, n)| match (o, n) {
+                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && layout_relevant_change(o, n),
+                    (None, None) => false,
+                    _ => true,
+                });
+                if laid_out {
+                    el.arena().note_restyled(el.id);
+                }
+                // (…and the images its values use are owed a fetch at the rendering update)
+                // (…a `display: none` element's pseudo-elements generate no box either, though their values are computed)
+                if let Some(style) = data.styles.get_primary().filter(|s| !s.get_box().clone_display().is_none()) {
+                    crate::rendered::note_css_images(el.arena(), el.id, style, false);
+                    for pseudo in &PSEUDOS {
+                        if let Some(style) = data.styles.pseudos.get(pseudo) {
+                            crate::rendered::note_css_images(el.arena(), el.id, style, true);
+                        }
+                    }
+                }
+            }
+            if self.context.traversal_flags.for_animation_only() {
+                unsafe { el.unset_animation_only_dirty_descendants() };
+            } else {
+                let slot = el.slot();
+                slot.styled_state.set(el.state());
+                slot.styled_filtered.set(el.arena().is_filtered(el.id));
+                if slot.selector_flags.get().contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR) {
+                    slot.styled_empty.set(Some(el.arena().is_empty(el.id)));
+                }
+                unsafe { el.unset_dirty_descendants() };
+            }
+        }
+    }
+
+    fn needs_postorder_traversal() -> bool {
+        false
+    }
+
+    fn process_postorder(&self, _context: &mut StyleContext<StyleNode<'dom>>, _node: StyleNode<'dom>) {
+        unreachable!("no postorder traversal")
+    }
+
+    fn shared_context(&self) -> &SharedStyleContext<'_> {
+        &self.context
+    }
+}
+
+// The arena stylo is reading and the engine reading it, for the length of one `in_arena` call. Stylo's element handle
+// has to be one pointer wide (its style-sharing cache stores handles type-erased at that size), so a handle is the
+// node's id alone and the arena it indexes is this; the engine is what a `style` attribute is parsed with.
+thread_local! {
+    static CONTEXT: Cell<(*const RealmArena, *const StyleEngine)> = const { Cell::new((std::ptr::null(), std::ptr::null())) };
+}
+
+// Run `f` with `arena` and `engine` as the ones every `StyleNode` reads. The engine is a pointer, as the change hooks
+// write its snapshots while a handle may read it.
+fn in_arena<R>(arena: &RealmArena, engine: *const StyleEngine, f: impl FnOnce() -> R) -> R {
+    struct Restore((*const RealmArena, *const StyleEngine));
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CONTEXT.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(CONTEXT.with(|c| c.replace((arena as *const RealmArena, engine))));
+    f()
+}
+
+// Stylo's handle on an arena node — for a node, an element, a document and a shadow root alike, as the crate lets
+// one type be all four. Only ever made for a live node, inside the `in_arena` call of the arena the lifetime borrows.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(crate) struct StyleNode<'a> {
+    id: NodeId,
+    arena: std::marker::PhantomData<&'a RealmArena>,
+}
+
+// (…`#[inline]`, which each codegen unit of the crate compiles for itself: stylo's loops over elements, spread over several,
+// read through these at every step, and compiled in one unit alone they came to 10% of the instructions of a restyle of many
+// siblings)
+impl<'a> StyleNode<'a> {
+    #[inline]
+    fn new(_arena: &'a RealmArena, id: NodeId) -> Self {
+        StyleNode { id, arena: std::marker::PhantomData }
+    }
+    #[inline]
+    fn at(&self, id: NodeId) -> Self {
+        StyleNode { id, arena: std::marker::PhantomData }
+    }
+    #[inline]
+    fn arena(&self) -> &'a RealmArena {
+        // SAFETY: a handle exists only inside `in_arena` for the arena its lifetime borrows, which set the pointer.
+        unsafe { &*CONTEXT.with(Cell::get).0 }
+    }
+    #[inline]
+    fn engine(&self) -> &'a StyleEngine {
+        // SAFETY: as `arena`.
+        unsafe { &*CONTEXT.with(Cell::get).1 }
+    }
+    #[inline]
+    fn node(&self) -> &'a crate::dom::NodeData {
+        self.arena().get(self.id).expect("StyleNode points at a live node")
+    }
+    #[inline]
+    fn slot(&self) -> &'a StyleSlot {
+        self.arena().style_slot(self.id).expect("a styled element has a style slot")
+    }
+    #[inline]
+    fn data_cell(&self) -> &'a UnsafeCell<Option<ElementDataWrapper>> {
+        &self.slot().data
+    }
+    fn first_child_element(&self) -> Option<Self> {
+        self.arena().first_element_child(self.id).map(|c| self.at(c))
+    }
+    fn is_html(&self) -> bool {
+        self.node().is_html()
+    }
+    // What the model's animations of this element (or its `pseudo`) show now, as a rule; None where none animates it.
+    fn composed_animations(
+        &self,
+        pseudo: Option<PseudoElement>,
+        origin: waapi::AnimationOrigin,
+    ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+        let model = &self.engine().web_animations;
+        if !model.animates(self.id) {
+            return None;
+        }
+        let mut values = Default::default();
+        let arena = self.arena();
+        let target = waapi::Target { node: self.id, pseudo };
+        model.compose(&target, origin, &mut values, &|a, b| tree_order(arena, a, b));
+        if values.is_empty() {
+            return None;
+        }
+        Some(Arc::new(self.engine().lock.wrap(PropertyDeclarationBlock::from_animation_value_map(&values))))
+    }
+}
+
+impl PartialEq for StyleNode<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl Eq for StyleNode<'_> {}
+
+impl Hash for StyleNode<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state)
+    }
+}
+
+impl fmt::Debug for StyleNode<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<{}#{}>", self.node().local_name, self.id.idx)
+    }
+}
+
+impl NodeInfo for StyleNode<'_> {
+    fn is_element(&self) -> bool {
+        self.node().kind == NodeKind::Element
+    }
+    fn is_text_node(&self) -> bool {
+        self.node().kind == NodeKind::Text
+    }
+}
+
+impl<'a> TDocument for StyleNode<'a> {
+    type ConcreteNode = StyleNode<'a>;
+    fn as_node(&self) -> Self::ConcreteNode {
+        *self
+    }
+    fn is_html_document(&self) -> bool {
+        self.engine().html_document
+    }
+    fn quirks_mode(&self) -> QuirksMode {
+        self.engine().quirks
+    }
+    fn shared_lock(&self) -> &SharedRwLock {
+        &self.engine().lock
+    }
+}
+
+impl<'a> TShadowRoot for StyleNode<'a> {
+    type ConcreteNode = StyleNode<'a>;
+    fn as_node(&self) -> Self::ConcreteNode {
+        *self
+    }
+    fn host(&self) -> StyleNode<'a> {
+        self.at(self.node().host.expect("a shadow root has a host"))
+    }
+    fn style_data<'b>(&self) -> Option<&'b style::stylist::CascadeData>
+    where
+        Self: 'b,
+    {
+        self.engine().shadow_styles.get(&self.id).map(|s| &*s.styles.data)
+    }
+}
+
+impl<'a> TNode for StyleNode<'a> {
+    type ConcreteElement = StyleNode<'a>;
+    type ConcreteDocument = StyleNode<'a>;
+    type ConcreteShadowRoot = StyleNode<'a>;
+
+    fn parent_node(&self) -> Option<Self> {
+        self.arena().parent_of(self.id).map(|p| self.at(p))
+    }
+    fn first_child(&self) -> Option<Self> {
+        self.node().children.iter().find(|&&c| self.arena().get(c).is_some()).map(|&c| self.at(c))
+    }
+    fn last_child(&self) -> Option<Self> {
+        self.node().children.iter().rev().find(|&&c| self.arena().get(c).is_some()).map(|&c| self.at(c))
+    }
+    fn prev_sibling(&self) -> Option<Self> {
+        let parent = self.arena().get(self.arena().parent_of(self.id)?)?;
+        let i = self.node().index_in(parent)?;
+        parent.children[..i]
+            .iter()
+            .rev()
+            .find(|&&c| self.arena().get(c).is_some())
+            .map(|&c| self.at(c))
+    }
+    fn next_sibling(&self) -> Option<Self> {
+        let parent = self.arena().get(self.arena().parent_of(self.id)?)?;
+        let i = self.node().index_in(parent)?;
+        parent.children.get(i + 1..)?.iter().find(|&&c| self.arena().get(c).is_some()).map(|&c| self.at(c))
+    }
+    fn owner_doc(&self) -> Self::ConcreteDocument {
+        let mut cur = *self;
+        while let Some(p) = cur.parent_node() {
+            cur = p;
+        }
+        cur
+    }
+    fn is_in_document(&self) -> bool {
+        self.owner_doc().node().kind == NodeKind::Document
+    }
+    // The FLAT-tree parent: a slotted node's slot, a shadow tree's top-level node's host — and none for a host's
+    // child no slot takes, which is in no flat tree.
+    #[inline(always)]
+    fn traversal_parent(&self) -> Option<Self::ConcreteElement> {
+        let p = self.parent_node()?;
+        let pn = p.node();
+        if pn.shadow_root.is_some() {
+            return self.node().assigned_slot.filter(|&s| self.arena().get(s).is_some()).map(|s| self.at(s));
+        }
+        if p.is_element() {
+            return Some(p);
+        }
+        pn.host.map(|h| self.at(h))
+    }
+    fn opaque(&self) -> OpaqueNode {
+        OpaqueNode(opaque_bits(self.id))
+    }
+    fn debug_id(self) -> usize {
+        self.id.idx as usize
+    }
+    fn as_element(&self) -> Option<Self::ConcreteElement> {
+        self.is_element().then_some(*self)
+    }
+    fn as_document(&self) -> Option<Self::ConcreteDocument> {
+        (self.node().kind == NodeKind::Document).then_some(*self)
+    }
+    fn as_shadow_root(&self) -> Option<Self::ConcreteShadowRoot> {
+        (self.node().kind == NodeKind::Fragment && self.node().host.is_some()).then_some(*self)
+    }
+}
+
+// A node's identity as a pointer-sized word stylo can key on: its slot and generation, never zero.
+fn opaque_bits(id: NodeId) -> usize {
+    ((id.generation as usize) << 32 | id.idx as usize) + 1
+}
+
+// An element's flat-tree children: a host's shadow root's children, a slot's assigned nodes (its own children are
+// its fallback, shown only when nothing is assigned), anything else's own children — the live ones.
+pub(crate) struct Children<'a> {
+    node: StyleNode<'a>,
+    list: &'a [NodeId],
+}
+
+impl<'a> Iterator for Children<'a> {
+    type Item = StyleNode<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some((&c, rest)) = self.list.split_first() {
+            self.list = rest;
+            if self.node.arena().get(c).is_some() {
+                return Some(self.node.at(c));
+            }
+        }
+        None
+    }
+}
+
+impl<'a> selectors::Element for StyleNode<'a> {
+    type Impl = SelectorImpl;
+
+    fn opaque(&self) -> OpaqueElement {
+        OpaqueElement::from_non_null_ptr(NonNull::new(opaque_bits(self.id) as *mut ()).unwrap())
+    }
+    fn parent_element(&self) -> Option<Self> {
+        self.arena().parent_of(self.id).filter(|&p| self.arena().is_element(p)).map(|p| self.at(p))
+    }
+    fn parent_node_is_shadow_root(&self) -> bool {
+        self.parent_node().is_some_and(|p| p.as_shadow_root().is_some())
+    }
+    fn containing_shadow_host(&self) -> Option<Self> {
+        let mut cur = self.parent_node();
+        while let Some(p) = cur {
+            if let Some(h) = p.node().host {
+                return Some(self.at(h));
+            }
+            cur = p.parent_node();
+        }
+        None
+    }
+    fn is_pseudo_element(&self) -> bool {
+        false
+    }
+    fn prev_sibling_element(&self) -> Option<Self> {
+        self.arena().prev_element_sibling(self.id).map(|s| self.at(s))
+    }
+    fn next_sibling_element(&self) -> Option<Self> {
+        self.arena().next_element_sibling(self.id).map(|s| self.at(s))
+    }
+    fn first_element_child(&self) -> Option<Self> {
+        self.arena().first_element_child(self.id).map(|c| self.at(c))
+    }
+    fn is_html_element_in_html_document(&self) -> bool {
+        self.is_html() && self.engine().html_document
+    }
+    fn has_local_name(&self, name: &web_atoms::LocalName) -> bool {
+        self.node().local_name == *name
+    }
+    fn has_namespace(&self, ns: &Namespace) -> bool {
+        self.node().ns == *ns
+    }
+    fn is_same_type(&self, other: &Self) -> bool {
+        self.node().local_name == other.node().local_name && self.node().ns == other.node().ns
+    }
+    fn attr_matches(
+        &self,
+        ns: &NamespaceConstraint<&GenericAtomIdent<NamespaceStaticSet>>,
+        local_name: &GenericAtomIdent<LocalNameStaticSet>,
+        operation: &AttrSelectorOperation<&AtomString>,
+    ) -> bool {
+        let node = self.node();
+        let value = match ns {
+            NamespaceConstraint::Specific(url) if !url.0.is_empty() => node.ns_attr(&url.0, &local_name.0),
+            NamespaceConstraint::Specific(_) => node.plain_attr(&local_name.0),
+            // (…`[*|name]`: any attribute of that local name, in any namespace or none, whose value matches)
+            NamespaceConstraint::Any => {
+                return node.attributes.iter().any(|(key, v)| node.attribute_name(key).1 == &*local_name.0 && operation.eval_str(v));
+            }
+        };
+        value.is_some_and(|v| operation.eval_str(v))
+    }
+    fn match_non_ts_pseudo_class(&self, pc: &NonTSPseudoClass, _context: &mut MatchingContext<SelectorImpl>) -> bool {
+        let (arena, id) = (self.arena(), self.id);
+        match pc {
+            NonTSPseudoClass::Active => arena.is_active(id),
+            NonTSPseudoClass::AnyLink | NonTSPseudoClass::Link => self.is_link(),
+            NonTSPseudoClass::Visited => false,
+            NonTSPseudoClass::Autofill => false,
+            NonTSPseudoClass::Checked => arena.is_checked(id) || arena.is_selected(id),
+            NonTSPseudoClass::Default => arena.is_default(id),
+            NonTSPseudoClass::Defined => arena.is_defined(id),
+            // (…a direction other than `ltr` / `rtl` is valid and matches nothing: its state is empty)
+            NonTSPseudoClass::Dir(dir) => !dir.element_state().is_empty() && self.state().intersects(dir.element_state()),
+            NonTSPseudoClass::Disabled => arena.is_actually_disabled(id),
+            NonTSPseudoClass::Enabled => arena.is_enabled(id),
+            NonTSPseudoClass::Focus => arena.is_focused(id),
+            NonTSPseudoClass::FocusVisible => arena.is_focus_visible(id),
+            NonTSPseudoClass::FocusWithin => arena.has_focus_within(id),
+            NonTSPseudoClass::Fullscreen => false,
+            NonTSPseudoClass::Hover => arena.is_hovered(id),
+            NonTSPseudoClass::Indeterminate => arena.is_indeterminate(id),
+            NonTSPseudoClass::Invalid => arena.is_valid_pseudo(id) == Some(false),
+            NonTSPseudoClass::Valid => arena.is_valid_pseudo(id) == Some(true),
+            NonTSPseudoClass::Modal => arena.is_modal(id),
+            NonTSPseudoClass::Open => arena.is_open(id),
+            NonTSPseudoClass::Optional => arena.requiredness(id) == Some(false),
+            NonTSPseudoClass::Required => arena.requiredness(id) == Some(true),
+            NonTSPseudoClass::InRange => arena.is_in_range(id) == Some(true),
+            NonTSPseudoClass::OutOfRange => arena.is_in_range(id) == Some(false),
+            NonTSPseudoClass::PlaceholderShown => arena.is_placeholder_shown(id),
+            NonTSPseudoClass::PopoverOpen => arena.is_popover_open(id),
+            NonTSPseudoClass::ServoListBox => arena.is_list_box(id),
+            NonTSPseudoClass::ReadOnly => !arena.is_read_write(id),
+            NonTSPseudoClass::ReadWrite => arena.is_read_write(id),
+            NonTSPseudoClass::Target => arena.is_target(id),
+            NonTSPseudoClass::UserInvalid => arena.is_user_valid_pseudo(id) == Some(false),
+            NonTSPseudoClass::UserValid => arena.is_user_valid_pseudo(id) == Some(true),
+            NonTSPseudoClass::Lang(lang) => arena.matches_lang(id, &lang.to_ascii_lowercase()),
+            NonTSPseudoClass::CustomState(state) => arena.has_custom_state(id, &state.0),
+            NonTSPseudoClass::MozMeterOptimum
+            | NonTSPseudoClass::MozMeterSubOptimum
+            | NonTSPseudoClass::MozMeterSubSubOptimum
+            => false,
+            NonTSPseudoClass::ServoNonZeroBorder => arena.has_nonzero_border(id),
+        }
+    }
+    fn match_pseudo_element(&self, _pe: &PseudoElement, _context: &mut MatchingContext<SelectorImpl>) -> bool {
+        false
+    }
+    fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
+        let own = flags.for_self();
+        if !own.is_empty() {
+            let slot = self.slot();
+            // (…a `:has()` searching an element nothing styles is where its state starts being watched:
+            // `snapshot_moved_states` holds it against this one)
+            if own.intersects(SEARCHED) && !slot.selector_flags.get().intersects(SEARCHED) && unsafe { &*slot.data.get() }.is_none() {
+                slot.styled_state.set(self.state());
+            }
+            slot.selector_flags.set(slot.selector_flags.get() | own);
+        }
+        // …on the parent NODE: a shadow tree's top-level children's go to the shadow root (`children_changed`).
+        let parent = flags.for_parent();
+        if !parent.is_empty() {
+            let arena = self.arena();
+            if let Some(slot) = arena.parent_of(self.id).and_then(|p| arena.node_style_slot(p)) {
+                slot.selector_flags.set(slot.selector_flags.get() | parent);
+            }
+        }
+    }
+    fn is_link(&self) -> bool {
+        let node = self.node();
+        match &*node.local_name {
+            "a" | "area" if self.is_html() => node.plain_attr("href").is_some(),
+            "a" if node.ns == ns!(svg) => node.svg_href().is_some(),
+            _ => false,
+        }
+    }
+    fn is_html_slot_element(&self) -> bool {
+        self.is_html() && self.node().local_name == local_name!("slot")
+    }
+    fn assigned_slot(&self) -> Option<Self> {
+        self.node().assigned_slot.filter(|&s| self.arena().get(s).is_some()).map(|s| self.at(s))
+    }
+    fn has_id(&self, id: &AtomIdent, case: CaseSensitivity) -> bool {
+        self.slot().id.as_ref().is_some_and(|own| case.eq(own.as_bytes(), id.as_bytes()))
+    }
+    fn has_class(&self, name: &AtomIdent, case: CaseSensitivity) -> bool {
+        let mut classes = self.slot().classes(self.node()).iter();
+        match case {
+            CaseSensitivity::CaseSensitive => classes.map(AtomIdent::cast).any(|c| c == name),
+            CaseSensitivity::AsciiCaseInsensitive => classes.any(|c| c.eq_ignore_ascii_case(&name.0)),
+        }
+    }
+    fn has_custom_state(&self, name: &AtomIdent) -> bool {
+        self.arena().has_custom_state(self.id, name)
+    }
+    // `exportparts` read the other way: the inner part an outer name `name` stands for here.
+    fn imported_part(&self, name: &AtomIdent) -> Option<AtomIdent> {
+        export_parts(self.node()).find(|(_, outer)| **outer == **name).map(|(inner, _)| inner)
+    }
+    fn is_part(&self, name: &AtomIdent) -> bool {
+        self.node().plain_attr("part").unwrap_or("").split_ascii_whitespace().any(|p| p == &**name)
+    }
+    fn is_empty(&self) -> bool {
+        self.arena().is_empty(self.id)
+    }
+    fn is_root(&self) -> bool {
+        self.arena().parent_of(self.id).is_some_and(|p| self.arena().is_document(p))
+    }
+    fn add_element_unique_hashes(&self, filter: &mut BloomFilter) -> bool {
+        each_relevant_element_hash(*self, |hash| filter.insert_hash(hash & BLOOM_HASH_MASK));
+        true
+    }
+}
+
+impl<'a> TElement for StyleNode<'a> {
+    type ConcreteNode = StyleNode<'a>;
+    type TraversalChildrenIterator = Children<'a>;
+
+    fn as_node(&self) -> Self::ConcreteNode {
+        *self
+    }
+    // An `@scope` with no prelude in a shadow root's sheet is scoped to the host — the owner `<style>`'s parent when
+    // that is the shadow root itself, which is where a component's sheet sits.
+    fn implicit_scope_for_sheet_in_shadow_root(
+        opaque_host: OpaqueElement,
+        _sheet_index: usize,
+    ) -> Option<ImplicitScopeRoot> {
+        Some(ImplicitScopeRoot::ShadowHost(opaque_host))
+    }
+    // An element inherits from its flat-tree parent (a shadow tree's top-level element from its host, a slotted one
+    // from its slot) — not from its DOM parent element, which a shadow tree's top-level element does not have.
+    // (Inlined, and both `traversal_parent`s with it: the style sharing cache asks it of every candidate it holds a restyled element
+    // against, 31 an element — a call each was 12 % of a 3000-element recolour.)
+    #[inline(always)]
+    fn inheritance_parent(&self) -> Option<Self> {
+        TElement::traversal_parent(self)
+    }
+    #[inline(always)]
+    fn traversal_parent(&self) -> Option<Self> {
+        TNode::traversal_parent(self)
+    }
+    fn traversal_children(&self) -> LayoutIterator<Self::TraversalChildrenIterator> {
+        let node = self.node();
+        let arena = self.arena();
+        let list: &'a [NodeId] = match node.shadow_root.and_then(|r| arena.get(r)) {
+            Some(root) => &root.children,
+            None if !node.assigned.is_empty() => &node.assigned,
+            None => &node.children,
+        };
+        LayoutIterator(Children { node: *self, list })
+    }
+    fn slotted_nodes(&self) -> &[StyleNode<'a>] {
+        let assigned: &'a [NodeId] = &self.node().assigned;
+        // SAFETY: `StyleNode` is `repr(transparent)` over its `NodeId` (the rest is a zero-sized marker).
+        unsafe { std::slice::from_raw_parts(assigned.as_ptr().cast::<StyleNode<'a>>(), assigned.len()) }
+    }
+    fn is_html_element(&self) -> bool {
+        self.is_html()
+    }
+    fn is_mathml_element(&self) -> bool {
+        self.node().ns == ns!(mathml)
+    }
+    fn is_svg_element(&self) -> bool {
+        self.node().ns == ns!(svg)
+    }
+    fn style_attribute(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
+        // SAFETY: the cell is only emptied between traversals (`clear_caches`, `attr_changed` through `&mut`).
+        let parsed = unsafe { &*self.slot().style_attr.get() }.get_or_init(|| {
+            let node = self.node();
+            let css = node.plain_attr("style")?;
+            let engine = self.engine();
+            // (…the block a CSSOM write made, while the attribute holds the text it wrote: its serialization rounds what
+            // the write said — cssom_decl.rs)
+            let written = node.written_style.as_ref().and_then(|w| w.declared_by(css, &engine.url, engine.quirks == QuirksMode::Quirks));
+            let block = match written {
+                Some(block) => block.clone(),
+                None => parse_style_attribute(css, &engine.url, None, engine.quirks, CssRuleType::Style),
+            };
+            Some(Arc::new(engine.lock.wrap(block)))
+        });
+        parsed.as_ref().map(|a| a.borrow_arc())
+    }
+    fn state(&self) -> ElementState {
+        let arena = self.arena();
+        let slot = self.slot();
+        let (at, bits) = slot.state.get();
+        if at == arena.mutations {
+            return bits;
+        }
+        let bits = element_state(arena, self.id, selectors::Element::is_link(self));
+        slot.state.set((arena.mutations, bits));
+        bits
+    }
+    fn has_part_attr(&self) -> bool {
+        self.node().plain_attr("part").is_some()
+    }
+    fn exports_any_part(&self) -> bool {
+        self.node().plain_attr("exportparts").is_some()
+    }
+    fn id(&self) -> Option<&Atom> {
+        self.slot().id.as_ref()
+    }
+    fn each_class<F>(&self, mut callback: F)
+    where
+        F: FnMut(&AtomIdent),
+    {
+        for c in self.slot().classes(self.node()) {
+            callback(AtomIdent::cast(c));
+        }
+    }
+    fn each_custom_state<F>(&self, _callback: F)
+    where
+        F: FnMut(&AtomIdent),
+    {
+    }
+    fn each_part<F>(&self, mut callback: F)
+    where
+        F: FnMut(&AtomIdent),
+    {
+        for part in self.node().plain_attr("part").unwrap_or("").split_ascii_whitespace() {
+            callback(&AtomIdent::from(part));
+        }
+    }
+    fn each_exported_part<F>(&self, name: &AtomIdent, mut callback: F)
+    where
+        F: FnMut(&AtomIdent),
+    {
+        for (inner, outer) in export_parts(self.node()) {
+            if inner == *name {
+                callback(&outer);
+            }
+        }
+    }
+    fn each_attr_name<F>(&self, mut callback: F)
+    where
+        F: FnMut(&LocalName),
+    {
+        for name in self.slot().attr_names(self.node()) {
+            callback(name);
+        }
+    }
+    fn has_dirty_descendants(&self) -> bool {
+        self.slot().dirty_descendants.get()
+    }
+    fn has_snapshot(&self) -> bool {
+        self.slot().has_snapshot.get()
+    }
+    fn handled_snapshot(&self) -> bool {
+        self.slot().handled_snapshot.get()
+    }
+    unsafe fn set_handled_snapshot(&self) {
+        self.slot().handled_snapshot.set(true);
+    }
+    unsafe fn set_dirty_descendants(&self) {
+        self.slot().dirty_descendants.set(true);
+    }
+    unsafe fn unset_dirty_descendants(&self) {
+        self.slot().dirty_descendants.set(false);
+    }
+    fn has_animation_only_dirty_descendants(&self) -> bool {
+        self.slot().animation_dirty_descendants.get()
+    }
+    unsafe fn set_animation_only_dirty_descendants(&self) {
+        self.slot().animation_dirty_descendants.set(true);
+    }
+    unsafe fn unset_animation_only_dirty_descendants(&self) {
+        self.slot().animation_dirty_descendants.set(false);
+    }
+    fn store_children_to_process(&self, _n: isize) {
+        unreachable!("sequential traversal only")
+    }
+    fn did_process_child(&self) -> isize {
+        unreachable!("sequential traversal only")
+    }
+    unsafe fn ensure_data(&self) -> ElementDataMut<'_> {
+        let cell = unsafe { &mut *self.data_cell().get() };
+        cell.get_or_insert_with(Default::default).borrow_mut()
+    }
+    unsafe fn clear_data(&self) {
+        unsafe { *self.data_cell().get() = None };
+    }
+    fn has_data(&self) -> bool {
+        self.arena().style_slot(self.id).is_some_and(|s| unsafe { &*s.data.get() }.is_some())
+    }
+    fn borrow_data(&self) -> Option<ElementDataRef<'_>> {
+        let slot = self.arena().style_slot(self.id)?;
+        unsafe { &*slot.data.get() }.as_ref().map(|d| d.borrow())
+    }
+    fn mutate_data(&self) -> Option<ElementDataMut<'_>> {
+        let slot = self.arena().style_slot(self.id)?;
+        unsafe { &*slot.data.get() }.as_ref().map(|d| d.borrow_mut())
+    }
+    fn skip_item_display_fixup(&self) -> bool {
+        false
+    }
+    fn may_have_animations(&self) -> bool {
+        true
+    }
+    // (…the model's: an element one animates shares no style with its siblings.)
+    fn has_animations(&self, _context: &SharedStyleContext) -> bool {
+        self.engine().web_animations.animates(self.id)
+    }
+    // The CSS animations and transitions run in the model (`update_animations`), as Gecko's do.
+    fn runs_css_animations(&self) -> bool {
+        true
+    }
+    // (Run after the traversal: `StyleEngine::update_animations`.)
+    fn update_animations(
+        &self,
+        pseudo: Option<PseudoElement>,
+        before_change_style: Option<Arc<ComputedValues>>,
+        after_change_style: Option<Arc<ComputedValues>>,
+        tasks: UpdateAnimationsTasks,
+    ) {
+        let redisplayed = pseudo.is_some() && self.engine().redisplayed.borrow().contains(&self.id);
+        let before_change_style = before_change_style.filter(|_| !redisplayed);
+        let task = AnimationTask { node: self.id, pseudo, before_change_style, after_change_style, tasks };
+        self.engine().owe_animation_task(task);
+    }
+    fn has_css_animations(&self, _context: &SharedStyleContext, pseudo: Option<PseudoElement>) -> bool {
+        self.engine().web_animations.has_css_animations(&waapi::Target { node: self.id, pseudo })
+    }
+    fn has_css_transitions(&self, _context: &SharedStyleContext, pseudo: Option<PseudoElement>) -> bool {
+        self.engine().web_animations.has_css_transitions(&waapi::Target { node: self.id, pseudo })
+    }
+    // Its animations' values, composited in composite order (web-animations §5.4.2): its CSS transitions in the
+    // transitions origin, every other in the animations origin.
+    fn animation_rule(&self, _context: &SharedStyleContext) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+        self.composed_animations(None, waapi::AnimationOrigin::Animations)
+    }
+    fn transition_rule(&self, _context: &SharedStyleContext) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+        self.composed_animations(None, waapi::AnimationOrigin::Transitions)
+    }
+    fn pseudo_animation_declarations(&self, _context: &SharedStyleContext, pseudo: &PseudoElement) -> AnimationDeclarations {
+        let mut declarations = AnimationDeclarations {
+            animations: self.composed_animations(Some(pseudo.clone()), waapi::AnimationOrigin::Animations),
+            transitions: self.composed_animations(Some(pseudo.clone()), waapi::AnimationOrigin::Transitions),
+        };
+        // (…the last ones over, an empty rule in their place: stylo leaves a pseudo-element's style as it was where it is
+        // given no rule at all, and that style holds them)
+        let target = waapi::Target { node: self.id, pseudo: Some(pseudo.clone()) };
+        let mut animated = self.engine().animated_pseudos.borrow_mut();
+        if !declarations.is_empty() {
+            animated.insert(target);
+        } else if !animated.is_empty() && animated.remove(&target) {
+            declarations.animations = Some(Arc::new(self.engine().lock.wrap(PropertyDeclarationBlock::new())));
+        }
+        declarations
+    }
+    fn get_attr(&self, attr: &LocalName, ns: &style::Namespace) -> Option<String> {
+        let node = self.node();
+        if ns.0.is_empty() { node.plain_attr(&attr.0) } else { node.ns_attr(&ns.0, &attr.0) }.map(str::to_owned)
+    }
+    fn shadow_root(&self) -> Option<StyleNode<'a>> {
+        self.node().shadow_root.filter(|&r| self.arena().get(r).is_some()).map(|r| self.at(r))
+    }
+    fn containing_shadow(&self) -> Option<StyleNode<'a>> {
+        let mut cur = self.parent_node();
+        while let Some(p) = cur {
+            if p.as_shadow_root().is_some() {
+                return Some(p);
+            }
+            cur = p.parent_node();
+        }
+        None
+    }
+    fn lang_attr(&self) -> Option<AttrValue> {
+        None
+    }
+    fn match_element_lang(&self, _override_lang: Option<Option<AttrValue>>, value: &Lang) -> bool {
+        self.arena().matches_lang(self.id, &value.to_ascii_lowercase())
+    }
+    fn is_html_document_body_element(&self) -> bool {
+        self.is_html()
+            && self.node().local_name == local_name!("body")
+            && self
+                .parent_node()
+                .is_some_and(|p| p.is_element() && p.node().local_name == local_name!("html") && p.parent_node().is_some_and(|d| d.as_document().is_some()))
+    }
+    fn synthesize_presentational_hints_for_legacy_attributes<V>(&self, _visited: VisitedHandlingMode, hints: &mut V)
+    where
+        V: Push<ApplicableDeclarationBlock>,
+    {
+        let engine = self.engine();
+        let mut push = |block: Arc<Locked<PropertyDeclarationBlock>>| {
+            hints.push(ApplicableDeclarationBlock::from_declarations(
+                block,
+                CascadeLevel::new(CascadeOrigin::PresHints),
+                LayerOrder::root(),
+            ));
+        };
+        let svg = self.node().ns == ns!(svg);
+        // SAFETY: as `style_attribute`'s.
+        let own = unsafe { &*self.slot().hints.get() }.get_or_init(|| {
+            let mut list = Vec::new();
+            crate::hints::own_hints(self.node(), &self.arena().container_margins, &mut list);
+            engine.hint_block(&list, svg)
+        });
+        if let Some(block) = own {
+            push(block.clone());
+        }
+        let mut list = Vec::new();
+        crate::hints::cell_hints(self.arena(), self.id, &mut list);
+        crate::hints::picture_hints(self.arena(), self.id, &|media| engine.media_matches(media), &mut list);
+        crate::hints::filtered_option_hints(self.arena(), self.id, &mut list);
+        if let Some(block) = engine.hint_block(&list, false) {
+            push(block);
+        }
+    }
+    fn local_name(&self) -> &web_atoms::LocalName {
+        &self.node().local_name
+    }
+    fn namespace(&self) -> &Namespace {
+        &self.node().ns
+    }
+    fn query_container_size(&self, display: &style::values::specified::Display) -> euclid::default::Size2D<Option<app_units::Au>> {
+        self.engine().containers.size_of(self.arena(), self.id, display)
+    }
+    fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
+        self.slot().selector_flags.get().contains(flags)
+    }
+    // The ways a `:has()` search passed the element — one that passed it as a descendant answered as a sibling's too.
+    // The relative selector invalidation's walk from a changed element up its ancestors to the earlier siblings of each
+    // (`:has(~ div .x)`) ends altogether at the first earlier sibling no sibling search passed, in the stylo this links,
+    // where servo/stylo goes on to the next ancestor: `.x` in the second child of the `div` reached nothing past its
+    // first child, which a search of the `div`'s subtree passed as a descendant alone. Each element the walk passes is
+    // asked only whether it anchors a `:has()`, which its flags answer.
+    fn relative_selector_search_direction(&self) -> ElementSelectorFlags {
+        let flags = self.slot().selector_flags.get();
+        if flags.intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR) {
+            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING
+        } else if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING) {
+            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING
+        } else {
+            ElementSelectorFlags::empty()
+        }
+    }
+    fn compute_layout_damage(_old: &ComputedValues, _new: &ComputedValues) -> RestyleDamage {
+        RestyleDamage::empty()
+    }
+}
+
+// What a hint block is cached under (`hint_block`).
+type HintKey = (Vec<crate::hints::Hint>, bool, String, bool);
+
+// How many distinct hint blocks the engine keeps before it starts over (a page has a handful).
+const HINT_BLOCK_LIMIT: usize = 4096;
+
+// The user-agent style sheet, and what it adds in quirks mode.
+const UA_SHEET: &str = include_str!("ua.css");
+const UA_QUIRKS_SHEET: &str = include_str!("ua-quirks.css");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cssparser::SourceLocation;
+    use style::error_reporting::{ContextualParseError, ParseErrorReporter};
+    use style::stylesheets::Stylesheet;
+
+    struct Errors(RefCell<Vec<String>>);
+    impl ParseErrorReporter for Errors {
+        fn report_error(&self, _url: &UrlExtraData, location: SourceLocation, error: ContextualParseError) {
+            self.0.borrow_mut().push(format!("{}:{}: {error}", location.line + 1, location.column));
+        }
+    }
+
+    // Every declaration and selector of the user-agent sheet is one stylo accepts: a rule it cannot parse is dropped
+    // without a sound, and the default it carried with it.
+    #[test]
+    fn the_user_agent_sheets_parse_whole() {
+        for sheet in [UA_SHEET, UA_QUIRKS_SHEET] {
+            assert_parses_whole(sheet);
+        }
+    }
+
+    fn assert_parses_whole(sheet: &str) {
+        enable_properties();
+        let lock = SharedRwLock::new();
+        let errors = Errors(RefCell::new(Vec::new()));
+        Stylesheet::from_str(
+            sheet,
+            UrlExtraData::from(url::Url::parse("about:blank").unwrap()),
+            Origin::UserAgent,
+            Arc::new(lock.wrap(MediaList::empty())),
+            lock.clone(),
+            None,
+            Some(&errors),
+            QuirksMode::NoQuirks,
+            AllowImportRules::Yes,
+        );
+        assert_eq!(errors.0.into_inner(), Vec::<String>::new());
+    }
+
+    // Every declaration a presentational hint writes is one stylo accepts, for every mapping `hints.rs` has.
+    #[test]
+    fn every_hint_parses() {
+        use crate::dom::{NodeData, NodeKind};
+        enable_properties();
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            ("body", &[("marginheight", "5"), ("leftmargin", "7"), ("text", "red"), ("bgcolor", "#abc"), ("background", "a b.png")]),
+            ("div", &[("align", "middle")]),
+            ("caption", &[("align", "bottom")]),
+            ("br", &[("clear", "all")]),
+            ("font", &[("color", "chucknorris"), ("face", "Georgia, serif"), ("size", "+2")]),
+            ("table", &[("cellspacing", "3"), ("border", "x"), ("bordercolor", "blue"), ("align", "center"), ("width", "50%"), ("height", "20")]),
+            ("td", &[("align", "justify"), ("valign", "center"), ("nowrap", ""), ("width", "10.50"), ("height", "3")]),
+            ("img", &[("width", "10"), ("height", "20"), ("hspace", "2"), ("vspace", "3"), ("border", "4"), ("align", "absmiddle")]),
+            ("img", &[("align", "middle")]),
+            ("input", &[("type", "IMAGE"), ("width", "1"), ("height", "2"), ("align", "left"), ("border", "-1")]),
+            ("canvas", &[("width", "300"), ("height", "150")]),
+            ("iframe", &[("frameborder", "0"), ("width", "100%")]),
+            ("hr", &[("align", "right"), ("size", "7"), ("color", "green"), ("width", "40")]),
+            ("hr", &[("size", "1")]),
+            ("hr", &[("size", "9")]),
+            ("li", &[("value", "4")]),
+            ("ol", &[("start", "-3")]),
+            ("ol", &[("reversed", ""), ("start", "20")]),
+            ("ol", &[("reversed", "")]),
+            ("col", &[("valign", "top"), ("width", "0")]),
+        ];
+        // …and an attribute that is not one declaration of its property sets nothing at all.
+        let arena_for_injection = RealmArena::default();
+        let injected = StyleEngine::new(&arena_for_injection, QuirksMode::NoQuirks, true, Screen { viewport: (800.0, 600.0), touch: false }, UrlExtraData::from(url::Url::parse("about:blank").unwrap()));
+        let hints = vec![("font-family", "x; display: none".to_owned()), ("color", "red; display: none".to_owned())];
+        assert!(injected.hint_block(&hints, false).is_none());
+        let arena = RealmArena::default();
+        let engine = StyleEngine::new(&arena, QuirksMode::NoQuirks, true, Screen { viewport: (800.0, 600.0), touch: false }, UrlExtraData::from(url::Url::parse("about:blank").unwrap()));
+        for (tag, attrs) in cases {
+            let mut node = NodeData::of_kind(NodeKind::Element, Vec::new());
+            node.local_name = web_atoms::LocalName::from(*tag);
+            node.ns = ns!(html);
+            node.attributes = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let mut hints = Vec::new();
+            crate::hints::own_hints(&node, &Default::default(), &mut hints);
+            assert!(!hints.is_empty(), "<{tag}> gave no hint");
+            let block = engine.hint_block(&hints, false).expect("a hint block");
+            let guard = engine.lock.read();
+            let parsed = block.read_with(&guard).len();
+            let declared: usize = hints
+                .iter()
+                .map(|(p, _)| match PropertyId::parse_enabled_for_all_content(p).unwrap().as_shorthand() {
+                    Ok(s) => s.longhands().count(),
+                    Err(_) => 1,
+                })
+                .sum();
+            assert_eq!(parsed, declared, "<{tag}>: {hints:?}");
+        }
+    }
+}
+
+// A `@font-face` rule's `src` as a CSSOM serialization writes it, each `url()` the URL it RESOLVED to — the base it was
+// written against is its sheet's, which an `@import`ed one's reader has no other way to know — or, one that resolves to
+// none, as written.
+fn font_face_src(src: &style::font_face::SourceList) -> String {
+    use style::font_face::Source;
+    use style_traits::ToCss;
+    src.0.iter().map(|source| match source {
+        Source::Url(u) => {
+            let mut text = match u.url.url() {
+                Some(url) => {
+                    let mut out = String::new();
+                    let _ = cssparser::serialize_string(url.as_str(), &mut out);
+                    format!("url({out})")
+                }
+                None => u.url.to_css_string(),
+            };
+            if let Some(hint) = &u.format_hint {
+                text.push_str(&format!(" format({})", hint.to_css_string()));
+            }
+            text
+        }
+        Source::Local(name) => format!("local({})", name.to_css_string()),
+    }).collect::<Vec<_>>().join(", ")
+}

@@ -1,0 +1,909 @@
+// The PAINTING ORDER of the last layout and the HIT TEST it decides (CSS 2.1 appendix E): which box is on top at a
+// viewport point (`elementFromPoint`, Capybara's click target and its obscured check), and the order the painter draws
+// the boxes in — one order, so painting and hit-testing agree about what is on top.
+//
+// A box is placed in its stacking context by a KEY compared entry by entry, a key that runs out first painting first:
+// the stacking chain it lives in (each enclosing context or painting unit's phase and place in the tree), then its own
+// phase and place. A layer is a box, or the CONTENT a box owns (its text runs and a replaced element's image), which
+// paints in the inline phase of whatever the box paints inside.
+
+use crate::dom::{NodeId, NodeKind, RealmArena};
+use crate::style::StyleEngine;
+use crate::clip_path::ClippedOff;
+use crate::geometry::{box_style, flat_parent, laid, laid_frags, laid_out_box, transform_chain, M4};
+use crate::walk::WalkDisplay;
+use rustc_hash::FxHashMap;
+use style::properties::ComputedValues;
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
+
+// The phases within a stacking context (appendix E): the block-level backgrounds (step 4), the floats (step 5), the
+// inline-level content (step 7), the positioned boxes of `z-index` auto or 0 (step 8) — and a context's own `z-index`
+// below and above those.
+const PAINT_BLOCK: f64 = 0.0;
+const PAINT_FLOAT: f64 = 0.2;
+const PAINT_INLINE: f64 = 0.3;
+const PAINT_POSITIONED: f64 = 0.5;
+
+// The properties whose CURRENT animation makes an element a stacking context while it runs, its delay included (Chrome:
+// a `@keyframes` in its delay makes one for `clip-path`, none for `mask-image`, `mix-blend-mode` or `isolation`).
+pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rotate", "scale", "opacity", "filter", "backdrop-filter", "clip-path"];
+
+// A paint key and how much of its chain the enclosing stacking contexts make up (`real`).
+#[derive(Clone)]
+struct Chain {
+    key: Vec<f64>,
+    real: usize,
+}
+
+// One question about the page's painting: the boxes in tree order (`order`, each box's place, the flex and grid items
+// of a container in their order-modified order) and the chains asked so far.
+pub(crate) struct Painting<'a> {
+    arena: &'a RealmArena,
+    // The realm's style engine, where it has one: what an element's animations and its `::backdrop` are asked of.
+    engine: Option<&'a StyleEngine>,
+    stacking_animated: Vec<String>,
+    order: FxHashMap<NodeId, f64>,
+    preorder: Vec<NodeId>,
+    // …the index past each box's subtree in `preorder`.
+    ends: Vec<usize>,
+    chains: FxHashMap<NodeId, Chain>,
+    // …and each box's painted rect, as an occlusion test found it (`painted_rect`).
+    painted: FxHashMap<NodeId, Option<[f64; 4]>>,
+    // …and whether each box is SKIPPED (rendered.rs `Skipped`), by its place in `preorder`: laid out, but hit not at all,
+    // and hiding nothing — found on the walk that orders them, its parent's answer carried down.
+    skipped: Vec<bool>,
+}
+
+impl<'a> Painting<'a> {
+    pub(crate) fn new(arena: &'a RealmArena, engine: Option<&'a StyleEngine>) -> Painting<'a> {
+        let mut p = Painting {
+            arena,
+            engine,
+            stacking_animated: STACKING_ANIMATED.iter().map(|p| p.to_string()).collect(),
+            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), chains: FxHashMap::default(), painted: FxHashMap::default(),
+            skipped: Vec::new()
+        };
+        if let Some(root) = arena.layout_root {
+            p.visit(root, false);
+            p.order.insert(root, -1.0);
+        }
+        p
+    }
+
+    // Whether the modal dialog `id`'s `::backdrop` generates a box: not `display: none` (none asked of a realm without
+    // a style engine, where it is taken to).
+    fn has_backdrop(&self, id: NodeId) -> bool {
+        self.engine.is_none_or(|e| e.pseudo_generates_box(self.arena, id, "backdrop"))
+    }
+    fn has_box(&self, id: NodeId) -> bool {
+        self.arena.get(id).is_some_and(|n| laid(self.arena, n).is_some() || laid_frags(self.arena, n).is_some())
+    }
+    fn visit(&mut self, id: NodeId, skipped: bool) {
+        let at = self.preorder.len();
+        self.order.insert(id, at as f64);
+        self.preorder.push(id);
+        self.ends.push(at + 1);
+        self.skipped.push(skipped);
+        let style = box_style(self.arena, id);
+        // (…a generated box skips none of its own: its text is no box)
+        let element = self.arena.get(id).is_some_and(|n| n.generated_of.is_none());
+        let skips = match () {
+            _ if skipped => crate::rendered::Skips::All,
+            _ if element => crate::rendered::contents_skipped_in(self.arena, id, style.as_deref()),
+            _ => crate::rendered::Skips::None,
+        };
+        for c in self.box_children_in(id, style.as_deref()) {
+            let skipped = skips.skips(self.arena, c);
+            self.visit(c, skipped);
+        }
+        self.ends[at] = self.preorder.len();
+    }
+    // The boxes an element's box holds, in the order they paint: its `::before`, its flat-tree children — a box-less one
+    // replaced by its own — and its `::after`; a flex or grid container's in ORDER-MODIFIED document order (Flexbox §4.3,
+    // Grid §9).
+    fn box_children_in(&self, id: NodeId, style: Option<&ComputedValues>) -> Vec<NodeId> {
+        let mut out = crate::geometry::box_children(self.arena, id);
+        let ordered = style.is_some_and(|s| {
+            let d = s.get_box().clone_display();
+            matches!(d.inside(), DisplayInside::Flex | DisplayInside::Grid)
+        });
+        if ordered {
+            out.sort_by_key(|&c| box_style(self.arena, c).map_or(0, |s| s.get_position().order));
+        }
+        out
+    }
+
+    fn style(&self, id: NodeId) -> Option<style::servo_arc::Arc<ComputedValues>> {
+        box_style(self.arena, id)
+    }
+    fn order_of(&self, id: NodeId) -> f64 {
+        self.order.get(&id).copied().unwrap_or(f64::NAN)
+    }
+    fn positioned(&self, s: &ComputedValues) -> bool {
+        s.get_box().clone_position() != style::computed_values::position::T::Static
+    }
+    fn display(&self, id: NodeId, s: &ComputedValues) -> style::values::specified::box_::Display {
+        s.get_box().walk_display(self.arena.get(id).map_or("", |n| n.rendering_tag()))
+    }
+    fn boxless(&self, id: NodeId) -> bool {
+        self.style(id).is_none_or(|s| self.display(id, &s).is_contents())
+    }
+    // A flex or grid ITEM: an in-flow child of a box that lays its children out as items.
+    fn item(&self, id: NodeId, s: &ComputedValues) -> bool {
+        use style::computed_values::position::T as Position;
+        if matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed) {
+            return false;
+        }
+        let mut p = flat_parent(self.arena, id);
+        while let Some(at) = p.filter(|&at| self.boxless(at) && self.arena.get(at).is_some_and(|n| n.kind == NodeKind::Element)) {
+            p = flat_parent(self.arena, at);
+        }
+        p.and_then(|p| self.style(p).map(|ps| self.display(p, &ps))).is_some_and(|d| d.is_item_container())
+    }
+    fn floated(&self, id: NodeId, s: &ComputedValues) -> bool {
+        use style::computed_values::position::T as Position;
+        s.get_box().clone_float() != style::computed_values::float::T::None
+            && !self.display(id, s).is_contents()
+            && !matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed)
+    }
+    fn inline_level(&self, id: NodeId, s: &ComputedValues) -> bool {
+        matches!(self.display(id, s).outside(), DisplayOutside::Inline)
+    }
+    // A non-atomic inline, which paints its own box in the inline phase of the context it sits in.
+    fn paints_box_inline(&self, id: NodeId, s: &ComputedValues) -> bool {
+        let d = self.display(id, s);
+        matches!(d.outside(), DisplayOutside::Inline)
+            && matches!(d.inside(), DisplayInside::Flow)
+            && !self.arena.get(id).is_some_and(|n| crate::walk::replaced_or_control(self.arena, id, n))
+    }
+    fn z_index(&self, s: &ComputedValues) -> Option<i32> {
+        match s.get_position().z_index {
+            style::values::generics::position::GenericZIndex::Integer(z) => Some(z),
+            style::values::generics::position::GenericZIndex::Auto => None,
+        }
+    }
+
+    // Does the box establish a STACKING CONTEXT: `fixed` and `sticky` whatever their `z-index`, a positioned box or an
+    // item with an integer one (or a `will-change: z-index`), a box that contains fixed descendants (a transform, a
+    // filter, containment), one that composites its subtree as one image — or one with a current animation of a
+    // property that would, even one still waiting out its delay.
+    fn establishes(&self, id: NodeId, s: &ComputedValues) -> bool {
+        use style::computed_values::position::T as Position;
+        let Some(node) = self.arena.get(id) else { return false };
+        let b = s.get_box();
+        matches!(b.clone_position(), Position::Fixed | Position::Sticky)
+            || ((self.positioned(s) || self.item(id, s)) && (self.z_index(s).is_some() || b.will_change.bits.contains(style::values::specified::box_::WillChangeBits::Z_INDEX)))
+            || crate::walk::contains_out_of_flow(s, self.arena, id, node)
+            || self.composites_as_group(id, s)
+            || self.engine.is_some_and(|e| e.animation_activity(id, &self.stacking_animated).0)
+    }
+    // The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
+    // isolation, a clip path, a mask, a view-transition name, a transformable box that preserves 3D, and a `will-change`
+    // naming one of them.
+    fn composites_as_group(&self, id: NodeId, s: &ComputedValues) -> bool {
+        use style::computed_values::isolation::T as Isolation;
+        use style::computed_values::mix_blend_mode::T as MixBlendMode;
+        use style::computed_values::transform_style::T as TransformStyle;
+        use style_traits::ToCss;
+        let b = s.get_box();
+        let effects = s.get_effects();
+        if effects.opacity < 1.0
+            || effects.mix_blend_mode != MixBlendMode::Normal
+            || b.isolation == Isolation::Isolate
+            || !matches!(s.get_svg().clip_path, style::values::generics::basic_shape::GenericClipPath::None)
+            || s.get_svg().mask_image.0.iter().any(|i| !matches!(i, style::values::computed::Image::None))
+            || s.get_ui().view_transition_name != style::values::computed::ViewTransitionName::none()
+        {
+            return true;
+        }
+        if b.transform_style == TransformStyle::Preserve3d && !crate::geometry::non_replaced_inline(self.arena, id, s) {
+            return true;
+        }
+        const GROUPING: [&str; 8] = ["opacity", "mix-blend-mode", "isolation", "clip-path", "mask", "mask-image", "view-transition-name", "transform-style"];
+        let names = b.will_change.to_css_string();
+        names.split(", ").any(|n| GROUPING.contains(&n))
+    }
+    // Is the box painted as ONE UNIT, as if it made a context, without making one: a positioned box of `z-index: auto`,
+    // a float, an item, an atomic inline.
+    fn paints_as_unit(&self, id: NodeId, s: &ComputedValues) -> bool {
+        if self.establishes(id, s) {
+            return false;
+        }
+        self.positioned(s) || self.floated(id, s) || self.item(id, s) || (self.inline_level(id, s) && !self.paints_box_inline(id, s))
+    }
+    // The PHASE a box paints in within its context.
+    fn rank(&self, id: NodeId, s: &ComputedValues) -> f64 {
+        let positioned = self.positioned(s);
+        let item = !positioned && self.item(id, s);
+        if positioned || item {
+            // (`z-index: 0` and `auto` paint in the SAME layer, steps 8 / 9: tree order decides between them)
+            if let Some(z) = self.z_index(s) {
+                return if z == 0 { PAINT_POSITIONED } else { f64::from(z) };
+            }
+        }
+        if positioned || self.establishes(id, s) {
+            PAINT_POSITIONED
+        } else if item || self.inline_level(id, s) {
+            PAINT_INLINE
+        } else if self.floated(id, s) {
+            PAINT_FLOAT
+        } else {
+            PAINT_BLOCK
+        }
+    }
+
+    // The levels ABOVE this box, each contributing its phase and its place in the tree: a context or a painting unit the
+    // box is inside. A POSITIONED box (or one that makes a context) leaves the units, so a relative child of one
+    // dropdown is not lifted over the dropdown declared after it; a box-less parent is no level of any kind.
+    fn chain(&mut self, id: NodeId) -> Chain {
+        if let Some(c) = self.chains.get(&id) {
+            return c.clone();
+        }
+        let parent = flat_parent(self.arena, id).filter(|&p| self.arena.get(p).is_some_and(|n| n.kind == NodeKind::Element));
+        let mut chain = Chain { key: Vec::new(), real: 0 };
+        if let Some(parent) = parent {
+            let up = self.chain(parent);
+            chain = up.clone();
+            if let Some(ps) = self.style(parent).filter(|_| !self.boxless(parent)) {
+                if self.establishes(parent, &ps) {
+                    chain.key.extend([self.rank(parent, &ps), self.order_of(parent)]);
+                    chain.real = chain.key.len();
+                } else if self.paints_as_unit(parent, &ps) {
+                    chain.key.extend([self.rank(parent, &ps), self.order_of(parent)]);
+                }
+            }
+            if chain.key.len() > chain.real && self.style(id).is_some_and(|s| self.positioned(&s) || self.establishes(id, &s)) {
+                chain.key.truncate(chain.real);
+            }
+        }
+        self.chains.insert(id, chain.clone());
+        chain
+    }
+    // Where a LAYER sits in the painting order: a box, or the content it owns (`content`), which paints in the inline
+    // phase of whatever the box paints inside — its own context or unit if it is one — just after the box itself.
+    fn key(&mut self, id: NodeId, content: bool) -> Vec<f64> {
+        let Some(s) = self.style(id) else { return Vec::new() };
+        let mut key = self.chain(id).key;
+        if !content || self.establishes(id, &s) || self.paints_as_unit(id, &s) {
+            key.extend([self.rank(id, &s), self.order_of(id)]);
+        }
+        if content {
+            key.extend([PAINT_INLINE, self.order_of(id), 0.0]);
+        }
+        key
+    }
+
+    // Of two layers, which paints ABOVE: their keys decide, except between a box and what is inside it
+    // (`descendant_above`). Not transitive in every shape — a block inside an inline under a float is above the inline,
+    // the inline above the float and the float above the block — so a sort by it is exact only where no such cycle
+    // overlaps.
+    fn above(&self, cand: (NodeId, bool), kc: &[f64], best: (NodeId, bool), kb: &[f64]) -> bool {
+        if !cand.1 && !best.1 {
+            if self.is_ancestor(best.0, cand.0) {
+                return self.descendant_above(best.0, kb, kc);
+            }
+            if self.is_ancestor(cand.0, best.0) {
+                return !self.descendant_above(cand.0, kc, kb);
+            }
+        }
+        let n = kc.len().min(kb.len());
+        let i = (0..n).find(|&i| kc[i] != kb[i]).unwrap_or(n);
+        if i == n { kc.len() >= kb.len() } else { kc[i] > kb[i] }
+    }
+    // An element's own box never covers what is inside it, except content pushed behind it with a negative `z-index`,
+    // the box being a block that is the context or unit the content belongs to — its background paints first — and a
+    // FLOAT inside a non-atomic inline, whose fragments paint over the floats.
+    fn descendant_above(&self, anc: NodeId, ka: &[f64], kd: &[f64]) -> bool {
+        let n = ka.len().min(kd.len());
+        let i = (0..n).find(|&i| ka[i] != kd[i]).unwrap_or(n);
+        // (…a phase only where the keys part at a RANK, an even index: the ranks and orders alternate)
+        let d = if i % 2 == 0 { kd.get(i).copied() } else { None };
+        let inline_box = self.style(anc).is_some_and(|s| self.paints_box_inline(anc, &s));
+        if i == ka.len() {
+            return !(inline_box && d.is_some_and(|d| d < 0.0 || d == PAINT_FLOAT));
+        }
+        if d.is_some_and(|d| d < 0.0) {
+            return false;
+        }
+        !(d == Some(PAINT_FLOAT) && ka[i] == PAINT_INLINE && inline_box)
+    }
+    fn is_ancestor(&self, a: NodeId, b: NodeId) -> bool {
+        let mut p = flat_parent(self.arena, b);
+        while let Some(at) = p {
+            if at == a {
+                return true;
+            }
+            p = flat_parent(self.arena, at);
+        }
+        false
+    }
+
+    // The painter's order of `layers` — each a box, or the content a box owns — bottom first.
+    pub(crate) fn sort(&mut self, layers: &[(NodeId, bool)]) -> Vec<usize> {
+        let keys: Vec<Vec<f64>> = layers.iter().map(|&(id, content)| self.key(id, content)).collect();
+        let mut idx: Vec<usize> = (0..layers.len()).collect();
+        merge_sort(&mut idx, &|&a: &usize, &b: &usize| self.above(layers[b], &keys[b], layers[a], &keys[a]));
+        idx
+    }
+
+    // Every element a hit at the viewport point `(x, y)` lands on — laid out, not clipped away there, not
+    // `pointer-events: none` or `visibility: hidden`, a box of it around the point — topmost first, a generated box
+    // answering as its element; `all` false keeps the topmost alone. The root last, for the canvas it paints: the area
+    // the root paints even where its box is shorter (Chrome: `elementFromPoint` below a 50px body is `<html>`).
+    pub(crate) fn hit(&mut self, x: f64, y: f64, all: bool) -> Vec<NodeId> {
+        self.styling_instances(|p| p.hit_styled(x, y, all))
+    }
+    // `ask` with the style engine lent to the SVG geometry, for a `<clipPath>`'s content (`with_instance_styles`).
+    fn styling_instances<R>(&mut self, ask: impl FnOnce(&mut Self) -> R) -> R {
+        match self.engine {
+            Some(engine) => crate::svg_geometry::with_instance_styles(engine, || ask(self)),
+            None => ask(self),
+        }
+    }
+    // Whether a `clip` or a `clip-path` clips `id` away at the viewport point (`ClippedOff`).
+    fn clipped_off(&mut self, id: NodeId, x: f64, y: f64) -> bool {
+        self.styling_instances(|p| ClippedOff::at(x, y).from(p.arena, id))
+    }
+    fn hit_styled(&mut self, x: f64, y: f64, all: bool) -> Vec<NodeId> {
+        let Some(root) = self.arena.layout_root else { return Vec::new() };
+        let mut found: Vec<((NodeId, bool), Vec<f64>)> = Vec::new();
+        let mut clipped = ClippedOff::at(x, y);
+        if let Some(body) = self.body(root) {
+            let at = self.preorder.iter().position(|&n| n == body);
+            if let Some(at) = at {
+                for k in at..self.ends[at] {
+                    let id = self.preorder[k];
+                    if self.skipped[k] || !self.hits(id, x, y, &mut clipped) {
+                        continue;
+                    }
+                    let layer = (id, self.paints_replaced(id));
+                    let key = self.key(id, layer.1);
+                    if all {
+                        found.push((layer, key));
+                    } else if found.first().is_none_or(|(best, kb)| self.above(layer, &key, *best, kb)) {
+                        found = vec![(layer, key)];
+                    }
+                }
+            }
+        }
+        merge_sort(&mut found, &|a: &((NodeId, bool), Vec<f64>), b: &((NodeId, bool), Vec<f64>)| self.above(a.0, &a.1, b.0, &b.1));
+        let mut out: Vec<NodeId> = Vec::new();
+        for ((id, _), _) in found {
+            let el = self.arena.get(id).and_then(|n| n.generated_of).map_or(id, |(origin, _)| origin);
+            if !out.contains(&el) {
+                out.push(el);
+            }
+        }
+        // (…and inside an `<svg>` it lands on, the graphics element under the point, before it — with the containers it
+        // is in — where there is one: the layout gives the `<svg>` alone a box)
+        if let Some(i) = out.iter().position(|&id| self.arena.get(id).is_some_and(|n| n.ns == web_atoms::ns!(svg) && &*n.local_name == "svg")) {
+            if let Some(shape) = crate::svg_geometry::hit(self.arena, out[i], x, y) {
+                let mut inner = vec![shape];
+                let mut at = self.arena.get(shape).and_then(|n| n.parent);
+                while let Some(p) = at.filter(|&p| p != out[i]) {
+                    inner.push(p);
+                    at = self.arena.get(p).and_then(|n| n.parent);
+                }
+                if all {
+                    out.splice(i..i, inner);
+                } else {
+                    out = vec![shape];
+                }
+            }
+        }
+        let [w, h] = self.arena.viewport;
+        let in_viewport = x >= 0.0 && y >= 0.0 && x <= w && y <= h;
+        // (…and where a modal dialog is shown, its `::backdrop` under it in the top layer, over the whole viewport and
+        // answering as the dialog: what the rest of the document — inert, so hit nowhere — would have been; none where
+        // the dialog is inert itself, or its backdrop generates no box. The root under it all: Chrome answers `html` for
+        // `elementsFromPoint` past the backdrop, and for a point with no backdrop over it.)
+        if let Some(modal) = self.arena.modals.iter().rev().copied().find(|&m| self.has_box(m)) {
+            if in_viewport && !out.contains(&modal) && (all || out.is_empty()) && !self.arena.is_inert(modal) && self.has_backdrop(modal) {
+                out.push(modal);
+            }
+        }
+        if in_viewport && self.has_box(root) && !out.contains(&root) && (all || out.is_empty()) {
+            out.push(root);
+        }
+        out
+    }
+    // Intersection Observer v2's "compute the visibility" of a target that tracks it: false where its effective
+    // transformation matrix (unflattened: any z in it counts) is more than a 2D translation or a proportional upscaling,
+    // where it or an element it is drawn through is translucent or filtered (the flat tree's ancestors that have a box,
+    // whose opacity and filters it is drawn under), or where anything may be painted over it (`overlapped`).
+    pub(crate) fn visible(&mut self, target: NodeId) -> bool {
+        if let Some(m) = crate::geometry::unflattened_chain(self.arena, target) {
+            let planar = [m[2], m[3], m[6], m[7], m[8], m[9], m[11], m[14]].iter().all(|&v| v == 0.0) && m[10] == 1.0 && m[15] == 1.0;
+            if !(planar && m[1] == 0.0 && m[4] == 0.0 && m[0] == m[5] && m[0] >= 1.0) {
+                return false;
+            }
+        }
+        let mut at = Some(target);
+        while let Some(n) = at.filter(|&n| self.arena.get(n).is_some_and(|d| d.kind == NodeKind::Element)) {
+            if self.drawn_through(n).is_some_and(|s| s.get_effects().opacity < 1.0 || !s.get_effects().filter.0.is_empty()) {
+                return false;
+            }
+            at = flat_parent(self.arena, n);
+        }
+        !self.overlapped(target)
+    }
+    // The style of `n` where it is a box something is drawn through — a box-less one's opacity and filters apply to
+    // nothing (Chrome: a target under a `display: contents; opacity: .5` element is visible).
+    fn drawn_through(&self, n: NodeId) -> Option<style::servo_arc::Arc<ComputedValues>> {
+        self.style(n).filter(|s| !crate::geometry::is_boxless(self.arena, n, s))
+    }
+    // Whether anything painted over `target` may cover any part of its box — Intersection Observer v2's "cannot
+    // guarantee that the target is completely unoccluded", answered conservatively: some box — visible, not drawn wholly
+    // transparent, as the clips above it leave it (one under a transform kept whole), neither `target`'s own content nor
+    // an ancestor it is drawn on — that overlaps its rendered box and paints above it. A box with no ink counts too, as
+    // it may (Chrome measures ink); ink outside a box — overflowing text — is not seen. True where it has no box.
+    pub(crate) fn overlapped(&mut self, target: NodeId) -> bool {
+        let Some([tx, ty, tw, th]) = crate::geometry::rendered_box(self.arena, target) else { return true };
+        // (…the root at 0, whatever order the painting gives it)
+        let Some(at) = self.preorder.iter().position(|&n| n == target) else { return true };
+        let tkey = self.key(target, false);
+        for k in 0..self.preorder.len() {
+            // (…its own subtree, and the boxes whose subtree it is in)
+            if (at..self.ends[at]).contains(&k) || (k < at && at < self.ends[k]) {
+                continue;
+            }
+            let id = self.preorder[k];
+            let Some([x0, y0, x1, y1]) = self.painted_rect(id) else { continue };
+            if x0 >= tx + tw || x1 <= tx || y0 >= ty + th || y1 <= ty {
+                continue;
+            }
+            let Some(s) = self.style(id) else { continue };
+            if s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible || self.transparent(id) || self.skipped[k] {
+                continue;
+            }
+            let key = self.key(id, false);
+            if self.above((id, false), &key, (target, false), &tkey) {
+                return true;
+            }
+        }
+        false
+    }
+    // A box's rendered rect as the clips above it leave it, `[x0, y0, x1, y1]` — None where they leave nothing — once
+    // per painting, however many targets ask.
+    fn painted_rect(&mut self, id: NodeId) -> Option<[f64; 4]> {
+        if let Some(&r) = self.painted.get(&id) {
+            return r;
+        }
+        let r = crate::geometry::rendered_box(self.arena, id).and_then(|[x, y, w, h]| {
+            let [mut x0, mut y0, mut x1, mut y1] = [x, y, x + w, y + h];
+            for c in crate::geometry::clip_boxes(self.arena, id, false) {
+                if c.m != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+                    continue;
+                }
+                let [cx, cy, cw, ch] = c.rect;
+                [x0, y0, x1, y1] = [x0.max(cx), y0.max(cy), x1.min(cx + cw), y1.min(cy + ch)];
+            }
+            (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
+        });
+        self.painted.insert(id, r);
+        r
+    }
+    // …nothing of `id` drawn at all: it, or a box it is drawn through, at opacity 0.
+    fn transparent(&self, id: NodeId) -> bool {
+        let mut at = Some(id);
+        while let Some(n) = at.filter(|&n| self.arena.get(n).is_some_and(|d| d.kind == NodeKind::Element || d.generated_of.is_some())) {
+            if self.drawn_through(n).is_some_and(|s| s.get_effects().opacity == 0.0) {
+                return true;
+            }
+            at = flat_parent(self.arena, n);
+        }
+        false
+    }
+    // The document's BODY: the root's first `<body>` or `<frameset>` child.
+    fn body(&self, root: NodeId) -> Option<NodeId> {
+        self.arena.get(root)?.children.iter().copied().find(|&c| self.arena.get(c).is_some_and(|n| n.is_html_named("body") || n.is_html_named("frameset")))
+    }
+    // An element that paints REPLACED content over its box — an image, a canvas, a video, a nested browsing context, a
+    // `<select>`'s face — which appendix E paints with the lines. (A button's or an input's is text, which is not
+    // hit-tested.)
+    fn paints_replaced(&self, id: NodeId) -> bool {
+        self.arena.get(id).is_some_and(|n| matches!(n.rendering_tag(), "img" | "canvas" | "video" | "iframe" | "embed" | "object" | "select"))
+    }
+    fn hits(&self, id: NodeId, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
+        let Some(s) = self.style(id) else { return false };
+        if s.get_inherited_ui().pointer_events == style::computed_values::pointer_events::T::None {
+            return false;
+        }
+        if s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible {
+            return false;
+        }
+        // (…a table's column is under its rows, and takes no hit between them either: Chrome and Firefox)
+        if matches!(self.display(id, &s).inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup) {
+            return false;
+        }
+        // (…and not inert: as if absent to a hit, HTML §6.6.2 — asked of a box around the point alone)
+        contains_point(self.arena, id, x, y) && !crate::clip_path::rounded_off(self.arena, id, &s, x, y) && !clipped_at(self.arena, id, x, y) && !clipped.from(self.arena, id) && !self.arena.is_inert(id)
+    }
+}
+
+// A stable MERGE SORT by `before(a, b)` — whether `a` goes before `b` — which a sort of the painting order needs: that
+// order is not transitive in every shape (`Painting::above`), and the standard library's sorts may panic on a
+// comparison that is not a total order. Where there is a cycle the order is the merges', deterministically.
+fn merge_sort<T: Clone>(items: &mut [T], before: &dyn Fn(&T, &T) -> bool) {
+    if items.len() < 2 {
+        return;
+    }
+    let mid = items.len() / 2;
+    merge_sort(&mut items[..mid], before);
+    merge_sort(&mut items[mid..], before);
+    let (left, right) = (items[..mid].to_vec(), items[mid..].to_vec());
+    let (mut i, mut j) = (0, 0);
+    for slot in items.iter_mut() {
+        // (…the right one first only where it goes BEFORE the left: stable)
+        if j < right.len() && (i == left.len() || before(&right[j], &left[i])) {
+            *slot = right[j].clone();
+            j += 1;
+        } else {
+            *slot = left[i].clone();
+            i += 1;
+        }
+    }
+}
+
+// The point `(x, y)` carried back through `id`'s transform chain onto the plane its box was laid out in — None where the
+// chain is degenerate, or the point's preimage lies on or BEHIND the projection plane (a `perspective(200px)
+// translateZ(250px)` box has negative `w` everywhere, and a browser hits it nowhere).
+pub(crate) fn untransformed(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> Option<[f64; 2]> {
+    let Some(m) = transform_chain(arena, id) else { return Some([x, y]) };
+    let inverse = invert_homography(&m)?;
+    let [px, py] = apply_homography(&inverse, x, y)?;
+    (m[3] * px + m[7] * py + m[15] > 0.0).then_some([px, py])
+}
+fn invert_homography(m: &M4) -> Option<[f64; 9]> {
+    let [a, b, c, d, e, f, g, i, j] = [m[0], m[1], m[3], m[4], m[5], m[7], m[12], m[13], m[15]];
+    let (aa, bb, cc) = (e * j - f * i, -(b * j - c * i), b * f - c * e);
+    let det = a * aa + d * bb + g * cc;
+    if det == 0.0 {
+        return None;
+    }
+    Some([
+        aa / det, bb / det, cc / det,
+        -(d * j - f * g) / det, (a * j - c * g) / det, -(a * f - c * d) / det,
+        (d * i - e * g) / det, -(a * i - b * g) / det, (a * e - b * d) / det,
+    ])
+}
+fn apply_homography(h: &[f64; 9], x: f64, y: f64) -> Option<[f64; 2]> {
+    let w = h[2] * x + h[5] * y + h[8];
+    (w != 0.0).then(|| [(h[0] * x + h[3] * y + h[6]) / w, (h[1] * x + h[4] * y + h[7]) / w])
+}
+
+// Is the viewport point inside what `id` paints — its box, or a FRAGMENTED inline's pieces (not their union, which
+// would cover the end of one line and the start of the next)? Half-open, as a browser hit-tests: the near edges belong
+// to the box, the far ones to whatever is behind it (Chrome: (99.9, 25) is in a 100x50 box at the origin, (100, 25) not).
+fn contains_point(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
+    let Some([px, py]) = untransformed(arena, id, x, y) else { return false };
+    let Some(node) = arena.get(id) else { return false };
+    let covers = |[bx, by, bw, bh]: [f64; 4]| px >= bx && px < bx + bw && py >= by && py < by + bh;
+    match laid_frags(arena, node) {
+        Some(frags) => {
+            let [sx, sy] = crate::geometry::scroll_shift(arena, id);
+            frags.iter().any(|&[fx, fy, fw, fh]| covers([fx - sx, fy - sy, fw, fh]))
+        }
+        None => laid_out_box(arena, id).is_some_and(covers),
+    }
+}
+
+// Is the viewport point CLIPPED AWAY from `id` by a box whose overflow clips it: one in `id`'s containing-block chain —
+// its parent box for a box in flow, the box it was placed against for an out-of-flow one, which escapes every clip in
+// between (a `fixed` one placed against the viewport escapes them all) — that does not reach the point in an axis it
+// clips, at its padding edge?
+fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
+    use crate::layout::{CLIP_X, CLIP_Y};
+    let mut at = id;
+    loop {
+        let Some(node) = arena.get(at) else { return false };
+        let next = match laid(arena, node) {
+            Some(b) if b.out_of_flow != 0 => node.containing_block,
+            _ => box_parent(arena, at),
+        };
+        let Some(next) = next else { return false };
+        // (…an inline box, which an out-of-flow one may be placed against, clips nothing: `overflow` does not apply)
+        let Some(nb) = arena.get(next).and_then(|n| laid(arena, n)) else {
+            at = next;
+            continue;
+        };
+        let clip = nb.clip & (CLIP_X | CLIP_Y);
+        if clip != 0 {
+            let Some([px, py]) = untransformed(arena, next, x, y) else { return true };
+            let Some([bx, by, bw, bh]) = laid_out_box(arena, next) else { return false };
+            let e = nb.edges.unwrap_or([0.0; 12]);
+            let [left, top] = [bx + e[7], by + e[4]];
+            let [right, bottom] = [bx + bw - e[5], by + bh - e[6]];
+            if clip & CLIP_X != 0 && (px < left || px >= right) {
+                return true;
+            }
+            if clip & CLIP_Y != 0 && (py < top || py >= bottom) {
+                return true;
+            }
+            if clip == CLIP_X | CLIP_Y && crate::clip_path::clips_corner(arena, next, x, y) {
+                return true;
+            }
+        }
+        at = next;
+    }
+}
+// Is `id`'s rendered box CLIPPED AWAY whole — outside the padding box of a box that clips it (in its containing-block
+// chain, as `clipped_at` reads it), in an axis that box clips? What `click_point` asks before it asks of a point.
+pub(crate) fn clipped_away(arena: &RealmArena, id: NodeId) -> bool {
+    use crate::layout::{CLIP_X, CLIP_Y};
+    let Some([ex, ey, ew, eh]) = crate::geometry::rendered_box(arena, id) else { return false };
+    let mut away = false;
+    clipping_ancestors(arena, id, |at, clip| {
+        if clip != 0 {
+            let Some([px, py, pw, ph]) = clip_rect(arena, at) else { return false };
+            away = (clip & CLIP_X != 0 && (ex + ew <= px || ex >= px + pw)) || (clip & CLIP_Y != 0 && (ey + eh <= py || ey >= py + ph));
+        }
+        !away
+    });
+    away
+}
+// The boxes `id`'s containing-block chain passes up through, nearest first — an out-of-flow box's containing block, any
+// other's box parent — each told to `visit` with the axes it CLIPS in (`CLIP_X` / `CLIP_Y`, or 0): `visit` answers
+// whether to go on.
+pub(crate) fn clipping_ancestors(arena: &RealmArena, id: NodeId, mut visit: impl FnMut(NodeId, u8) -> bool) {
+    use crate::layout::{CLIP_X, CLIP_Y};
+    let mut at = id;
+    loop {
+        let Some(node) = arena.get(at) else { return };
+        let next = match laid(arena, node) {
+            Some(b) if b.out_of_flow != 0 => node.containing_block,
+            _ => box_parent(arena, at),
+        };
+        let Some(next) = next else { return };
+        let clip = arena.get(next).and_then(|n| laid(arena, n)).map_or(0, |b| b.clip & (CLIP_X | CLIP_Y));
+        if !visit(next, clip) {
+            return;
+        }
+        at = next;
+    }
+}
+// …and the box a clipping one clips to: its padding box, in viewport coordinates (transformed).
+pub(crate) fn clip_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let nb = arena.get(id).and_then(|n| laid(arena, n))?;
+    let [bx, by, bw, bh] = laid_out_box(arena, id)?;
+    let e = nb.edges.unwrap_or([0.0; 12]);
+    let padding = [bx + e[7], by + e[4], (bw - e[7] - e[5]).max(0.0), (bh - e[4] - e[6]).max(0.0)];
+    Some(match transform_chain(arena, id) {
+        Some(m) => crate::geometry::transformed_rect(&m, padding),
+        None => padding,
+    })
+}
+
+// The nearest flat-tree ancestor that holds a box of the current layout — an inline box's fragments included where
+// `box_parent_or_inline` asks.
+pub(crate) fn box_parent_or_inline(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    let mut p = flat_parent(arena, id);
+    while let Some(at) = p {
+        let n = arena.get(at)?;
+        if n.kind != NodeKind::Element {
+            return None;
+        }
+        if laid(arena, n).is_some() || laid_frags(arena, n).is_some() {
+            return Some(at);
+        }
+        p = flat_parent(arena, at);
+    }
+    None
+}
+// The nearest flat-tree ancestor that holds a box of the current layout.
+pub(crate) fn box_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    let mut p = flat_parent(arena, id);
+    while let Some(at) = p {
+        let n = arena.get(at)?;
+        if n.kind != NodeKind::Element {
+            return None;
+        }
+        if laid(arena, n).is_some() {
+            return Some(at);
+        }
+        p = flat_parent(arena, at);
+    }
+    None
+}
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "isInert", is_inert_op);
+    crate::dom::register(scope, ns, "hitTest", hit_test_op);
+    crate::dom::register(scope, ns, "elementsFromPoint", elements_from_point_op);
+    crate::dom::register(scope, ns, "pointerTarget", pointer_target_op);
+    crate::dom::register(scope, ns, "clickRefusal", click_refusal_op);
+    crate::dom::register(scope, ns, "clickObstructor", click_obstructor_op);
+    crate::dom::register(scope, ns, "obscured", obscured_op);
+}
+
+// __dom.isInert(nid) -> whether the node is inert (`RealmArena::is_inert`): the driver refuses to click it.
+fn is_inert_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let inert = crate::dom::nid_arg(scope, &args, 0).is_some_and(|id| crate::dom::realm(scope, cid).is_inert(id));
+    rv.set_bool(inert);
+}
+// One painting question asked with the realm's arena and its style engine's animations at the event loop's clock.
+pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
+    let cid = crate::dom::realm_id(scope);
+    painting_in(scope, cid, ask)
+}
+// …of realm `cid`, whichever realm's op asks.
+pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
+    let d = crate::dom::dom(scope);
+    let now = d.arena.timeline_time(cid);
+    let arena = d.arena.enter_known(cid)?;
+    let engine = d.styles.get_mut(&cid);
+    let engine = engine.map(|engine| {
+        if engine.web_animations.timeline_time != Some(now) {
+            engine.web_animations_op(|model| model.set_timeline_time(now));
+        }
+        &*engine
+    });
+    Some(crate::deep_stack::on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
+}
+
+// __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.
+fn hit_test_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let [x, y] = [0, 1].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    let hit = painting(scope, |p| p.hit(x, y, false)).and_then(|hits| hits.first().copied());
+    rv.set(crate::dom::node_value(scope, hit));
+}
+// Whether the viewport point is inside realm `cid`'s viewport: CSSOM View's point members answer nothing outside it,
+// however far a box reaches past it (Chrome: null at x = 900 over a 2000px-wide box in an 800px window).
+pub(crate) fn inside_viewport(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> bool {
+    let [w, h] = crate::viewport::of(scope, cid);
+    x >= 0.0 && y >= 0.0 && x < w && y < h
+}
+// __dom.elementsFromPoint(scope, x, y, all) -> CSSOM View's `elementsFromPoint` of a document or a shadow root, as
+// `nodes_value` answers: the elements painted at the viewport point, topmost first (only the topmost unless `all`), each
+// RETARGETED against the scope (DOM "retarget") — an element in a shadow tree the scope cannot see answers as its host,
+// which is what Chrome reports for a click landing inside a web component — and there once.
+fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let root = crate::node_handle::nid_of(scope, args.get(0));
+    let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    let all = args.get(3).is_true();
+    let cid = crate::dom::realm_id(scope);
+    let mut out: Vec<NodeId> = Vec::new();
+    if let Some(root) = root.filter(|_| inside_viewport(scope, cid, x, y)) {
+        let hits = painting(scope, |p| p.hit(x, y, all)).unwrap_or_default();
+        let arena = crate::dom::realm(scope, cid);
+        for hit in hits {
+            let el = crate::event_path::retarget_node(arena, hit, root);
+            if !out.contains(&el) {
+                out.push(el);
+            }
+        }
+    }
+    rv.set(crate::dom::nodes_value(scope, cid, &out));
+}
+
+// __dom.pointerTarget(nid, x, y) -> what the driver's pointer aimed at the element `nid` at the viewport point lands on —
+// the event's real target, as WebDriver's element click's is — where that is inside it in the flat tree (a closed
+// details' summary, a button's icon, a node in its shadow tree), or the element has no size or is clipped away there; the
+// element itself otherwise.
+fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
+    let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    let at = painting(scope, |p| {
+        let hit = p.hit(x, y, false).first().copied()?;
+        let inside = crate::geometry::flat_inclusive_ancestor(p.arena, target, hit);
+        // (…an option is picked in its `<select>`'s picker, which is in no box of the page's)
+        let in_page = !p.arena.get(target).is_some_and(|n| n.is_html_named("option"));
+        let sizeless = |p: &Painting<'_>| crate::geometry::rendered_box(p.arena, target).is_some_and(|[_, _, w, h]| w <= 0.0 || h <= 0.0);
+        (inside || (in_page && (sizeless(p) || clipped_away(p.arena, target) || p.clipped_off(target, x, y)))).then_some(hit)
+    });
+    let at = at.flatten();
+    rv.set(crate::dom::node_value(scope, Some(at.unwrap_or(target))));
+}
+// __dom.clickRefusal(nid, x, y, sized, clipped) -> why an element click aimed at the element at the viewport point is
+// refused ("element not interactable"), or undefined where it is not: it is SKIPPED (`rendered::Skipped`), the part of its box in view (`sized`) has no area,
+// the boxes around it clip all of it (`clipped`), or a `clip` or a `clip-path` clips it away there (`ClippedOff`). (…an
+// `<option>` is picked in its `<select>`'s picker and an `<area>` in its image, neither by a box of its own)
+fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    let [sized, clipped] = [3, 4].map(|k| args.get(k).is_true());
+    let refusal = painting(scope, |p| {
+        let boxless = p.arena.get(target).is_some_and(|n| ["option", "optgroup", "area"].iter().any(|tag| n.is_html_named(tag)));
+        match () {
+            () if boxless => None,
+            () if crate::rendered::Skipped::default().node(p.arena, target) => Some("is in contents that are skipped"),
+            () if clipped || p.clipped_off(target, x, y) => Some("is clipped from view"),
+            () if !sized => Some("has no size in view"),
+            () => None,
+        }
+    });
+    if let Some(why) = refusal.flatten().and_then(|why| v8::String::new(scope, why)) {
+        rv.set(why.into());
+    }
+}
+
+// __dom.clickObstructor(nid, x, y, rect) -> what receives a real pointer click aimed at the element `nid` at the
+// viewport point instead of it, or null for none (WebDriver's element click intercepted): where the element is inert,
+// what the point hits — or its parent, the hit test passing over it — as Chrome refuses a click on one (a modal dialog's
+// backdrop, an ancestor); else what the point hits where that is unrelated to it in the FLAT tree (neither an ancestor
+// nor a descendant — a button's icon receives the button's click; a slotted light node is painted inside the shadow
+// wrapper its node-tree parents skip) and an overlay: its box covers the element's `rect` (`[x, y, w, h]`) and at least
+// 80% of the realm's viewport (viewport.rs). Deliberately MUCH narrower than Chrome: the shape of a modal backdrop mid-exit
+// animation or a full-page overlay, where Chrome refuses the click and Capybara retries until it is gone. Anything
+// smaller is ignored because the coarse layout produces spurious overlaps Chrome's geometry doesn't have — a
+// neighbouring button's icon straying over the target's centre, a toggle switch's slider fully covering its
+// intentionally tiny hidden checkbox — and the strict WebDriver check turned each into a failure of a click a real
+// browser performs fine (measured on Discourse: 131 false interceptions, 105 of them one cloak).
+fn click_obstructor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
+    let Some(&[tx, ty, tw, th]) = crate::dom::f64_arg(args.get(3)).first_chunk::<4>() else { return };
+    let [vw, vh] = crate::viewport::here(scope);
+    let cid = crate::dom::realm_id(scope);
+    let Some(hit) = painting(scope, |p| p.hit(x, y, false)) else { return };
+    let hit = hit.first().copied();
+    let arena = crate::dom::realm(scope, cid);
+    let other = if arena.is_inert(target) {
+        hit.or_else(|| arena.parent_of(target).or_else(|| arena.get(target)?.host))
+    } else {
+        hit.filter(|&other| {
+            if other == target
+                || crate::geometry::flat_inclusive_ancestor(arena, target, other)
+                || crate::geometry::flat_inclusive_ancestor(arena, other, target)
+            {
+                return false;
+            }
+            let [ox, oy, ow, oh] = crate::geometry::rendered_box(arena, other).unwrap_or([0.0; 4]);
+            let covers = ox <= tx && oy <= ty && ox + ow >= tx + tw && oy + oh >= ty + th;
+            let ix = ((ox + ow).min(vw) - ox.max(0.0)).max(0.0);
+            let iy = ((oy + oh).min(vh) - oy.max(0.0)).max(0.0);
+            covers && ix * iy >= 0.8 * vw * vh
+        })
+    };
+    rv.set(crate::dom::node_value(scope, other));
+}
+
+// Where in realm `cid`'s viewport a click aimed at element `id` lands ON it — on it or a flat-tree descendant of it: the
+// centre of its rendered box, or (`from`) that far from its content box's corner (a frame's, at the point in its document's
+// viewport a click there landed) — or None where it is OBSCURED there (CSSOM / Selenium's click-point occlusion): it is
+// not rendered (`visibility` included), has no box, a box that clips it clips it away whole, the point is outside the
+// viewport (no element is there at all: a half-scrolled-off element's centre), or what the point hits is another's.
+fn click_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, from: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    crate::walk_ops::lay_out_realm(scope, cid).ok()?;
+    crate::rendered::with_engine_in(scope, cid, |engine, arena, now| crate::rendered::rendered(engine, arena, id, false, true, None, now)).filter(|&r| r)?;
+    let arena = crate::dom::realm(scope, cid);
+    let laid = crate::geometry::laid_out_box(arena, id)?;
+    if clipped_away(arena, id) {
+        return None;
+    }
+    let [bx, by, bw, bh] = crate::geometry::rendered_box(arena, id)?;
+    let [x, y] = match from {
+        None => [bx + bw / 2.0, by + bh / 2.0],
+        // (…a frame's document's viewport is its content box: the point past its border and padding)
+        Some([dx, dy]) => {
+            let [vx, vy, ..] = crate::geometry::frame_viewport(arena, id).unwrap_or(laid);
+            [bx + (vx - laid[0]) + dx, by + (vy - laid[1]) + dy]
+        }
+    };
+    let [vw, vh] = crate::viewport::of(scope, cid);
+    if x < 0.0 || y < 0.0 || x > vw || y > vh {
+        return None;
+    }
+    let hit = painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten()?;
+    crate::geometry::flat_inclusive_ancestor(crate::dom::realm(scope, cid), id, hit).then_some([x, y])
+}
+// __dom.obscured(nid) -> whether a click at the element's centre would NOT land on it or a descendant (`click_point`) —
+// nor, in a frame's document, on the frame where it lands in the document that holds it, and so on out through every one
+// (Selenium's `frame_obscured_at?`): a frame document lays itself out in its OWN realm, its own sheets and its own
+// generations, so the geometry across its boundary is composed document by document, whatever their origins — a
+// cross-origin frame is sized, clipped and occluded by its container though script can't reach across.
+fn obscured_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let mut cid = crate::dom::realm_id(scope);
+    let mut aimed = crate::dom::nid_arg(scope, &args, 0);
+    let mut from = None;
+    while let Some(id) = aimed {
+        let Some(at) = click_point(scope, cid, id, from) else { return rv.set_bool(true) };
+        from = Some(at);
+        let arena = &crate::dom::dom(scope).arena;
+        aimed = arena.live_container(cid);
+        cid = aimed.and_then(|c| arena.get(c)).map_or(cid, |n| n.realm);
+    }
+    rv.set_bool(from.is_none());
+}

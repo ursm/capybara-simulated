@@ -1,10 +1,11 @@
 # frozen_string_literal: true
 
 require 'timeout'
+require 'tmpdir'
 require 'yaml'
 require 'capybara/simulated'
 require 'capybara/spec/spec_helper'
-require_relative 'js_engine'
+require_relative 'session_teardown'
 
 # Capybara's upstream shared-spec suite run against our `:simulated` driver.
 # The expected-pending set covers tests that need a real layout engine
@@ -34,21 +35,17 @@ module CapybaraShared
   # Capabilities our driver doesn't provide, skipped via the gem's own
   # `capybara_skip` metadata filter (the shard files pass this to their
   # top-level describe).
-  #
-  # `within_frame` routes DOM ops into a per-frame V8 realm, which only the
-  # rusty_racer engine builds; under QuickJS frames stay a same-realm fallback,
-  # so skip the `frames` capability there (same gate frame_realm_spec uses).
-  SKIPPED_TESTS = (%i[
+  SKIPPED_TESTS = %i[
     about_scheme
     server
     windows
-  ] + (CsimEngine.v8? ? [] : %i[frames])).freeze
+  ].freeze
 
   # Upstream examples we can't satisfy yet, each mapped to the reason RSpec reports as the pending
   # message. Matched as a prefix of the full description.
   STYLE_HASH = 'matcher gap: :style Hash matching'
 
-  DESCRIPTION_SKIPS = ({
+  DESCRIPTION_SKIPS = {
     # Click DOES hit-test now, but the interception predicate is deliberately narrower than
     # WebDriver's: only an unrelated obstructor covering the target AND >=80% of the viewport (the
     # modal-backdrop / page-overlay shape) refuses the click, because the coarse layout produces
@@ -58,17 +55,22 @@ module CapybaraShared
     # The sibling "should retry clicking" / "should allow to retry longer" examples pass.
     'Capybara::Session Simulated node #click should not retry clicking when wait is disabled'    => 'interception is page-covering-overlays only (coarse-layout false positives); this fixture obstructor is element-sized',
 
+    # The fixture expects a dropped drag to fire `dragleave` AND `drop`, as Capybara's Selenium emulation
+    # (selenium/extensions/html5_drag.rb) dispatches them. HTML's drag-and-drop processing model fires one or the other:
+    # "If the current drag operation is "none" … fire a DND event named dragleave … Otherwise … fire a DND event named
+    # drop" — and a browser's own drag does the same.
+    'Capybara::Session Simulated node #drag_to HTML5 should preserve clientX/Y from last dragover event' => 'a dropped drag fires drop, not dragleave too (HTML drag-and-drop processing model; the fixture follows the Selenium emulation)',
+
     "Capybara::Session Simulated #assert_matches_style should raise error if the elements style doesn't contain the given properties" => STYLE_HASH,
     'Capybara::Session Simulated #has_css? :style option should support Hash'                    => STYLE_HASH
-  }.merge(CsimEngine.v8? ? {} : {
-    # `#obscured?` in a frame composes geometry across per-frame realms, which only the rusty_racer
-    # engine builds (same gate as the `frames` capability above).
-    'Capybara::Session Simulated node #obscured? should work in frames'                          => 'needs per-frame realms (V8 only)',
-    'Capybara::Session Simulated node #obscured? should work in nested iframes'                  => 'needs per-frame realms (V8 only)'
-  })).freeze
+  }.freeze
+
+  # (…Capybara's suite is written for a browser on the network: it visits hosts of its own and loads its drag-and-drop
+  # libraries from their CDNs — the driver's `external_network: true`, which a session sends nothing out without)
+  Capybara.register_driver(:simulated_capybara_shared) {|app| Capybara::Simulated::Driver.new(app, external_network: true) }
 
   def self.session
-    @session ||= Capybara::Session.new(:simulated, TestApp)
+    @session ||= Capybara::Session.new(:simulated_capybara_shared, TestApp)
   end
 
   # Measured per-group seconds (script/regen_capybara_group_weights.rb —
@@ -145,7 +147,10 @@ module CapybaraShared
       end
 
       after do
+        # (…asked, as every session a spec builds is, whether the Rust walk declined a page: `rust_declines`)
+        declines = rust_declines(session)
         session.reset_session!
+        raise rust_decline_message([declines]) if declines && !RSpec.current_example.metadata[:rust_declines]
       end
 
       before :each, :psc do
@@ -181,10 +186,23 @@ RSpec.configure do |config|
   # puts everything back to defaults; without it we see false positives
   # like text-visibility tests failing because a prior spec turned
   # `ignore_hidden_elements` off and never turned it back on.
+  # …and each example in a directory of its own, as its save path and its working directory, removed after it: the spec
+  # helper shares `./save_path_tmp` among every process, and the working directory too — a download lands in the first
+  # under a fixed name (`#click_link can download a file` expects `download.csv` absent, then present, then deletes it),
+  # `#save_page` and `#save_screenshot` with no save path write `capybara-*.html` into the second and remove what they
+  # find there, and the same example running in another process at once found the other's files. (The working directory
+  # is the process's own, and a process runs one example at a time; the driver reads nothing relative to it.)
   config.around(:each, :capybara_skip) do |example|
     Capybara::SpecHelper.reset!
-    example.run
+    saved = Capybara.save_path
+    downloads = ENV.delete('CSIM_DOWNLOADS_DIR')
+    Dir.mktmpdir('csim-capybara-') do |dir|
+      Capybara.save_path = dir
+      Dir.chdir(dir) { example.run }
+    end
   ensure
+    ENV['CSIM_DOWNLOADS_DIR'] = downloads
+    Capybara.save_path = saved
     Capybara.app = nil
     Capybara.default_selector = :css
   end
@@ -196,7 +214,7 @@ RSpec.configure do |config|
 
   # Hang backstop, not an assertion. 60 s leaves headroom for what a loaded
   # parallel runner legitimately stacks inside one example — a couple of 10 s
-  # poll_until deadlines, QuickJS VM builds competing with sibling worker
+  # poll_until deadlines, VM builds competing with sibling worker
   # processes — while still killing a genuine wedge long before CI's timeout.
   config.around(:each) do |example|
     Timeout.timeout(60, Timeout::Error, 'spec exceeded 60s timeout') { example.run }

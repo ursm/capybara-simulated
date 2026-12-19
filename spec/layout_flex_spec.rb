@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/layout_measure'
+require_relative 'support/chrome_figures'
 
 # Flex MAIN-AXIS sizing, both ways round. A row already resolved its widths together; a column
 # fell through to block flow, which stacks items correctly and sizes them not at all — a `flex: 1`
@@ -345,5 +346,189 @@ RSpec.describe 'flex sizing' do
       boxes, = flex('height:60px;align-items:center', ['', 'align-self:flex-end'])
       expect(boxes.map {|b| b[1] }).to eq([21, 42, 0])
     end
+  end
+
+  # (CSS Flexbox 1 §9.4: the line of a row no taller than its ratio makes it stretches its items to that height, and only another
+  # item's makes it grow. Chrome and Firefox.)
+  it 'leaves a row its ratio height where the items are stretched to it' do
+    expect_boxes(
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m">a</div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m" style="align-self:start">a</div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:flex"><div class="m" style="align-self:start">a</div></div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:flex"><div class="m" style="height:30px;width:5px"></div></div></div>' =>
+        [[0, 0, 10, 30], [0, 0, 5, 30]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:1;display:flex;flex-wrap:wrap"><div class="m">a</div></div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;left:0;width:10px;aspect-ratio:1;display:flex"><div class="m">a</div></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10]],
+      '<div style="position:relative;height:10px;width:100px"><div class="m" style="position:absolute;top:0;height:10px;aspect-ratio:1;display:flex"><div class="m">a</div></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m" style="min-height:15px">a</div></div>' =>
+        [[0, 0, 10, 15], [0, 0, 10, 15]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m" style="padding:8px 0">a</div></div>' =>
+        [[0, 0, 10, 16], [0, 0, 10, 16]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex"><div class="m" style="margin:8px 0">a</div></div>' =>
+        [[0, 0, 10, 16], [0, 8, 10, 0]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:inline-flex;align-items:center"><div class="m">a</div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex;align-items:baseline"><div class="m">a</div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex;flex-direction:row-reverse"><div class="m">a</div><canvas class="m" width=5 height=30></canvas></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10], [-1, 0, 2, 10]],
+      '<div style="width:10px"><div class="m" style="aspect-ratio:1;display:flex"><div class="m"><div class="m" style="height:50%">b</div></div></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 10, 10], [0, 0, 10, 5]],
+      '<div class="m" style="width:10px;aspect-ratio:1;display:flex;writing-mode:vertical-lr"><div class="m" style="width:15px"></div></div>' =>
+        [[0, 0, 10, 10], [0, 0, 15, 0]]
+    )
+  end
+
+  # (CSS Flexbox 1 §9.8: a percentage in an item is of the size it flexed to. Chrome and Firefox.)
+  it 'takes the height a ratio gives a column of no width for a definite one' do
+    expect_boxes(
+      '<div class="m" style="display:inline-flex;flex-direction:column;aspect-ratio:2;width:0"><div class="m" style="flex:1 1 30%;width:20px"><div class="m" style="height:50%">z</div></div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 20, 22], [0, 0, 20, 11]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;aspect-ratio:2;width:0;min-height:0"><div class="m" style="flex:1 1 30%;width:20px"><div class="m" style="height:50%">z</div></div></div>' =>
+        [[0, 0, 0, 0], [0, 0, 20, 22], [0, 0, 20, 11]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;aspect-ratio:2;width:0"><div class="m" style="width:20px"><div class="m" style="height:50%">z</div></div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 20, 22], [0, 0, 20, 11]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;aspect-ratio:2;width:0"><div class="m" style="flex:1;width:20px"><div class="m" style="height:50%">z</div></div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 20, 22], [0, 0, 20, 11]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;aspect-ratio:2;width:0"><div class="m" style="height:50%;width:20px">z</div><div class="m" style="min-height:50%;width:20px">z</div></div>' =>
+        [[0, 0, 0, 22], [0, 0, 20, 0], [0, 0, 20, 22]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;aspect-ratio:2;width:0;row-gap:50%"><div class="m" style="width:20px">z</div><div class="m" style="width:20px">z</div></div>' =>
+        [[0, 0, 0, 44], [0, 0, 20, 22], [0, 22, 20, 22]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;aspect-ratio:2;width:0;max-height:10px"><div class="m" style="flex:1 1 30%;width:20px"><div class="m" style="height:50%">z</div></div></div>' =>
+        [[0, 0, 0, 10], [0, 0, 20, 22], [0, 0, 20, 11]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;min-height:0;width:20px"><div class="m" style="flex:1 1 30%;width:20px"><div class="m" style="height:50%">z</div></div></div>' =>
+        [[0, 0, 20, 22], [0, 0, 20, 22], [0, 0, 20, 22]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;aspect-ratio:2;width:10px"><div class="m" style="flex:1 1 30%;width:20px"><div class="m" style="height:50%">z</div></div></div>' =>
+        [[0, 0, 10, 22], [0, 0, 20, 22], [0, 0, 20, 11]]
+    )
+  end
+
+  # (CSS Flexbox 1 §9.8: the cross size of an item stretched to a single line of a definite cross size is definite, for whatever is
+  # in it. Chrome and Firefox.)
+  it 'asks the width of what is stretched to a row at the height of the row' do
+    expect_boxes(
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:flex;height:54px"><div class="m"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex"><div class="m"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 18, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 18, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:grid"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:grid"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:inline-flex;flex-wrap:wrap"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="display:flex;height:54px;align-items:start"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 60], [0, 0, 20, 60]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex;max-height:30px"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 10, 30], [0, 0, 10, 30]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex;padding:5px"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 25, 54], [5, 5, 15, 44]],
+      '<div class="m" style="display:flex;height:54px;flex-wrap:wrap"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 60], [0, 0, 20, 60]],
+      '<div class="m" style="display:flex;min-height:54px"><div class="m" style="display:flex"><canvas class="m" width=20 height=40></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 27, 54]],
+      '<div class="m" style="display:inline-flex;height:54px"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 18, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:inline-flex;height:54px"><div class="m"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 18, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex;flex-direction:column"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex"><div class="m" style="aspect-ratio:1/3"></div></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex;min-width:0"><canvas class="m" width=20 height=60></canvas></div><div class="m" style="flex:0 0 290px"></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 10, 54], [0, 0, 18, 54], [10, 0, 290, 54]],
+      '<div class="m" style="display:grid;height:54px;justify-content:start"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 60], [0, 0, 20, 60]],
+      '<div class="m" style="display:grid;height:54px;grid-template-columns:auto auto;justify-content:start"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div><div class="m">a</div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 60], [0, 0, 20, 60], [20, 0, 10, 60]],
+      '<div class="m" style="display:flex;width:200px"><div class="m" style="display:flex;height:54px"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div></div></div>' =>
+        [[0, 0, 200, 54], [0, 0, 18, 54], [0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="display:flex"><div class="m" style="display:flex"><canvas class="m" width=20 height=60></canvas></div><div class="m" style="height:90px;width:9px"></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 20, 90], [0, 0, 30, 90], [20, 0, 9, 90]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:flex;min-height:80px"><canvas class="m" width=20 height=60></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 27, 80], [0, 0, 27, 80]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="overflow:auto"><div class="m" style="height:100%;aspect-ratio:1/2"></div></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 27, 54], [0, 0, 27, 54]],
+      '<div class="m" style="display:flex;height:54px"><table class="m" style="border-spacing:0"><td class="m" style="padding:0"><canvas class="m" width=20 height=60 style="height:100%"></canvas></table></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 65], [0, 0, 20, 65], [0, 0, 20, 60]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:grid;grid-auto-flow:column;grid-template-rows:1fr"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 20, 60]]
+    )
+  end
+
+  # (CSS Flexbox 1 §4.5, the content size suggestion. Chrome and Firefox.)
+  it 'holds the content minimum of an item of a ratio to what its width bounds make of its height' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:29px">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:29px;align-self:start">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;width:29px">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;min-width:100px;align-self:start">abc de</div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><div class="m" style="aspect-ratio:2;min-width:100px;align-self:start">abc de</div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><div class="m" style="aspect-ratio:2;max-width:29px;align-self:start">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:29px"><div class="m" style="aspect-ratio:2">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column;width:29px"><div class="m" style="aspect-ratio:2;max-width:100px">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:50%">abc de<br>f<br>g</div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:29px;padding:3px">abc de</div></div>' =>
+        [[0, 0, 35, 21]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="aspect-ratio:2;max-width:29px;flex:1">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:200px"><div class="m" style="max-width:29px">abc de</div></div>' =>
+        [[0, 0, 29, 44]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><div class="m" style="aspect-ratio:2;max-width:29px;height:30px">abc de</div></div>' =>
+        [[0, 0, 29, 15]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><canvas width=20 height=40 class="m" style="max-width:10px"></canvas></div>' =>
+        [[0, 0, 10, 20]],
+      '<div style="display:flex;flex-direction:column;width:200px;height:10px"><canvas width=20 height=40 class="m" style="min-width:30px;align-self:start"></canvas></div>' =>
+        [[0, 0, 30, 60]]
+    )
+  end
+
+  # A keyword `min-height` is the content's height (CSS Sizing 3 §3.2), so the item it is on is taller than the line its row's
+  # ratio makes, and the row grows to it: Chrome's figures. Firefox takes the keyword for `auto` and keeps the row 50 tall; with
+  # no `min-height` all three say 50.
+  it 'grows a row of a ratio to the keyword least height of an item it stretches' do
+    expect_boxes(
+      '<div class="m" style="display:flex;width:100px;aspect-ratio:2"><div class="m" style="min-height:min-content"><div class="m" style="height:80px"></div></div></div>' =>
+        [[0, 0, 100, 80], [0, 0, 0, 80], [0, 0, 0, 80]],
+      '<div class="m" style="display:flex;width:100px;aspect-ratio:2"><div class="m" style="min-height:max-content"><div class="m" style="height:80px"></div></div></div>' =>
+        [[0, 0, 100, 80], [0, 0, 0, 80], [0, 0, 0, 80]],
+      '<div class="m" style="display:flex;width:100px;aspect-ratio:2"><div class="m"><div class="m" style="height:80px"></div></div></div>' =>
+        [[0, 0, 100, 50], [0, 0, 0, 50], [0, 0, 0, 80]]
+    )
+  end
+
+  # A percentage `max-height` makes a picture compressible across only, not along a column (CSS Sizing 3 §5.2.2 names the
+  # width's): it is 40 tall at `max-height: 40%` however its siblings crowd it, and a field of `height: 100%` shrinks to its
+  # share. Chrome and Firefox.
+  it 'keeps a picture of a percentage max-height at it in a column its siblings crowd' do
+    expect_boxes(
+      '<div class="m" style="display:flex;flex-direction:column;height:100px"><canvas class="m" width=30 height=20 style="height:40px;max-height:40%"></canvas><div class="m" style="height:80px">z</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 40], [0, 40, 300, 60]],
+      '<div class="m" style="display:flex;flex-direction:column;height:100px"><canvas class="m" width=30 height=20 style="max-height:40%"></canvas><div class="m" style="height:80px">z</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 40], [0, 40, 300, 60]],
+      '<div class="m" style="display:flex;flex-direction:column;height:100px"><canvas class="m" width=30 height=20 style="height:120px;max-height:40%"></canvas><div class="m" style="height:80px">z</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 40], [0, 40, 300, 60]],
+      '<div class="m" style="display:flex;flex-direction:column;height:100px"><input class="m" style="height:100%"><div class="m" style="height:80px">z</div></div>' =>
+        [[0, 0, 300, 100], [0, 0, 300, 58], [0, 58, 300, 42]]
+    )
   end
 end

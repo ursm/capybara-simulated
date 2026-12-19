@@ -169,3 +169,87 @@ RSpec.describe 'ESM via importmap' do
     end
   end
 end
+
+# HTML's import maps themselves (import_map.rs), apart from any library.
+RSpec.describe 'import maps' do
+  # HTML's import maps: a prefix key (`lib/`) maps what follows it, a scope's map covers the modules under its URL
+  # before the top-level one, and a second map's entry for a key the first has is ignored (the first wins).
+  it 'resolves through prefix keys and scopes, the first map winning a key' do
+    page = <<~HTML
+      <!doctype html><html><head>
+        <script type="importmap">{"imports": {"a": "/js/a1.js", "lib/": "/js/lib/"}, "scopes": {"/js/scoped/": {"a": "/js/a2.js"}}}</script>
+        <script type="importmap">{"imports": {"a": "/js/a3.js", "b": "/js/b.js"}}</script>
+      </head><body><div id="out"></div>
+        <script type="module">
+          import a from "a";
+          import b from "b";
+          import x from "lib/x.js";
+          import s from "/js/scoped/s.js";
+          document.getElementById('out').textContent = [a, b, x, s].join(' ');
+        </script>
+      </body></html>
+    HTML
+    modules = {
+      '/js/a1.js' => 'export default "a1";', '/js/a2.js' => 'export default "a2";', '/js/a3.js' => 'export default "a3";',
+      '/js/b.js' => 'export default "b";', '/js/lib/x.js' => 'export default "x";',
+      '/js/scoped/s.js' => 'import a from "a"; export default "s:" + a;'
+    }
+    app = lambda {|env|
+      body = modules[env['PATH_INFO']]
+      body ? [200, {'content-type' => 'text/javascript'}, [body]] : [200, {'content-type' => 'text/html'}, [page]]
+    }
+    s = simulated_session(app)
+    s.visit '/'
+    expect(s.find('#out').text).to eq('a1 b x s:a2')
+  end
+
+  # Each document's import map is its own: a frame's neither replaces its parent's nor clears it, for a static import or
+  # a dynamic `import()` alike.
+  it "keeps a frame's import map apart from its parent's" do
+    frame = <<~HTML
+      <!doctype html><script type="importmap">{"imports": {"a": "/js/a2.js"}}</script>
+      <div id="f"></div><script type="module">import a from "a"; document.getElementById('f').textContent = a;</script>
+    HTML
+    page = <<~HTML
+      <!doctype html><html><head><script type="importmap">{"imports": {"a": "/js/a1.js"}}</script></head>
+      <body><div id="out"></div><iframe src="/frame"></iframe>
+        <script type="module">
+          const frame = document.querySelector('iframe');
+          frame.onload = () => setTimeout(async () => {
+            const a = (await import("a")).default;
+            document.getElementById('out').textContent = a + ' ' + frame.contentDocument.getElementById('f').textContent;
+          }, 50);
+        </script>
+      </body></html>
+    HTML
+    modules = {'/js/a1.js' => 'export default "a1";', '/js/a2.js' => 'export default "a2";'}
+    app = lambda {|env|
+      next [200, {'content-type' => 'text/html'}, [frame]] if env['PATH_INFO'] == '/frame'
+      body = modules[env['PATH_INFO']]
+      body ? [200, {'content-type' => 'text/javascript'}, [body]] : [200, {'content-type' => 'text/html'}, [page]]
+    }
+    s = simulated_session(app)
+    s.visit '/'
+    expect(s.find('#out', text: /a/).text).to eq('a1 a2')
+  end
+
+  # An inline script's `import()` resolves against the document base URL of the realm it runs in: a frame's document's,
+  # not the page's, and a `<base href>`'s (HTML "resolve a module specifier": the referring script's base URL, an inline
+  # one's its document's).
+  it "resolves an inline script's import() against its document's base URL" do
+    app = lambda {|env|
+      body = case env['PATH_INFO']
+             when %r{d\.js\z} then next [200, {'content-type' => 'text/javascript'}, ["export default '#{env['PATH_INFO']}'"]]
+             when '/dir/g' then '<script>import("./d.js").then((m) => { window.got = m.default; })</script>'
+             when '/b' then '<base href="/bdir/"><script>import("./d.js").then((m) => { window.got = m.default; })</script>'
+             else '<iframe src="/dir/g"></iframe>'
+             end
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{body}"]]
+    }
+    s = simulated_session(app)
+    s.visit '/'
+    expect(s.evaluate_async_script('const done = arguments[0]; const w = () => frames[0].got ? done(frames[0].got) : setTimeout(w, 10); w();')).to eq('/dir/d.js')
+    s.visit '/b'
+    expect(s.evaluate_async_script('const done = arguments[0]; const w = () => window.got ? done(window.got) : setTimeout(w, 10); w();')).to eq('/bdir/d.js')
+  end
+end

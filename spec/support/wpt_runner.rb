@@ -1,12 +1,20 @@
 # frozen_string_literal: true
 
+require_relative 'fonts'
 require 'capybara/simulated'
 require 'rack'
 require 'yaml'
 require 'set'
 require 'json'
+require 'io/wait'
 require 'open3'
+require 'tmpdir'
 require 'digest'
+require 'securerandom'
+require 'cgi/escape'
+# The reftest raster diff reads both renderings' PNGs with the driver's own decoder.
+require_relative 'raster'
+require_relative 'engine_global'
 
 # Drives the vendored web-platform-tests (spec/wpt/) through the :simulated
 # driver and normalises each file's testharness.js results. Shared by the
@@ -26,10 +34,13 @@ require 'digest'
 # the two kinds identically.
 module WptRunner
   ROOT              = File.expand_path('../wpt', __dir__)
-  # The generic WPT `.py` request-handler executor (a minimal wptserve shim).
+  REASON_PHRASE_ENV = Capybara::Simulated::Browser::REASON_PHRASE_ENV
+  # The generic WPT `.py` request-handler executor (a minimal wptserve shim), one process serving them in turn.
   PY_HANDLER        = File.expand_path('../../script/wpt_py_handler.py', __dir__)
-  # One .py handler subprocess at a time — see the capture2 call site.
+  # One .py request at a time — see `run_py_handler`.
   PY_EXEC_LOCK      = Mutex.new
+  PY_ANSWER_TIMEOUT = 60
+  PY_CACHE_PREFIX   = File.join(Dir.tmpdir, 'csim-wpt-pycache')
   EXPECTED_PATH     = File.expand_path('wpt_expected_failures.yml', __dir__)
   OUT_OF_SCOPE_PATH = File.expand_path('wpt_out_of_scope.yml', __dir__)
   SKIP_PATH         = File.expand_path('wpt_skip.yml', __dir__)
@@ -37,6 +48,17 @@ module WptRunner
   # Sentinel allowlist value for a file whose harness never reaches completion
   # (unsupported include, parse crash, real hang → testharness timeout, …).
   HARNESS_ERROR = 'HARNESS_ERROR'
+
+  # A file's HARNESS status (testharness's OK / ERROR / TIMEOUT / PRECONDITION_FAILED) is held to the allowlist as a
+  # subtest of its own: a status other than OK is a pseudo-subtest that fails, `[harness] ERROR`, … — and so is a
+  # run that reports no subtest at all. Without it a file whose harness errored passed on whatever subtests it had
+  # made: one whose include is missing (an absolute `<script src>` not vendored: the helper undefined, the inline
+  # script throwing) completed with none, measuring nothing — every idlharness file did — and one that threw past its
+  # subtests (an uncaught HierarchyRequestError) gated green on the ones before the throw. Per variant: each one's
+  # status counts. The pseudo-subtest names the status, not its message (which carries a stack, and would churn): a
+  # file whose harness errors for a NEW reason, while it errored before, stays as listed.
+  HARNESS_STATUSES = {1 => 'ERROR', 2 => 'TIMEOUT', 3 => 'PRECONDITION_FAILED'}.freeze
+  NO_SUBTESTS = '[harness] no subtests'
 
   # Per-file drain budget. We drain in small virtual-clock steps and stop the
   # instant the harness reports completion — so sync and quick-async tests pay
@@ -67,6 +89,7 @@ module WptRunner
   # Frame cap: FRAME_MS × DRAIN_MAX_STEPS (≈ 10.2 s) lands just past testharness's
   # 10 s harness timeout, which self-completes a still-running normal file first.
   DRAIN_MAX_STEPS    = 640
+  LONG_TIMEOUT       = %r{<meta\s+name=["']?timeout["']?\s+content=["']?long|^//\s*META:\s*timeout=long}i
   # Consecutive no-progress frames → idle → force-timeout. Only ever reached while the harness is
   # still PENDING (the loop breaks the instant `__wptResults` is set), so this bounds "how long a
   # pending-but-apparently-idle page waits before we force testharness's timeout". It must clear the
@@ -112,7 +135,7 @@ module WptRunner
                              # microtask / timer hop land after the jump
   POST_TIMEOUT_STEP_MS = 50  # small virtual step per post-jump settle hop
   DRAIN_ITER         = 5_000
-  # `__runLoopStep`'s per-call task cap pins the virtual clock to `limit` only
+  # `runLoopStep`'s per-call task cap pins the virtual clock to `limit` only
   # when it runs out of *due* timers — if it hits the iter cap first it returns
   # short of `limit`. The big force jumps must actually reach the harness-timeout
   # horizon, so they get a cap large enough to walk a 1 ms-clamped setInterval
@@ -126,9 +149,12 @@ module WptRunner
     '.xht'  => 'application/xhtml+xml',
     '.xml'  => 'application/xml',
     '.js'   => 'text/javascript',
+    '.mjs'  => 'text/javascript',
     '.json' => 'application/json',
     '.svg'  => 'image/svg+xml',
     '.css'  => 'text/css',
+    '.event_stream' => 'text/event-stream',   # wptserve constants.py
+    '.wasm' => 'application/wasm',
     '.gif'  => 'image/gif',
     '.png'  => 'image/png',
     '.jpg'  => 'image/jpeg',
@@ -184,8 +210,8 @@ module WptRunner
   DISPATCHER_STASH = Hash.new {|h, k| h[k] = [] }
   DISPATCHER_LOCK  = Mutex.new
 
-  # File-backed request.server.stash for the .py shim (each handler runs in its own
-  # subprocess, so cross-request state must live on disk). One dir for the process,
+  # File-backed request.server.stash for the .py shim (each request runs as a process of its own would, so
+  # cross-request state must live on disk). One dir for the process,
   # cleared per file (run_one) for the same run-order independence the session reset gives.
   require 'tmpdir'
   require 'fileutils'
@@ -216,12 +242,29 @@ module WptRunner
     end
   end
 
+  # The python3 serving the `.py` requests of this process (script/wpt_py_handler.py): one, started as the first needs it —
+  # a fresh one per request cost ~28 ms of interpreter start each, which a file of 400 redirect hops (fetch/api/redirect/
+  # redirect-count) spent past its budget under load — and per PROCESS, as the stash is: a forked regen worker starts its
+  # own. Its stdin and stdout, or nil where it could not be started. (…ended with the process: stdin closed, it exits)
+  def py_handler_process
+    return @py_handler if @py_handler && @py_handler_pid == Process.pid
+    @py_handler_pid = Process.pid
+    stdin, stdout, waiter = Open3.popen2({'PYTHONPYCACHEPREFIX' => PY_CACHE_PREFIX}, 'python3', PY_HANDLER)
+    stdin.binmode
+    stdout.binmode
+    owner = Process.pid
+    at_exit { stdin.close if Process.pid == owner && !stdin.closed? }
+    @py_handler = [stdin, stdout, waiter]
+  rescue SystemCallError
+    @py_handler = nil
+  end
+
   # Run a vendored WPT `.py` request handler through script/wpt_py_handler.py (a
-  # minimal wptserve shim) via python3, returning a Rack `[status, headers, [body]]`
-  # — or nil to fall through (handler missing / python3 unavailable / malformed
-  # output) so the caller serves the source as text as before. The request body is
-  # piped on stdin; method / URL / headers go via env. Binary-safe: the child emits
-  # one JSON metadata line then the raw body bytes.
+  # minimal wptserve shim), returning a Rack `[status, headers, [body]]` — or nil to
+  # fall through (handler missing / python3 unavailable / malformed output) so the
+  # caller serves the source as text as before. The request goes as one JSON line and
+  # its body's bytes; the answer comes as one JSON metadata line then the raw body
+  # bytes — binary-safe.
   def run_py_handler(pyfile, req, env)
     input = env['rack.input']
     body  = input ? input.read.to_s : ''
@@ -253,58 +296,103 @@ module WptRunner
     # they're in the raw list with the author's casing, and re-adding would duplicate).
     headers << ['Content-Type', env['CONTENT_TYPE'].to_s] if env['CONTENT_TYPE'] && !seen.include?('content-type')
     headers << ['Content-Length', env['CONTENT_LENGTH'].to_s] if env['CONTENT_LENGTH'] && !seen.include?('content-length')
-    py_env = {
-      'WPT_METHOD'   => req.request_method.to_s,
-      'WPT_URL'      => req.url.to_s,
-      'WPT_HEADERS'  => JSON.generate(headers),
-      'WPT_DOC_ROOT' => ROOT,
-      # request.server.stash backing dir — shared across a test file's .py subprocesses
-      # (the CORS preflight-denied flow stashes state across reset/preflight/complete);
-      # cleared per file in run_one.
-      'WPT_STASH_DIR' => stash_dir,
-      'PYTHONDONTWRITEBYTECODE' => '1'   # no __pycache__ in the vendored WPT tree
-    }
-    # Serialized: concurrent capture2 from multiple driver threads (a race-network
-    # leg's rack_fetch racing the page's own .py fetches) hits an MRI pipe-fd race
-    # (the child's BrokenPipeError at stdout.flush — surfaced by rusty 0.2.0's GVL
-    # scheduling, latent before). The race semantics never need two .py handlers
-    # IN PARALLEL — the leg races the worker's in-isolate busy-wait, not other IO —
-    # and .py handlers are subsecond, so a mutex is the whole fix.
-    out, status = PY_EXEC_LOCK.synchronize { Open3.capture2(py_env, 'python3', PY_HANDLER, pyfile, stdin_data: body, binmode: true) }
-    return nil unless status.success?
-    nl = out.index("\n".b)
-    return nil unless nl
-    meta  = JSON.parse(out.byteslice(0, nl))
-    rbody = out.byteslice(nl + 1, meta['body_len'].to_i) || ''.b
-    hdrs = combine_headers(meta['headers'])
-    hdrs['content-type'] ||= 'text/plain'
-    # A custom HTTP reason phrase (status.py's `status = (code, "text")`) rides an
-    # internal header; rack_fetch lifts it into the response's statusText and strips it.
-    hdrs['x-csim-status-text'] = meta['status_text'].to_s if meta['status_text']
+    request = JSON.generate(
+      handler:   pyfile,
+      method:    req.request_method.to_s,
+      url:       req.url.to_s,
+      headers:   headers,
+      doc_root:  ROOT,
+      # request.server.stash backing dir — shared across a test file's requests (the CORS preflight-denied flow stashes
+      # state across reset/preflight/complete); cleared per file in run_one.
+      stash_dir: stash_dir,
+      body_len:  body.bytesize
+    )
+    # Serialized: the driver's threads (a race-network leg's rack_fetch racing the page's own .py fetches) share the one
+    # process, which answers a request at a time — the race semantics never need two .py handlers IN PARALLEL (the leg
+    # races the worker's in-isolate busy-wait, not other IO), and .py handlers are subsecond. A process that died — or
+    # answered out of the protocol — is let go of, the next request starting another.
+    meta, rbody = PY_EXEC_LOCK.synchronize do
+      handler = py_handler_process or return nil
+      stdin, stdout, waiter = handler
+      answered = false
+      begin
+        stdin.write(request, "\n", body)
+        stdin.flush
+        # (…a handler that never answers let go of after PY_ANSWER_TIMEOUT, its process with it, the next request starting
+        # another: the lock it holds would wedge every other request of the process)
+        raise EOFError unless stdout.wait_readable(PY_ANSWER_TIMEOUT)
+        line  = stdout.gets or raise EOFError
+        head  = JSON.parse(line)
+        raise EOFError if head['body_len'].to_i.positive? && !stdout.wait_readable(PY_ANSWER_TIMEOUT)
+        out   = [head, stdout.read(head['body_len'].to_i) || ''.b]
+        answered = true
+        out
+      rescue StandardError
+        return nil
+      ensure
+        # (…an exchange cut short however — a raise, an exception thrown into the thread, an EventSource reader's cancel
+        # — leaves its answer unread, which the next request would take for its own: the process let go of)
+        # (…killed, a hung one, and reaped)
+        unless answered
+          @py_handler = nil
+          stdin.close unless stdin.closed?
+          stdout.close unless stdout.closed?
+          begin
+            Process.kill(:KILL, waiter.pid)
+          rescue SystemCallError
+            nil
+          end
+          waiter.join(1)
+        end
+      end
+    end
+    # (…the handler's header bytes, which its JSON carries Latin-1-decoded, as the bytes they are — what wptserve puts
+    # on the wire — in the UTF-8-tagged string a Rack app hands over, valid or not)
+    hdrs = combine_headers(Array(meta['headers']).map {|name, value| [name, value.to_s.encode(Encoding::ISO_8859_1).force_encoding(Encoding::UTF_8)] })
+    # (…`?pipe=header(…)` on it too, as wptserve runs a response's pipes whatever made it)
+    req.GET['pipe'].to_s.scan(/header\(([^)]*)\)/) {|(args)| pipe_header(hdrs, args) }
+    # A custom HTTP reason phrase (status.py's `status = (code, "text")`): what the response's status line would read,
+    # which the driver takes from the request's env (Browser::REASON_PHRASE_ENV).
+    req.env[REASON_PHRASE_ENV] ||= meta['status_text'].to_s if meta['status_text']
+    # (…the time its `time.sleep`s modeled the server's, as an app's sleep is)
+    Capybara::Simulated::SleepHook.slept(meta['slept'].to_f) if meta['slept'].to_f.positive?
     [meta['status'].to_i, hdrs, [rbody]]
   rescue StandardError, JSON::ParserError
     nil
   end
 
+  # wptserve's `header(name,value[,append])` pipe: a response header set. (…a `\,` in its value a comma, as wptserve's pipe
+  # parser unescapes it; a trailing `,True`/`,False` on Set-Cookie, the only corpus header that appends, the APPEND flag,
+  # accumulated as an Array store_set_cookies handles: cors-cookies / credentials/cookies)
+  def pipe_header(headers, args)
+    name, _, rest = args.partition(',')
+    name = name.strip.downcase
+    return if name.empty?
+
+    rest = rest.gsub(/\\(.)/, '\\1')
+    if name == 'set-cookie'
+      rest = rest[0...rest.rindex(',')] if rest =~ /,\s*(?:True|False)\s*\z/
+      headers[name] = Array(headers[name]) + [rest.strip]
+    else
+      # (…of HTTP whitespace alone: a vertical tab or a form feed reaches the header's parser, header-parsing-failures)
+      headers[name] = rest.gsub(/\A[ \t]+|[ \t]+\z/, '')
+    end
+  end
+
   # Collapse an ordered list of [name, value] response-header pairs into Rack's
-  # name→value Hash, the way a browser builds the response header list: names
-  # lowercased, each value normalized (leading/trailing HTTP whitespace stripped —
-  # NOT \v/\f, which headers-some-are-empty preserves), and a field that appears more
-  # than once combined with ", " (headers.py's repeated X-Custom-Header-Comma, the
-  # `.asis` duplicate-header fixtures). So getResponseHeader sees "1, 2", not "2".
-  # Set-Cookie is the one field that must NOT comma-combine (a cookie's Expires
-  # itself contains a comma, so the join is unsplittable): accumulate it as an
-  # Array — Rack 3's multi-value shape, which merge_set_cookie handles — so a
-  # handler setting four cookies (setSameSite.py) lands four jar entries.
+  # name→value Hash: names lowercased, each value normalized (leading/trailing HTTP
+  # whitespace stripped — NOT \v/\f, which headers-some-are-empty preserves), and a
+  # field that appears more than once — and Set-Cookie always — kept as an Array of
+  # its fields, Rack 3's multi-value shape, which the driver reads as a browser builds
+  # the response header list: the fields combined with ", " (headers.py's repeated
+  # X-Custom-Header-Comma, the `.asis` duplicate-header fixtures: getResponseHeader
+  # sees "1, 2", not "2"; two empty fields ", "), and a cookie per Set-Cookie field (a
+  # cookie's Expires itself holds a comma; setSameSite.py lands four jar entries).
   def combine_headers(pairs)
     Array(pairs).each_with_object({}) do |(name, value), hdrs|
       key = name.to_s.downcase
       val = value.to_s.gsub(/\A[\t\n\r ]+|[\t\n\r ]+\z/, '')
-      if key == 'set-cookie'
-        hdrs[key] = Array(hdrs[key]) + [val]
-      else
-        hdrs[key] = hdrs.key?(key) ? "#{hdrs[key]}, #{val}" : val
-      end
+      hdrs[key] = hdrs.key?(key) || key == 'set-cookie' ? Array(hdrs[key]) + [val] : val
     end
   end
 
@@ -313,16 +401,18 @@ module WptRunner
   # the body. Served verbatim with NO added Content-Type / Date / Server (the point of
   # .asis), so getAllResponseHeaders reflects exactly the listed fields. Returns a Rack
   # `[status, headers, [body]]`.
-  def serve_asis(file)
+  def serve_asis(file, env)
     raw           = File.binread(file)
     head, _, body = raw.partition(/\r?\n\r?\n/)
     lines         = head.split(/\r?\n/)
     status_line   = lines.shift.to_s          # e.g. "HTTP/1.1 280 HELLO"
-    code          = (status_line[/\A\S+\s+(\d{3})/, 1] || '200').to_i
+    # (…one that is no HTTP status line no response at all: a status no response has, -1, which the driver takes for a
+    # network error, as a browser does a malformed response — css/cssom's malformed-http-response.asis)
+    code          = status_line.match?(%r{\AHTTP/\d}) ? (status_line[/\A\S+\s+(\d{3})/, 1] || '200').to_i : -1
     reason        = status_line[/\A\S+\s+\d{3}\s+(.+)/, 1]
     pairs         = lines.filter_map {|l| n, v = l.split(':', 2); [n, v] unless n.to_s.empty? }
     hdrs          = combine_headers(pairs)
-    hdrs['x-csim-status-text'] = reason if reason && !reason.empty?
+    env[REASON_PHRASE_ENV] ||= reason if reason && !reason.empty?
     [code, hdrs, [body]]
   end
 
@@ -331,7 +421,27 @@ module WptRunner
   # tokens. Unknown tokens are left verbatim so a new, unhandled pattern shows
   # up loudly as a literal `{{…}}` in a failing assertion rather than silently
   # mis-substituting to something plausible.
-  def substitute(body, req_path, query = {}, host: nil, scheme: 'http')
+  # wptserve's non-ASCII subdomains (its config's `subdomains`), as its substitution writes them: IDNA A-labels.
+  SUB_IDN_LABELS = {'élève' => 'xn--lve-6lad', '天気の良い日' => 'xn--n8j6ds53lwwkrqhv28a'}.freeze
+  # …each label of a subdomain (`www.élève`, wptserve's two-label product too) written so.
+  def idn_labels(subdomain) = subdomain.split('.').map {|label| SUB_IDN_LABELS.fetch(label, label) }.join('.')
+
+  # The escape type of a substitution (wptserve handlers.py `wrap_pipeline`, pipes.py `sub`): the first `sub` of the
+  # pipeline's — a `.sub.` file's own, which wptserve puts ahead of the query's, `html` for a markup file and `none` for
+  # any other; else the query's first `sub(…)`, `html` where it says none (`?pipe=sub`), whatever the file is.
+  MARKUP_EXTENSIONS = %w[.html .htm .xht .xhtml .xml .svg].freeze
+  def substitution_escape(req_path, query)
+    if File.basename(req_path.to_s).include?('.sub.')
+      MARKUP_EXTENSIONS.include?(File.extname(req_path.to_s)) ? 'html' : 'none'
+    else
+      sub = query['pipe'].to_s.split('|').map(&:strip).find {|fn| fn.match?(/\Asub(\(|\z)/) }
+      arg = sub.to_s[/\Asub\(\s*(\w*)\s*\)/, 1].to_s
+      arg.empty? ? 'html' : arg
+    end
+  end
+
+  # (…`headers` the request's Rack env, whose headers `{{headers[name]}}` names)
+  def substitute(body, req_path, query = {}, host: nil, scheme: 'http', headers: {})
     # The `{{host}}` / `{{ports}}` / `{{domains}}` / `{{location}}` tokens resolve to the
     # ORIGIN OF THE DOCUMENT fetching this `.sub.` resource — get-host-info.sub.js builds
     # HTTP_ORIGIN from them and a test compares it to its own document origin. So derive
@@ -353,16 +463,20 @@ module WptRunner
     # Host header), so they keep the requesting host even when `{{host}}` below is
     # canonicalized to the family root.
     loc_host     = (scheme == 'https' ? https_port == '443' : http_port == '80') ? host : "#{host}:#{cur_port}"
-    alt_host     = sub_family ? SUB_ALT_HOST : "alt.#{host}"
+    # (…`hosts[alt]` another SITE, as wptserve's alt domain is: `not-` before the host's registrable domain — the last
+    # two labels, realm_location.rs `site` — so a NOTSAMESITE origin is cross-site to the page, not a subdomain of it)
+    alt_host     = sub_family ? SUB_ALT_HOST : "not-#{host.split('.').last(2).join('.')}"
     # Real wptserve substitutes `{{host}}` with the CONFIG host (browser_host), never a
     # request subdomain: get-host-info.sub.js fetched FROM www1.web-platform.test must
     # still report ORIGINAL_HOST = web-platform.test — it derives REMOTE_HOST as
     # 'www1.' + host, so a www1 substitution doubles the prefix and flips every origin
     # comparison (navigation-redirect's other-origin helper then drops the top window's
-    # messages on its origin filter). A NON-family host (www.example.com) keeps the
+    # messages on its origin filter) — nor the alt domain, whose pages' `{{host}}` is the
+    # config host too (cookie-helper.sub.js on not-web-platform.test must still name
+    # web-platform.test its SECURE_ORIGIN). A NON-family host (www.example.com) keeps the
     # request host: its own document origin is the family root there.
-    host = SUB_HOST     if host.end_with?(".#{SUB_HOST}")
-    host = SUB_ALT_HOST if host.end_with?(".#{SUB_ALT_HOST}")
+    host = SUB_HOST if sub_family
+    escape = substitution_escape(req_path, query) == 'html' ? CGI.method(:escapeHTML) : :itself.to_proc
     # File.binread gives ASCII-8BIT; splicing the UTF-8 replacement strings below
     # would raise Encoding::CompatibilityError the moment the body carries any
     # non-ASCII byte. `.sub.` templates are UTF-8 source, so reinterpret as such.
@@ -387,15 +501,22 @@ module WptRunner
       when 'location[host]'            then loc_host
       when 'location[port]'            then cur_port
       when 'location[path]'            then req_path
-      when /\Adomains\[(\w*)\]\z/      then (m = Regexp.last_match(1)).empty? ? host : "#{m}.#{host}"
-      when /\Ahosts\[alt\]\[(\w*)\]\z/ then (m = Regexp.last_match(1)).empty? ? alt_host : "#{m}.#{alt_host}"
-      when /\Ahosts\[\]\[(\w*)\]\z/    then (m = Regexp.last_match(1)).empty? ? host : "#{m}.#{host}"
+      when /\Adomains\[([^\]]*)\]\z/      then (m = Regexp.last_match(1)).empty? ? host : "#{idn_labels(m)}.#{host}"
+      when /\Ahosts\[alt\]\[([^\]]*)\]\z/ then (m = Regexp.last_match(1)).empty? ? alt_host : "#{idn_labels(m)}.#{alt_host}"
+      when /\Ahosts\[\]\[([^\]]*)\]\z/    then (m = Regexp.last_match(1)).empty? ? host : "#{idn_labels(m)}.#{host}"
       # `{{GET[name]}}` → the value of the `name` query parameter (wptserve's
       # request-substitution). Absent params substitute to the empty string, which
       # the form-action tests rely on (`?action=` → an empty action attribute).
       # (A repeated param resolves to Rack's last value; wptserve takes the first.
       # No vendored `.sub.` template references a repeated GET parameter.)
-      when /\AGET\[(\w+)\]\z/          then query[Regexp.last_match(1)].to_s
+      # (…escaped as the pipeline's escape type asks, `substitution_escape`: a quote in an attribute value the template
+      # puts it in stays in it, meta refresh parsing.html's `content="{{GET[input]}}"`, where an es-module.sub.js
+      # `import` keeps its URL's `&`)
+      when /\AGET\[([^\]]+)\]\z/        then escape.(query[Regexp.last_match(1)].to_s)
+      # …`{{headers[name]}}` the request's own header (empty for none) and `{{uuid()}}` a fresh UUID each time it is
+      # written, as wptserve's are (fetch/metadata keys each subtest's recorded headers by one)
+      when /\Aheaders\[([^\]]+)\]\z/    then escape.(headers["HTTP_#{Regexp.last_match(1).upcase.tr('-', '_')}"].to_s)
+      when 'uuid()'                    then SecureRandom.uuid
       else whole
       end
     end
@@ -552,6 +673,8 @@ module WptRunner
     'handshake_no_protocol' => {protocol: ->(_c) { nil },      run: ->(conn, _c) { conn.send_close(1000) }},
     # origin_wsh.py — accept, then send back the request's Origin (the document origin the server saw).
     'origin'          => {run: ->(conn, c) { conn.send_text(c[:origin]); conn.send_close(1000) }},
+    # referrer_wsh.py — send back the handshake's Referer header (none, as Fetch makes it: its referrer is `no-referrer`).
+    'referrer'        => {run: ->(conn, c) { conn.send_text(c[:referer] || 'MISSING AS PER FETCH') }},
     # echo-cookie_wsh.py — send back the handshake's Cookie header (or "(none)").
     'echo-cookie'     => {run: ->(conn, c) { conn.send_text(c[:cookie] || '(none)'); conn.send_close(1000) }},
     # set-cookie_wsh.py — set a cookie via a handshake-response header, then keep the connection
@@ -608,6 +731,7 @@ module WptRunner
       query:        env['QUERY_STRING'].to_s,
       origin:       env['HTTP_ORIGIN'].to_s,
       cookie:       env['HTTP_COOKIE'],
+      referer:      env['HTTP_REFERER'],
     }
     name    = env['PATH_INFO'].to_s.sub(%r{\A/}, '').sub(%r{\Ahandlers/}, '').sub(/_wsh\.py\z/, '')
     handler = ws_handler_for(name)
@@ -641,8 +765,35 @@ module WptRunner
     [101, {}, []]
   end
 
+  # What wptserve does with a handler that raises: a 500 for the test to read, and no error of the session's.
+  class HandlerErrors
+    def initialize(app) = @app = app
+
+    def call(env)
+      @app.call(env)
+    rescue StandardError => e
+      [500, {'content-type' => 'text/plain'}, ["#{e.class}: #{e.message}"]]
+    end
+  end
+
+  # wptserve serves a `.h2.` test over HTTP/2, and so what the test fetches from it: a response with no reason phrase
+  # (RFC 9113 §8.3.1), whatever its handler gave. The driver's transport is the app's own, one of no HTTP version, so the
+  # server says so — its status line's reason phrase the empty one (Browser::REASON_PHRASE_ENV), before any handler
+  # may give its own — for a test that is one, and for the requests it makes (its own Referer, a worker variant's
+  # script's).
+  class NoReasonOverH2
+    def initialize(app) = @app = app
+
+    def call(env)
+      env[REASON_PHRASE_ENV] = '' if "#{env['PATH_INFO']} #{env['HTTP_REFERER']}".include?('.h2.')
+      @app.call(env)
+    end
+  end
+
   def app
     @app ||= Rack::Builder.new {
+      use HandlerErrors
+      use NoReasonOverH2
       run lambda {|env|
         req  = Rack::Request.new(env)
         path = req.path_info
@@ -800,6 +951,21 @@ module WptRunner
         if (m = path.match(%r{\A(/.+\.(?:any|window))\.html\z})) && File.file?(File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
           next [200, {'content-type' => 'text/html'}, [WptRunner.any_js_wrapper("#{m[1].sub(%r{\A/}, '')}.js")]]
         end
+        # …and a worker variant's: its page, the worker script it runs, and the GLOBAL probe a module worker imports.
+        if (m = path.match(%r{\A(/.+\.any)\.(worker|serviceworker|serviceworker-module)\.html\z})) && File.file?(File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
+          global = m[2] == 'worker' ? 'dedicatedworker' : m[2]
+          next [200, {'content-type' => 'text/html'}, [WptRunner.any_js_worker_page("#{m[1].sub(%r{\A/}, '')}.js", global)]]
+        end
+        # …and a `.worker.js` test's page, which runs the test file itself in a dedicated worker.
+        if (m = path.match(%r{\A(/.+\.worker)\.html\z})) && !m[1].end_with?('.any.worker') && File.file?(File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
+          next [200, {'content-type' => 'text/html'}, [WptRunner.worker_js_page("#{m[1].sub(%r{\A/}, '')}.js")]]
+        end
+        if (m = path.match(%r{\A(/.+\.any)\.worker(-module)?\.js\z})) && File.file?(File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
+          next [200, {'content-type' => 'text/javascript'}, [WptRunner.any_js_worker_script("#{m[1].sub(%r{\A/}, '')}.js", as_module: !m[2].nil?)]]
+        end
+        if path == WptRunner::WORKER_GLOBAL_PROBE
+          next [200, {'content-type' => 'text/javascript'}, [WptRunner.global_probe(false)]]
+        end
         # Any other vendored `.py` handler: run it under the minimal wptserve shim
         # (script/wpt_py_handler.py) via python3 instead of serving its source as
         # text. The hardcoded fast-paths above stay (proven + no subprocess); this
@@ -811,7 +977,8 @@ module WptRunner
             next resp if resp
           end
         end
-        file = File.expand_path(File.join(WptRunner::ROOT, path))
+        # (…its path percent-decoded, as wptserve's file lookup unquotes it: meta refresh's `support/url foo`)
+        file = File.expand_path(File.join(WptRunner::ROOT, Rack::Utils.unescape_path(path)))
         # wptserve answers a directory request (e.g. GET `/`) with a 200 HTML listing;
         # Document.currentScript's xhr-test gates on status === 200, and responsetype's
         # DONE cases assert the body is non-empty — so serve a minimal non-empty listing.
@@ -824,26 +991,33 @@ module WptRunner
 
         # `.asis` files are raw HTTP responses, served verbatim (status line + the
         # listed headers, no Content-Type added) — the getAllResponseHeaders fixtures.
-        next WptRunner.serve_asis(file) if path.end_with?('.asis')
+        next WptRunner.serve_asis(file, env) if path.end_with?('.asis')
 
         ct   = WptRunner::CONTENT_TYPES.fetch(File.extname(path).downcase, 'text/plain')
         body = File.binread(file)
-        body = WptRunner.substitute(body, path, req.GET, host: req.host, scheme: req.scheme) if File.basename(path).include?('.sub.')
+        # (…a `.sub.` file's tokens substituted, as a file a `pipe=sub` asks it of is: eventsource accept.event_stream)
+        sub  = File.basename(path).include?('.sub.') || req.GET['pipe'].to_s.split('|').any? {|fn| fn.strip.match?(/\Asub(\(|\z)/) }
+        body = WptRunner.substitute(body, path, req.GET, host: req.host, scheme: req.scheme, headers: req.env) if sub
         resp_headers = {'content-type' => ct}
-        # wptserve serves a sibling `<file>.headers` as extra response headers
-        # (e.g. Last-Modified for document.lastModified). Merge any it declares.
-        hdr_file = "#{file}.headers"
-        if File.file?(hdr_file)
+        # wptserve serves its directory's `__dir__.headers` and a sibling `<file>.headers` as extra response headers
+        # (e.g. Last-Modified for document.lastModified; import-maps/bare's Content-Type for its extensionless
+        # modules) — the file's own after its directory's, a name it declares replacing the directory's.
+        ["#{File.dirname(file)}/__dir__.headers", "#{file}.headers"].each do |hdr_file|
+          next unless File.file?(hdr_file)
+
+          declared = Hash.new {|fields, name| fields[name] = [] }
           File.read(hdr_file).each_line do |line|
             name, val = line.split(':', 2)
-            resp_headers[name.strip.downcase] = val.strip if name && val
+            declared[name.strip.downcase] << val.strip if name && val
           end
+          # (…one declared more than once sent more than once)
+          declared.each {|name, values| resp_headers[name] = values.size == 1 ? values.first : values }
         end
         # wptserve `?pipe=` response transforms: support the ones the corpus uses on a static
         # file — `header(name,value[,append])` (set a response header; the CORS tests inject
         # Access-Control-Allow-Origin this way), `status(code)`, and `trickle(...)`'s `d<seconds>`
-        # delay components (as a virtual server delay the async XHR defers on — abort-after-timeout
-        # uses `trickle(d1)`; the chunk-size streaming components aren't modeled). gzip / slice are
+        # delay components (the server's sleep, as an app's — an async XHR's response comes in that far
+        # later: abort-after-timeout uses `trickle(d1)`; the chunk-size streaming components aren't modeled). gzip / slice are
         # ignored. Pipe functions are `|`-separated but a plain `header(a,b)header(c,d)` run also
         # occurs, so scan every `fn(args)`.
         status_code = 200
@@ -851,22 +1025,9 @@ module WptRunner
           case fn
           when 'trickle'
             delay = args.split(':').sum {|c| c =~ /\Ad([\d.]+)\z/ ? $1.to_f : 0.0 }
-            resp_headers['X-Csim-Server-Delay-Ms'] = (delay * 1000).round.to_s if delay > 0
+            Capybara::Simulated::SleepHook.slept(delay) if delay.positive?
           when 'header'
-            name, _, rest = args.partition(',')
-            name = name.strip.downcase
-            next if name.empty?
-            if name == 'set-cookie'
-              # wptserve `header(name, value, append)`: a trailing `,True`/`,False` is the
-              # APPEND flag, NOT part of the value. Set-Cookie is the only corpus header
-              # that appends (a response carries several cookies) — accumulate them as an
-              # Array (merge_set_cookie already handles a multi-value Set-Cookie) so a
-              # second cookie doesn't clobber the first (cors-cookies / credentials/cookies).
-              rest = rest[0...rest.rindex(',')] if rest =~ /,\s*(?:True|False)\s*\z/
-              resp_headers[name] = Array(resp_headers[name]) + [rest.strip]
-            else
-              resp_headers[name] = rest.strip
-            end
+            WptRunner.pipe_header(resp_headers, args)
           when 'status' then status_code = args.to_i if args.to_i.positive?
           end
         end
@@ -878,9 +1039,9 @@ module WptRunner
   def session
     # The wptserve shim app serves EVERY host (www.example.com, the cross-origin
     # test hosts not-web-platform.test / www1.web-platform.test, the SUB_ORIGIN),
-    # so every host is genuinely local here. Mark it so a cross-origin iframe
-    # fixture eager-builds + is served by @app.call (real apps leave this off, so
-    # external embeds stay lazy). The Browser caches this at construction, so set
+    # so every host is genuinely local here. Mark it so a cross-origin fixture is
+    # served by @app.call, not looked up on the network (real apps leave this off).
+    # The Browser caches this at construction, so set
     # the env ONLY while constructing the session and restore it immediately — a
     # process-global flag would otherwise leak into a later non-WPT Browser built
     # in the same rspec process (e.g. under `--order random`).
@@ -888,7 +1049,9 @@ module WptRunner
       prev = ENV['CSIM_LOCAL_ALL_HOSTS']
       ENV['CSIM_LOCAL_ALL_HOSTS'] = '1'
       begin
-        Capybara::Session.new(:simulated, app)
+        # (…its media elements allowed to play with no user activation, as wptrunner runs Chrome and Firefox)
+        Capybara.register_driver(:simulated_wpt) {|a| Capybara::Simulated::Driver.new(a, autoplay: true) }
+        Capybara::Session.new(:simulated_wpt, app)
       ensure
         if prev.nil? then ENV.delete('CSIM_LOCAL_ALL_HOSTS') else ENV['CSIM_LOCAL_ALL_HOSTS'] = prev end
       end
@@ -922,20 +1085,27 @@ module WptRunner
   # interception against the real SW runtime) plus committed local `csim-*` fixtures
   # (vendor_wpt.mjs's cleanTree preserves the prefix). Keep this list in sync with the
   # vendor manifest in script/vendor_wpt.mjs.
-  TREES = '{dom,domparsing,hr-time,resource-timing,css/css-font-loading,url,encoding,shadow-dom,css/css-shadow/part,FileAPI,html/dom,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/scripting/events,html/semantics/forms,custom-elements,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,xhr,fetch/api,fetch/data-urls,fetch/h1-parsing,css/cssom,css/css-logical,html/canvas/element,html/rendering,css/css-flexbox,css/css-animations,css/css-transitions,css/css-transforms,web-animations,service-workers,websockets,webstorage,WebCryptoAPI}'
+  # (…the trees script/vendor_wpt.mjs vendored, as it recorded them in spec/wpt/WPT_VERSION: ONE list, so a tree newly
+  # vendored is in the gate without being named here — hand-kept, this list once let a vendored tree run nothing)
+  VENDORED_TREES = File.readlines(File.join(ROOT, 'WPT_VERSION'), chomp: true).grep(/\Atrees: /).first.to_s.delete_prefix('trees: ').split(', ')
+  TREES          = "{#{VENDORED_TREES.join(',')}}"
 
   # `.any.js` / `.window.js` trees safe to scan: url/ + encoding/ + the html/
   # event-loop oracle + xhr/ + html/dom/ + html/semantics/forms/ + atob/
   # structured-clone + the fetch/ request slice (api/data-urls/h1-parsing) +
-  # service-workers/cache-storage/ (Cache Storage API — swept crasher-free save
-  # cache-abort, which streams an unbounded body and is on the skip list) — each was
+  # service-workers/ (swept crasher- and hang-free 2026-10-15 save cache-abort, which
+  # streams an unbounded body and is on the skip list) — each was
   # swept per-file with a hang timeout and found crasher-free (xhr 86, html/dom+forms
   # 26, fetch+atob+structured-clone 145: 0 hangs). The top-level dom/ tree's 34
   # `.any.js`/`.window.js` (abort / events / nodes / traversal) were swept per-file
   # under a hard `timeout -s KILL` and found crasher-free — the earlier
   # infinite-loop concern was in dom/ HTML files, not this JS slice. (.tentative
   # files auto-route to out-of-scope, so a tentative window.js here self-excludes.)
-  JS_TREES = '{dom,hr-time,resource-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/scripting/events,xhr,html/dom,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,service-workers/cache-storage,webstorage,websockets,web-animations,WebCryptoAPI}'
+  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps}'
+  # (…each a vendored tree, or inside one: a name that is neither would scan nothing and say so nowhere)
+  JS_TREES[1..-2].split(',').each do |tree|
+    raise "JS_TREES names #{tree}, which is not vendored" unless VENDORED_TREES.any? {|v| tree == v || tree.start_with?("#{v}/") || v.start_with?("#{tree}/") }
+  end
 
   def test_files
     @test_files ||= (harness_files + js_files + reftest_files).sort
@@ -946,8 +1116,9 @@ module WptRunner
   # a harness file reports its own subtests, a reftest is judged by its rendering.
   def candidate_files
     @candidate_files ||= Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht}", base: ROOT).reject {|rel|
+      # (…a `tools/` directory none either, as WPT's manifest has it: fetch/metadata's are its generator's templates)
       reference_or_manual?(rel) ||
-        (rel.split('/') & %w[support resources reftest reference]).any? ||
+        (rel.split('/') & %w[support resources reftest reference tools]).any? ||
         skipped?(rel)
     }
   end
@@ -958,9 +1129,12 @@ module WptRunner
   # files into the gate, which WPT never runs (they need a human).
   REFERENCE_NAME = /(\A|[-_])(not)?ref[0-9]*([-_]|\z)/
 
+  # (…its type flag what comes after the basename's last `-`, up to the first `.` after that: `-manual.https.html` a manual
+  # test, `2d.shadow.blur.high-manual.html` too — sourcefile.py's `type_flag`)
   def reference_or_manual?(rel)
     base = File.basename(rel, '.*')
-    base.end_with?('-manual') || base.match?(REFERENCE_NAME)
+    flag = base.include?('-') && base.rpartition('-').last.split('.').first
+    flag == 'manual' || %w[ref notref].include?(flag) || base.match?(REFERENCE_NAME)
   end
 
   # Harness tests: they pull in testharness.js and report subtests of their own.
@@ -970,20 +1144,20 @@ module WptRunner
     }
   end
 
-  # `.any.js` / `.window.js` multi-global tests (run via the synthesized
-  # window-variant wrapper, see `app` / `any_js_wrapper`); scope = JS_TREES.
+  # `.any.js` / `.window.js` multi-global tests (run via the synthesized wrapper of each of their globals, see `app` /
+  # `any_js_wrapper` / `any_js_worker_page`) and `.worker.js` dedicated-worker tests (`worker_js_page`); scope =
+  # JS_TREES.
   def js_files
-    @js_files ||= Dir.glob("#{JS_TREES}/**/*.{any,window}.js", base: ROOT).reject {|rel|
-      (rel.split('/') & %w[support resources]).any? || skipped?(rel)
+    @js_files ||= Dir.glob("#{JS_TREES}/**/*.{any,window,worker}.js", base: ROOT).reject {|rel|
+      (rel.split('/') & %w[support resources tools]).any? || skipped?(rel)
     }
   end
 
   # Reference tests: a file that names a reference with `<link rel="match">` /
   # `<link rel="mismatch">` and is judged by RENDERING both and comparing the two
-  # images — the way Chromium and Firefox run them, and what the painter (plus
-  # libvips) made possible here. The comparison is between two renderings by the
-  # SAME painter, so this painter's coarseness (no gradients, no border-radius,
-  # no glyph shaping) largely CANCELS and what survives is the difference the
+  # images — the way Chromium and Firefox run them, and what the painter made
+  # possible here. The comparison is between two renderings by the SAME painter,
+  # so this painter's coarseness largely CANCELS and what survives is the difference the
   # test isolates. A file carrying both a reference and testharness.js reports
   # subtests, so it stays a harness test and is not run twice.
   def reftest_files
@@ -995,35 +1169,149 @@ module WptRunner
     @reftest_set.include?(rel)
   end
 
-  # Synthesize the window-variant HTML wrapper for a `.any.js` / `.window.js`
-  # test: testharness + report, each `// META: script=…` dependency (resolved
-  # relative to the test file, or absolute from the WPT root), then the test
-  # source itself. Mirrors what wptserve generates.
-  def any_js_wrapper(js_rel)
-    src  = File.read(File.join(ROOT, js_rel))
-    dir  = File.dirname(js_rel)
-    deps = src.each_line.take_while {|l| l.start_with?('//') || l.strip.empty? }
-              .filter_map {|l| l[%r{//\s*META:\s*script=(\S+)}, 1] }
-    tags = deps.map {|d|
-      url = d.start_with?('/') ? d : File.expand_path(d, '/' + dir)   # resolve relative to the test's dir
-      %{<script src="#{url}"></script>}
-    }
+  # The globals a `.any.js` test runs in, by its `// META: global=…` — wptserve's default, without one, a window and a
+  # dedicated worker; `worker` is every kind of worker. A `.window.js` test is a window's alone.
+  def any_js_globals(js_rel)
+    return %w[window] if js_rel.end_with?('.window.js')
+    return %w[dedicatedworker] if worker_js?(js_rel)
+    list = any_js_meta(js_rel, 'global').first
+    return %w[window dedicatedworker] unless list
+    list.split(',').flat_map {|g| g == 'worker' ? %w[dedicatedworker sharedworker serviceworker] : [g] }
+  end
+
+  # The pages a `.any.js` / `.window.js` / `.worker.js` test is run at, [global, page] each: the wrapper wptserve makes
+  # for each of its globals that has one — a window's, a dedicated worker's, a service worker's (a shared worker has
+  # none here). The first is the one its results are named by as they are; another's are named after its global
+  # (`[dedicatedworker] …`), so the allowlists tell a subtest failing in a worker from the same one in a window. A
+  # test whose globals have no wrapper is an error, not a window run it never asks for: a worker-only test run in a
+  # window measured a context WPT never runs (`html/dom/idlharness.any.js` is a dedicated worker's IDL).
+  WRAPPER_GLOBALS = {
+    'window'               => 'html',
+    'dedicatedworker'      => 'worker.html',
+    'serviceworker'        => 'serviceworker.html',
+    'serviceworker-module' => 'serviceworker-module.html'
+  }.freeze
+  # (…a `.tentative` test's first alone: out of scope, its results measured once are measured enough —
+  # `regen_wpt_expected_failures.rb` routes them out — and a worker's run of each would only copy them)
+  def any_js_pages(js_rel)
+    return [['dedicatedworker', js_rel.sub(/\.js\z/, '.html')]] if worker_js?(js_rel)
+    globals = any_js_globals(js_rel)
+    pages = WRAPPER_GLOBALS.filter_map {|g, suffix| [g, js_rel.sub(/\.js\z/, ".#{suffix}")] if globals.include?(g) }
+    raise "#{js_rel}: no wrapper for its globals (#{globals.join(', ')})" if pages.empty?
+    tentative = js_rel.match?(%r{(?:\A|/)tentative/}) || js_rel.match?(/\.tentative\./)
+    tentative ? pages.first(1) : pages
+  end
+
+  # Whether `rel` is a multi-global or a worker test (the JS source alone, which WPT wraps at serve time).
+  def js_test?(rel)
+    rel.end_with?('.any.js', '.window.js') || worker_js?(rel)
+  end
+  # …a `.worker.js` dedicated-worker test: a worker script of its own (its own importScripts of testharness, its own
+  # `done()`), which wptserve runs from `X.worker.html` — not a `.any.js` test's generated worker script.
+  def worker_js?(rel)
+    rel.end_with?('.worker.js') && !rel.end_with?('.any.worker.js')
+  end
+  def worker_js_page(js_rel)
     <<~HTML
       <!doctype html><meta charset="utf-8">
+      #{timeout_meta(js_rel)}
+      <script src="/resources/testharness.js"></script>
+      <script src="/resources/testharnessreport.js"></script>
+      <div id=log></div>
+      <script>
+      fetch_tests_from_worker(new Worker(#{"/#{js_rel}".to_json} + location.search));
+      </script>
+    HTML
+  end
+
+  # The `<meta name=timeout>` of a JS test's wrapper, as wptserve writes one for its `// META: timeout=long` — read by
+  # the window's harness as it loads (so ahead of it), whose timeout a worker's tests run under too.
+  def timeout_meta(js_rel)
+    any_js_meta(js_rel, 'timeout').first == 'long' ? '<meta name="timeout" content="long">' : ''
+  end
+
+  # A `.any.js` test's `// META: <key>=…` values, from its leading comment block.
+  def any_js_meta(js_rel, key)
+    File.read(File.join(ROOT, js_rel)).each_line.take_while {|l| l.start_with?('//') || l.strip.empty? }
+        .filter_map {|l| l[%r{//\s*META:\s*#{key}=(\S+)}, 1] }
+  end
+
+  # …its `// META: script=…` dependencies, resolved relative to the test file, or absolute from the WPT root.
+  def any_js_deps(js_rel)
+    dir = File.dirname(js_rel)
+    any_js_meta(js_rel, 'script').map {|d| d.start_with?('/') ? d : File.expand_path(d, '/' + dir) }
+  end
+
+  # The `GLOBAL` scope probe wptserve injects into every multi-global wrapper (tests branch on window vs worker by it).
+  def global_probe(window)
+    <<~JS
+      self.GLOBAL = {
+        isWindow:      function () { return #{window}; },
+        isWorker:      function () { return #{!window}; },
+        isShadowRealm: function () { return false; }
+      };
+    JS
+  end
+
+  # Synthesize the window-variant HTML wrapper for a `.any.js` / `.window.js`
+  # test: testharness + report, the GLOBAL probe, each `// META: script=…`
+  # dependency, then the test source itself. Mirrors what wptserve generates.
+  def any_js_wrapper(js_rel)
+    tags = any_js_deps(js_rel).map {|url| %{<script src="#{url}"></script>} }
+    <<~HTML
+      <!doctype html><meta charset="utf-8">
+      #{timeout_meta(js_rel)}
       <script src="/resources/testharness.js"></script>
       <script src="/resources/testharnessreport.js"></script>
       <script>
-        // The `GLOBAL` scope-probe wptserve injects into every multi-global wrapper
-        // (tests branch on window vs worker via it). This is the window variant.
-        self.GLOBAL = {
-          isWindow:      function () { return true; },
-          isWorker:      function () { return false; },
-          isShadowRealm: function () { return false; }
-        };
-      </script>
+      #{global_probe(true)}</script>
       #{tags.join("\n")}
+      <div id=log></div>
       <script src="/#{js_rel}"></script>
     HTML
+  end
+
+  # …a worker variant's page (`global` a WRAPPER_GLOBALS key): it runs the worker script below in a dedicated worker,
+  # or registers it as a service worker (classic or module), and fetches the worker's tests (`fetch_tests_from_worker`)
+  # — the page's query handed on, as wptserve does, for a variant's subset.
+  def any_js_worker_page(js_rel, global)
+    script = "/#{js_rel.sub(/\.js\z/, global == 'serviceworker-module' ? '.worker-module.js' : '.worker.js')}"
+    start  = if global == 'dedicatedworker'
+      %{fetch_tests_from_worker(new Worker(#{script.to_json} + location.search));}
+    else
+      options = global == 'serviceworker-module' ? "{scope, type: 'module'}" : '{scope}'
+      <<~JS
+        (async () => {
+          const scope = 'does/not/exist';
+          const old = await navigator.serviceWorker.getRegistration(scope);
+          if (old) await old.unregister();
+          const reg = await navigator.serviceWorker.register(#{script.to_json} + location.search, #{options});
+          fetch_tests_from_worker(reg.installing);
+        })();
+      JS
+    end
+    <<~HTML
+      <!doctype html><meta charset="utf-8">
+      #{timeout_meta(js_rel)}
+      <script src="/resources/testharness.js"></script>
+      <script src="/resources/testharnessreport.js"></script>
+      <div id=log></div>
+      <script>
+      #{start}</script>
+    HTML
+  end
+
+  # …and the worker script itself: the GLOBAL probe, testharness, the dependencies and the test, and `done()`. A
+  # module worker imports them — the probe from a module of its own, as imports run before the importing module's
+  # body (`WORKER_GLOBAL_PROBE`).
+  WORKER_GLOBAL_PROBE = '/resources/csim-worker-global.js'
+  def any_js_worker_script(js_rel, as_module:)
+    urls = ['/resources/testharness.js', *any_js_deps(js_rel), "/#{js_rel}"]
+    if as_module
+      [WORKER_GLOBAL_PROBE, *urls].map {|u| "import #{u.to_json};\n" }.join + "done();\n"
+    else
+      global_probe(false) + urls.map {|u| "importScripts(#{u.to_json});\n" }.join + "done();\n"
+    end
   end
 
   # Files excluded from the run entirely because they crash or pathologically
@@ -1063,17 +1351,53 @@ module WptRunner
   # A REFTEST has no harness to report subtests, so it is judged by rendering (see
   # `run_reftest`) and reports its reference comparisons in the same shape — which
   # is what lets the gate, the allowlists and wpt_diag treat it like any other file.
+  # The tests that ask a script's clipboard access with no user activation and no `test_driver.set_permission`, of an
+  # implementation "configured to allow this" (Clipboard API §5.3.3) as WPT's own runners are.
+  CLIPBOARD_GRANTED = {
+    'input-events/input-events-exec-command.html' => %w[clipboard-read clipboard-write]
+  }.freeze
+
+  # (…each page's realms naming their engine ops `__dom`, which resources/testdriver.js reaches the engine by — an
+  # injection of the driver's own, which no page-visible path of the host's serves yet: engine_global.rb)
   def run(rel)
+    result = EngineGlobal.within { run_variants(rel) }
+    failures = arena_verify_failures
+    failures ? {completed: false, error: "arena verify: #{failures}"} : result
+  end
+
+  # Under CSIM_ARENA_VERIFY=1, the differences the file's pages left between a tree and its arena copy — or nil.
+  def arena_verify_failures
+    return unless ENV['CSIM_ARENA_VERIFY'] == '1' && @session
+
+    failures = @session.driver.browser.take_arena_verify_failures
+    failures.empty? ? nil : failures.uniq.join('; ')
+  rescue StandardError
+    nil
+  end
+
+  # (…and a JS test in each of its globals, every variant in each: the first global's results named as they are,
+  # another's after it — `any_js_pages`)
+  def run_variants(rel)
     return run_reftest(rel) if reftest?(rel)
-    variants = variant_queries(rel)
-    return run_one(rel) if variants.empty?
+    queries = variant_queries(rel)
+    queries = [''] if queries.empty?
+    pages   = js_test?(rel) ? any_js_pages(rel) : [[nil, rel]]
     merged       = []
     merged_tests = []
-    variants.each do |q|
-      r = run_one(rel, q)
-      return {completed: false, error: r[:error]} unless r[:completed]
-      merged.concat(r[:failing])
-      merged_tests.concat(r[:tests])
+    pages.each_with_index do |(global, page), i|
+      name = i.zero? ? ->(n) { n } : ->(n) { "[#{global}] #{n}" }
+      queries.each do |q|
+        r = run_one(rel, q, page)
+        unless r[:completed]
+          # (…a later global's run that never completed is a failing pseudo-subtest of its own, and the first's
+          # results stand — a worker's harness error hid every regression of the window's run of the file)
+          return {completed: false, error: r[:error]} if i.zero?
+          merged << name.(HARNESS_ERROR)
+          next
+        end
+        merged.concat(r[:failing].map(&name))
+        merged_tests.concat(r[:tests].map {|t| t.merge('name' => name.(t['name'])) })
+      end
     end
     {completed: true, failing: merged, tests: merged_tests}
   end
@@ -1093,14 +1417,15 @@ module WptRunner
   end
 
   # A file's declared variant query strings: `<meta name=variant content="?…">`
-  # (HTML) or `// META: variant=?…` (`.any.js` / `.window.js`). Empty → no variants.
+  # (HTML) or `// META: variant=?…` (a JS test's). Empty → no variants.
   def variant_queries(rel)
     head = source_of(rel)
     return [] if head.empty?
-    qs = if rel.end_with?('.any.js', '.window.js')
+    qs = if js_test?(rel)
       head.scan(%r{^\s*//\s*META:\s*variant=(\S+)}).flatten
     else
-      head.scan(/<meta\s+name=["']?variant["']?\s+content=["']([^"']*)["']/i).flatten
+      # (…its content quoted or not: `<meta name=variant content=?test1>` is popover-focus-2's)
+      head.scan(/<meta\s+name=["']?variant["']?\s+content=(?:["']([^"']*)["']|([^\s"'>]+))/i).flatten.compact
     end
     qs.map(&:strip).reject(&:empty?)
   rescue StandardError
@@ -1119,10 +1444,14 @@ module WptRunner
   # Both cross origin off the default, and crossing origins on the shared session
   # leaves the NEXT file unable to complete — so a run at one of these origins is
   # isolated behind a fresh session on each side. Cheap: a handful of files.
-  def origin_for(rel, query = '')
+  # (…a `.any.js` test's page for a service worker `page`: a secure context's alone, which WPT's manifest gives it — a
+  # test of the `serviceworker` flag is served over TLS, whatever its name)
+  def origin_for(rel, query = '', page = rel)
     base = File.basename(rel)
-    return SUB_ORIGIN if base.include?('.sub.')
+    # (…a `.https.sub.` file at the HTTPS one: wptserve serves `.https.` over TLS alone, its substitution or not)
     return SUB_HTTPS_ORIGIN if base.include?('.https.') || query.include?('wpt_flags=https') || query.include?('wpt_flags=h2')
+    return SUB_HTTPS_ORIGIN if page.end_with?('.serviceworker.html', '.serviceworker-module.html')
+    return SUB_ORIGIN if base.include?('.sub.')
     nil
   end
 
@@ -1141,9 +1470,12 @@ module WptRunner
   #     @@live and are only reclaimed by the at_exit hook; on a 1900-file suite that
   #     means disposing hundreds of thread-confined isolates at once and deadlocking,
   #     so the process takes MINUTES to exit after the last example.
+  # …and a cold HTTP cache, which `reset!` keeps as a browser profile does: a response — a font's, a script's — a
+  # previous file stored would answer this one's request, its result then that of the files run before it.
   # The visit that follows rebuilds the page either way.
   def prepare_session!
     session.driver.reset!
+    session.driver.clear_http_cache
     # The dispatcher message bus is the one cross-file channel; clear it per file so a
     # message left queued by a prior file's contexts can't leak into this one (uuids
     # are random so a collision is unreachable today, but this keeps the same
@@ -1153,31 +1485,20 @@ module WptRunner
     FileUtils.rm_f(Dir.glob(File.join(stash_dir, '*')))
   end
 
-  # The driver doesn't auto-fire window 'load'; testharness completes its
-  # sync tests off that event (then a setTimeout(0) sets `all_loaded`), and a
-  # reftest does its rendering work there. Prefer the bridge's
-  # `__csimFireWindowLoad`, which uses a module-captured `Event` constructor — a
-  # test that does `delete window.Event` (interface-objects.html) would otherwise
-  # make `new Event('load')` throw and the harness never finish.
-  def fire_window_load(s)
-    s.evaluate_script(
-      "typeof __csimFireWindowLoad === 'function' ? __csimFireWindowLoad() : window.dispatchEvent(new Event('load'))"
-    )
-  end
-
   # Run a SINGLE (rel, variant-query) pair. `query` is '' for a no-variant file.
-  def run_one(rel, query = '')
-    origin  = origin_for(rel, query)
+  # (`page` the one it is visited at — a JS test's wrapper for one of its globals)
+  def run_one(rel, query = '', page = js_test?(rel) ? any_js_pages(rel).first.last : rel)
+    origin  = origin_for(rel, query, page)
     cross   = !origin.nil?
     drop_session! if cross
     prepare_session!
     s = session
-    # `.any.js` / `.window.js` tests run through their synthesized HTML wrapper;
-    # a variant query (if any) is appended to the visited URL.
-    visit = rel.end_with?('.any.js', '.window.js') ? rel.sub(/\.js\z/, '.html') : rel
-    visit = "#{visit}#{query}"
+    # A variant query (if any) is appended to the visited URL.
+    visit = "#{page}#{query}"
+    # (…its `load`, which testharness completes its sync tests off, the task its parse queued: the page's event loop
+    # runs it as the visit ends, or later where its images or frames delay it — the steps below)
+    s.driver.grant_permissions(*CLIPBOARD_GRANTED[rel]) if CLIPBOARD_GRANTED.key?(rel)
     s.visit(origin ? "#{origin}/#{visit}" : "/#{visit}")
-    fire_window_load(s)
 
     res = nil
     idle = 0
@@ -1192,7 +1513,10 @@ module WptRunner
     hold_last    = nil   # previous held frame's timestamp (per-frame charge)
     hold_spent   = 0.0   # cumulative real seconds this file has held the clock
     hold_warned  = false
-    while steps < DRAIN_MAX_STEPS
+    # (…six times that for a test that asks for testharness's long timeout, 60 s to its 10: coep-navigate-popup's popups
+    # each wait 2 s to be fully loaded, and a cap at 10 s made them timeouts of the runner's)
+    max_steps = source_of(rel).match?(LONG_TIMEOUT) ? DRAIN_MAX_STEPS * 6 : DRAIN_MAX_STEPS
+    while steps < max_steps
       # Advance the page one real-cadence event-loop frame (quiescence at the
       # current instant, then one frame interval). Advancing the clock by one frame
       # — not the ~100 ms-per-evaluate_script poll tick the old loop incurred three
@@ -1222,12 +1546,12 @@ module WptRunner
         # otherwise spins holding the GVL, starving that thread; yield briefly so
         # it makes progress deterministically (otherwise its first postMessage
         # lands non-deterministically — a flaky SharedWorker connect, etc.).
-        sleep(0.001) if frame['async']
+        Capybara::Simulated.pause 0.001 if frame['async']
         if active
           advance      = true
           wait_started = nil
           hold_last    = nil
-        elsif s.driver.worker_drive_pending? || s.driver.browser.image_loads_pending?
+        elsif s.driver.worker_drive_pending? || s.driver.browser.image_fetches_pending?
           # Async-only frame with worker cross-thread work in flight (an SW
           # round-trip, a worker mid-boot / mid-message — in ANY window; the
           # driver aggregate matches the merged `async` above): the page is
@@ -1280,7 +1604,7 @@ module WptRunner
           grace_worthy = s.driver.browser.cross_thread_actors?
           DRAIN_GRACE_ROUNDS.times do
             break unless grace_worthy
-            sleep 0.01
+            Capybara::Simulated.pause 0.01
             frame = s.driver.run_event_loop_frame(FRAME_MS)
             res   = s.driver.peek_script('globalThis.__wptResults')
             break if res
@@ -1304,14 +1628,14 @@ module WptRunner
       # jumps cover the 10 s normal and 60 s `<meta name=timeout content=long>`
       # horizons; we stop at the first one that completes.
       [FORCE_TIMEOUT_MS, LONG_TIMEOUT_MS].each do |jump|
-        s.evaluate_script("typeof __drainTimers === 'function' ? __drainTimers(#{jump}, #{FORCE_DRAIN_ITER}) : null")
+        s.evaluate_script("RustyRacer.steps.drainTimers(#{jump}, #{FORCE_DRAIN_ITER})")
         res = s.evaluate_script('globalThis.__wptResults')
         break unless res.nil?
       end
       # Let a completion that chains through a final microtask / timer hop land.
       POST_TIMEOUT_STEPS.times do
         break unless res.nil?
-        s.evaluate_script("typeof __drainTimers === 'function' ? __drainTimers(#{POST_TIMEOUT_STEP_MS}, #{DRAIN_ITER}) : null")
+        s.evaluate_script("RustyRacer.steps.drainTimers(#{POST_TIMEOUT_STEP_MS}, #{DRAIN_ITER})")
         res = s.evaluate_script('globalThis.__wptResults')
       end
     end
@@ -1323,6 +1647,9 @@ module WptRunner
     # other diagnostic surfaces the messages the gate discards.
     tests   = res['tests']
     failing = tests.reject {|t| t['status'].to_i.zero? }.map {|t| t['name'] }
+    status  = HARNESS_STATUSES[res.dig('harness', 'status').to_i]
+    failing << "[harness] #{status}" if status
+    failing << NO_SUBTESTS if tests.empty?
     {completed: true, failing: failing, tests: tests}
   rescue StandardError => e
     # A file that errored may have left the shared session in a bad state;
@@ -1353,6 +1680,8 @@ module WptRunner
   # ~2 s of virtual time — far above any legitimate in-page wait, and a page that
   # never clears it is a driver gap the comparison should then expose, not hang on.
   REFTEST_WAIT_FRAMES = 120
+  # …and the frames it gets once it has: wptrunner's `wait_paints` (see `render_page`).
+  REFTEST_SETTLE_FRAMES = 2
 
   # A `==` comparison whose two renderings are both the BLANK page PROVES NOTHING: two empty pages
   # match whatever the test was about, so the painter passes it by drawing neither side. That is not
@@ -1510,32 +1839,20 @@ module WptRunner
   end
 
   # How two renderings differ: the largest per-channel difference and how many pixels differ at all
-  # — exactly the pair a `fuzzy` annotation is written against. `max` is over bands AND pixels, so
-  # it is WPT's maxDifference; the pixel count needs the bands OR-ed together first, since a pixel
-  # differing in any one channel is a differing pixel.
+  # — exactly the pair a `fuzzy` annotation is written against (`Raster#difference`).
   def image_difference(test_png, ref_png)
-    a = raster(test_png)
-    b = raster(ref_png)
+    a = Raster.new(test_png)
+    b = Raster.new(ref_png)
     return {sizes: [a, b].map {|img| "#{img.width}x#{img.height}" }} if a.width != b.width || a.height != b.height
 
-    delta = (a - b).abs
-    # Count from the histogram rather than materialising every pixel in Ruby: bin 0
-    # holds the pixels that match, so the rest differ.
-    matching = delta.cast(:uchar).bandor.hist_find.getpoint(0, 0).first.to_i
-    {max_difference: delta.max.to_i, differing_pixels: a.width * a.height - matching}
+    a.difference(b)
   end
 
   # Whether a rendering is the BLANK page: every pixel white, which is what a painter that drew
   # nothing leaves behind. See REFTEST_BLANK_SUFFIX for why that makes a `==` comparison
   # meaningless — and why a flat NON-white page is a real rendering, not a blank one.
   def blank_render?(png)
-    raster(png).min.to_i == 255
-  end
-
-  # A PNG as a plain 3-band sRGB image. Alpha is dropped: these are opaque page
-  # rasters, so a band-count difference between two of them is not a rendering one.
-  def raster(png)
-    Vips::Image.new_from_buffer(png, '').colourspace(:srgb).extract_band(0, n: 3)
+    Raster.new(png).white?
   end
 
   # Render one document the way a reftest is captured: a fresh browsing context,
@@ -1555,7 +1872,6 @@ module WptRunner
     s = session
     s.current_window.resize_to(*REFTEST_VIEWPORT)
     s.visit(origin ? "#{origin}/#{rel}" : "/#{rel}")
-    fire_window_load(s)
     ready = false
     REFTEST_WAIT_FRAMES.times do
       s.driver.run_event_loop_frame(FRAME_MS)
@@ -1565,6 +1881,20 @@ module WptRunner
         "!!(document.documentElement && document.documentElement.classList.contains('reftest-wait'))"
       )
       break if ready
+    end
+    # …and then the two animation frames wptrunner's own wait gives the page once the class is gone, before it
+    # captures (tools/wptrunner/wptrunner/executors/test-wait.js at web-platform-tests/wpt 864e30c49c13, lines 18-33:
+    # `wait_paints` — `requestAnimationFrame` twice, then `screenshot_if_ready`; its `document.fonts.ready` wait,
+    # lines 7-16, is the one after `load`, before the class is looked at). A face first used by what the page drew
+    # last — cdata-001's Ahem, set on a container filled only as `fonts.ready` fulfils — begins loading at the first
+    # of those renderings, and is otherwise captured in its fallback. (These passed only after another test of the
+    # process had downloaded the same font, while a font's file outlived its session.)
+    # (…each a rendering of the page, which lays it out: the driver lays out only as something reads)
+    if ready
+      REFTEST_SETTLE_FRAMES.times do
+        s.driver.peek_script('document.documentElement && document.documentElement.offsetHeight')
+        s.driver.run_event_loop_frame(FRAME_MS)
+      end
     end
     # Whether the picture has a hole in it: see REFTEST_FRAME_SUFFIX.
     frames = s.driver.peek_script('!!document.querySelector("iframe, frame")')
@@ -1586,10 +1916,10 @@ module WptRunner
     base = File.join(dir, "#{rel.tr('/', '_').sub(/\.\w+\z/, '')}--#{File.basename(ref_rel, '.*')}")
     File.binwrite("#{base}.test.png", test_png)
     File.binwrite("#{base}.ref.png", ref_png)
-    a = raster(test_png)
-    b = raster(ref_png)
+    a = Raster.new(test_png)
+    b = Raster.new(ref_png)
     return unless a.width == b.width && a.height == b.height
-    File.binwrite("#{base}.diff.png", (a - b).abs.cast(:uchar).write_to_buffer('.png'))
+    File.binwrite("#{base}.diff.png", a.difference_png(b))
   end
 
   # `<link rel="match|mismatch" href>` — the references this test is judged against,

@@ -12,7 +12,7 @@ require_relative 'support/layout_measure'
 # The device here is a zero-height `inline-block`: it has no line of its own, so its synthesised
 # baseline is its own top edge and it lands exactly ON the line's baseline. Every figure is derived
 # from that ruler and from the font box a `<span>` reports, so the examples hold whatever face
-# fontconfig serves — except the `sub` / `super` offsets, which are fractions of the font SIZE and
+# they are set in — except the `sub` / `super` offsets, which are fractions of the font SIZE and
 # so are figures in their own right (Chrome: `font-size / 3 + 1` up, `font-size / 5 + 1` down,
 # measured at 10, 15, 16, 20, 32 and 64px).
 RSpec.describe 'vertical-align' do
@@ -31,6 +31,19 @@ RSpec.describe 'vertical-align' do
     body = %(<div id="c" style="width:400px">t#{ruler}<span id="f">x</span></div>)
     boxes, = measure(body, ['#c', '#c > span:nth-of-type(1)', '#f'])
     {ascent: (boxes[1][1] - boxes[0][1]).round(2), box: boxes[2][3]}
+  end
+
+  # A COMPARISON function resolves its percentages against the line-height too: the walk hands it over as a program
+  # whose pair is only its figure at no basis, and read as that pair `max(50%, 2px)` raised the box by 2 (Chrome raises
+  # it by half the line-height, as plain `50%` does). Asserted against plain lengths / percentages, so it holds whatever
+  # face it is set in.
+  it 'resolves a comparison function against the line-height' do
+    raise_of = ->(v) { _h, baseline, top, box = aligned(v); (baseline - (top + box)).round(2) }
+    half = raise_of.('50%')
+    expect(half).to be > 3
+    expect(raise_of.('max(50%, 2px)')).to eq(half)
+    expect(raise_of.('min(50%, 3px)')).to eq(raise_of.('3px'))
+    expect(raise_of.('clamp(1px, 50%, 900px)')).to eq(half)
   end
 
   it 'sits a box on the baseline by default' do
@@ -146,6 +159,175 @@ RSpec.describe 'vertical-align' do
     line, ruler_box, inner = boxes
     one = 16 / 3.0 + 1
     expect((ruler_box[1] - line[1]) - (inner[1] - line[1] + font_box[:ascent])).to be_within(0.02).of(2 * one)
+  end
+
+  # A box that declares nothing of its own still rises with the inline around it (Chrome: the `<a>` in a
+  # `<sup>`, and the `<b>` and the inline-block inside a `vertical-align: 5px` span, move by the parent's
+  # shift, and the line grows for them).
+  it 'carries a shift into a box that declares none' do
+    body = %(<div id="c" style="width:400px">t#{ruler}<span style="vertical-align:5px">o<span id="n">n</span><span id="i" style="display:inline-block;width:10px;height:10px"></span></span></div>)
+    boxes, = measure(body, ['#c', '#c > span:nth-of-type(1)', '#n', '#i'])
+    line, ruler_box, nested, ib = boxes
+    baseline = ruler_box[1] - line[1]
+    expect(nested[1] - line[1] + font_box[:ascent]).to be_within(0.02).of(baseline - 5)
+    expect(ib[1] - line[1] + ib[3]).to be_within(0.02).of(baseline - 5)
+  end
+
+  # `middle` / `text-top` / `text-bottom` place the box against the PARENT's font box — which sits wherever the
+  # parent's own shift put it (Chrome: a `text-top` box inside a `vertical-align: 5px` span tops out 5 higher
+  # than beside it).
+  it 'places a font-box-aligned box against a shifted parent' do
+    %w[text-top text-bottom middle].each do |mode|
+      body = %(<div id="c" style="width:400px">t#{ruler}<span id="p" style="vertical-align:5px">o<span id="i" style="display:inline-block;width:10px;height:10px;vertical-align:#{mode}"></span></span><span id="f" style="display:inline-block;width:10px;height:10px;vertical-align:#{mode}"></span></div>)
+      boxes, = measure(body, ['#c', '#i', '#f'])
+      shifted, flat = boxes[1], boxes[2]
+      expect(flat[1] - shifted[1]).to be_within(0.02).of(5), mode
+    end
+  end
+
+  # A text-drawing CONTROL's baseline is its font's, wherever it sits: a block-level `<input>` gives the
+  # inline-block around it that baseline (Chrome: a 21px input's line is 21 tall, hanging from the input's text
+  # rather than its bottom edge), and a flex item holding one aligns on it too (measured: the input lands at 14
+  # beside a 32px word). A `<textarea>` scrolls, so it keeps its bottom edge.
+  it 'reads a block-level control child as a font baseline' do
+    body = %(<div id="c" style="width:400px">t#{ruler}<span id="i" style="display:inline-block"><input id="n" style="display:block"></span></span></div>)
+    boxes, = measure(body, ['#c', '#c > span:nth-of-type(1)', '#n'])
+    line, ruler_box, input = boxes
+    baseline = ruler_box[1] - line[1]
+    expect(input[1] + input[3] - line[1]).to be > baseline          # its bottom edge is BELOW the baseline…
+    expect(line[3]).to be_within(0.02).of(input[3])                 # …and the line is exactly the input tall
+
+    body = %(<div style="display:flex;align-items:baseline;width:400px"><div><input id="n" style="display:block"></div><div id="b" style="font-size:32px">BIG#{ruler}</div></div>)
+    boxes, = measure(body, ['#n', '#b span'])
+    expect(boxes[0][1]).to be > 0                                   # the input drops to the big word's baseline
+
+    # …but a BLOCK-LEVEL list box stacking real rows reads its baseline off those rows' lines (Chrome: the big
+    # word stays at 0 and the 53px `size=3` box drops to 16, its first row's line on the word's baseline), while
+    # a DROPDOWN keeps the control rule — its `<option>`s have no box at all in Chrome, so the ones the driver
+    # lays out inside it must not answer for it (Chrome: the select drops to 15, not 16).
+    body = %(<div style="display:flex;align-items:baseline;width:400px"><div><select id="n" style="display:block" size="3"><option>a</option><option>b</option></select></div><div id="b" style="font-size:32px">BIG</div></div>)
+    boxes, = measure(body, ['#n', '#b'])
+    expect(boxes[1][1]).to eq(0)
+    expect(boxes[0][1]).to be > 10
+
+    body = %(<div style="display:flex;align-items:baseline;width:400px"><div><select id="n" style="display:block"><option>a</option></select></div><div id="b" style="font-size:32px">BIG</div></div>)
+    boxes, = measure(body, ['#n', '#b'])
+    expect(boxes[1][1]).to eq(0)
+    expect(boxes[0][1]).to be_within(0.02).of(15)
+  end
+
+  # An INLINE-LEVEL child sits on one of the block's own lines, which already carries its baseline — reading it
+  # as a child too would let it win against its own line (Chrome: a `<select multiple>` hands its line the
+  # list-box baseline at 67, while its option rows sit at 13).
+  it 'reads an inline-level child through its line, not as a child box' do
+    body = %(<div style="display:flex;align-items:baseline;width:400px"><div id="i"><select multiple><option>a</option><option>b</option></select></div><div id="b" style="font-size:32px">BIG</div></div>)
+    boxes, = measure(body, ['#i', '#b'])
+    expect(boxes[0][1]).to eq(0)
+    expect(boxes[1][1]).to be > 30
+  end
+
+  # An inline-block hangs from its last line — except that a SCROLL CONTAINER inside it has no line to give and
+  # hands its bottom MARGIN edge instead (CSS2 §10.8.1 as Blink applies it down the tree; Chrome: 36 for a text
+  # line over an `overflow: hidden` one, 46 with `margin-bottom: 10px` on it, and a trailing empty block reads
+  # past to it). A text line after it takes over, and a flex item's baseline still reads the scroll container's
+  # line.
+  it 'hangs an inline-block from a scroll-container child by its margin edge' do
+    ib = ->(kids) { %(<div id="c" style="width:400px">t#{ruler}<span id="i" style="display:inline-block">#{kids}</span></div>) }
+    boxes, = measure(ib.call('<div>t</div><div style="overflow:hidden;margin-bottom:10px">oh</div>'), ['#c', '#c > span:nth-of-type(1)', '#i'])
+    line, ruler_box, box = boxes
+    expect(box[1] + box[3] - line[1]).to be_within(0.02).of(ruler_box[1] - line[1])
+
+    boxes, = measure(ib.call('<div>t</div><div id="s" style="overflow:hidden">oh</div><div style="height:5px"></div>'), ['#c', '#c > span:nth-of-type(1)', '#s'])
+    line, ruler_box, scroller = boxes
+    expect(scroller[1] + scroller[3] - line[1]).to be_within(0.02).of(ruler_box[1] - line[1])
+
+    boxes, = measure(ib.call("<div style=\"overflow:hidden\">oh</div><div>t#{ruler}</div>"), ['#c > span:nth-of-type(1)', '#i span'])
+    expect(boxes[1][1]).to be_within(0.02).of(boxes[0][1])
+
+    body = %(<div style="display:flex;align-items:last baseline;width:400px"><div><div>t</div><div style="overflow:hidden;height:40px;margin-bottom:6px">oh#{ruler}</div></div><div style="font-size:32px">BIG#{ruler}</div></div>)
+    boxes, = measure(body, ['div > div > div > span', 'div > div:nth-of-type(2) > span'])
+    expect(boxes[1][1]).to be_within(0.02).of(boxes[0][1])
+  end
+
+  # An inline-block hangs from a LINE BOX (CSS2 §10.8.1), and a TABLE generates none: an inline-block whose
+  # content is a table has no baseline of its own and hangs from its bottom margin edge (Chrome: the line is 28
+  # tall around a 24px table, where the table's own first-row baseline would make it 24).
+  it 'gives an inline-block wrapping a table no baseline of its own' do
+    body = %(<div id="c" style="width:400px">t#{ruler}<span id="i" style="display:inline-block"><table id="t"><tr><td>a</td><td>b</td></tr></table></span></div>)
+    boxes, = measure(body, ['#c', '#c > span:nth-of-type(1)', '#i', '#t'])
+    line, ruler_box, ib, table = boxes
+    expect(ib[1] + ib[3]).to be_within(0.02).of(ruler_box[1])   # its bottom margin edge is the baseline
+    expect(line[3]).to be > table[3]                            # …so the line is taller than the table
+  end
+
+  # A `line-height` SMALLER than the font's own box is a real declaration, not a floor (§10.8: the line
+  # box is the declared leading). The half-leading around the font goes NEGATIVE there and a browser
+  # keeps it negative — the same LayoutUnit arithmetic the walk's half-leading floors — so the line is exactly
+  # as tall as it was told and the text hangs out of both its edges.
+  #
+  # The RULER cannot be used here, and that is the example's other half: a zero-height `inline-block` is
+  # still a box the line has to contain, so putting one on the line floors the descent at zero and takes
+  # the 6px line to its own ascent. That is correct, and it is why a marker-based instrument reads this
+  # rule as already passing whether or not the engine has it — measured in Chrome, both figures below.
+  it 'keeps a line-height below the font box, and grows only for a real box' do
+    boxes, = measure('<div id="c" style="width:400px;line-height:6px"><span id="t">text</span></div>', ['#c', '#t'])
+    line, text = boxes
+    expect(line[3]).to eq(6)                                            # Chrome: exactly the 6 it was given
+    expect(text[1] - line[1]).to eq(((6 - text[3]) / 2.0).floor)        # …negative half-leading, floored
+
+    # …and a box the line really HOLDS still floors the descent at its own: the ruler sits on the
+    # baseline, so the block is exactly its own baseline tall — no font figure in the claim.
+    marked, = measure(%(<div id="c" style="width:400px;line-height:6px">text#{ruler}</div>),
+                      ['#c', '#c > span'])
+    block, mark = marked
+    expect(block[3]).to eq(mark[1] - block[1])
+    expect(block[3]).to be > 6
+  end
+
+  # …and an ATOMIC reserves its place on the line before it is laid out, which asks nothing of the line's height:
+  # its baseline is only readable afterwards. The reservation used to grow the line by a zero-tall box, which is
+  # exactly the floor above — so a `text-top` box on a 30px font under `line-height: 8px` took the line to the
+  # font's whole ascent (27) where Chrome gives 21. What the box really asks: the line's top rises to the font
+  # box's top (where `text-top` hangs it), and its bottom stays the strut's.
+  it 'grows a short line for an aligned atomic by the box alone' do
+    plain, = measure('<div id="c" style="width:400px;line-height:8px;font-size:30px"><span id="t">x</span></div>', ['#c', '#t'])
+    line, text = plain
+    expect(line[3]).to eq(8)
+    half_leading = text[1] - line[1]                                   # negative: the font box overhangs the line
+    expect(half_leading).to be < 0
+    aligned_box = '<span id="b" style="display:inline-block;width:10px;height:15px;vertical-align:text-top"></span>'
+    boxes, = measure(%(<div id="c" style="width:400px;line-height:8px;font-size:30px"><span id="t">x</span>#{aligned_box}</div>), ['#c', '#t', '#b'])
+    line, text, box = boxes
+    expect(box[1]).to eq(text[1])                                      # text-top: the box tops out with the font box
+    expect(box[1]).to eq(line[1])                                      # …which is now the line's top
+    expect(line[3]).to be_within(0.01).of(8 - half_leading)            # …and the bottom is still the strut's
+
+    # …and a box hung from the LINE asks only that the line hold it: a short `top` box leaves the 8px line as it
+    # was told, a tall `bottom` one takes it to its own height exactly (Chrome: 8 and 40, where the floor gave
+    # the first the font's ascent).
+    top, = measure('<div id="c" style="width:400px;line-height:8px;font-size:30px">x<span style="display:inline-block;width:10px;height:5px;vertical-align:top"></span></div>', ['#c'])
+    expect(top[0][3]).to eq(8)
+    bottom, = measure('<div id="c" style="width:400px;line-height:8px;font-size:30px">x<span style="display:inline-block;width:10px;height:40px;vertical-align:bottom"></span></div>', ['#c'])
+    expect(bottom[0][3]).to eq(40)
+  end
+
+  # The ONE space between two inline elements — the classic inline-block gap — belongs to the inline it
+  # is written inside, `vertical-align` and all. The flow places that space itself rather than through
+  # the text-run path, and its copy of "where does this sit" was missing the alignment: a space ALONE in
+  # a raised span put the line's deepest point at the BLOCK's baseline, so the line never grew for the
+  # raise. A span with a glyph beside the space was always right, which is what hid it.
+  it 'raises the line for a space alone in an aligned inline' do
+    plain, = measure('<div id="c" style="width:400px">a<span> </span>b</div>', ['#c'])
+    moved = %w[super sub text-top 20px].map {|value|
+      one, = measure(%(<div id="c" style="width:400px">a<span style="vertical-align:#{value}"> </span>b</div>), ['#c'])
+      glyph, = measure(%(<div id="c" style="width:400px">a<span style="vertical-align:#{value}">x</span>b</div>), ['#c'])
+      # The claim: the space is placed exactly where a glyph in the same span would be.
+      expect(one[0][3]).to eq(glyph[0][3]), value
+      one[0][3] > plain[0][3]
+    }
+    # …and that is not the same line the plain markup gives, for every value that moves a box at all
+    # (`text-top` on a span in the parent's own font aligns it where it already was — Chrome: 18 too).
+    expect(moved).to eq([true, true, false, true])
   end
 
   # HTML's own sheet raises and shrinks `<sup>` and `<sub>`, and both halves show.

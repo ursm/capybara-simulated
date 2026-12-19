@@ -100,6 +100,14 @@ RSpec.describe 'processing a keyframes argument' do
       )).to eq(%w[0.5 0.5 0.5])
     end
 
+    # …reduced to the number script would write for it, not to the f32 the style engine reduces in (Chrome: 0.2, where
+    # an f32 of it reads 0.20000000298023224).
+    it 'reduces a calc() to the number script would write' do
+      expect(results(
+        "new KeyframeEffect(el, [{left: '0px', offset: 'calc(0.1 + 0.1)'}, {left: '1px'}]).getKeyframes()[0].offset"
+      )).to eq(%w[0.2])
+    end
+
     # A NULL in a property-indexed offset list means "space this one evenly", not zero.
     it 'spaces a null offset evenly' do
       expect(results(
@@ -262,5 +270,48 @@ RSpec.describe 'processing a keyframes argument' do
         "new KeyframeEffect(el, null, {direction: 'bogus'})"
       )).to eq(['THROW TypeError'] * 8)
     end
+  end
+
+  # A member names a keyframe property as that property's own attribute, or a legacy name alias's (`gridColumnGap`,
+  # reported as `columnGap`); a vendor-prefixed alias (`webkitTransform`), or the lowercase legacy spelling of a
+  # `-webkit-` property (`webkitLineClamp`, whose own is `WebkitLineClamp`), names none (Chrome), and neither does a
+  # spelling that is no attribute (`Opacity`).
+  it 'reads a member under a legacy name alias, and none under a vendor-prefixed one' do
+    expect(results(
+      "new KeyframeEffect(el, [{webkitTransform: 'translateX(0px)'}, {webkitTransform: 'translateX(9px)'}]).getKeyframes().map((k) => Object.keys(k).sort())",
+      "new KeyframeEffect(el, [{webkitLineClamp: '2'}, {transform: 'none'}]).getKeyframes().map((k) => Object.keys(k).sort())",
+      "new KeyframeEffect(el, {gridColumnGap: ['0px', '10px'], wordWrap: ['normal', 'anywhere']}).getKeyframes().map((k) => Object.keys(k).sort())",
+      "new KeyframeEffect(el, {Opacity: [0, 1]}).getKeyframes().length"
+    )).to eq([
+      '[["composite","computedOffset","easing","offset"],["composite","computedOffset","easing","offset"]]',
+      '[["composite","computedOffset","easing","offset"],["composite","computedOffset","easing","offset","transform"]]',
+      '[["columnGap","composite","computedOffset","easing","offset","overflowWrap"],["columnGap","composite","computedOffset","easing","offset","overflowWrap"]]',
+      '0'
+    ])
+  end
+
+  # A property-indexed member's value converts as Web IDL's union of a value and a sequence of them: an iterable object —
+  # a generator, a Set, an array — gives a keyframe a value; any other value (a string, an object with no @@iterator)
+  # is one.
+  it 'reads an iterable property-indexed value as a sequence' do
+    expect(results(
+      "el.animate({opacity: (function* () { yield 0; yield 1; })()}, 1000).effect.getKeyframes().map((k) => [k.computedOffset, k.opacity])",
+      "el.animate({opacity: new Set([0, 0.5, 1])}, 1000).effect.getKeyframes().map((k) => k.opacity)",
+      "el.animate({opacity: [0, 1], offset: (function* () { yield 0; yield 1; })()}, 1000).effect.getKeyframes().map((k) => k.offset)",
+      "el.animate({opacity: [0, 1], easing: new Set(['ease-in', 'linear'])}, 1000).effect.getKeyframes().map((k) => k.easing)",
+      "el.animate({opacity: {toString() { return '0.3'; }}}, 1000).effect.getKeyframes().map((k) => k.opacity)"
+    )).to eq(['[[0,"0"],[1,"1"]]', '["0","0.5","1"]', '[0,1]', '["ease-in","linear"]', '["0.3"]'])
+  end
+
+  # "Process a keyframes argument": an @@iterator that is neither undefined, null nor callable is GetMethod's TypeError,
+  # not the property-indexed form, and so is one a property's union reads; an item of the list that is neither undefined,
+  # null nor an object a TypeError, a null one an empty keyframe. Chrome and Firefox alike.
+  it 'refuses an @@iterator that is not callable, and a keyframe that is no object' do
+    expect(results(
+      'el.animate([5], 1).effect.getKeyframes().length',
+      'el.animate([null], 1).effect.getKeyframes().length',
+      'el.animate({[Symbol.iterator]: 1, opacity: [0, 1]}, 1).effect.getKeyframes().length',
+      'el.animate({opacity: {[Symbol.iterator]: 1}}, 1).effect.getKeyframes().length'
+    )).to eq(['THROW TypeError', '1', 'THROW TypeError', 'THROW TypeError'])
   end
 end

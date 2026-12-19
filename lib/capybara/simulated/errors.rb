@@ -18,15 +18,17 @@ module Capybara
     # real driver's ElementClickInterceptedError.
     class ClickIntercepted < Capybara::ElementNotFound; end
 
-    # Raised by `switch_to_frame` when the active JS engine can't give the
-    # target `<iframe>` its own browsing context (a real per-frame realm).
-    # Only the V8 engine (rusty_racer) builds per-frame realms; under
-    # QuickJS the frame stays a same-realm fallback we can't route DOM ops
-    # into, so `within_frame` is unsupported there.
-    class FrameNotSupported < Capybara::NotSupportedByDriverError; end
+    # Raised when `set` targets a control the user cannot reach — an inert one (behind a modal dialog, under `inert`),
+    # which takes no focus and so no typing (WebDriver "element not interactable": Element Send Keys refuses an element
+    # that is not keyboard-interactable), or clicks one the boxes that clip it hide all of (WebDriver Element Click's "element
+    # not interactable"). Retryable as ClickIntercepted is: the dialog may be closing, the box opening.
+    class ElementNotInteractable < Capybara::ElementNotFound; end
 
-    # Raised by `save_screenshot` when the page could not be rastered — most often because
-    # `ruby-vips` (the rasteriser behind the whole canvas stack) isn't in the bundle.
+    # Raised by `save_screenshot` when the page could not be rastered: it painted nothing.
     class ScreenshotFailed < Capybara::CapybaraError; end
+
+    # Raised by `evaluate_script` for an answer that holds itself — a Window, an object with a reference back to it —
+    # which no serialization can hand over (WebDriver: a JavaScript error, "cyclic object value").
+    class CyclicScriptResult < Capybara::CapybaraError; end
   end
 end

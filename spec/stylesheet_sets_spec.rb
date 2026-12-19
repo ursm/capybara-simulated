@@ -51,6 +51,82 @@ RSpec.describe 'stylesheet sets + data: CSS' do
     expect(color(s, 'a')).to eq('rgb(0, 0, 0)')
   end
 
+  # A `<style>`'s `media` re-selects its sheet as a `<link>`'s does — its rules are its text, so there is nothing to
+  # re-obtain — and the sheet's media list follows the attribute on the same sheet object. A `print` style switched to
+  # `screen` kept applying nothing, and both elements' `sheet.media` kept the query they were built with. Chrome:
+  # `[["print","print"],"screen","screen",true,…]` and both rules applied.
+  it 'follows a media attribute change on a <style> and a <link>' do
+    s = session_for('<style id=s media=print>#a { color: rgb(0, 128, 0) }</style>' \
+                    '<link id=l rel=stylesheet media=print href="data:text/css,%23b{color:rgb(0,0,255)}">')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const st = document.getElementById('s'), l = document.getElementById('l'), sheet = st.sheet;
+        const before = [st.sheet.media.mediaText, l.sheet.media.mediaText, getComputedStyle(document.getElementById('a')).color];
+        st.setAttribute('media', 'screen');
+        l.setAttribute('media', 'screen');
+        return [before, st.sheet.media.mediaText, l.sheet.media.mediaText, st.sheet === sheet];
+      })()
+    JS
+    expect(got).to eq([['print', 'print', 'rgb(0, 0, 0)'], 'screen', 'screen', true])
+    expect([color(s, 'a'), color(s, 'b')]).to eq(['rgb(0, 128, 0)', 'rgb(0, 0, 255)'])
+    s.evaluate_script("document.getElementById('s').removeAttribute('media')")
+    expect(s.evaluate_script("document.getElementById('s').sheet.media.mediaText")).to eq('')
+  end
+
+  # …whatever writes it — these are HTML's attribute change steps, not `setAttribute`'s — and in a shadow tree, whose
+  # sheet the document's refresh never reached. Each of these left the query the sheet was built with in force.
+  it 'follows a media change written through any attribute path, and in a shadow tree' do
+    s = session_for('<style id=s media=print>#a { color: rgb(0, 128, 0) }</style>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const st = document.getElementById('s'), a = document.getElementById('a');
+        const now = () => [st.sheet.media.mediaText, getComputedStyle(a).color];
+        st.setAttributeNS(null, 'media', 'screen');
+        const ns = now();
+        st.getAttributeNode('media').value = 'print';
+        const attr = now();
+        const m = document.createAttribute('media'); m.value = 'all';
+        st.attributes.setNamedItem(m);
+        return [ns, attr, now()];
+      })()
+    JS
+    expect(got).to eq([['screen', 'rgb(0, 128, 0)'], ['print', 'rgb(0, 0, 0)'], ['all', 'rgb(0, 128, 0)']])
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const r = document.getElementById('b').attachShadow({mode: 'open'});
+        r.innerHTML = '<style>p { color: rgb(0, 0, 255) }</style><p>t</p>';
+        const p = r.querySelector('p'), st = r.querySelector('style'), c = () => getComputedStyle(p).color, out = [c()];
+        st.setAttribute('media', 'print'); out.push(c());
+        st.removeAttribute('media'); out.push(c());
+        return out;
+      })()
+    JS
+    expect(got).to eq(['rgb(0, 0, 255)', 'rgb(0, 0, 0)', 'rgb(0, 0, 255)'])
+  end
+
+  # A `<style>` whose `type` is neither empty nor `text/css` holds no sheet (HTML "update a style block"), and a `type`
+  # change runs that again — in a shadow tree too. The cascade never asked, so `type="text/plain"` applied its rules from
+  # the start. Chrome: `["rgb(0, 0, 0)","rgb(0, 128, 0)","rgb(0, 0, 0)","rgb(0, 128, 0)","rgb(0, 0, 0)","rgb(0, 0, 255)"]`;
+  # Firefox drops the rules on the switch as well (screenshot).
+  it 'applies a style element only while its type is CSS' do
+    s = session_for('<style type="text/plain">#a { color: rgb(0, 128, 0) }</style><style id=s>#b { color: rgb(0, 128, 0) }</style>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const c = (el) => getComputedStyle(el).color, st = document.getElementById('s'), b = document.getElementById('b');
+        const out = [c(document.getElementById('a')), c(b)];
+        st.setAttribute('type', 'text/plain'); out.push(c(b));
+        st.setAttribute('type', 'TEXT/CSS'); out.push(c(b));
+        const r = document.createElement('div'); document.body.appendChild(r);
+        const root = r.attachShadow({mode: 'open'});
+        root.innerHTML = '<style type="text/plain">p { color: rgb(0, 0, 255) }</style><p>t</p>';
+        const p = root.querySelector('p'); out.push(c(p));
+        root.querySelector('style').removeAttribute('type'); out.push(c(p));
+        return out;
+      })()
+    JS
+    expect(got).to eq(['rgb(0, 0, 0)', 'rgb(0, 128, 0)', 'rgb(0, 0, 0)', 'rgb(0, 128, 0)', 'rgb(0, 0, 0)', 'rgb(0, 0, 255)'])
+  end
+
   it 'loads percent-encoded data:text/css into the cascade' do
     s = session_for('<link rel=stylesheet href="data:text/css,%23a{display:none}">')
     expect(display(s, 'a')).to eq('none')
@@ -152,5 +228,35 @@ RSpec.describe 'stylesheet sets + data: CSS' do
       })()
     JS
     expect(JSON.parse(r)).to eq('pre' => 'block', 'post' => 'none', 'after' => 'none')
+  end
+
+  # A sheet's set is its owner's `title` as written — no whitespace trimmed (CSSOM; Chrome 155: a `<style title="A\u0085">`
+  # beside the selected set "A" is in it, one titled " A" is not).
+  it 'takes a title as written' do
+    s = session_for('<style title=A>#a{color:rgb(0, 128, 0)}</style><style id=x>#a{color:rgb(255, 0, 0)}</style>')
+    expect(s.evaluate_script(<<~'JS')).to eq(['rgb(0, 128, 0)', 'rgb(0, 128, 0)'])
+      (() => {
+        const x = document.getElementById('x'), color = () => getComputedStyle(document.getElementById('a')).color;
+        x.title = 'A\u0085';
+        const nel = color();
+        x.title = ' A';
+        return [nel, color()];
+      })()
+    JS
+  end
+
+  # A shadow root's `<link disabled>` applies nothing, as a document's does not, and an alternate one none either (HTML;
+  # Chrome 155: rgb(0, 0, 0) and no background).
+  it 'applies no disabled or alternate link of a shadow root' do
+    s = session_for('')
+    expect(s.evaluate_script(<<~'JS')).to eq(['rgb(0, 0, 0)', 'rgba(0, 0, 0, 0)'])
+      (() => {
+        const sr = document.getElementById('a').attachShadow({ mode: 'open' });
+        sr.innerHTML = '<link rel=stylesheet disabled href="data:text/css,p{color:rgb(255,0,0)}">' +
+          '<link rel="alternate stylesheet" href="data:text/css,p{background-color:rgb(0,0,255)}"><p>x</p>';
+        const cs = getComputedStyle(sr.querySelector('p'));
+        return [cs.color, cs.backgroundColor];
+      })()
+    JS
   end
 end

@@ -95,7 +95,7 @@ def cmd_trace(argv)
     exit 1
   end
 
-  json = File.read(input)
+  json = File.read(input, encoding: Encoding::UTF_8)
   begin
     require 'json'
     JSON.parse(json)  # fail fast on a non-JSON / corrupt trace

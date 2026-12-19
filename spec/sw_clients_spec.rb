@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
-require_relative 'support/js_engine'
 require 'rack'
 require 'json'
 require_relative 'support/session_teardown'
@@ -60,7 +59,11 @@ RSpec.describe 'Service Worker client enumeration' do
         const to   = e.data && e.data.postTo;
         const opts = (e.data && e.data.options) || undefined;
         e.waitUntil(self.clients.matchAll(opts).then(async cs => {
-          if (cmd) { const t = cs.find(c => c.url.endsWith(cmd)); if (t) await t.focus(); }
+          let focus = null;
+          if (cmd) {
+            const t = cs.find(c => c.url.endsWith(cmd));
+            if (t) focus = await t.focus().then(() => 'ok', (err) => err.name);
+          }
           // Relay to another client — used to prove a `client.postMessage` aimed at a WORKER
           // client reaches that worker's own navigator.serviceWorker.
           if (to) {
@@ -69,7 +72,7 @@ RSpec.describe 'Service Worker client enumeration' do
             if (t) t.postMessage({relayed: to});
           }
           const after = (cmd || to) ? await self.clients.matchAll(opts) : cs;
-          e.source.postMessage({clients: after.map(describe), pinged: pinged.slice(),
+          e.source.postMessage({clients: after.map(describe), pinged: pinged.slice(), focus,
                                 clientsIsClients: self.clients instanceof Clients});
         }));
       };
@@ -77,6 +80,7 @@ RSpec.describe 'Service Worker client enumeration' do
   }
   let(:app) {
     sw = worker
+    versions = 0
     Rack::Builder.new {
       run lambda {|env|
         req = Rack::Request.new(env)
@@ -86,6 +90,10 @@ RSpec.describe 'Service Worker client enumeration' do
           # assertion about it as a client rests on becoming CONTROLLED and nothing else.
           [200, {'content-type' => 'text/html'}, ['<html><body>main<input id="top"></body></html>']]
         when '/sw.js', '/sw2.js' then [200, {'content-type' => 'text/javascript'}, [sw]]
+        # A worker whose every fetch is a new version, which takes over at once — an update() activates it.
+        when '/sw-versions.js'
+          versions += 1
+          [200, {'content-type' => 'text/javascript'}, ["self.addEventListener('install', () => self.skipWaiting()); // #{versions}"]]
         # A worker that snapshots what `clients.matchAll()` sees while its script is still
         # EVALUATING — before install, before any inbox drain — and replays it on request.
         when '/sw-early.js'
@@ -98,6 +106,8 @@ RSpec.describe 'Service Worker client enumeration' do
             self.onmessage = e => e.source.postMessage({early: self.__early});
           JS
         when '/scope/ping' then [200, {'content-type' => 'text/plain'}, ['from-network']]
+        # A document a sandbox gives an opaque origin, at a URL of the worker's.
+        when '/scope/sandboxed.html' then [200, {'content-type' => 'text/html', 'content-security-policy' => 'sandbox allow-scripts'}, ['<html><body>sandboxed</body></html>']]
         # Outside every scope used here — an UNCONTROLLED client.
         when '/outside.html' then [200, {'content-type' => 'text/html'}, ['<html><body>out</body></html>']]
         # A dedicated worker, in scope at /scope/ and out of it at the root. It relays anything
@@ -137,7 +147,9 @@ RSpec.describe 'Service Worker client enumeration' do
                  'try { navigator.serviceWorker.getRegistration().then(r => { __reg = !!r; }); } catch (_) {}' \
                  'try { navigator.serviceWorker.ready.then(() => { __rdy = true; }); } catch (_) {}' \
                  'window.addEventListener("message", e => {' \
-                 '  e.source.postMessage({origin: self.origin, controller: !!navigator.serviceWorker.controller,' \
+                 '  var sw = null, refused = null;' \
+                 '  try { sw = navigator.serviceWorker; } catch (err) { refused = err.name; }' \
+                 '  e.source.postMessage({origin: self.origin, refused: refused, controller: !!(sw && sw.controller),' \
                  '                        registration: __reg, ready: __rdy}, "*");' \
                  '});' \
                  '</script></body></html>'
@@ -147,16 +159,6 @@ RSpec.describe 'Service Worker client enumeration' do
       }
     }.to_app
   }
-
-  before { skip 'Service Worker clients need per-frame realms (V8 engine)' unless CsimEngine.v8? }
-
-  around do |example|
-    prev = ENV['CSIM_LOCAL_ALL_HOSTS']
-    ENV['CSIM_LOCAL_ALL_HOSTS'] = '1'   # Service Workers are modeled only in a universal-server context
-    example.run
-  ensure
-    ENV['CSIM_LOCAL_ALL_HOSTS'] = prev
-  end
 
   # Register the SW at /scope/, wait for activation, then build one frame per entry in
   # `frames` — a Hash of frame id => src. Returns the loaded session.
@@ -289,26 +291,28 @@ RSpec.describe 'Service Worker client enumeration' do
   # see the top page — the PWA shape ("raise the existing window") reads matchAll cold.
   it 'lists a controlled top-level page that has never talked to the worker' do
     session = session_with_frames({'a' => '/scope/page.html#a'}, scope: '/')
-    top     = match_all(session, via: 'a').find {|c| c['id'] == 'client-window' }
+    top     = match_all(session, via: 'a').find {|c| c['frameType'] == 'top-level' }
 
     expect(top).not_to be_nil
     expect(top['url']).to end_with('/')
     expect(top['frameType']).to eq('top-level')
   end
 
-  # The TOP-LEVEL context's client id is 'client-window', not `client-<realm>` — the main realm
-  # is realm 0, and both the JS side (sw-client.js, the FetchEvent client key) and the browser's
-  # client-message router spell it that way. Focus reported for realm 0 has to mint the same id
-  # or the top page can never be the focused client.
+  # The TOP-LEVEL context's client id is its document's — the one its navigation reserved — not
+  # `client-<realm>`: the main realm is realm 0, reused by each document of the page, and both the
+  # JS side (sw-client.js, the FetchEvent client key) and the browser's client-message router read
+  # the id the realm adopted. Focus reported for realm 0 has to name the same client or the top
+  # page can never be the focused client.
   it 'focuses the top-level window, whose client id is not realm-numbered' do
     session = session_with_frames({'a' => '/scope/page.html#a'}, scope: '/')
     session.execute_script("document.getElementById('top').focus();")
     clients = match_all(session, via: :top)
-    top     = clients.find {|c| c['id'] == 'client-window' }
+    top     = clients.find {|c| c['frameType'] == 'top-level' }
 
     expect(top).not_to be_nil
+    expect(top['id']).not_to eq('client-0')
     expect(top['focused']).to be(true)
-    expect(clients.first['id']).to eq('client-window')
+    expect(clients.first['id']).to eq(top['id'])
   end
 
   # Blurring an `<iframe>` takes focus out of its nested context, so it falls back to the
@@ -322,23 +326,21 @@ RSpec.describe 'Service Worker client enumeration' do
     clients = match_all(session, via: :top)
 
     expect(clients.find {|c| c['url'].end_with?('#a') }['focused']).to be(false)
-    expect(clients.find {|c| c['id'] == 'client-window' }['focused']).to be(true)
+    expect(clients.find {|c| c['frameType'] == 'top-level' }['focused']).to be(true)
   end
 
-  # `clients.matchAll().then(cs => cs[0].focus())` — how a notificationclick handler raises the
-  # existing tab. The worker asks the browser to move the focus chain and sees the result.
-  it 'moves focus from the worker via WindowClient.focus()' do
+  # `clients.matchAll().then(cs => cs[0].focus())` is how a notificationclick handler raises the existing tab — on a
+  # user's activation, which a worker here never has: WindowClient.focus() rejects with an InvalidAccessError (§4.3.4),
+  # and the focus stays where the page put it.
+  it 'refuses WindowClient.focus() without a user activation' do
     session = session_with_frames({'a' => '/scope/page.html#a', 'b' => '/scope/page.html#b'})
     session.execute_script("document.getElementById('a').focus();")
-    clients = match_all(session, via: 'b', focus: '#b')
+    report = worker_report(session, via: 'b', focus: '#b')
 
-    expect(clients.map {|c| c['canFocus'] }).to all(be(true))
-    expect(clients.select {|c| c['focused'] }.map {|c| c['url'] }).to eq([clients.first['url']])
-    expect(clients.first['url']).to end_with('#b')
-
-    # A second, plain matchAll: the worker applied the move to its own mirror synchronously,
-    # so this only stays true if the BROWSER applied it too when it drained the request.
-    expect(match_all(session, via: 'b').first['url']).to end_with('#b')
+    expect(report['focus']).to eq('InvalidAccessError')
+    expect(report['clients'].map {|c| c['canFocus'] }).to all(be(true))
+    expect(report['clients'].find {|c| c['url'].end_with?('#a') }['focused']).to be(true)
+    expect(report['clients'].find {|c| c['url'].end_with?('#b') }['focused']).to be(false)
   end
 
   # Registration now FOLLOWS control, so a client can move between workers at runtime: a
@@ -383,10 +385,11 @@ RSpec.describe 'Service Worker client enumeration' do
     expect(urls.grep(/#a\z/)).to be_empty
   end
 
-  # An opaque-origin document gets no service-worker container at all in a real browser, so
-  # `ready` must never resolve for it — not merely "controller stays null". The registration
-  # synthesis sits AFTER the controller install on the same path, so guarding only the install
-  # left it with a registration it must not have.
+  # An opaque-origin document gets no service-worker container at all in a real browser — a
+  # sandboxed one's `navigator.serviceWorker` a SecurityError (Chrome, measured) — so neither a
+  # registration nor `ready` can reach it from its own script. (That it is no client the registry
+  # gives a controller either — `reportAsClient`'s guard — is what the CSP-sandboxed example below
+  # holds: its ping never reaches the worker.)
   it 'gives an opaque-origin frame no registration and never resolves its ready' do
     session = session_with_frames({'boxed' => '/scope/page.html?sandbox=allow-scripts#boxed'}, scope: '/')
     # The frame is cross-origin to us, so it has to report on itself.
@@ -399,6 +402,7 @@ RSpec.describe 'Service Worker client enumeration' do
     report = session.evaluate_script('globalThis.__boxed') or raise 'the sandboxed frame never reported'
 
     expect(report['origin']).to eq('null')
+    expect(report['refused']).to eq('SecurityError')
     expect(report['controller']).to be(false)
     expect(report['registration']).to be(false)
     expect(report['ready']).to be(false)
@@ -456,6 +460,104 @@ RSpec.describe 'Service Worker client enumeration' do
     expect(urls.first).to start_with('blob:')
   end
 
+  # The registration map is the ORIGIN's: a frame that neither registered nor is controlled sees the registration its
+  # parent made, as an object of its own realm.
+  it 'shows a frame the registrations of its origin that another realm made' do
+    session = session_with_frames({'out' => '/outside.html'})
+    session.execute_script(<<~JS)
+      const win = document.getElementById('out').contentWindow;
+      Promise.all([win.navigator.serviceWorker.getRegistrations(), win.navigator.serviceWorker.getRegistration('/scope/x')])
+        .then(([all, one]) => { globalThis.__regs = [all.map(r => new URL(r.scope).pathname), one && one.active && one.active.state, one instanceof win.ServiceWorkerRegistration]; });
+    JS
+    poll_until { session.evaluate_script('!!globalThis.__regs') }
+
+    expect(session.evaluate_script('globalThis.__regs')).to eq([['/scope/'], 'activated', true])
+  end
+
+  # …and as they are: one unregistered from another realm is gone from it too, and one another realm updated has the
+  # new active worker.
+  it 'drops from a frame the registration another realm unregistered' do
+    session = session_with_frames({'out' => '/outside.html'})
+    session.execute_script(<<~JS)
+      const win = document.getElementById('out').contentWindow;
+      win.navigator.serviceWorker.getRegistration('/scope/x').then(async seen => {
+        const reg = await navigator.serviceWorker.getRegistration('/scope/x');
+        await reg.unregister();
+        const after = await win.navigator.serviceWorker.getRegistration('/scope/x');
+        globalThis.__regs = [!!seen, after === undefined, (await win.navigator.serviceWorker.getRegistrations()).length];
+      });
+    JS
+    poll_until { session.evaluate_script('!!globalThis.__regs') }
+
+    expect(session.evaluate_script('globalThis.__regs')).to eq([true, true, 0])
+  end
+
+  # A worker another realm's update() activated controls the clients its registration controlled: their controller
+  # the new worker, a `controllerchange` fired (Service Workers "Activate").
+  it 'hands a controlled frame the worker an update from another realm activated' do
+    session = session_with_frames({})
+    session.execute_script(<<~JS)
+      const activated = (w) => new Promise(res => { const step = () => (w.state === 'activated' ? res() : w.addEventListener('statechange', step, {once: true})); step(); });
+      navigator.serviceWorker.register('/sw-versions.js', {scope: '/scope/'}).then(async reg => {
+        await activated(reg.installing || reg.waiting || reg.active);
+        const f = document.createElement('iframe');
+        f.src = '/scope/page.html';
+        await new Promise(res => f.addEventListener('load', res, {once: true}), document.body.appendChild(f));
+        const sw = f.contentWindow.navigator.serviceWorker, before = sw.controller;
+        let changed = false;
+        sw.addEventListener('controllerchange', () => { changed = true; });
+        await reg.update();
+        await activated(reg.installing || reg.waiting || reg.active);
+        const now = await sw.getRegistration('/scope/');
+        globalThis.__report = [!!before, changed, sw.controller !== before, sw.controller === now.active, sw.controller.state];
+      });
+    JS
+    poll_until { session.evaluate_script('!!globalThis.__report') }
+
+    expect(session.evaluate_script('globalThis.__report')).to eq([true, true, true, true, 'activated'])
+  end
+
+  # A srcdoc frame has no URL a scope could match: it takes its creator's controller — the one the creator has when the
+  # frame is made, which a claim since the creator's load gave it.
+  it 'controls a srcdoc frame made after a claim took its creator' do
+    session = session_with_frames({}, scope: '/')
+    poll_until { session.evaluate_script('!!navigator.serviceWorker.controller') }
+    session.execute_script(<<~JS)
+      const f = document.createElement('iframe');
+      f.srcdoc = 'srcdoc';
+      f.addEventListener('load', () => { globalThis.__srcdocLoaded = true; }, {once: true});
+      document.body.appendChild(f);
+    JS
+    poll_until { session.evaluate_script('globalThis.__srcdocLoaded === true') }
+    expect(session.evaluate_script('globalThis.__srcdocLoaded')).to be(true)
+
+    expect(match_all(session, via: :top).map {|c| c['url'] }).to include('about:srcdoc')
+  end
+
+  # …and its ORIGIN from that context too — the blob URL entry's environment's — which a srcdoc frame inherits from its
+  # parent though its location's is opaque: the worker is one of the service worker's clients, and its blob URL names the
+  # origin.
+  it 'gives a blob-URL worker made in a srcdoc frame its creator’s origin' do
+    session = session_with_frames({'a' => '/scope/page.html#a'})
+    session.execute_script(<<~JS)
+      const doc = document.getElementById('a').contentDocument;
+      const f = doc.createElement('iframe');
+      f.srcdoc = 'srcdoc';
+      f.addEventListener('load', () => {
+        const win = f.contentWindow;
+        win.__w = new win.Worker(win.URL.createObjectURL(new win.Blob(['self.onmessage = () => self.postMessage(1);'], {type: 'text/javascript'})));
+        win.__w.onmessage = () => { globalThis.__srcdocReady = true; };
+        win.__w.postMessage('ping');
+      }, {once: true});
+      doc.body.appendChild(f);
+    JS
+    poll_until { session.evaluate_script('globalThis.__srcdocReady === true') }
+    expect(session.evaluate_script('globalThis.__srcdocReady')).to be(true)
+    urls = match_all(session, via: 'a', options: {'type' => 'worker', 'includeUncontrolled' => true}).map {|c| c['url'] }
+
+    expect(urls).to contain_exactly(a_string_starting_with('blob:http://'))
+  end
+
   # `WindowClient.navigate()` — how a service worker sends a client somewhere ("open the article
   # the notification was about"). Unlike focus(), the worker is waiting on the OUTCOME, so this is
   # a real worker→host→worker round trip: the host navigates and reports where the client LANDED.
@@ -487,6 +589,16 @@ RSpec.describe 'Service Worker client enumeration' do
     expect(session.evaluate_script("document.getElementById('a').contentWindow.location.search")).to eq('?navigated')
   end
 
+  # …an entry of the session history, as any navigation to another URL makes (Chrome, Firefox).
+  it 'makes a history entry of the navigation, but not of one to where the client is' do
+    session = session_with_frames({'a' => '/scope/page.html#a', 'b' => '/scope/page.html#b'})
+    before  = session.evaluate_script('history.length')
+    navigate_report session, via: 'b', on: '#a', to: '/scope/page.html?navigated'
+    navigate_report session, via: 'b', on: '?navigated', to: '/scope/page.html?navigated'
+
+    expect(session.evaluate_script('history.length')).to eq(before + 1)
+  end
+
   # The navigation REBUILDS the frame's realm, and client ids are realm-derived — so the client the
   # promise resolves with must be the context as it is NOW. Resolving with the pre-navigation id
   # hands the worker a client whose postMessage goes nowhere and whose focus() would aim the focus
@@ -498,6 +610,120 @@ RSpec.describe 'Service Worker client enumeration' do
 
     expect(report['id']).to be_a(String)
     expect(live).to include(report['id'])
+  end
+
+  # Only a client this worker controls is navigated, as it stands when asked: one `matchAll()` answered uncontrolled is
+  # refused, and the same object goes once `claim()` took it (Chrome 158, 2026-12-13).
+  it 'navigates a client it has come to control since it listed it' do
+    script = <<~JS
+      self.onmessage = (e) => e.waitUntil((async () => {
+        const client = (await clients.matchAll({includeUncontrolled: true})).find((c) => c.url.endsWith('/scope/page.html'));
+        const navigate = (url) => client.navigate(url).then((c) => new URL(c.url).search, (err) => err.name);
+        const went = [await navigate('/scope/page.html?before')];
+        await clients.claim();
+        went.push(await navigate('/scope/page.html?after'));
+        e.source.postMessage(went);
+      })());
+    JS
+    page = <<~HTML
+      <!doctype html><iframe src="/scope/page.html"></iframe><script>
+        onload = async () => {
+          navigator.serviceWorker.onmessage = (e) => { window.went = e.data; };
+          const worker = (await navigator.serviceWorker.register('/sw.js', {scope: '/scope/'})).installing;
+          worker.onstatechange = () => { if (worker.state === 'activated') worker.postMessage(null); };
+        };
+      </script>
+    HTML
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [script]]
+      when '/'      then [200, {'content-type' => 'text/html'}, [page]]
+      else               [200, {'content-type' => 'text/html'}, ['<!doctype html><p>frame']]
+      end
+    })
+    session.visit '/'
+    poll_until { session.evaluate_script('!!window.went') }
+
+    expect(session.evaluate_script('went')).to eq(['TypeError', '?after'])
+  end
+
+  # A frame goes to a `data:` URL, whose document is no client of the worker's.
+  it 'navigates a frame to a data: URL and resolves with null' do
+    session = session_with_frames({'a' => '/scope/page.html#a', 'b' => '/scope/page.html#b'})
+    report  = navigate_report(session, via: 'b', on: '#a', to: 'data:text/html,<p>elsewhere')
+
+    expect(report).to include('found' => true, 'resolved' => true, 'isNull' => true)
+    session.within_frame('a') { expect(session).to have_css('p', text: 'elsewhere') }
+  end
+
+  # …but no top-level client does, a page or a window it opened (Chrome 159) — which another URL navigates.
+  it 'navigates a page and a window it opened, but to no data: URL' do
+    script = <<~JS
+      self.onmessage = (e) => e.waitUntil((async () => {
+        await clients.claim();
+        const went = [];
+        for (const on of ['/', '/popup']) {
+          const client = (await clients.matchAll()).find((c) => new URL(c.url).pathname === on);
+          went.push(await client.navigate('data:text/html,hi').then(() => 'went', (err) => err.name));
+          if (on === '/popup') went.push(await client.navigate('/popup?next').then((c) => new URL(c.url).search));
+        }
+        e.source.postMessage(went);
+      })());
+    JS
+    page = <<~HTML
+      <!doctype html><script>
+        onload = async () => {
+          window.popup = open('/popup');
+          await new Promise((resolve) => popup.addEventListener('load', resolve));
+          navigator.serviceWorker.onmessage = (e) => { window.went = e.data; };
+          await navigator.serviceWorker.register('/sw.js');
+          (await navigator.serviceWorker.ready).active.postMessage(null);
+        };
+      </script>
+    HTML
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [script]]
+      when '/'      then [200, {'content-type' => 'text/html'}, [page]]
+      else               [200, {'content-type' => 'text/html'}, ['<!doctype html><p>popup']]
+      end
+    })
+    session.visit '/'
+    poll_until { session.evaluate_script('!!window.went') }
+
+    expect(session.evaluate_script('went')).to eq(['TypeError', 'TypeError', '?next'])
+    expect(session.evaluate_script('popup.location.search')).to eq('?next')
+  end
+
+  # …a client whose URL had no origin of its own — a srcdoc frame's — handed back all the same where it landed in the
+  # worker's origin: the result is judged by the service worker's origin, not the client's URL before (SW §4.2.10 step
+  # 7.7, sw_registry.rs `client_nav_visible`).
+  it 'resolves with a srcdoc client it navigated into its own origin' do
+    session = session_with_frames({'b' => '/scope/page.html#b'}, scope: '/')
+    session.execute_script(<<~JS)
+      const f = document.createElement('iframe');
+      f.srcdoc = 'srcdoc';
+      f.addEventListener('load', () => { globalThis.__srcdocLoaded = true; }, {once: true});
+      document.body.appendChild(f);
+    JS
+    poll_until { session.evaluate_script('globalThis.__srcdocLoaded === true') }
+    report = navigate_report(session, via: 'b', on: 'about:srcdoc', to: '/scope/page.html?navigated')
+
+    expect(report['found']).to be(true)
+    expect(report['resolved']).to be(true)
+    expect(report['isNull']).to be(false)
+    expect(report['url']).to end_with('/scope/page.html?navigated')
+  end
+
+  # …and judged by the DOCUMENT's origin, not its URL's: one a sandbox makes opaque at a URL of the worker's origin is
+  # another origin than the worker's, so navigate() resolves null (SW §4.2.10).
+  it 'resolves with null where the client landed in a document a sandbox made opaque' do
+    session = session_with_frames({'a' => '/scope/page.html#a', 'b' => '/scope/page.html#b'})
+    report  = navigate_report(session, via: 'b', on: '#a', to: '/scope/sandboxed.html')
+
+    expect(report['found']).to be(true)
+    expect(report['resolved']).to be(true)
+    expect(report['isNull']).to be(true)
   end
 
   # Only an HTTP(S) target may be navigated to: about:blank (a client may not be sent back to its
@@ -545,7 +771,9 @@ RSpec.describe 'Service Worker client enumeration' do
     JS
     5.times { session.evaluate_script('1') }
     browser = session.driver.browser
-    expect(browser.instance_variable_get(:@worker_in_flight)).to be > 0   # the leak is armed
+    posted      = Capybara::Simulated::Native::WorkerHost::POSTED
+    worker_host = browser.instance_variable_get(:@worker_host)
+    expect(worker_host.owed(posted)).to be > 0   # the leak is armed
 
     session.execute_script("document.getElementById('a').remove();")
     # Barrier on the effect itself, not a fixed number of ticks: a reply already on the outbox
@@ -560,8 +788,8 @@ RSpec.describe 'Service Worker client enumeration' do
     end
 
     # Only the service worker may be left — the frame's workers are gone from @workers.
-    expect(browser.instance_variable_get(:@workers).values.map {|w| w[:service] }).to all(be(true))
-    expect(browser.instance_variable_get(:@worker_in_flight)).to eq(0)
+    expect(browser.instance_variable_get(:@workers).keys.map {|h| worker_host.worker_kind(h) }).to all(eq('service'))
+    expect(worker_host.owed(posted)).to eq(0)
     expect(browser.worker_pending?).to be(false)
   end
 
@@ -670,16 +898,17 @@ RSpec.describe 'Service Worker client enumeration' do
   it 'does not focus the opener when an auxiliary window takes focus' do
     session = session_with_frames({'a' => '/scope/page.html#a'}, scope: '/')
     session.execute_script("document.getElementById('top').focus();")
-    expect(match_all(session, via: 'a').find {|c| c['id'] == 'client-window' }['focused']).to be(true)
+    expect(match_all(session, via: 'a').find {|c| c['frameType'] == 'top-level' }['focused']).to be(true)
 
     session.execute_script(<<~JS)
       globalThis.__popup = window.open();
       globalThis.__popup.document.body.innerHTML = '<input id="p">';
       globalThis.__popup.document.getElementById('p').focus();
+      globalThis.__popup.focus();
     JS
     clients = match_all(session, via: 'a', options: {'includeUncontrolled' => true})
 
-    expect(clients.find {|c| c['id'] == 'client-window' }['focused']).to be(false)
+    expect(clients.find {|c| c['frameType'] == 'top-level' }['focused']).to be(false)
     expect(clients.select {|c| c['focused'] }.map {|c| c['frameType'] }).to eq(['auxiliary'])
   end
 

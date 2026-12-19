@@ -1,0 +1,197 @@
+// The Unicode classes native asks of a character, as a regex spells them — IndexedDB's key paths `\p{ID_Start}` /
+// `\p{ID_Continue}`, and the general categories layout asks: `\p{M}`, by which
+// `font::zero_width` decides whether a character at or above U+0300 is zero-width, `\p{Mc}`, the marks of those that
+// are not, and `\p{L}` / `\p{N}`, which `layout::hyphen_breaks_after`
+// reads a hyphen's neighbours by.
+//
+// The classes come from regex-syntax — the regex parsed rather than reimplemented — and NOT from Rust std's
+// `char::is_alphabetic` / `is_numeric`. FOUR Unicode versions live in this process (the engine's, Ruby's, Rust
+// std's and regex-syntax's) and they move independently: rustc 1.98 knows 4662 code points this V8 does not, and an
+// `is_letter` built on it broke a line after a hyphen that the engine's classes keep whole, with the answer
+// depending on the toolchain the extension happened to be built with. `char::is_alphanumeric` is wrong for a second
+// reason — it is Alphabetic ∪ N, which reads a COMBINING MARK as a letter where `\p{L}` does not.
+//
+// WHAT THIS PINS US TO, plainly: the classes are regex-syntax's UCD snapshot (16.0.0 as vendored), not the
+// engine's. They agree today — every range of every class — and `class_ranges` below exists so that
+// `spec/native_layout_text_spec.rb` can keep proving it against the engine's own answer. But when the engine
+// picks up a Unicode release first, there is no local fix: the two disagree on every code point the release
+// added (4699 of them for Unicode 17), and until regex-syntax ships a matching snapshot layout and the JS text
+// metrics read THOSE CHARACTERS DIFFERENTLY — a red spec is the symptom, not the whole cost. The alternative
+// (generating the tables from the engine) has no such wait but carries 864 lines of table; the trade was made
+// deliberately.
+use regex_syntax::hir::{Class, HirKind};
+use std::sync::LazyLock;
+
+// One static per class, so the pattern and the table it fills are named together exactly once: writing the
+// pair out at each call site let a typo pick the wrong class, and — because the table is built on FIRST use —
+// which answer you got would then depend on whether layout or the drift check ran first.
+static MARKS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{M}"));
+static SPACING_MARKS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{Mc}"));
+static LETTERS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{L}"));
+static NUMBERS: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{N}"));
+// (…and the two an ECMAScript identifier is spelled by, which IndexedDB's key paths are: `idb::KeyPath::is_valid`)
+static ID_START: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{ID_Start}"));
+static ID_CONTINUE: LazyLock<Vec<(u32, u32)>> = LazyLock::new(|| ranges(r"\p{ID_Continue}"));
+
+// A class's code-point ranges: ascending and disjoint, which is what `in_ranges`' binary search needs, and
+// non-adjacent besides — regex-syntax canonicalises a `ClassUnicode` on construction (`Interval::canonicalize`
+// sorts and merges), so both hold by construction rather than by inspection.
+fn ranges(pattern: &'static str) -> Vec<(u32, u32)> {
+    // The pattern is a literal above, so a failure here means the crate was built without
+    // `regex-syntax/unicode-gencat` — a build misconfiguration, not an input a caller can recover from. `init`
+    // forces every table so that it lands at `require`, where magnus catches the unwind and Ruby reports the
+    // message with a backtrace (measured: a `fatal` naming the missing feature). Left to the LAYOUT path it
+    // would instead unwind through a V8 `extern "C"` callback, which aborts the process with no Ruby frame.
+    let hir = regex_syntax::parse(pattern)
+        .unwrap_or_else(|e| panic!("csim_native needs regex-syntax/unicode-gencat: {pattern} → {e}"));
+    match hir.into_kind() {
+        HirKind::Class(Class::Unicode(cu)) => cu.iter().map(|r| (r.start() as u32, r.end() as u32)).collect(),
+        other => panic!("{pattern} is not a unicode class: {other:?}"),
+    }
+}
+
+// Build them all now, while a panic is still a load-time failure the caller can read. ~4.4µs.
+pub(crate) fn init() {
+    LazyLock::force(&MARKS);
+    LazyLock::force(&SPACING_MARKS);
+    LazyLock::force(&LETTERS);
+    LazyLock::force(&NUMBERS);
+    LazyLock::force(&ID_START);
+    LazyLock::force(&ID_CONTINUE);
+}
+
+pub(crate) fn is_combining_mark(cp: u32) -> bool {
+    in_ranges(&MARKS, cp)
+}
+pub(crate) fn is_spacing_mark(cp: u32) -> bool {
+    in_ranges(&SPACING_MARKS, cp)
+}
+pub(crate) fn is_id_start(cp: u32) -> bool {
+    in_ranges(&ID_START, cp)
+}
+pub(crate) fn is_id_continue(cp: u32) -> bool {
+    in_ranges(&ID_CONTINUE, cp)
+}
+pub(crate) fn is_letter(cp: u32) -> bool {
+    in_ranges(&LETTERS, cp)
+}
+pub(crate) fn is_number(cp: u32) -> bool {
+    in_ranges(&NUMBERS, cp)
+}
+// The Script of `cp` (UAX #24) — None for Common and Inherited, which every script's text shares: where one script's
+// text meets another's, a caret moving by words finds a word's edge (Chrome: `희진DJ` is two words).
+pub(crate) fn script(cp: u32) -> Option<icu_properties::props::Script> {
+    use icu_properties::props::Script;
+    match icu_properties::CodePointMapData::<Script>::new().get32(cp) {
+        Script::Common | Script::Inherited => None,
+        script => Some(script),
+    }
+}
+// Whether `cp`'s script is written without spaces between its words, which a dictionary finds (ICU4X's segmenter):
+// Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar.
+pub(crate) fn segmented_by_dictionary(cp: u32) -> bool {
+    use icu_properties::props::Script;
+    matches!(
+        icu_properties::CodePointMapData::<Script>::new().get32(cp),
+        Script::Han | Script::Hiragana | Script::Katakana | Script::Thai | Script::Lao | Script::Khmer | Script::Myanmar
+    )
+}
+// Extended_Pictographic (UAX #29): what a ZERO WIDTH JOINER joins into one grapheme cluster — an emoji ZWJ sequence
+// (GB11) — and nothing else does.
+pub(crate) fn is_extended_pictographic(cp: u32) -> bool {
+    icu_properties::CodePointSetData::new::<icu_properties::props::ExtendedPictographic>().contains32(cp)
+}
+// …or a character that has an emoji presentation to ask for: those, and a keycap's (UTS #51 `emoji_keycap_sequence`).
+pub(crate) fn is_emoji_base(cp: u32) -> bool {
+    matches!(cp, 0x23 | 0x2A | 0x30..=0x39) || is_extended_pictographic(cp)
+}
+
+// Whether UAX #14 forbids a line break between `prev` and `next` even where `word-break: break-all` has made every
+// letter breakable (which it does by reading letters and digits as ideographs, CSS Text 3 §5.2 — the PUNCTUATION keeps
+// its rules): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/` (LB13), none AFTER an opening one
+// (LB14), none on either side of a quotation mark (LB19) or a word joiner (LB11), none before a combining mark or a
+// joiner (LB9, which binds one across an element boundary too), and none around a no-break space (LB12, LB12a — whose
+// break before one survives only after a space, a hyphen or a break-after character), and none after a currency sign
+// or before a `%` / `°` (LB23a / LB25, with letters read as ideographs: `ab$cd` is "ab" / "$cd").
+// Chrome: `abc.` in 30px under break-all is "ab" / "c.", not "abc" / ".".
+pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
+    use icu_properties::props::LineBreak as Lb;
+    let classes = icu_properties::CodePointMapData::<Lb>::new();
+    let (p, n) = (classes.get32(prev), classes.get32(next));
+    matches!(p, Lb::OpenPunctuation | Lb::Quotation | Lb::Glue | Lb::WordJoiner | Lb::PrefixNumeric)
+        || matches!(
+            n,
+            Lb::ClosePunctuation
+                | Lb::CloseParenthesis
+                | Lb::Exclamation
+                | Lb::InfixNumeric
+                | Lb::BreakSymbols
+                | Lb::Quotation
+                | Lb::WordJoiner
+                | Lb::CombiningMark
+                | Lb::ZWJ
+                | Lb::PostfixNumeric
+        )
+        || (n == Lb::Glue && !matches!(p, Lb::Space | Lb::BreakAfter | Lb::Hyphen))
+}
+
+// The first STRONG directional character of a text (HTML §3.2.6.4, `dir=auto`): Some(true) for one of Bidi_Class R or AL,
+// Some(false) for L, None where there is none. The Unicode Bidi_Class itself — the style engine's `:dir()` asks it here,
+// so the answer is the spec's and there is one: an Arabic-Indic
+// digit (AN), a Hebrew point (NSM) and a leading LRM (L) are what Chrome and Firefox make of them, where a script
+// approximation calls the first two right-to-left and the third nothing.
+pub(crate) fn first_strong_direction(units: &[u16]) -> Option<bool> {
+    use icu_properties::props::BidiClass;
+    let classes = icu_properties::CodePointMapData::<BidiClass>::new();
+    char::decode_utf16(units.iter().copied()).find_map(|c| match classes.get(c.ok()?) {
+        BidiClass::LeftToRight => Some(false),
+        BidiClass::RightToLeft | BidiClass::ArabicLetter => Some(true),
+        _ => None,
+    })
+}
+
+// …and a PARAGRAPH's base direction by UAX #9 P2–P3 (`unicode-bidi: plaintext`): its first strong character's that is
+// not inside an isolate (LRI / RLI / FSI … PDI), none past its first paragraph separator.
+pub(crate) fn paragraph_direction(units: &[u16]) -> Option<bool> {
+    match unicode_bidi::get_base_direction(String::from_utf16_lossy(units).as_str()) {
+        unicode_bidi::Direction::Rtl => Some(true),
+        unicode_bidi::Direction::Ltr => Some(false),
+        unicode_bidi::Direction::Mixed => None,
+    }
+}
+
+fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
+    table
+        .binary_search_by(|&(lo, hi)| {
+            if cp < lo {
+                std::cmp::Ordering::Greater
+            } else if cp > hi {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+}
+
+// The tables themselves, for the drift check: `Capybara::Simulated::Native.unicode_class_ranges('L')` answers
+// what regex-syntax compiled in, and the spec compares it to what the JS engine (V8) answers for
+// `/^\p{L}$/u`. It hands back the SAME statics the layout path reads, so what the spec proves is what layout
+// uses. This is a seam for a production invariant, not a test fixture — nothing else in the driver reads it.
+pub(crate) fn class_ranges(ruby: &magnus::Ruby, klass: String) -> Result<Vec<(u32, u32)>, magnus::Error> {
+    let table: &[(u32, u32)] = match klass.as_str() {
+        "M" => &MARKS,
+        "Mc" => &SPACING_MARKS,
+        "L" => &LETTERS,
+        "N" => &NUMBERS,
+        "ID_Start" => &ID_START,
+        "ID_Continue" => &ID_CONTINUE,
+        other => {
+            return Err(magnus::Error::new(
+                ruby.exception_arg_error(),
+                format!("unknown class {other:?} (M, Mc, L, N, ID_Start or ID_Continue)"),
+            ));
+        }
+    };
+    Ok(table.to_vec())
+}

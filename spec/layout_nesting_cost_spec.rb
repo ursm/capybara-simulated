@@ -1,0 +1,61 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
+
+# A container asks a box how tall it is, then lays it out at the height it gives it — and is asked so itself: laid out
+# again each time, a box in `n` such containers is laid out 2^n times. A pass keeps what each box came to under each set
+# of conditions (`layout.rs`, "The answers of a pass"), so the layouts of a nest grow with its boxes and its depth. These
+# count them, no time telling a slow machine from a slow layout.
+RSpec.describe 'what a nest of containers costs to lay out', engine_global: true do
+  around do |example|
+    saved = ENV['CSIM_NL_REUSE_VERIFY']
+    ENV['CSIM_NL_REUSE_VERIFY'] = nil
+    example.run
+  ensure
+    ENV['CSIM_NL_REUSE_VERIFY'] = saved
+  end
+
+  LEAF = 'x<canvas width="4" height="2" style="height:100%"></canvas>'
+  NESTS = {
+    'a flexed column in a grid'                => '<div style="display:grid"><div style="display:flex;flex-direction:column"><div style="flex:1">',
+    'a flexed column in a row'                 => '<div style="display:flex"><div style="display:flex;flex-direction:column;flex:1"><div style="flex:1">',
+    'a flexed column of a min-height in a row' => '<div style="display:flex"><div style="display:flex;flex-direction:column;flex:1;min-height:90px"><div style="flex:1">a</div><div style="flex:1">',
+    'a percentage height in a grid in a row'   => '<div style="display:flex"><div style="display:grid;flex:1"><div style="height:100%">',
+    'a percentage height in a grid'            => '<div style="display:grid"><div style="height:100%">',
+    'a percentage gap in a column in a row'    => '<div style="display:flex"><div style="display:flex;flex-direction:column;row-gap:5%">',
+    'a ratio in a grid'                        => '<div style="display:grid;justify-items:start"><p style="height:100%;aspect-ratio:1;margin:0">a</p>',
+    'a percentage height in a table cell'      => '<table style="height:100%"><tr><td style="height:40px"><div style="height:100%">',
+    'a block after a float'                    => '<div><p>a</p><div style="float:left">f</div><div><p>b</p>',
+    'a block that clears a float'              => '<div><div style="float:left">f</div><p>a</p><div style="clear:both">',
+    'a row of a ratio'                         => '<div style="display:flex;aspect-ratio:1">',
+    'a column in a row of a height'            => '<div style="display:flex;height:100%"><div style="display:flex;flex-direction:column;flex:1">',
+    'a scrolling row in a capped column'       => '<div style="display:flex;flex-direction:column;flex:0 0 auto;max-height:80%"><div style="height:50%">q</div><div style="display:flex;flex:1 1 auto;min-height:0;height:100%;overflow:auto"><div style="flex:1">b</div>'
+  }.freeze
+
+  # How many times the boxes of `nest`, `depth` deep, are laid out: the page's first layout, then one at another width.
+  def layouts(nest, depth)
+    html = %(<!DOCTYPE html><meta charset="utf-8"><body style="margin:0;height:500px"><div id="r">#{nest * depth}#{LEAF})
+    s    = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+    s.visit '/'
+    s.evaluate_script(<<~JS)
+      (() => {
+        const laidOut = () => (r.offsetHeight, __dom.layoutMeasureCounts()[5]);
+        const first = laidOut();
+        r.style.width = '502px';
+        return [first, laidOut() - first];
+      })()
+    JS
+  end
+
+  # Twice as deep, a nest takes up to four times the layouts (a box under a float is asked about once more at each level
+  # over it); one doubling with each level would take sixty-four times as many.
+  NESTS.each do |name, nest|
+    it "grows with the depth of #{name}, not with its power" do
+      six, twelve = layouts(nest, 6), layouts(nest, 12)
+      expect(six).to all(be > 6)   # …counted at all
+      expect(twelve.zip(six)).to all(satisfy {|deep, shallow| deep <= shallow * 4 })
+    end
+  end
+end

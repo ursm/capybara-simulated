@@ -7,7 +7,7 @@ module Capybara
   module Simulated
     # Process-wide + on-disk cache of V8 `ScriptCompiler::CachedData`
     # blobs keyed by `(version_tag, sha256(body))`. V8Runtime feeds
-    # every `__csim_runScript` body through here so the second visit
+    # every `runScript` body through here so the second visit
     # (and every subsequent process) skips the parse + JIT step on
     # large app bundles — Discourse's main chunk goes from ~140 ms of
     # recompile per visit to a deserialize + run path.
@@ -83,8 +83,8 @@ module Capybara
 
         def warm_pending!
           # Fast path: `V8Runtime#call` drains here after every host-fn
-          # call (including hot polling like `__settleGenGet` /
-          # `__hasReadyTimer`), so the empty-queue branch must not pay
+          # call (including hot polling like `settleGenGet` /
+          # `hasReadyTimer`), so the empty-queue branch must not pay
           # the mutex round-trip. `@pending.empty?` lock-free read is
           # safe — at worst a queued miss waits one extra `call`.
           return unless enabled? && !@pending.empty?

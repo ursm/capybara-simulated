@@ -3,11 +3,8 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
-# Starting an animation has to reach two things: the element's box, and any value of it the
-# declared-value memo is already holding. The second is what the document-wide cascade re-key in
-# `Animation._invalidate` exists for — and it is only owed when the memo actually holds something
-# for that element, which on the shape that matters (a list animating each row in as it is added)
-# it never does.
+# Starting an animation has to reach the element's box, and any value of it a reader has already read.
+# Each animation is PAUSED at the progress it is measured at: time passes for a running one, as in a browser.
 RSpec.describe 'starting an animation invalidates what it has to' do
   def page_with(body, css: '')
     session = simulated_session(->(_env) {
@@ -27,11 +24,8 @@ RSpec.describe 'starting an animation invalidates what it has to' do
     session.evaluate_script("Math.round(document.getElementById(#{id.to_json}).getBoundingClientRect().x)")
   end
 
-  # THE discriminating case: the property the animation will move has to have been READ before it
-  # starts, or the memo holds nothing stale and skipping the re-key is free either way. A
-  # `getBoundingClientRect` is not enough — with no transform declared anywhere the gate keeps
-  # layout from ever reading `transform`, so nothing is cached for it. Reading the computed value
-  # is what fills the memo, and it is exactly the shape a page that measures before it animates has.
+  # The property the animation will move READ before it starts — the shape a page that measures before it animates
+  # has.
   it 'follows an animation started after the property has been READ' do
     s = page_with('<div class=b id=t></div>')
     expect(s.evaluate_script("getComputedStyle(document.getElementById('t')).transform")).to eq('none')
@@ -39,7 +33,7 @@ RSpec.describe 'starting an animation invalidates what it has to' do
       document.getElementById('t').animate(
         [{ transform: 'translateX(0)' }, { transform: 'translateX(200px)' }],
         { easing: 'cubic-bezier(0,1,1,0)', duration: 1000, delay: -500, fill: 'both' }
-      );
+      ).pause();
     JS
     expect(s.evaluate_script("getComputedStyle(document.getElementById('t')).transform"))
       .to eq('matrix(1, 0, 0, 1, 100, 0)')
@@ -53,7 +47,7 @@ RSpec.describe 'starting an animation invalidates what it has to' do
       document.getElementById('t').animate(
         [{ transform: 'translateX(0)' }, { transform: 'translateX(200px)' }],
         { easing: 'cubic-bezier(0,1,1,0)', duration: 1000, delay: -500, fill: 'both' }
-      );
+      ).pause();
     JS
     expect(x_of(s, 't')).to eq(100)
   end
@@ -69,7 +63,7 @@ RSpec.describe 'starting an animation invalidates what it has to' do
       d.animate(
         [{ transform: 'translateX(0)' }, { transform: 'translateX(200px)' }],
         { easing: 'cubic-bezier(0,1,1,0)', duration: 1000, delay: -500, fill: 'both' }
-      );
+      ).pause();
     JS
     expect(x_of(s, 't')).to eq(100)
   end
@@ -85,7 +79,7 @@ RSpec.describe 'starting an animation invalidates what it has to' do
         document.getElementById(id).animate(
           [{ transform: 'translateX(0)' }, { transform: 'translateX(' + (id === 't' ? 200 : 400) + 'px)' }],
           { easing: 'cubic-bezier(0,1,1,0)', duration: 1000, delay: -500, fill: 'both' }
-        );
+        ).pause();
       }
     JS
     expect(x_of(s, 't')).to eq(100)
@@ -107,6 +101,7 @@ RSpec.describe 'starting an animation invalidates what it has to' do
         [{ transform: 'translateX(0)' }, { transform: 'translateX(#{to})' }],
         { easing: 'cubic-bezier(0,1,1,0)', duration: 1000, delay: -500, fill: 'both' }
       );
+      globalThis.__a.pause();
     JS
   end
 
@@ -137,7 +132,7 @@ RSpec.describe 'starting an animation invalidates what it has to' do
     midpoint(s, 't', '400px')
     s.execute_script('globalThis.__a.cancel()')
     expect(transform_of(s, 't')).to eq('none')         # cacheable again — and cached
-    s.execute_script('globalThis.__a.play()')
+    s.execute_script('globalThis.__a.play(); globalThis.__a.pause()')
     expect(transform_of(s, 't')).to eq('matrix(1, 0, 0, 1, 200, 0)')
     expect(x_of(s, 't')).to eq(200)
   end
@@ -152,9 +147,11 @@ RSpec.describe 'starting an animation invalidates what it has to' do
       const opts = { easing: 'cubic-bezier(0,1,1,0)', duration: 1000, delay: -500, fill: 'both' };
       globalThis.__first  = d.animate([{ transform: 'translateX(0)' },   { transform: 'translateX(200px)' }], opts);
       globalThis.__second = d.animate([{ transform: 'translateX(0)' },   { transform: 'translateX(400px)' }], opts);
+      globalThis.__first.pause();
+      globalThis.__second.pause();
     JS
     expect(x_of(s, 't')).to eq(200)                    # the second one wins
-    s.execute_script('globalThis.__first.cancel(); globalThis.__first.play()')
+    s.execute_script('globalThis.__first.cancel(); globalThis.__first.play(); globalThis.__first.pause()')
     expect(x_of(s, 't')).to eq(200)                    # …still, though it re-entered the live set
   end
 end

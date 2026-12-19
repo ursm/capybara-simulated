@@ -1,0 +1,1214 @@
+// What of a document is RENDERED, and the text it renders: whether a node is shown at all (the question every visibility
+// filter, geometry read and `checkVisibility()` asks), and HTML's rendered text collection — `innerText`, and the visible
+// text a driver reads off a node. Both read the style engine's values over the arena; neither lays anything out.
+
+use rustc_hash::FxHashMap;
+
+use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
+use crate::style::{primary_style, StyleEngine};
+use crate::walk::WalkDisplay;
+use style::properties::ComputedValues;
+use style::values::computed::text::TextTransform;
+use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
+
+// Elements no box is ever made for, whatever the page declares.
+const INVISIBLE_TAGS: [&str; 6] = ["head", "script", "style", "template", "noscript", "title"];
+// Elements whose child content is FALLBACK, shown only by a browser that cannot render the element itself, which this
+// one can: their children generate no boxes and contribute no text — the element is all of it, drawing its own bitmap
+// or widget (the layout walk lays each out as a leaf: walk.rs `replaced_or_control`). `<object>` joins them only while it
+// is not showing its fallback (`renders_object_fallback`).
+const FALLBACK_ONLY_TAGS: [&str; 8] = ["canvas", "iframe", "frame", "embed", "video", "audio", "progress", "meter"];
+// Block-shaped tags put a required line break either side of their content. A `<td>` / `<th>` is not one: adjacent cells
+// are separated by a tab (`<td>A</td><td>B</td>` is "A\tB"), the breaks only where the cell's content holds a block.
+const BLOCK_TAGS: [&str; 32] = [
+    "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt", "figcaption", "figure", "footer", "form", "h1",
+    "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "tbody",
+    "tfoot", "thead", "tr",
+];
+// …and "ul", which the array above has no room for in its fixed size: asked beside it.
+const CELL_TAGS: [&str; 2] = ["td", "th"];
+// The table structure holds no text: white space between a `<table>` and its rows generates no box, even under
+// `white-space: pre` (Chrome: `<table style="white-space:pre">  <td>abc</td>  ` is "abc").
+const TABLE_STRUCTURE_TAGS: [&str; 5] = ["table", "tbody", "thead", "tfoot", "tr"];
+// An ATOMIC inline is one box of its own, so it does not join the collapsible white space on either side of it into one
+// run: `abc <img> def` keeps both spaces (Chrome), where `abc <span></span> def` keeps one.
+const ATOMIC_INLINE_TAGS: [&str; 13] =
+    ["img", "video", "canvas", "iframe", "embed", "object", "input", "select", "textarea", "button", "audio", "svg", "math"];
+
+fn tag(n: &NodeData) -> &str {
+    &n.local_name
+}
+// Whether no box is ever made for a `t` (`INVISIBLE_TAGS`).
+pub(crate) fn is_invisible_tag(t: &str) -> bool {
+    INVISIBLE_TAGS.contains(&t)
+}
+pub(crate) fn is_block_tag(t: &str) -> bool {
+    BLOCK_TAGS.contains(&t) || t == "ul"
+}
+
+// …an element whose content is fallback: one of `FALLBACK_ONLY_TAGS`, or an `<object>` not showing its own.
+fn has_fallback_only_content(arena: &RealmArena, n: &NodeData) -> bool {
+    FALLBACK_ONLY_TAGS.contains(&tag(n)) || (tag(n) == "object" && !renders_object_fallback(arena, n))
+}
+// Whether an `<object>` shows its fallback content (HTML's object processing model): it has no resource of its own —
+// no `data`, or an empty one — or its resource failed to load (`STATE_OBJECT_FALLBACK`).
+pub(crate) fn object_shows_fallback(n: &NodeData) -> bool {
+    n.plain_attr("data").is_none_or(str::is_empty) || n.state & crate::dom::STATE_OBJECT_FALLBACK != 0
+}
+// …and renders its CHILDREN — any element, or text that is not CSS white space (an NBSP or an em space is fallback
+// content): one with no fallback content to show is a replaced box still.
+pub(crate) fn renders_object_fallback(arena: &RealmArena, n: &NodeData) -> bool {
+    if !object_shows_fallback(n) {
+        return false;
+    }
+    n.children.iter().filter_map(|&c| arena.get(c)).any(|c| {
+        c.kind == NodeKind::Element || (c.kind == NodeKind::Text && c.data.iter().any(|&u| !matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C)))
+    })
+}
+// Elements no UA renders, whatever the page declares: a hidden `<input>`, an `<audio>` with no controls, and an `<embed>`
+// with no resource — which Chrome gives no box at all while its computed `display` stays `inline`.
+fn ua_not_rendered(n: &NodeData) -> bool {
+    match tag(n) {
+        "input" => n.plain_attr("type").is_some_and(|t| t.eq_ignore_ascii_case("hidden")),
+        "audio" => n.plain_attr("controls").is_none(),
+        "embed" => n.plain_attr("src").is_none(),
+        _ => false,
+    }
+}
+
+// What is SKIPPED (CSS Contain 2 §4, "skips its contents"): laid out and measured, but neither painted nor hit nor found —
+// the contents of a box whose `content-visibility` is `hidden` (style.rs `skips_contents`: a `hidden=until-found`'s
+// among them), and those of a closed `<details>` but its summary (HTML's `::details-content`, which its UA style
+// skips). Chrome paints none of either and measures both. Each node's answer kept for as long as one pass asks.
+#[derive(Default)]
+pub(crate) struct Skipped(FxHashMap<NodeId, bool>, FxHashMap<NodeId, bool>);
+
+impl Skipped {
+    // Whether `id` — an element, a generated box, a text — is in skipped contents.
+    pub(crate) fn node(&mut self, arena: &RealmArena, id: NodeId) -> bool {
+        if let Some(&skipped) = self.0.get(&id) {
+            return skipped;
+        }
+        let skipped = crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p, Some(id)) || self.node(arena, p));
+        self.0.insert(id, skipped);
+        skipped
+    }
+    // …and whether what `el` holds of its own — its text, its runs — is: where it skips its contents, or is skipped.
+    pub(crate) fn contents_of(&mut self, arena: &RealmArena, el: NodeId) -> bool {
+        if let Some(&skipped) = self.1.get(&el) {
+            return skipped;
+        }
+        let skipped = skips(arena, el, None) || self.node(arena, el);
+        self.1.insert(el, skipped);
+        skipped
+    }
+}
+// Whether `el` skips `child` among its contents — any of them for none: one whose `content-visibility` is `hidden`, or a
+// closed `<details>`, every child of which but its summary (and its generated boxes, outside `::details-content`).
+pub(crate) fn skips(arena: &RealmArena, el: NodeId, child: Option<NodeId>) -> bool {
+    let skips = contents_skipped(arena, el);
+    child.map_or(!matches!(skips, Skips::None), |c| skips.skips(arena, c))
+}
+// …what of its contents `el` skips: none, all, or — a closed `<details>` — all but its summary, asked
+// once of an element whose children are asked one by one.
+pub(crate) enum Skips {
+    None,
+    All,
+    Details(NodeId),
+}
+impl Skips {
+    pub(crate) fn skips(&self, arena: &RealmArena, child: NodeId) -> bool {
+        match self {
+            Skips::None => false,
+            Skips::All => true,
+            // (…its summary and its generated boxes, outside `::details-content`, apart)
+            Skips::Details(el) => {
+                let own = |c: &NodeData| c.generated_of.is_some_and(|(origin, _)| origin == *el) || (c.parent == Some(*el) && arena.is_details_summary(child));
+                arena.get(child).is_some_and(|c| !own(c))
+            }
+        }
+    }
+}
+pub(crate) fn contents_skipped(arena: &RealmArena, el: NodeId) -> Skips {
+    contents_skipped_in(arena, el, primary_style(arena, el).as_deref())
+}
+// …its style already read: `style`.
+pub(crate) fn contents_skipped_in(arena: &RealmArena, el: NodeId, style: Option<&ComputedValues>) -> Skips {
+    let Some(n) = arena.get(el).filter(|n| n.kind == NodeKind::Element) else { return Skips::None };
+    if n.is_html_named("details") && n.plain_attr("open").is_none() {
+        return Skips::Details(el);
+    }
+    if style.is_some_and(crate::style::skips_contents) { Skips::All } else { Skips::None }
+}
+
+// Is `id` RENDERED — an element of a connected document with a box: no `display: none` up its flat tree (the engine's
+// `shown`), no invisible tag, no fallback-content ancestor, no slot that does not take it; with `honour_skips`, not
+// SKIPPED either (`Skipped`: laid out, but `checkVisibility()` false); and unless
+// `ignore_visibility`, not hidden by `visibility`. `rendered_at`: a node the caller already reached through rendered
+// ancestors, where the walk stops.
+pub(crate) fn rendered(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, ignore_visibility: bool, honour_skips: bool, rendered_at: Option<NodeId>, now: f64) -> bool {
+    let Some(el) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
+    if INVISIBLE_TAGS.contains(&tag(el)) || ua_not_rendered(el) {
+        return false;
+    }
+    let shown = engine.shown(arena, id, now);
+    if shown == 0 {
+        return false;
+    }
+    let mut cur = id;
+    let mut summary_seen = false;
+    let connected = loop {
+        if Some(cur) == rendered_at {
+            return true;
+        }
+        let Some(n) = arena.get(cur) else { return false };
+        match n.kind {
+            NodeKind::Document => break true,
+            NodeKind::Element => {
+                if INVISIBLE_TAGS.contains(&tag(n)) || (cur != id && has_fallback_only_content(arena, n)) {
+                    return false;
+                }
+                if honour_skips && cur != id && tag(n) == "details" && n.plain_attr("open").is_none() && !summary_seen {
+                    return false;
+                }
+                if honour_skips && cur != id && primary_style(arena, cur).is_some_and(|s| crate::style::skips_contents(&s)) {
+                    return false;
+                }
+                summary_seen |= tag(n) == "summary";
+            }
+            _ => {}
+        }
+        // (…a shadow root goes on at its host, and a generated box at its originating element)
+        let Some(p) = n.parent.or(n.host).or(n.generated_of.map(|(origin, _)| origin)) else { break false };
+        let pn = arena.get(p);
+        // (…and a host's light child up the FLAT tree, through the slot it is assigned to — none, and it renders nowhere)
+        if pn.is_some_and(|pn| pn.shadow_root.is_some()) && n.kind == NodeKind::Element && n.generated_of.is_none() {
+            match n.assigned_slot.filter(|&s| arena.get(s).is_some()) {
+                Some(slot) => cur = slot,
+                None => return false,
+            }
+            continue;
+        }
+        // (…and a slot's own children are its FALLBACK, rendered only while nothing is assigned to it)
+        if pn.is_some_and(|pn| pn.is_html_named("slot") && !pn.assigned.is_empty()) {
+            return false;
+        }
+        cur = p;
+    };
+    connected && (ignore_visibility || shown != 2)
+}
+
+// Does `el` generate a box the rendered-text walk descends? Not an invisible tag, fallback content or one no UA renders;
+// shown by the engine and not skipping its contents — whose text renders nothing, not even the breaks around it
+// (Chrome: "A||" for `A|<div hidden=until-found>uf</div>|`). `visibility` is the walk's own, per node.
+pub(crate) fn generates_text_box(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, n: &NodeData, now: f64) -> bool {
+    if INVISIBLE_TAGS.contains(&tag(n)) || has_fallback_only_content(arena, n) || ua_not_rendered(n) {
+        return false;
+    }
+    engine.shown(arena, id, now) != 0 && !engine.skips(arena, id, now)
+}
+
+// The `white-space` modes, by the three behaviours the walk asks about.
+#[derive(Clone, Copy, PartialEq)]
+enum Ws {
+    Normal,
+    Nowrap,
+    Pre,
+    PreWrap,
+    PreLine,
+    BreakSpaces,
+}
+impl Ws {
+    fn preserving(self) -> bool {
+        matches!(self, Ws::Pre | Ws::PreWrap | Ws::PreLine | Ws::BreakSpaces)
+    }
+}
+// An element's own `white-space` keyword — None where its longhands make a combination no keyword names, which keeps the
+// mode it inherits.
+fn own_ws(style: &ComputedValues) -> Option<Ws> {
+    use style::computed_values::text_wrap_mode::T as Wrap;
+    use style::computed_values::white_space_collapse::T as Collapse;
+    let t = style.get_inherited_text();
+    Some(match (t.white_space_collapse, t.text_wrap_mode == Wrap::Wrap) {
+        (Collapse::Collapse, true) => Ws::Normal,
+        (Collapse::Collapse, false) => Ws::Nowrap,
+        (Collapse::Preserve, false) => Ws::Pre,
+        (Collapse::Preserve, true) => Ws::PreWrap,
+        (Collapse::PreserveBreaks, true) => Ws::PreLine,
+        (Collapse::BreakSpaces, true) => Ws::BreakSpaces,
+        _ => return None,
+    })
+}
+// …and the mode in force AT `id`, up its ancestors.
+fn inherited_ws(arena: &RealmArena, id: Option<NodeId>) -> Ws {
+    let mut at = id;
+    while let Some(n) = at {
+        if let Some(ws) = primary_style(arena, n).as_deref().and_then(own_ws) {
+            return ws;
+        }
+        at = arena.get(n).and_then(|d| d.parent);
+    }
+    Ws::Normal
+}
+// Whether a text child of `parent` collapses its white space (the mode in force there keeps none of it).
+pub(crate) fn collapses_white_space(arena: &RealmArena, parent: Option<NodeId>) -> bool {
+    !inherited_ws(arena, parent).preserving()
+}
+// …and whether it collapses its spaces: `pre-line`, which keeps its line feeds, too.
+pub(crate) fn collapses_spaces(arena: &RealmArena, parent: Option<NodeId>) -> bool {
+    let ws = inherited_ws(arena, parent);
+    !ws.preserving() || ws == Ws::PreLine
+}
+// Does `id`'s `visibility` hide it — its own computed one where the engine styles it, else what it `inherited`?
+pub(crate) fn hides_by_visibility(arena: &RealmArena, id: NodeId, inherited: bool) -> bool {
+    use style::computed_values::visibility::T as Visibility;
+    match primary_style(arena, id) {
+        Some(s) => s.get_inherited_box().visibility != Visibility::Visible,
+        None => inherited,
+    }
+}
+fn text_transform(arena: &RealmArena, id: Option<NodeId>) -> TextTransform {
+    id.and_then(|id| primary_style(arena, id)).map_or(TextTransform::none(), |s| s.get_inherited_text().text_transform)
+}
+// (…`at_word`: whether `text` starts a word — none goes on from the text collected before it)
+fn apply_transform(text: Vec<u16>, transform: TextTransform, at_word: bool) -> Vec<u16> {
+    let case = transform & TextTransform::CASE_TRANSFORMS;
+    if case.is_empty() || text.is_empty() {
+        return text;
+    }
+    let s = String::from_utf16_lossy(&text);
+    let out = if case == TextTransform::UPPERCASE {
+        s.to_uppercase()
+    } else if case == TextTransform::LOWERCASE {
+        s.to_lowercase()
+    } else {
+        // (…the first letter of each word, as the layout takes words: `continues_word`)
+        let mut out = String::with_capacity(s.len());
+        let mut at_word = at_word;
+        for c in s.chars() {
+            if at_word && c.is_alphanumeric() {
+                out.extend(c.to_uppercase());
+            } else {
+                out.push(c);
+            }
+            at_word = !continues_word(c);
+        }
+        out
+    };
+    out.encode_utf16().collect()
+}
+
+// `text` as `text-transform` lays it out (CSS Text 3 §2.1): its case changed character by character — each one whose
+// mapping keeps its length in UTF-16 units, so the layout's runs and the DOM's offsets stay one to one (a character
+// whose mapping is longer, `ß` to `SS`, is laid out as it is) — `capitalize` the first letter of each word, a word
+// starting after anything but a letter, a digit, an apostrophe or a low line (`continues_word`; Chrome: `foo-bar` is
+// `Foo-Bar`, `don't` `Don't`, `3rd` `3rd`, `x_y` `X_y`) — `at_word`: whether `text` starts one. None where nothing
+// changes.
+pub(crate) fn case_transformed(text: &[u16], transform: TextTransform, mut at_word: bool) -> Option<Vec<u16>> {
+    let case = transform & TextTransform::CASE_TRANSFORMS;
+    if case.is_empty() || text.is_empty() {
+        return None;
+    }
+    let one = |mut mapped: Box<dyn Iterator<Item = char>>, c: char| match (mapped.next(), mapped.next()) {
+        (Some(m), None) if m.len_utf16() == c.len_utf16() => m,
+        _ => c,
+    };
+    let mut out = Vec::with_capacity(text.len());
+    let mut changed = false;
+    for unit in char::decode_utf16(text.iter().copied()) {
+        let Ok(c) = unit else {
+            out.push(unit.unwrap_err().unpaired_surrogate());
+            at_word = false;
+            continue;
+        };
+        let m = if case == TextTransform::UPPERCASE {
+            one(Box::new(c.to_uppercase()), c)
+        } else if case == TextTransform::LOWERCASE {
+            one(Box::new(c.to_lowercase()), c)
+        } else if at_word && c.is_alphanumeric() {
+            one(Box::new(c.to_uppercase()), c)
+        } else {
+            c
+        };
+        at_word = !continues_word(c);
+        changed |= m != c;
+        let mut pair = [0u16; 2];
+        out.extend_from_slice(m.encode_utf16(&mut pair));
+    }
+    changed.then_some(out)
+}
+
+pub(crate) fn continues_word(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}' | '_')
+}
+
+// The rendered text collection's state, which STREAMS across the walk: whether a collapsible space renders depends on
+// what was emitted before it, across siblings and across nesting.
+struct Walk<'a> {
+    engine: &'a mut StyleEngine,
+    arena: &'a RealmArena,
+    now: f64,
+    root: NodeId,
+    // (…the range it reads, where it reads one: what is outside it none of its text, nor its breaks)
+    clip: Option<((NodeId, u32), (NodeId, u32))>,
+    // (…the tree the range is in: a shadow tree a host in the range renders, whole)
+    clip_root: Option<NodeId>,
+    // (…what a copy reads, where `innerText` reads otherwise: the flat tree, an image's `alt`, no `text-transform`, nothing a
+    // `user-select: none` holds — Chrome and Firefox — whatever range it reads)
+    copy: bool,
+    // (…each element's used `user-select` none, as the copy walk has found it)
+    selectable: rustc_hash::FxHashMap<NodeId, bool>,
+    // Nothing rendered yet: a leading collapsible space is dropped.
+    at_start: bool,
+    // The last thing rendered was a collapsible space.
+    ends_collapsible: bool,
+    // A required break comes before whatever is collected next.
+    break_pending: bool,
+    // Anything at all has been rendered.
+    any_rendered: bool,
+    // What the last collected node produced beyond its text: whether it is only collapsible white space, and the
+    // required line breaks it owes its parent before its content (a block that starts it, through the inlines around it)
+    // and after (one that ends it) — HTML's "required line break count" items, which merge into the parent's own.
+    last_collapsible_only: bool,
+    last_leading: u32,
+    last_owed: u32,
+    // Whether a host's light child renders, and hidden, per slot: 0 not rendered, 1 visible, 2 visibility-hidden.
+    slots: rustc_hash::FxHashMap<NodeId, u8>,
+    // Whether the text collected last ends inside a word, which `capitalize` goes on with (`continues_word`).
+    in_word: bool,
+}
+
+const SPACE: u16 = 0x20;
+const NEWLINE: u16 = 0x0A;
+pub(crate) fn is_collapsible_ws(u: u16) -> bool {
+    matches!(u, 0x20 | 0x09 | 0x0A | 0x0D)
+}
+fn is_js_space(u: u16) -> bool {
+    char::from_u32(u32::from(u)).is_some_and(char::is_whitespace) || u == 0xFEFF
+}
+
+impl Walk<'_> {
+    // A node's rendered text (`collectText`). `hidden`: whether THIS node's `visibility` hides it — a hidden node
+    // contributes its CHILDREN's items and nothing of its own: no text, no `<br>` newline, no required breaks.
+    fn collect(&mut self, id: NodeId, transform: TextTransform, ws: Ws, hidden: bool) -> Vec<u16> {
+        self.last_collapsible_only = true;
+        self.last_leading = 0;
+        self.last_owed = 0;
+        let arena = self.arena;
+        let Some(node) = arena.get(id) else { return Vec::new() };
+        if node.kind == NodeKind::Text {
+            if hidden {
+                return Vec::new();
+            }
+            if self.copy && node.parent.filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, &mut self.selectable)) {
+                return Vec::new();
+            }
+            let Some(((start, from), (end, to))) = self.clip else { return self.text(&node.data, transform, ws) };
+            let (from, to) = (if start == id { from as usize } else { 0 }, if end == id { to as usize } else { node.data.len() });
+            let from = from.min(node.data.len());
+            return self.text(&node.data[from..to.clamp(from, node.data.len())], transform, ws);
+        }
+        if !matches!(node.kind, NodeKind::Element | NodeKind::Document | NodeKind::Fragment) {
+            return Vec::new();
+        }
+        let (mut transform, mut ws) = (transform, ws);
+        if node.kind == NodeKind::Element {
+            if !generates_text_box(self.engine, arena, id, node, self.now) {
+                return Vec::new();
+            }
+            // (…a textarea's content is its VALUE, no rendered text of an ancestor's — asked about itself, it is)
+            if tag(node) == "textarea" && id != self.root {
+                return Vec::new();
+            }
+            // (…an image a copy takes as its `alt`, Chrome and Firefox)
+            // (…what none of is selectable left out: its text — a descendant that makes itself selectable walked to)
+            if self.copy && unselectable(arena, id, &mut self.selectable) && !has_selectable_descendant(arena, id) {
+                return Vec::new();
+            }
+            if self.copy && tag(node) == "img" && !hidden {
+                if let Some(alt) = node.plain_attr_units("alt").filter(|a| !a.is_empty()) {
+                    self.last_collapsible_only = false;
+                    self.any_rendered = true;
+                    self.ends_collapsible = false;
+                    return alt.to_vec();
+                }
+            }
+            if tag(node) == "br" {
+                // (…a `display: contents` one is no break: `aa<br>bb` is one line)
+                if id == self.root || hidden || !generates_box(arena, id) {
+                    return Vec::new();
+                }
+                self.last_collapsible_only = false;
+                self.any_rendered = true;
+                self.in_word = false;
+                return vec![NEWLINE];
+            }
+            let style = primary_style(arena, id);
+            if let Some(s) = &style {
+                transform = s.get_inherited_text().text_transform;
+                ws = own_ws(s).unwrap_or(ws);
+                // (…a box that is no plain inline one — a block, a cell, an atomic inline, a float, an out-of-flow one —
+                // starts a word: Chrome's `<li>foo</li><li>bar</li>` capitalized is "Foo\nBar", and an inline-block's "X"
+                // in `foo<span style="display:inline-block">x</span>bar` too, the "bar" after it going on with it)
+                let b = s.get_box();
+                let d = b.clone_display();
+                let plain_inline = d.is_contents() || (matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow));
+                let positioned = matches!(b.clone_position(), style::computed_values::position::T::Absolute | style::computed_values::position::T::Fixed);
+                if !plain_inline || positioned || b.clone_float() != style::computed_values::float::T::None {
+                    self.in_word = false;
+                }
+            }
+            if tag(node) == "details" && node.plain_attr("open").is_none() {
+                // (…a closed one renders its `<summary>` alone)
+                let mut out = Vec::new();
+                for &c in &node.children {
+                    if arena.get(c).is_some_and(|c| c.kind == NodeKind::Element && tag(c) == "summary") {
+                        let h = hides_by_visibility(arena, c, hidden);
+                        out.extend(self.collect(c, transform, ws, h));
+                    }
+                }
+                return out;
+            }
+        }
+        let flex_context = node.kind == NodeKind::Element && primary_style(arena, id).is_some_and(|s| {
+            matches!(s.get_box().clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid)
+        });
+        // (…a copy's the flat tree: a host's shadow tree with what its slots take — Chrome, Firefox — where `innerText` reads
+        // the node tree, a host's light children through the slots they are assigned to)
+        let flat = self.copy;
+        let host_root = node.shadow_root.filter(|_| node.kind == NodeKind::Element && !flat);
+        let kids = if flat { crate::geometry::flat_children(arena, node) } else { &node.children[..] };
+        let mut out: Vec<u16> = Vec::new();
+        // Required line breaks are PENDING until something is written after them: they merge (consecutive
+        // requirements collapse to the largest), and collapsible white space next to one renders nothing.
+        let mut pending = 0u32;
+        // (…and those owed before anything is written here, which are the parent's to put in front of it)
+        let mut leading = 0u32;
+        let mut collapsible_only = true;
+        for &c in kids {
+            let Some(cn) = arena.get(c) else { continue };
+            if self.clip.is_some_and(|clip| !intersects(arena, c, clip, self.clip_root)) {
+                continue;
+            }
+            let mut inherited = hidden;
+            // (…a HOST renders its light children only through the slots they are assigned to)
+            if let Some(root) = host_root {
+                let state = cn.assigned_slot.map_or(0, |slot| self.slot_state(slot, root, hidden));
+                if state == 0 {
+                    continue;
+                }
+                inherited = state == 2;
+            }
+            let ws_only = cn.kind == NodeKind::Text && cn.data.iter().all(|&u| is_js_space(u));
+            // (…no anonymous flex item is made for white space between items, and the table structure holds none — text the
+            // DOM put there that is not white space is wrapped in an anonymous cell and renders)
+            if ws_only && (flex_context || (node.kind == NodeKind::Element && TABLE_STRUCTURE_TAGS.contains(&tag(node)))) {
+                continue;
+            }
+            let space_before = self.ends_collapsible;
+            // (…a required break SEPARATES: with nothing rendered in front of it there is nothing to separate)
+            let rendered_before = self.any_rendered;
+            if pending > 0 {
+                self.break_pending = true;
+            }
+            let is_element = cn.kind == NodeKind::Element;
+            let c_hidden = if is_element { hides_by_visibility(arena, c, inherited) } else { inherited };
+            let part = self.collect(c, transform, ws, c_hidden);
+            let (part_leading, part_owed) = (self.last_leading, self.last_owed);
+            let part_collapsible = self.last_collapsible_only;
+            let part_ends_collapsible = self.ends_collapsible;
+            let is_cell = is_element && CELL_TAGS.contains(&tag(cn));
+            // (…an atomic inline separates the white space around it, though it contributes no text)
+            // (…and ends a word: Chrome's `foo<img>bar` capitalized is "FooBar")
+            if is_element && ATOMIC_INLINE_TAGS.contains(&tag(cn)) && generates_text_box(self.engine, arena, c, cn, self.now) {
+                self.ends_collapsible = false;
+                self.at_start = false;
+                self.break_pending = false;
+                self.in_word = false;
+            }
+            // (…a cell whose content holds a block acts as one at the row's level: breaks before AND after it)
+            let cell_with_block = is_cell && part_owed > 0;
+            // (…a block by its used `display` — block-level or `table-caption`, HTML's innerText — whatever its tag: a
+            // `<span style="display:block">` is, a `<div style="display:inline">` is not (Chrome); a `<p>` whatever its
+            // display (HTML: two breaks); the table's row groups and rows by their tags, their rows' line breaks this walk's
+            // approximation; and a `<br>` that is no line break — block-level, floated, absolutely positioned — is one)
+            let is_block = is_element
+                && !c_hidden
+                && (block_display(arena, c)
+                    || matches!(tag(cn), "p" | "tbody" | "thead" | "tfoot" | "tr")
+                    || flex_context
+                    || cell_with_block
+                    || (tag(cn) == "br" && generates_box(arena, c) && !is_line_break(arena, c)));
+            // (…a block that renders contributes its breaks even with no text — `abc<div></div>def` — but a shadow HOST,
+            // whose tree this walk does not descend, has nothing to put between them)
+            // (…nor an inline whose content owes nothing either side: `abc<span><div></div></span>def` breaks)
+            let owes = !is_cell && (part_leading > 0 || part_owed > 0);
+            if part.is_empty() && !is_cell && !owes && !(is_block && cn.shadow_root.is_none() && generates_text_box(self.engine, arena, c, cn, self.now)) {
+                continue;
+            }
+            // (…a `<p>` asks for TWO breaks whatever its display, and a cell passes on what its content asked for)
+            let breaks = if is_element && tag(cn) == "p" { 2 } else if is_cell { part_owed.max(1) } else { 1 };
+            // (…what the child owes before its content — its own block-ness, and a block starting it through an inline —
+            // goes in front of it here, or, nothing written here yet, before this node's content in its parent's)
+            let before = if is_block { breaks.max(part_leading) } else if is_cell { 0 } else { part_leading };
+            if out.is_empty() {
+                leading = leading.max(before);
+            } else {
+                pending = pending.max(before);
+            }
+            if !part.is_empty() && !(pending > 0 && part_collapsible) {
+                if pending > 0 {
+                    if space_before && out.last() == Some(&SPACE) {
+                        out.pop();
+                    }
+                    if rendered_before {
+                        out.extend(std::iter::repeat_n(NEWLINE, pending as usize));
+                        self.ends_collapsible = true;
+                        self.any_rendered = true;
+                    }
+                    pending = 0;
+                    self.at_start = false;
+                    self.break_pending = false;
+                } else if space_before && !part_collapsible && part.first() == Some(&NEWLINE) && out.last() == Some(&SPACE) {
+                    // (…a `<br>` ends a line, and the collapsible space before it renders nothing)
+                    out.pop();
+                }
+                out.extend_from_slice(&part);
+                self.ends_collapsible = part_ends_collapsible;
+                if part.last() == Some(&NEWLINE) {
+                    self.ends_collapsible = true;
+                    self.break_pending = false;
+                }
+                if !part_collapsible {
+                    collapsible_only = false;
+                }
+            }
+            // (…and what it owes after: its own block-ness, and a block ending it through an inline)
+            if is_block {
+                pending = pending.max(breaks);
+            }
+            if !is_cell {
+                pending = pending.max(part_owed);
+            }
+            // (…and cells are separated by a tab; a hidden one adds its children's items and no separator)
+            if is_cell && !c_hidden && has_next_cell(arena, node, c) {
+                if pending > 0 {
+                    if space_before && out.last() == Some(&SPACE) {
+                        out.pop();
+                    }
+                    if rendered_before {
+                        out.extend(std::iter::repeat_n(NEWLINE, pending as usize));
+                    }
+                    pending = 0;
+                    self.at_start = false;
+                    self.break_pending = false;
+                }
+                out.push(0x09);
+                self.any_rendered = true;
+                self.ends_collapsible = false;
+                collapsible_only = false;
+            }
+        }
+        self.last_collapsible_only = collapsible_only;
+        // (…a trailing required break is NOT written: this element's block-ness is the PARENT's business — but a table
+        // shown inline keeps its rows' separators inside it, no line of its own:
+        // `abc<table style="display:inline-table"><tr><td>x</td></tr></table>def` reads "abcxdef", Chrome = Firefox)
+        let inline_table = node.kind == NodeKind::Element && tag(node) == "table" && !block_display(arena, id);
+        (self.last_leading, self.last_owed) = if inline_table { (0, 0) } else { (leading, pending) };
+        out
+    }
+
+    // A text node's contribution: CSS white-space processing per node, streaming across nodes.
+    fn text(&mut self, data: &[u16], transform: TextTransform, ws: Ws) -> Vec<u16> {
+        let preserving = ws.preserving();
+        let collapses_spaces = !preserving || ws == Ws::PreLine;
+        let raw: Vec<u16> = match ws {
+            // (`pre-line` collapses spaces and tabs and keeps its newlines; a space beside one goes with it)
+            Ws::PreLine => {
+                let mut out: Vec<u16> = Vec::with_capacity(data.len());
+                for &u in data {
+                    if matches!(u, 0x20 | 0x09 | 0x0C) {
+                        if out.last() != Some(&SPACE) {
+                            out.push(SPACE);
+                        }
+                    } else if u == NEWLINE {
+                        if out.last() == Some(&SPACE) {
+                            out.pop();
+                        }
+                        out.push(NEWLINE);
+                    } else if out.last() == Some(&SPACE) && out.len() >= 2 && out[out.len() - 2] == NEWLINE {
+                        out.pop();
+                        out.push(u);
+                    } else {
+                        out.push(u);
+                    }
+                }
+                // (…and a space right after a newline at the end too)
+                if out.last() == Some(&SPACE) && out.len() >= 2 && out[out.len() - 2] == NEWLINE {
+                    out.pop();
+                }
+                out
+            }
+            _ if preserving => data.to_vec(),
+            _ => {
+                let mut out: Vec<u16> = Vec::with_capacity(data.len());
+                for &u in data {
+                    if is_collapsible_ws(u) {
+                        if out.last() != Some(&SPACE) {
+                            out.push(SPACE);
+                        }
+                    } else {
+                        out.push(u);
+                    }
+                }
+                out
+            }
+        };
+        // (…a copy's text as the page has it: no `text-transform`, Chrome and Firefox)
+        let mut text = if self.copy { raw } else { apply_transform(raw, transform, !self.in_word) };
+        if let Some(&last) = text.last() {
+            self.in_word = char::from_u32(u32::from(last)).is_some_and(continues_word);
+        }
+        // (…the run that CROSSES nodes: a collapsible space renders nothing after one, after a break, or before anything)
+        if collapses_spaces && text.first() == Some(&SPACE) && (self.at_start || self.ends_collapsible || self.break_pending) {
+            text.remove(0);
+        }
+        self.last_collapsible_only = collapses_spaces
+            && text.iter().all(|&u| matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C))
+            && !(preserving && text.contains(&NEWLINE));
+        if !text.is_empty() {
+            self.at_start = false;
+            self.break_pending = false;
+            if !self.last_collapsible_only {
+                self.any_rendered = true;
+            }
+            self.ends_collapsible = collapses_spaces && text.last() == Some(&SPACE);
+        }
+        text
+    }
+
+    // Whether a host's light child assigned to `slot` renders (0 no; 1 visible; 2 visibility-hidden): the slot asked as far
+    // as its shadow root, once per walk, its `visibility` from the HOST's down the shadow-side ancestors to it.
+    fn slot_state(&mut self, slot: NodeId, root: NodeId, host_hidden: bool) -> u8 {
+        if let Some(&v) = self.slots.get(&slot) {
+            return v;
+        }
+        let v = if !rendered(self.engine, self.arena, slot, true, false, Some(root), self.now) {
+            0
+        } else {
+            let host = self.arena.get(root).and_then(|r| r.host);
+            let mut chain = Vec::new();
+            let mut at = Some(slot);
+            while let Some(n) = at.filter(|&n| Some(n) != host) {
+                chain.push(n);
+                at = crate::geometry::flat_parent(self.arena, n);
+            }
+            let hidden = chain.iter().rev().fold(host_hidden, |h, &n| hides_by_visibility(self.arena, n, h));
+            if hidden { 2 } else { 1 }
+        };
+        self.slots.insert(slot, v);
+        v
+    }
+}
+
+// Does `id` put a required line break either side of its content in its rendered text — its `display` block-level or
+// `table-caption` (HTML's innerText)?
+fn block_display(arena: &RealmArena, id: NodeId) -> bool {
+    primary_style(arena, id).is_some_and(|s| {
+        let d = s.get_box().clone_display();
+        matches!(d.outside(), DisplayOutside::Block) || d == Display::TableCaption
+    })
+}
+// Is `id` block-level — its computed `display` an outer block (a block's edge ends a line)?
+pub(crate) fn is_block_level(arena: &RealmArena, id: NodeId) -> bool {
+    primary_style(arena, id).is_some_and(|s| matches!(s.get_box().clone_display().outside(), DisplayOutside::Block))
+}
+// Is `id` inline-level — its computed `display` an outer inline (no box of a block, a table's part, a flex or grid
+// container's own)? None where it has no style (none rendered).
+pub(crate) fn is_inline_level(arena: &RealmArena, id: NodeId) -> Option<bool> {
+    primary_style(arena, id).map(|s| matches!(s.get_box().clone_display().outside(), DisplayOutside::Inline))
+}
+// Is `id` an ATOMIC inline — an inline-level box laid out as a whole on its line (`inline-block`, `inline-flex`,
+// `inline-grid`, `inline-table`)?
+pub(crate) fn is_atomic_inline(arena: &RealmArena, id: NodeId) -> bool {
+    primary_style(arena, id).is_some_and(|s| {
+        let display = s.get_box().clone_display();
+        matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table)
+    })
+}
+// Does `id` generate a box — anything but `display: contents`?
+fn generates_box(arena: &RealmArena, id: NodeId) -> bool {
+    !primary_style(arena, id).is_some_and(|s| s.get_box().clone_display().is_contents())
+}
+// Is `id` a `<br>` that BREAKS a line — an inline-level one, or a flex or grid item — rather than a block like any other
+// (block-level, floated or absolutely positioned)?
+pub(crate) fn is_line_break(arena: &RealmArena, id: NodeId) -> bool {
+    use style::computed_values::position::T as Position;
+    let Some(style) = primary_style(arena, id) else { return false };
+    let d = style.get_box().clone_display();
+    if d.is_none() || d.is_contents() || matches!(style.get_box().clone_position(), Position::Absolute | Position::Fixed) {
+        return false;
+    }
+    if matches!(d.outside(), DisplayOutside::Inline) {
+        return true;
+    }
+    let mut p = crate::geometry::flat_parent(arena, id);
+    while let Some(at) = p.filter(|&at| primary_style(arena, at).is_some_and(|s| s.get_box().clone_display().is_contents())) {
+        p = crate::geometry::flat_parent(arena, at);
+    }
+    p.and_then(|p| primary_style(arena, p)).is_some_and(|s| matches!(s.get_box().clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid))
+}
+fn has_next_cell(arena: &RealmArena, parent: &NodeData, cell: NodeId) -> bool {
+    parent.children.iter().skip_while(|&&c| c != cell).skip(1).any(|&c| arena.get(c).is_some_and(|n| n.kind == NodeKind::Element && CELL_TAGS.contains(&tag(n))))
+}
+
+// The VISIBLE text of `id` a driver reads (WebDriver's getText): none for a node not rendered or skipped, a textarea's
+// value, else the rendered text collection from `id` under what its parent hands down — its `text-transform`, its
+// `white-space` mode and its `visibility`.
+pub(crate) fn visible_text(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> Vec<u16> {
+    visible_text_in(engine, arena, id, None, false, now)
+}
+// Whether `id`'s used `user-select` is `none` (CSS UI 4 §6.1): its own computed `none`; an `auto` one's the parent's used value
+// — an editable element's `contain` — and an explicit `text`, `all` or `contain` stands. Asked of each element as the walk
+// reaches it, its parent's answer kept (`selectable`), so a deep tree asks each once.
+fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap<NodeId, bool>) -> bool {
+    use style::values::computed::UserSelect;
+    if let Some(&known) = kept.get(&id) {
+        return known;
+    }
+    let own = primary_style(arena, id).map(|s| s.get_ui().clone_user_select());
+    let none = match own {
+        Some(UserSelect::None) => true,
+        Some(UserSelect::Auto) | None => {
+            let editable = arena.get(id).is_some_and(|n| n.contenteditable_state() == Some(true)) || arena.editing_host(id) == Some(id);
+            !editable && arena.parent_of(id).filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, kept))
+        }
+        Some(_) => false,
+    };
+    kept.insert(id, none);
+    none
+}
+// (…whether anything under `id` makes its own `user-select` other than `none`: the walk goes in for it)
+fn has_selectable_descendant(arena: &RealmArena, id: NodeId) -> bool {
+    use style::values::computed::UserSelect;
+    arena.get(id).is_some_and(|n| {
+        n.children.iter().any(|&c| {
+            arena.is_element(c)
+                && (primary_style(arena, c).is_some_and(|s| !matches!(s.get_ui().clone_user_select(), UserSelect::None | UserSelect::Auto)) || arena.get(c).is_some_and(|d| d.contenteditable_state() == Some(true)) || has_selectable_descendant(arena, c))
+        })
+    })
+}
+fn tree_root(arena: &RealmArena, mut id: NodeId) -> NodeId {
+    while let Some(p) = arena.parent_of(id) {
+        id = p;
+    }
+    id
+}
+// (…whether `id` has any of the range in it: all of a tree other than the range's, which a host the range holds renders)
+fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (NodeId, u32)), root: Option<NodeId>) -> bool {
+    let Some(parent) = arena.parent_of(id) else { return true };
+    if root.is_some_and(|r| tree_root(arena, parent) != r) {
+        return true;
+    }
+    let at = arena.child_index(id) as u32;
+    crate::ranges::compare_points(arena, start, (parent, at + 1)) == Some(std::cmp::Ordering::Less)
+        && crate::ranges::compare_points(arena, end, (parent, at)) == Some(std::cmp::Ordering::Greater)
+}
+// The rendered text of what a Range holds — `innerText`'s of the element holding it, read within it: what a copy holds as
+// text/plain (`<p>one</p><p>two</p>` is `one\n\ntwo`, `display: none` nothing; Chrome, Firefox) — a no-break space a plain
+// one, and a space the range starts or ends with kept where the line shows it, between what is before and after the range
+// (`abc |def` selected from the space is ` def`), Chrome and Firefox.
+pub(crate) fn range_text(engine: &mut StyleEngine, arena: &RealmArena, start: (NodeId, u32), end: (NodeId, u32), now: f64) -> Vec<u16> {
+    let common = crate::ranges::common_ancestor(arena, start.0, end.0);
+    let root = if arena.is_element(common) || arena.get(common).is_some_and(|n| n.kind == NodeKind::Document) { common } else { arena.parent_of(common).unwrap_or(common) };
+    if arena.is_element(root) && unselectable(arena, root, &mut rustc_hash::FxHashMap::default()) && !has_selectable_descendant(arena, root) {
+        return Vec::new();
+    }
+    let mut text = visible_text_in(engine, arena, root, Some((start, end)), true, now);
+    for u in text.iter_mut() {
+        if *u == 0xA0 {
+            *u = SPACE;
+        }
+    }
+    let space = |u: u16| matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0xA0);
+    let data = |id: NodeId| arena.get(id).filter(|n| n.kind == NodeKind::Text).map(|n| &n.data[..]);
+    let edge = |(node, offset): (NodeId, u32), forward: bool| -> bool {
+        let Some(d) = data(node) else { return false };
+        let k = (offset as usize).min(d.len());
+        // (…the range's first or last unit a space, and content on its line beyond it, outside the range)
+        let (inside, outside) = if forward { (d[..k].last(), &d[k..]) } else { (d[k..].first(), &d[..k]) };
+        inside.is_some_and(|&u| space(u))
+            && (outside.iter().any(|&u| !space(u)) || crate::editing::line_edge(arena, node, forward) == crate::editing::Edge::Content)
+            && crate::rendered::collapses_white_space(arena, arena.parent_of(node))
+    };
+    if edge(start, false) && text.first() != Some(&SPACE) {
+        text.insert(0, SPACE);
+    }
+    if edge(end, true) && text.last() != Some(&SPACE) {
+        text.push(SPACE);
+    }
+    text
+}
+fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, clip: Option<((NodeId, u32), (NodeId, u32))>, copy: bool, now: f64) -> Vec<u16> {
+    let Some(node) = arena.get(id) else { return Vec::new() };
+    let el = if node.kind == NodeKind::Element { Some(id) } else { node.parent };
+    if el.and_then(|e| arena.get(e)).is_some_and(|e| e.kind == NodeKind::Element) && !rendered(engine, arena, el.unwrap_or(id), true, true, None, now) {
+        return Vec::new();
+    }
+    if node.kind == NodeKind::Element && tag(node) == "textarea" {
+        return arena.raw_value(node).encode_utf16().collect();
+    }
+    let parent = node.parent.filter(|&p| arena.get(p).is_some_and(|n| n.kind == NodeKind::Element));
+    let above = parent.is_some_and(|p| hides_by_visibility(arena, p, false));
+    let hidden = if node.kind == NodeKind::Element { hides_by_visibility(arena, id, above) } else { above };
+    let mut walk = Walk {
+        engine,
+        arena,
+        now,
+        root: id,
+        clip,
+        clip_root: clip.map(|((start, _), _)| tree_root(arena, start)),
+        copy,
+        selectable: rustc_hash::FxHashMap::default(),
+        at_start: true,
+        ends_collapsible: false,
+        break_pending: false,
+        any_rendered: false,
+        last_collapsible_only: true,
+        last_leading: 0,
+        last_owed: 0,
+        slots: rustc_hash::FxHashMap::default(),
+        in_word: false,
+    };
+    let mut out = walk.collect(id, text_transform(arena, parent), inherited_ws(arena, parent), hidden);
+    // (…a collapsible space at the very END renders nothing either)
+    if walk.ends_collapsible && out.last() == Some(&SPACE) {
+        out.pop();
+    }
+    out
+}
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "rendered", rendered_op);
+    crate::dom::register(scope, ns, "visibleText", visible_text_op);
+    crate::dom::register(scope, ns, "innerText", inner_text_op);
+    crate::dom::register(scope, ns, "renderedRangeText", rendered_range_text_op);
+    crate::dom::register(scope, ns, "boxKind", box_kind_op);
+    crate::dom::register(scope, ns, "transparent", transparent_op);
+}
+
+// What box `id` generates by its own computed style, which says so before anything is laid out: `BOX_NONE` none — a
+// `display: none` or `display: contents` element, or one with no style — `BOX_INLINE` a non-replaced inline box, which
+// has no client box, and `BOX_OTHER` any other.
+const BOX_NONE: i32 = 0;
+const BOX_INLINE: i32 = 1;
+const BOX_OTHER: i32 = 2;
+// …and whether that is any box: not `display: none` either, whatever a pass left.
+pub(crate) fn has_own_box(arena: &RealmArena, id: NodeId) -> bool {
+    box_kind(arena, id) != BOX_NONE
+}
+fn box_kind(arena: &RealmArena, id: NodeId) -> i32 {
+    let (Some(style), Some(n)) = (crate::geometry::box_style(arena, id), arena.get(id)) else { return BOX_NONE };
+    let d = style.get_box().walk_display(n.rendering_tag());
+    if d.is_none() || d.is_contents() {
+        BOX_NONE
+    } else if crate::geometry::inline_by_display(arena, id, &style) {
+        BOX_INLINE
+    } else {
+        BOX_OTHER
+    }
+}
+
+// The images restyled content uses that no rendering update has fetched yet, each by the element that uses it
+// (`note_css_images`) — every URL once for the page (`seen`), as a browser's memory cache makes it one fetch — in the
+// order the restyles reached them (the style traversal's, breadth first).
+// (…and the computed URLs it saw last, by identity — every element one declaration styles shares its — kept so no other
+// takes the address: a restyle of many elements under one rule finds them there without hashing the URL)
+#[derive(Default)]
+pub(crate) struct CssImages {
+    owed: Vec<(NodeId, style::servo_arc::Arc<url::Url>)>,
+    seen: std::collections::HashSet<String>,
+    recent: [Option<style::servo_arc::Arc<url::Url>>; 8],
+    next_recent: usize,
+}
+
+impl CssImages {
+    // Whether images a restyle gave a rendered element are owed their fetch at the next rendering update: work the
+    // realm's event loop is to run (timers.rs `realmPending`), on a page with nothing else to step it for.
+    pub(crate) fn owed(&self) -> bool {
+        !self.owed.is_empty()
+    }
+}
+
+// A restyle gave element `id` the values `style` — its own, or (`pseudo`) a `::before` / `::after` box's: the images
+// they use, which a browser fetches at the rendering update that renders them — every `url()` image of the computed
+// `background-image`, `cursor`, `list-style-image` and `content` (a `cross-fade()`'s inputs, an `image-set()`'s
+// selected candidate, no `data:` URL), where it generates a box (no restyle reaches a `display: none` element's
+// subtree; a pseudo-element's box is its `content`) — are owed a fetch, those the page has not fetched yet.
+pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedValues, pseudo: bool) {
+    use style::values::computed::Image;
+    use style::values::generics::counters::{GenericContent, GenericContentItem};
+    fn image_urls<'a>(image: &'a Image, out: &mut Vec<&'a style::servo_arc::Arc<url::Url>>) {
+        match image {
+            Image::Url(u) => {
+                if let Some(url) = u.url().filter(|u| u.scheme() != "data") {
+                    out.push(url);
+                }
+            }
+            Image::CrossFade(fade) => {
+                for e in fade.elements.iter() {
+                    if let style::values::generics::image::CrossFadeImage::Image(i) = &e.image {
+                        image_urls(i, out);
+                    }
+                }
+            }
+            Image::ImageSet(set) => {
+                if let Some(item) = set.items.get(set.selected_index) {
+                    image_urls(&item.image, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let content = &style.get_counters().content;
+    if style.get_box().clone_display().is_none() || (pseudo && !matches!(content, GenericContent::Items(_))) {
+        return;
+    }
+    let mut urls = Vec::new();
+    for image in style.get_background().background_image.0.iter() {
+        image_urls(image, &mut urls);
+    }
+    for cursor in style.get_inherited_ui().cursor.images.iter() {
+        image_urls(&cursor.image, &mut urls);
+    }
+    image_urls(&style.get_list().list_style_image, &mut urls);
+    if let GenericContent::Items(items) = content {
+        for item in items.items.iter() {
+            if let GenericContentItem::Image(image) = item {
+                image_urls(image, &mut urls);
+            }
+        }
+    }
+    if urls.is_empty() {
+        return;
+    }
+    let mut images = arena.css_images.borrow_mut();
+    for url in urls {
+        if images.recent.iter().flatten().any(|r| style::servo_arc::Arc::ptr_eq(r, url)) {
+            continue;
+        }
+        let at = images.next_recent;
+        images.recent[at] = Some(url.clone());
+        images.next_recent = (at + 1) % images.recent.len();
+        if !images.seen.contains(url.as_str()) {
+            images.seen.insert(url.as_str().to_owned());
+            images.owed.push((id, url.clone()));
+        }
+    }
+}
+
+// The images the rendering update fetches — the page styled as it stands, what its restyles left owed
+// (`note_css_images`), in the order the restyles reached them — each `(initiator, url, referrer)`: its Resource Timing
+// initiator (`body` for a `<body background>` attribute's, which the style engine folds into `background-image` as a
+// presentational hint, `css` for every other) and the location of the sheet that declared it, which it is referred by
+// (None for its document: `StyleEngine::image_referrer`). Taken: none is owed after (subresource_obtain.rs
+// `fetchCssImages`).
+pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>) -> Vec<(&'static str, String, Option<String>)> {
+    let owed = with_engine(scope, |engine, arena, now| {
+        engine.flush(arena, now);
+        let owed = std::mem::take(&mut arena.css_images.borrow_mut().owed);
+        owed.into_iter()
+            .map(|(id, url)| {
+                let attr = arena.get(id).filter(|n| n.is_html_named("body")).and_then(|n| n.plain_attr("background"));
+                let body = attr.and_then(|bg| engine.resolve_url(bg.trim())).is_some_and(|bg| bg == url.as_str());
+                let referrer = engine.image_referrer(&url).filter(|r| !r.is_empty()).map(str::to_owned);
+                (if body { "body" } else { "css" }, url.as_str().to_owned(), referrer)
+            })
+            .collect::<Vec<_>>()
+    });
+    // (…none where the realm has no engine to say which: let go of all the same — owed for ever, they would keep its
+    // event loop stepping, `realmPending`)
+    owed.unwrap_or_else(|| {
+        let cid = crate::dom::realm_id(scope);
+        crate::dom::realm(scope, cid).css_images.get_mut().owed.clear();
+        Vec::new()
+    })
+}
+
+// Whether `id` or an element of its flat-tree ancestry has an `opacity` of 0 — what `checkVisibility({opacityProperty})`
+// refuses.
+pub(crate) fn transparent(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
+    std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(arena, n))
+        .take_while(|&n| arena.is_element(n))
+        .any(|n| engine.computed_style(arena, n, None, now).is_some_and(|s| s.get_effects().opacity == 0.0))
+}
+// __dom.transparent(nid) -> `transparent`; undefined where the realm has no style engine.
+fn transparent_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    if let Some(answer) = with_engine(scope, |engine, arena, now| transparent(engine, arena, id, now)) {
+        rv.set_bool(answer);
+    }
+}
+
+// One question asked of the realm's arena and its style engine at the event loop's clock `now`: what it answers, or nothing
+// where the realm has no engine or the engine failed a verification (thrown here).
+pub(crate) fn with_engine<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
+    let cid = crate::dom::realm_id(scope);
+    with_engine_in(scope, cid, ask)
+}
+// …of the realm whose tree `el` is in, the sheets its bindings hold fed to it first (cascade.js
+// `feedStyleEngineSheetsOf`): None where a script was terminated, or that realm has no bindings to feed it.
+pub(crate) fn ask_engine<R>(scope: &mut v8::PinScope<'_, '_>, el: NodeId, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<Option<R>> {
+    let target = crate::dom::node_value(scope, Some(el));
+    crate::dom::call_host_step(scope, "feedStyleEngineSheetsOf", &[target])?;
+    let cid = crate::dom::dom(scope).arena.get(el).map(|n| n.realm)?;
+    Some(with_engine_in(scope, cid, ask))
+}
+// …of realm `cid`, whichever realm's op asks.
+pub(crate) fn with_engine_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
+    let now = crate::dom::dom(scope).arena.timeline_time(cid);
+    let mut answer = None;
+    crate::dom::style_op(scope, cid, |scope| {
+        let d = crate::dom::dom(scope);
+        let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
+        let out = ask(engine, arena, now);
+        let failures = engine.take_verify_failures();
+        if !crate::dom::threw_verify_failures(scope, failures) {
+            answer = Some(out);
+        }
+    });
+    answer
+}
+
+// The generations of a realm that a style read's answer keys on (`Answered`, canvas_state.rs `inherited_rtl`): the
+// settle generation, the rule set's, the style state's, the tree's — the parser's changes too — the layout dirty
+// sequence, and the media's (a viewport resize that flips an `@media` rule moves none of the others).
+pub(crate) const ANSWER_KEY: [usize; 6] = [
+    crate::dom::GEN_SETTLE,
+    crate::dom::GEN_CASCADE,
+    crate::dom::GEN_STYLE_STATE,
+    crate::dom::GEN_TREE,
+    crate::dom::GEN_DIRTY,
+    crate::dom::GEN_MEDIA,
+];
+
+// What a realm's reads asked of its own nodes answered — whether each element is rendered, by the four ways of asking,
+// and each node's visible text and `innerText` — for as long as nothing they read can have moved: the realm's
+// generations (`ANSWER_KEY`), which a change to any of empties. Every used-value `getComputedStyle` read and every
+// geometry read asks whether an element is rendered, and Capybara's `has_text?` polls an unchanged node's text. A
+// node another realm's tree holds is not kept: its realm's generations, not these, say when its answer moves.
+#[derive(Default)]
+pub(crate) struct Answered {
+    key: Option<[u32; 6]>,
+    rendered: FxHashMap<NodeId, [Option<bool>; 4]>,
+    texts: FxHashMap<(NodeId, bool), std::rc::Rc<[u16]>>,
+}
+impl Answered {
+    // The answers of realm `cid` — the one `arena` holds the state of — as its generations stand, where `id` is its own.
+    fn of(arena: &mut RealmArena, cid: i32, id: NodeId) -> Option<&mut Answered> {
+        if arena.get(id)?.realm != cid {
+            return None;
+        }
+        let g = &arena.generations;
+        let key = ANSWER_KEY.map(|w| g.get(w));
+        let answered = &mut arena.answered;
+        if answered.key != Some(key) {
+            answered.key = Some(key);
+            answered.rendered.clear();
+            answered.texts.clear();
+        }
+        Some(answered)
+    }
+}
+
+// __dom.rendered(nid, ignoreVisibility, honourSkips) -> whether the element is rendered (`rendered`), kept
+// (`Answered`); undefined where the realm has no engine.
+fn rendered_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let [ignore_visibility, honour_skips] = [args.get(1).is_true(), args.get(2).is_true()];
+    let cid = crate::dom::realm_id(scope);
+    if let Some(r) = rendered_in(scope, cid, id, ignore_visibility, honour_skips) {
+        rv.set_bool(r);
+    }
+}
+// …of a node of realm `cid`, whichever realm's op asks: kept (`Answered`) for as long as nothing it reads can have
+// moved. None where the realm has no engine.
+pub(crate) fn rendered_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, ignore_visibility: bool, honour_skips: bool) -> Option<bool> {
+    let way = usize::from(ignore_visibility) | usize::from(honour_skips) << 1;
+    if let Some(r) = Answered::of(crate::dom::realm(scope, cid), cid, id).and_then(|a| a.rendered.get(&id)?[way]) {
+        return Some(r);
+    }
+    let r = with_engine_in(scope, cid, |engine, arena, now| rendered(engine, arena, id, ignore_visibility, honour_skips, None, now))?;
+    if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
+        a.rendered.entry(id).or_default()[way] = Some(r);
+    }
+    Some(r)
+}
+
+// A node's text as a read asks it (`inner` its `innerText`, else its visible text), kept (`Answered`) — but a
+// `<textarea>`'s, its value, which changes with no generation moving (cheap: no subtree walk).
+fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Option<std::rc::Rc<[u16]>> {
+    let cid = crate::dom::realm_id(scope);
+    let arena = crate::dom::realm(scope, cid);
+    let textarea = arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && tag(n) == "textarea");
+    if !textarea {
+        if let Some(text) = Answered::of(arena, cid, id).and_then(|a| a.texts.get(&(id, inner)).cloned()) {
+            return Some(text);
+        }
+    }
+    let text: std::rc::Rc<[u16]> = with_engine_in(scope, cid, |engine, arena, now| {
+        // HTML "innerText getter" step 1: an element NOT being rendered — DISPLAY-side hiding (display:none, `hidden`, an
+        // unrendered ancestor), not `visibility: hidden`, which generates boxes — answers its textContent, not the
+        // (empty) rendered text (Avo's date_field_controller reads one inside an inactive tab), up the FLAT tree: a
+        // light child no rendered slot takes is not rendered (Chrome and Firefox: its textContent, "ab", where a
+        // node-tree walk gave the rendered "a").
+        let not_rendered = inner && !textarea && !rendered(engine, arena, id, true, false, None, now);
+        if not_rendered { arena.text_content(id) } else { crate::deep_stack::on_deep_stack(|| visible_text(engine, arena, id, now)) }.into()
+    })?;
+    if !textarea {
+        if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
+            a.texts.insert((id, inner), text.clone());
+        }
+    }
+    Some(text)
+}
+
+// __dom.visibleText(nid) -> the node's visible text (`visible_text`), kept; undefined where the realm has no engine.
+fn visible_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    if let Some(text) = kept_text(scope, id, false) {
+        let s = v8::String::new_from_two_byte(scope, &text, v8::NewStringType::Normal).unwrap();
+        rv.set(s.into());
+    }
+}
+// __dom.innerText(nid) -> the element's `innerText` getter: its textContent where it is not being rendered, else its
+// rendered text — kept; undefined where the realm has no engine.
+fn inner_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    if let Some(text) = kept_text(scope, id, true) {
+        let s = v8::String::new_from_two_byte(scope, &text, v8::NewStringType::Normal).unwrap();
+        rv.set(s.into());
+    }
+}
+
+// __dom.renderedRangeText(startNid, startOffset, endNid, endOffset) -> `range_text`.
+fn rendered_range_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let (Some(start), Some(end)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 2)) else { return };
+    let (from, to) = (args.get(1).uint32_value(scope).unwrap_or(0), args.get(3).uint32_value(scope).unwrap_or(0));
+    if let Some(text) = with_engine(scope, |engine, arena, now| range_text(engine, arena, (start, from), (end, to), now)) {
+        rv.set(crate::dom::utf16_value(scope, &text));
+    }
+}
+
+// __dom.boxKind(nid) -> what box the element generates by its own style (`box_kind`); undefined where the realm has
+// no engine.
+fn box_kind_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    if let Some(kind) = with_engine(scope, |engine, arena, now| {
+        engine.flush(arena, now);
+        box_kind(arena, id)
+    }) {
+        rv.set_int32(kind);
+    }
+}
+

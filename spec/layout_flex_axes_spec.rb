@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/layout_measure'
+require_relative 'support/chrome_figures'
 
 # Which way a flex line RUNS. `flex-direction` names the axes in flow terms — `row` is the inline
 # axis, `column` the block one — and the layout took them physically: `row` ran left-to-right and
@@ -104,5 +105,25 @@ RSpec.describe 'flex axes' do
   # edge — the far physical one.
   it 'puts align-items: start at the cross flow start' do
     expect(axes('writing-mode:vertical-rl;align-items:start')).to eq([[160, 0], [160, 40], [160, 80]])
+  end
+
+  # (The height is the row's inline size, definite where it is the least one too. Chrome and Firefox.)
+  it 'resolves a percentage height in the least height of a vertical row, where its width is asked' do
+    expect_boxes(
+      '<div class="m" style="writing-mode:vertical-lr;display:flex;min-height:50px"><div class="m" style="aspect-ratio:1;height:50%"></div><div class="m" style="width:8px;height:5px"></div></div>' =>
+        [[0, 0, 25, 50], [0, 0, 25, 25], [0, 25, 8, 5]],
+      '<div class="m" style="writing-mode:vertical-lr;display:flex;height:50px"><div class="m" style="aspect-ratio:1;height:50%"></div><div class="m" style="width:8px;height:5px"></div></div>' =>
+        [[0, 0, 25, 50], [0, 0, 25, 25], [0, 25, 8, 5]],
+      '<div class="m" style="writing-mode:vertical-lr;display:flex"><div class="m" style="display:flex;min-height:50px"><div class="m" style="aspect-ratio:1;height:50%"></div><div class="m" style="width:8px;height:5px"></div></div></div>' =>
+        [[0, 0, 25, 50], [0, 0, 25, 50], [0, 0, 25, 25], [0, 25, 8, 5]],
+      '<div class="m" style="writing-mode:vertical-lr;display:flex;min-height:50px"><div class="m" style="aspect-ratio:1;height:50%"></div></div>' =>
+        [[0, 0, 25, 50], [0, 0, 25, 25]],
+      '<div class="m" style="writing-mode:vertical-lr;display:flex;min-height:50px"><canvas class="m" width=20 height=10 style="height:50%"></canvas></div>' =>
+        [[0, 0, 50, 50], [0, 0, 50, 25]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;height:50px"><div class="m" style="flex:1"><canvas class="m" width=20 height=10 style="height:50%"></canvas></div></div>' =>
+        [[0, 0, 20, 50], [0, 0, 20, 50], [0, 0, 50, 25]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;height:50px"><canvas class="m" width=20 height=10 style="flex:1"></canvas></div>' =>
+        [[0, 0, 20, 50], [0, 0, 20, 50]]
+    )
   end
 end

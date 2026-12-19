@@ -112,6 +112,33 @@ RSpec.describe 'scroll into view' do
   # this the driver remembered whatever it was handed, on any element at all, so an
   # `overflow: clip` box reported an offset while its content (correctly) never moved.
   # Every figure is Chrome 137-measured on the same page.
+  # Each scroll box aligns the target in its OWN frame: one under `scale(0.5)` scrolls to the target's offset in its
+  # content, not to where the halved box is drawn — and its alignments follow its writing mode, so an rtl box's
+  # inline `start` is its right edge. (Chrome: 400, and -400 / -350.)
+  it "aligns in each scroll box's own frame and writing mode" do
+    s = session_with(<<~HTML)
+      <!doctype html><html><body style="margin:0">
+        <div id="tr" style="overflow:auto;width:150px;height:100px;border:3px solid;transform:scale(0.5);transform-origin:0 0">
+          <div style="height:400px"></div><div id="t" style="width:40px;height:20px"></div><div style="height:400px"></div>
+        </div>
+        <div id="rt" dir="rtl" style="overflow:auto;width:100px;height:60px">
+          <div style="width:600px;height:20px;position:relative"><i id="r" style="position:absolute;right:400px;width:50px;height:10px"></i></div>
+        </div>
+      </body></html>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const tr = document.getElementById('tr'), rt = document.getElementById('rt'), r = document.getElementById('r');
+        document.getElementById('t').scrollIntoView();
+        const out = [tr.scrollTop];
+        r.scrollIntoView({inline: 'start', block: 'nearest'}); out.push(rt.scrollLeft);
+        rt.scrollLeft = 0; r.scrollIntoView({inline: 'end', block: 'nearest'}); out.push(rt.scrollLeft);
+        return out;
+      })()
+    JS
+    expect(got).to eq([400, -400, -350])
+  end
+
   describe 'where a scroll offset can live' do
     def body_page(head, body)
       session_with("<!DOCTYPE html><html><head><style>body{margin:0}#{head}</style></head><body>#{body}</body></html>")
@@ -169,7 +196,8 @@ RSpec.describe 'scroll into view' do
 
     it 'keeps one on a LISTBOX select, not on a dropdown' do
       # Chrome computes `overflow-x: hidden; overflow-y: scroll` on a `size`d / `multiple` select
-      # and honours `select.scrollTop = 40`. A DROPDOWN scrolls nowhere — its options are not
+      # and honours `select.scrollTop = 40` as far as its rows reach: 17 of four 17px rows in a
+      # three-row box, and 0 of two in four. A DROPDOWN scrolls nowhere — its options are not
       # rendered in the control at all — and Chrome computes `clip` on it, which is not a scroll
       # container: the offset stays 0.
       body = '<select id="list" size="3"><option>1</option><option>2</option><option>3</option><option>4</option></select>' \
@@ -182,7 +210,7 @@ RSpec.describe 'scroll into view' do
           return [e.scrollTop, getComputedStyle(e).overflowY];
         }))()
       JS
-      expect(got).to eq([[40, 'scroll'], [40, 'scroll'], [0, 'clip']])
+      expect(got).to eq([[17, 'scroll'], [0, 'scroll'], [0, 'clip']])
     end
 
     it 'takes a write to a box made scrollable in the same tick' do
@@ -217,6 +245,69 @@ RSpec.describe 'scroll into view' do
         })()
       JS
       expect(got).to eq(['BackCompat', true, 100, 0])
+    end
+
+    # …and that offset IS the viewport's: the body holds none of its own there. Kept on the body, it
+    # scrolled nothing — `scrollY` and every rect stayed put, and a `scrollIntoView` (or the scroll
+    # WebDriver's click runs first) wrote the root's setter, which quirks mode ignores, so a click on a
+    # link below the fold landed outside the viewport. Chrome: 1350 on `scrollY` and `body.scrollTop`
+    # alike after the `scrollIntoView`, 0 on the root.
+    it 'scrolls the VIEWPORT through the body in quirks mode' do
+      s = session_with('<html><body style="margin:0"><div style="height: 2000px"></div><a id="a" href="#">link</a></body></html>')
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const a = document.getElementById('a');
+          a.scrollIntoView();
+          return [scrollY, document.body.scrollTop, document.documentElement.scrollTop, a.getBoundingClientRect().y, innerHeight];
+        })()
+      JS
+      expect(got[0]).to be_positive
+      expect(got[1]).to eq(got[0])
+      expect(got[2]).to eq(0)
+      expect(got[3]).to be_between(0, got[4])  # the link is in the viewport it scrolled
+    end
+
+    # …through every door: the body's own `scrollTo` / `scrollBy` and the window's, which forward to the scrolling
+    # element (Chrome: 400 then 650 on `scrollY` and `body.scrollTop` alike, the root 0; `window.scrollTo(0, 500)`
+    # lands at 500).
+    it 'scrolls the viewport through body.scrollTo / scrollBy and window.scrollTo in quirks mode' do
+      s = session_with('<html><body style="margin:0"><div style="height: 3000px"></div></body></html>')
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const read = () => [scrollY, document.body.scrollTop, document.documentElement.scrollTop];
+          document.body.scrollTo(0, 400);
+          const a = read();
+          document.body.scrollBy(0, 250);
+          const b = read();
+          window.scrollTo(0, 500);
+          return [a, b, read()];
+        })()
+      JS
+      expect(got).to eq([[400, 400, 0], [650, 650, 0], [500, 500, 0]])
+    end
+
+    # …and the body answers the viewport's SIZES there too, so a bottom check `scrollHeight - clientHeight - scrollTop`
+    # is one question (Chrome: `body { margin: 50px }` over 3000px of content reports 3100, the viewport's height for
+    # `clientHeight`); a body with no box leaves nothing to scroll (Chrome: `window.scrollTo(0, 70)` stays at 0).
+    it 'reports the viewport sizes on the body in quirks mode' do
+      s = session_with('<html><body style="margin:50px"><div style="height: 3000px"></div></body></html>')
+      expect(s.evaluate_script('[document.body.scrollHeight, document.body.clientHeight === innerHeight]')).to eq([3100, true])
+      s = session_with('<html><body style="display:none"><div style="height: 3000px"></div></body></html>')
+      expect(s.evaluate_script('(() => { window.scrollTo(0, 70); return scrollY; })()')).to eq(0)
+    end
+
+    # A body that scrolls ITSELF — its own overflow, under a root whose overflow is not `visible` — is no document
+    # scroller: `scrollingElement` is null and the body keeps its own offset (Chrome: null, then 100).
+    it 'has no scrolling element in quirks mode when the body scrolls itself' do
+      s = session_with('<html style="overflow:hidden"><body style="margin:0;overflow:auto;height:300px"><div style="height: 3000px"></div></body></html>')
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const none = document.scrollingElement === null;
+          document.body.scrollTop = 100;
+          return [none, document.body.scrollTop, scrollY];
+        })()
+      JS
+      expect(got).to eq([true, 100, 0])
     end
   end
 end

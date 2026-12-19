@@ -5,9 +5,9 @@ require_relative 'support/session_teardown'
 
 # An ANIMATION is the third place a declaration can come from, beside a rule and a style attribute.
 # The value model always knew that — `getComputedStyle` reported the interpolated value — but the
-# layout gates did not: `declaresLayoutProp` and `mayConstrainSize` ask a rule index and the
+# layout gates did not: a gate like `declaresLayoutProp` asked a rule index and the
 # element's inline map, and a property that only ever appears inside `@keyframes` or in an
-# `element.animate()` frame is in neither. So layout read the STATIC cascade and the two views of
+# `element.animate()` frame was in neither. So layout read the STATIC cascade and the two views of
 # the same element disagreed: an animated `translateX(100px)` reported `matrix(1, 0, 0, 1, 100, 0)`
 # from `getComputedStyle` and an untransformed `getBoundingClientRect`, and an animated
 # `max-width: 40px` laid out at its full width. Adding a rule that matched nothing at all fixed
@@ -59,14 +59,14 @@ RSpec.describe 'a value an animation declares reaches layout' do
         [{ transform: 'translateX(0)' }, { transform: 'translateX(200px)' }],
         { duration: 10000, fill: 'forwards' }
       );
+      a.pause();
       a.currentTime = 5000;
     JS
     expect(computed(s, 'transform')).to eq('matrix(1, 0, 0, 1, 100, 0)')
     expect(rect(s)).to eq([100, 0, 100, 50])
   end
 
-  # Not only `transform`: `mayConstrainSize` is a second gate with the same shape, and a
-  # min/max size an animation declares has to reach the box the same way.
+  # Not only `transform`: a min/max size an animation declares has to reach the box the same way.
   it 'constrains a box by a max-width only an animation declares' do
     s = page_with('@keyframes m { from { max-width: 40px } to { max-width: 40px } }' \
                   '#t { animation: m 10s linear paused }',
@@ -84,6 +84,7 @@ RSpec.describe 'a value an animation declares reaches layout' do
         [{ transform: 'translateX(0)' }, { transform: 'translateX(200px)' }],
         { duration: 10000, fill: 'forwards' }
       );
+      globalThis.__a.pause();
       globalThis.__a.currentTime = 5000;
     JS
     expect(rect(s)).to eq([100, 0, 100, 50])
@@ -95,11 +96,9 @@ RSpec.describe 'a value an animation declares reaches layout' do
   # shape, and they were blind in the same way. A 60px monospace box whose only `white-space: pre`
   # comes from an animation does not wrap.
   #
-  # Against a CONTROL rather than against a number: a line box's height comes from the `hhea`
-  # metrics of whatever face fontconfig resolves `monospace` to, which is not the same face on CI
-  # as on this machine — asserting Chrome's 22px here passed locally and turned CI red. And the
-  # control declares its `white-space` INLINE, because a rule would put the property in the
-  # document-wide index and open the gate for the element under test too.
+  # Against a CONTROL rather than against a number — whether the box wraps is the question, not how
+  # tall its line is — and the control declares its `white-space` INLINE, because a rule would put the
+  # property in the document-wide index and open the gate for the element under test too.
   it 'stops a box wrapping for a white-space only an animation declares' do
     s = page_with('@keyframes ws { from { white-space: pre } to { white-space: pre } }' \
                   '#t, #c, #n { width: 60px; font: 16px monospace }' \
@@ -124,13 +123,15 @@ RSpec.describe 'a value an animation declares reaches layout' do
   end
 
   # Every mutation of an effect is a style change for the element it targets — and for the one it
-  # STOPS targeting. Each figure below is Chrome-measured on the same markup.
+  # STOPS targeting. Each figure below is Chrome-measured on the same markup. (The animations here are
+  # PAUSED where they are measured: time passes for a running one, as in a browser.)
   def midpoint_animation(session, id, to)
     session.execute_script(<<~JS)
       globalThis.__a = document.getElementById(#{id.to_json}).animate(
         [{ transform: 'translateX(0)' }, { transform: 'translateX(#{to})' }],
         { easing: 'cubic-bezier(0,1,1,0)', duration: 1000, delay: -500, fill: 'both' }
       );
+      globalThis.__a.pause();
     JS
   end
 
@@ -185,6 +186,7 @@ RSpec.describe 'a value an animation declares reaches layout' do
       globalThis.__a = document.getElementById('t').animate(
         [{ opacity: '1' }, { opacity: '0' }], { duration: 10000, fill: 'forwards' }
       );
+      globalThis.__a.pause();
       globalThis.__a.currentTime = 5000;
     JS
     expect(rect(s)).to eq([0, 0, 100, 50])

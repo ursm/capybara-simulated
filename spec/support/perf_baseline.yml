@@ -2,11 +2,60 @@
 grid_table:
   counts:
     passes: 3
-    reuse_hit: 200
-    reuse_remeasured: 0
-    reuse_escapingAbs: 0
-    ctx_sweeps: 201
+    rust_passes: 3
+    rust_declines: 0
+    rust_measures_put_back: 1200
+    rust_records_walked: 6015
+    rust_records_spliced: 0
   wall:
-    workload_ms: 318.435
-    calib_ms: 2.785
-    ratio: 114.325
+    workload_ms: 90.347
+    calib_ms: 2.713
+    ratio: 33.305
+shadow_host:
+  counts:
+    passes: 3
+    rust_passes: 3
+    rust_declines: 0
+    rust_measures_put_back: 1201
+    rust_records_walked: 6017
+    rust_records_spliced: 4
+  wall:
+    workload_ms: 87.465
+    calib_ms: 2.704
+    ratio: 32.345
+layout_walk:
+  counts:
+    passes: 3
+    rust_passes: 3
+    rust_declines: 0
+    rust_measures_put_back: 1209
+    rust_records_walked: 6340
+    rust_records_spliced: 650
+  wall:
+    workload_ms: 125.308
+    calib_ms: 2.782
+    ratio: 45.04
+flex_shell:
+  counts:
+    passes: 6
+    rust_passes: 6
+    rust_declines: 0
+    rust_measures_put_back: 2406
+    rust_records_walked: 2124
+    rust_records_spliced: 1500
+  wall:
+    workload_ms: 37.701
+    calib_ms: 2.754
+    ratio: 13.69
+flex_row_shell:
+  counts:
+    passes: 5
+    rust_passes: 5
+    rust_declines: 0
+    rust_measures_put_back: 262
+    rust_records_walked: 3015
+    rust_records_spliced: 12000
+  wall:
+    workload_ms: 78.472
+    calib_ms: 2.761
+    ratio: 28.426

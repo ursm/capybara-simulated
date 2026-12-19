@@ -1,0 +1,434 @@
+// Bringing a box into view — and a driver's scroll of one — which scroll boxes move, and to where: planned over the
+// boxes the last layout left, and then made in order as the boxes' own scrolls are (scroll_boxes.rs `scroll_move`), which
+// queue the events. Each step of a plan is applied while the plan is made, since an inner scroller's move is what carries
+// the target for the outer ones, and the offsets are put back before the moves are made.
+
+use crate::dom::{dom, nid_arg, realm, realm_id, NodeId, RealmArena};
+use crate::geometry::{box_style, edges, flat_parent, inverse_homography, is_fixed, is_table_box, laid, laid_out_box, rendered_box, scroll_range, transform_chain, transformed_rect};
+use crate::walk::Side;
+use crate::layout::CLIP_SCROLLS;
+use crate::scroll_boxes::{scroll_holder, scroll_move};
+use crate::walk_ops::lay_out_realm;
+
+// Where a box is aligned in a scrollport along one axis (`ScrollIntoViewOptions`' `block` / `inline`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Align {
+    Start,
+    Center,
+    End,
+    Nearest,
+}
+impl Align {
+    // …by a `ScrollLogicalPosition`'s name, or one the driver's `scroll_to` aligns by.
+    fn named(name: &str) -> Align {
+        match name {
+            "center" => Align::Center,
+            "end" => Align::End,
+            "nearest" => Align::Nearest,
+            _ => Align::Start,
+        }
+    }
+}
+
+// The plan for CSSOM View §12.4's `scrollIntoView`: for EVERY ancestor scrolling box, innermost outwards — the
+// viewport the last of them — the move that aligns `id`'s border box, grown by its `scroll-margin`, as `block` and
+// `inline` ask, clamped to the box's range. Empty for an element with no box (§12.4 stops there: running the alignment
+// against a zero rect scrolled the page toward its top) or a fixed one, which no scroller moves; and none past a fixed
+// ancestor, which carries `id` with it — scrolling what lies outside it would move the page under it, and the target
+// not at all.
+fn cssom_plan(arena: &mut RealmArena, id: NodeId, block: Align, inline: Align) -> Vec<(NodeId, [f64; 2])> {
+    let root = arena.layout_root;
+    if rendered_box(arena, id).is_none() || Some(id) != root && arena.get(id).and_then(|n| laid(arena, n)).is_some_and(is_fixed) {
+        return Vec::new();
+    }
+    // (…the box scrolled to is the border box grown by the gap a page asks to be left around it — how a site with a
+    // fixed header keeps an anchor from landing under it)
+    let margin = box_style(arena, id).map_or([0.0; 4], |s| {
+        let m = s.get_margin();
+        [m.clone_scroll_margin_top(), m.clone_scroll_margin_right(), m.clone_scroll_margin_bottom(), m.clone_scroll_margin_left()].map(|l| f64::from(l.px()))
+    });
+    let start = if Some(id) == root { root } else { flat_parent(arena, id) };
+    align_through(arena, start, |arena| rendered_box(arena, id), margin, block, inline).0
+}
+// …and for a box in the document of the navigable `container` holds — `rect`, in that document's viewport — the
+// container's document's part of it: its scrolling boxes from the container's out (CSSOM View "scroll a target into
+// view": "for each ancestor element or viewport that establishes a scrolling box", the documents of ancestor navigables
+// among them), the box carried by each, and where it is in this document's viewport once they moved.
+fn frame_plan(arena: &mut RealmArena, container: NodeId, rect: [f64; 4], block: Align, inline: Align) -> (Vec<(NodeId, [f64; 2])>, Option<[f64; 4]>) {
+    let in_viewport = |arena: &RealmArena| {
+        let [x, y, ..] = rendered_box(arena, container)?;
+        let e = edges(arena, container).unwrap_or([0.0; 12]);
+        Some([x + e[7] + e[3] + rect[0], y + e[4] + e[0] + rect[1], rect[2], rect[3]])
+    };
+    align_through(arena, Some(container), in_viewport, [0.0; 4], block, inline)
+}
+// The moves of every scrolling box from `start` out — the viewport the last — that align the target box (`target`: where
+// it is in the viewport as the boxes stand), grown by `margin`, as `block` and `inline` ask; none past a fixed box, which
+// carries it; and where the target is once they moved.
+fn align_through(
+    arena: &mut RealmArena,
+    start: Option<NodeId>,
+    target: impl Fn(&RealmArena) -> Option<[f64; 4]>,
+    margin: [f64; 4],
+    block: Align,
+    inline: Align,
+) -> (Vec<(NodeId, [f64; 2])>, Option<[f64; 4]>) {
+    let root = arena.layout_root;
+    let [top, right, bottom, left] = margin;
+    let mut plan = Plan::default();
+    let mut at = start;
+    while let Some(p) = at {
+        let is_root = Some(p) == root;
+        let pb = arena.get(p).and_then(|n| laid(arena, n)).copied();
+        if is_root || pb.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
+            if let (Some(port), Some([x, y, w, h])) = (scrollport(arena, p, is_root), target(arena).and_then(|r| rect_in(arena, r, p))) {
+                let [ax, ay] = physical(arena, p, block, inline);
+                let dy = align_delta(y - top - port[1], h + top + bottom, port[3], ay);
+                let dx = align_delta(x - left - port[0], w + left + right, port[2], ax);
+                if dx != 0.0 || dy != 0.0 {
+                    plan.step(arena, p, [dx, dy]);
+                }
+            }
+            if is_root {
+                break;
+            }
+        }
+        if pb.is_some_and(|b| is_fixed(&b)) {
+            break;
+        }
+        at = flat_parent(arena, p);
+    }
+    let landed = target(arena);
+    (plan.done(arena), landed)
+}
+
+// The plan a driver's interaction runs first (Blink's `scrollIntoViewIfNeeded`, CDP `DOM.scrollIntoViewIfNeeded`, which
+// Cuprite and Playwright click through, and ChromeDriver's element click): every scroll box from the innermost out that
+// `id` does not fully show in — the viewport the last — moved by `delta_if_needed`, and none it does. A gratuitous
+// scroll moves the page out from under the rest of a test, and fires `scroll` at every ancestor an editor or a virtual
+// scroller reacts to; but one that shows only PART of it is moved, `overflow: hidden` included (Chrome 158 through
+// ChromeDriver and CDP alike: a 100px-wide block 80px into a 100px `overflow: hidden` box scrolls it to 80 and clicks
+// the block's centre).
+fn if_needed_plan(arena: &mut RealmArena, id: NodeId, nearest: bool) -> Vec<(NodeId, [f64; 2])> {
+    let root = arena.layout_root;
+    let [vw, vh] = arena.viewport;
+    if rendered_box(arena, id).is_none() {
+        return Vec::new();
+    }
+    let mut plan = Plan::default();
+    let mut at = Some(id);
+    while let Some(p) = at {
+        at = flat_parent(arena, p);
+        let is_root = Some(p) == root;
+        let scrolls = arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
+        if !is_root && !(p != id && scrolls) {
+            continue;
+        }
+        let visible = if is_root { Some([0.0, 0.0, vw, vh]) } else { laid_out_box(arena, p) };
+        let (Some([vx, vy, vw, vh]), Some([x, y, w, h])) = (visible, box_in(arena, id, p)) else { continue };
+        // (…already fully showing in THIS box: left alone, the one case Blink's `IfNeeded` does nothing for)
+        if fits_within(x - vx, w, vw) && fits_within(y - vy, h, vh) {
+            continue;
+        }
+        let dx = delta_if_needed(x - vx, w, vw, nearest);
+        let dy = delta_if_needed(y - vy, h, vh, nearest);
+        if dx != 0.0 || dy != 0.0 {
+            plan.step(arena, p, [dx, dy]);
+        }
+    }
+    plan.done(arena)
+}
+
+// The scrollport `p` aligns against, `[x, y, w, h]` in viewport coordinates: the viewport for the root, else its PADDING
+// box — borders neither scroll nor count toward the span (Chrome aligns `end` against `top + clientHeight`) — where the
+// page's scrolling put it, untransformed, as the clip is and as its client box is.
+fn scrollport(arena: &RealmArena, p: NodeId, is_root: bool) -> Option<[f64; 4]> {
+    if is_root {
+        let [w, h] = arena.viewport;
+        return Some([0.0, 0.0, w, h]);
+    }
+    let [x, y, w, h] = laid_out_box(arena, p)?;
+    let e = edges(arena, p).unwrap_or([0.0; 12]);
+    // (…the CLIENT box: a table's is its border box, its borders sitting in its grid)
+    let table = box_style(arena, p).is_some_and(|s| is_table_box(arena, p, &s));
+    let [cw, ch] = if table { [w, h] } else { [(w - e[5] - e[7]).max(0.0), (h - e[4] - e[6]).max(0.0)] };
+    Some([x + e[7], y + e[4], cw, ch])
+}
+
+// A plan as it is made: where each box it moved goes, and where each was — held only until it is put back.
+#[derive(Default)]
+struct Plan {
+    moves: Vec<(NodeId, [f64; 2])>,
+    was: Vec<(NodeId, [f64; 2])>,
+}
+impl Plan {
+    // Move `p` by `delta`, clamped to its range — applied now, so the boxes outside it see it.
+    fn step(&mut self, arena: &mut RealmArena, p: NodeId, delta: [f64; 2]) {
+        let Some(was) = arena.get(p).map(|n| n.scroll) else { return };
+        let to = match scroll_range(arena, p) {
+            Some(range) => [0, 1].map(|a| (was[a] + delta[a]).clamp(range[a][0], range[a][1])),
+            None => [was[0] + delta[0], was[1] + delta[1]],
+        };
+        // (…a box its range holds where it is — one that clips without scrolling, `overflow: hidden` on content that
+        // fits — is no move: nothing of the page's is touched, not even the generation a scroll moves)
+        if to == was {
+            return;
+        }
+        self.was.push((p, was));
+        self.moves.push((p, to));
+        set_scroll(arena, p, to);
+    }
+    // …and answered with every offset it moved put back as it was: the moves are then made (`make`), which compares
+    // against what a box has now and queues the events.
+    fn done(self, arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
+        for &(p, was) in self.was.iter().rev() {
+            set_scroll(arena, p, was);
+        }
+        self.moves
+    }
+}
+
+fn set_scroll(arena: &mut RealmArena, p: NodeId, to: [f64; 2]) {
+    arena.scrolled();
+    if let Some(node) = arena.get_mut_quietly(p) {
+        node.scroll = to;
+    }
+}
+
+// `id`'s border box in `p`'s own coordinates — the frame its scrollport and its offsets are in: the box the page
+// measures, mapped back through every transform on `p`'s way to the viewport (Chrome scrolls a `scale(0.5)` scroller
+// to the target's offset in its content, 400, not to where the halved box is drawn, 198.5). None where a transform
+// flattens it, and nothing maps back.
+fn box_in(arena: &RealmArena, id: NodeId, p: NodeId) -> Option<[f64; 4]> {
+    rect_in(arena, rendered_box(arena, id)?, p)
+}
+// …a rect of the viewport's so.
+fn rect_in(arena: &RealmArena, r: [f64; 4], p: NodeId) -> Option<[f64; 4]> {
+    match transform_chain(arena, p) {
+        Some(m) => Some(transformed_rect(&inverse_homography(&m)?, r)),
+        None => Some(r),
+    }
+}
+
+// `block` and `inline` as the alignments on `p`'s physical axes, `[x, y]` (CSSOM View §12.3 reads them in the scroll
+// box's writing mode): a vertical mode's block axis is the horizontal one, and an axis whose start is its right or
+// bottom edge — an rtl inline axis, a `vertical-rl` block axis — has its start and end the other way about.
+fn physical(arena: &RealmArena, p: NodeId, block: Align, inline: Align) -> [Align; 2] {
+    let Some(style) = box_style(arena, p) else { return [inline, block] };
+    let [block_start, _, inline_start, _] = crate::walk::flow_sides(&style);
+    let flip = |a: Align, far: bool| match (a, far) {
+        (Align::Start, true) => Align::End,
+        (Align::End, true) => Align::Start,
+        _ => a,
+    };
+    if matches!(block_start, Side::Left | Side::Right) {
+        [flip(block, block_start == Side::Right), flip(inline, inline_start == Side::Bottom)]
+    } else {
+        [flip(inline, inline_start == Side::Right), flip(block, block_start == Side::Bottom)]
+    }
+}
+
+// CSSOM View §12.3 for one axis: how far the scroller must move so a box at `pos` (scrollport-relative) of length `size`
+// sits where `align` asks in a `visible`-long scrollport. `nearest` is the one that may not move: not while the box
+// fully fits, else the least move to the closer edge — crossing over for a box LONGER than the port, where a start edge
+// sticking out aligns the END edge (the minimal move, since the long box covers the port either way).
+fn align_delta(pos: f64, size: f64, visible: f64, align: Align) -> f64 {
+    match align {
+        Align::Center => pos - (visible - size) / 2.0,
+        Align::End => (pos + size) - visible,
+        Align::Start => pos,
+        Align::Nearest if fits_within(pos, size, visible) => 0.0,
+        Align::Nearest if pos < 0.0 => if size > visible { (pos + size) - visible } else { pos },
+        Align::Nearest => if size > visible { pos } else { (pos + size) - visible },
+    }
+}
+
+// Blink's `ScrollAlignment::CenterIfNeeded` for one axis, each branch measured against Chrome 151: FULLY SHOWN — inside
+// the port, or covering it — moves nothing; PARTIALLY shown moves the least to the closer edge (a 1000px panel 100px
+// down a 681px viewport lands at 100); ENTIRELY out of view is CENTRED, rounded to a whole pixel as Blink keeps a scroll
+// offset, half up (1549 for the 1548.5 the centre works out to, from above and from below alike). `nearest` takes the
+// least move in every case, as Selenium's element-click does.
+fn delta_if_needed(pos: f64, size: f64, visible: f64, nearest: bool) -> f64 {
+    if fits_within(pos, size, visible) {
+        return 0.0;
+    }
+    let least = if pos < 0.0 || size > visible { pos } else { (pos + size) - visible };
+    if nearest || (pos < visible && pos + size > 0.0) {
+        return least;
+    }
+    crate::walk::js_round(pos - (visible - size) / 2.0)
+}
+
+// Is a box at `pos` of length `size` fully shown in a `visible`-long port — inside it, or covering it?
+fn fits_within(pos: f64, size: f64, visible: f64) -> bool {
+    (pos >= 0.0 && pos + size <= visible) || (pos <= 0.0 && pos + size >= visible)
+}
+
+// How a driver scrolls the box an element's scroll moves (Capybara's `scroll_to` and `scroll_to(:current, offset:)`): to
+// a point, by an offset from where it is, or to a keyword's place on the block axis — its top, its bottom, its middle —
+// the inline axis staying.
+enum DriverScroll {
+    To([f64; 2]),
+    By([f64; 2]),
+    Top,
+    Bottom,
+    Center,
+}
+
+// The move a driver's scroll of `id` makes: of the box that keeps its offset (scroll_boxes.rs `scroll_holder`) — the
+// VIEWPORT's, kept on the root, for the document's scrolling element; none for the root in quirks mode, where a real
+// driver's `scrollTo` on `<html>` moves nothing (which is why Capybara's `scroll_to` takes `quirks: true` to aim at the
+// body); `id`'s own for any other element, as a real driver's `body.scrollTo()` in standards mode moves the body alone —
+// the bottom the far end of its range, where `scroll_to(:bottom)` goes.
+fn driver_scroll(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, how: DriverScroll) {
+    if lay_out_realm(scope, cid).is_err() {
+        return;
+    }
+    let doc = crate::dom::node_document(scope, id);
+    let planned = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+        let p = scroll_holder(engine, arena, id, arena.document_mode(doc).0, now)?;
+        let at = arena.get(p)?.scroll;
+        let end = scroll_range(arena, p).map_or(0.0, |r| r[1][1]);
+        let to = match how {
+            DriverScroll::To(to) => to,
+            DriverScroll::By(by) => [at[0] + by[0], at[1] + by[1]],
+            DriverScroll::Top => [at[0], 0.0],
+            DriverScroll::Bottom => [at[0], end],
+            DriverScroll::Center => [at[0], end / 2.0],
+        };
+        Some((p, to))
+    });
+    if let Some((p, to)) = planned.flatten() {
+        scroll_move(scope, cid, p, to.map(Some));
+    }
+}
+
+// The moves of a plan made, innermost first, each queuing its box's scroll events: whether any box moved.
+fn make(scope: &mut v8::PinScope<'_, '_>, cid: i32, moves: Vec<(NodeId, [f64; 2])>) -> bool {
+    moves.into_iter().fold(false, |moved, (p, to)| scroll_move(scope, cid, p, to.map(Some)) || moved)
+}
+
+// CSSOM View §12.4: `id`, of realm `cid`'s document, scrolled into view. The alignment runs for EVERY ancestor scrolling
+// box, innermost outwards — the document's scroller is only the outermost of them. The chain is what makes a row inside a
+// modal's `overflow: auto` body reachable at all: aligning only the document moved the PAGE under the modal and left the
+// row exactly as clipped as before (Discourse's edit-categories modal pages in more rows only once its last row is fully
+// visible to an IntersectionObserver). Capybara's `scroll_to(element, align:)` is the same — the real drivers it stands in
+// for run literally `element.scrollIntoView(...)`.
+// …And on out through the documents of the navigables this one's is in, to the first not of its origin ("If the Document
+// associated with the element is not same origin with the Document associated with the scrolling box, terminate these
+// steps"): each with the box where it then is in the last one's viewport (`frame_plan`).
+pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, block: Align, inline: Align) {
+    if lay_out_realm(scope, cid).is_err() {
+        return;
+    }
+    let plan = cssom_plan(realm(scope, cid), id, block, inline);
+    make(scope, cid, plan);
+    let mut inner = cid;
+    let mut target = rendered_box(realm(scope, cid), id);
+    while let Some(rect) = target {
+        let arena = &dom(scope).arena;
+        let Some(container) = arena.live_container(inner) else { return };
+        let Some(outer) = arena.get(container).map(|n| n.realm).filter(|&outer| outer != inner) else { return };
+        if !crate::realm_location::same_origin(scope, cid, outer) || lay_out_realm(scope, outer).is_err() {
+            return;
+        }
+        let plan;
+        (plan, target) = frame_plan(realm(scope, outer), container, rect, block, inline);
+        make(scope, outer, plan);
+        inner = outer;
+    }
+}
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "scrollIntoView", scroll_into_view_op);
+    crate::dom::register(scope, ns, "scrollIntoViewIfNeeded", scroll_if_needed_op);
+    crate::dom::register(scope, ns, "driverScrollBy", driver_scroll_by_op);
+    crate::dom::register(scope, ns, "driverScrollTo", driver_scroll_to_op);
+    crate::dom::register(scope, ns, "revealCaret", reveal_caret_op);
+}
+
+// __dom.scrollIntoView(nid, block, inline) — `scroll_into_view`, aligned by the `ScrollLogicalPosition`s named.
+fn scroll_into_view_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let [block, inline] = [1, 2].map(|i| Align::named(&args.get(i).to_rust_string_lossy(scope)));
+    let cid = realm_id(scope);
+    scroll_into_view(scope, cid, id, block, inline);
+}
+
+// __dom.scrollIntoViewIfNeeded(nid, nearest) -> whether it scrolled: `nid` brought into view if it isn't (`if_needed_plan`)
+// — what every driver does before interacting with an element, centring one entirely out of view (Avo's `tabs_spec` needs
+// the 921 that centring gives: the least move left a lazy `<turbo-frame>` 24px below the fold), or (`nearest`) by the
+// least move. Only when needed: a gratuitous scroll would move the page out from under the rest of the test, and fire
+// `scroll` at every ancestor an editor reacts to (it hung Avo's ACE-backed code field).
+fn scroll_if_needed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
+    let cid = realm_id(scope);
+    rv.set_bool(scroll_if_needed(scope, cid, id, args.get(1).is_true()));
+}
+pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, nearest: bool) -> bool {
+    if lay_out_realm(scope, cid).is_err() {
+        return false;
+    }
+    let plan = if_needed_plan(realm(scope, cid), id, nearest);
+    make(scope, cid, plan)
+}
+
+// The move that shows a caret at `rect` (in the viewport) in `root` — a textarea, an editing host that scrolls — as an
+// editor follows its caret: the least move along the block axis that holds the caret's box in its scrollport (`nearest`,
+// Chrome: a 16px font's caret on 20px lines, 21 and then 41; a caret taller than the scrollport moved as `nearest`
+// moves a box larger than it); none where `root` is no scroll container or its scrollport has no height. The
+// rect mapped into `root`'s own frame, as `box_in` maps a target's: a transformed editor scrolls by its content.
+fn caret_reveal_plan(arena: &mut RealmArena, root: NodeId, rect: [f64; 4]) -> Vec<(NodeId, [f64; 2])> {
+    if !arena.get(root).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
+        return Vec::new();
+    }
+    let Some([_, top, _, height]) = scrollport(arena, root, false).filter(|p| p[3] > 0.0) else { return Vec::new() };
+    let Some(rect) = rect_in(arena, rect, root) else { return Vec::new() };
+    let dy = align_delta(rect[1] - top, rect[3], height, Align::Nearest);
+    let mut plan = Plan::default();
+    if dy != 0.0 {
+        plan.step(arena, root, [0.0, dy]);
+    }
+    plan.done(arena)
+}
+// __dom.revealCaret(rootNid, nid, offset): the caret at (`nid`, `offset`) — its rect as the text geometry has it, the box of
+// what is there where the text has none (text_geometry.rs `caret_rect_of`) — shown in `rootNid` (`caret_reveal_plan`).
+fn reveal_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let (Some(root), Some(node)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
+    let offset = args.get(2).uint32_value(scope).unwrap_or(0);
+    if crate::walk_ops::lay_out_text(scope, cid).is_err() {
+        return;
+    }
+    let Some(rect) = crate::text_geometry::caret_rect_of(scope, cid, node, offset, false, true) else { return };
+    let plan = caret_reveal_plan(realm(scope, cid), root, rect);
+    make(scope, cid, plan);
+}
+
+// __dom.driverScrollBy(nid, dx, dy): Capybara's `scroll_to(:current, offset: [dx, dy])`.
+fn driver_scroll_by_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let by = point_arg(scope, &args, 1);
+    let cid = realm_id(scope);
+    driver_scroll(scope, cid, id, DriverScroll::By(by));
+}
+// __dom.driverScrollTo(nid, position, x, y): Capybara's `scroll_to` of an element to a point, or (`x` and `y` null) to the
+// place named — `top`, `bottom`, `center`: none for another.
+fn driver_scroll_to_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let how = if args.get(2).is_null_or_undefined() && args.get(3).is_null_or_undefined() {
+        match args.get(1).to_rust_string_lossy(scope).as_str() {
+            "top" => DriverScroll::Top,
+            "bottom" => DriverScroll::Bottom,
+            "center" => DriverScroll::Center,
+            _ => return,
+        }
+    } else {
+        DriverScroll::To(point_arg(scope, &args, 2))
+    };
+    let cid = realm_id(scope);
+    driver_scroll(scope, cid, id, how);
+}
+fn point_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> [f64; 2] {
+    [at, at + 1].map(|i| args.get(i).number_value(scope).filter(|v| !v.is_nan()).unwrap_or(0.0))
+}

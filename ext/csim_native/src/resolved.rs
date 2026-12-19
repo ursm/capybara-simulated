@@ -1,0 +1,471 @@
+// What `getComputedStyle` reports: a property's RESOLVED value (CSSOM §9). For most properties that is the computed
+// value the style engine serializes; for the ones whose resolved value is a USED value it is the box the last layout
+// placed — a size, a margin, a padding, an inset, in px — and an origin resolves against that box's border box, and
+// `transform` is the matrix the function list comes to on it. A shorthand of any of those is its longhands' resolved
+// values, serialized as the shorthand. One geometry: `getComputedStyle(el).width` and `getBoundingClientRect()` are two
+// views of the same box.
+
+use crate::dom::{NodeId, RealmArena};
+use crate::geometry::{box_style, inline_by_display, is_boxless, placed_box, used_value};
+use crate::rendered::with_engine;
+use crate::style::StyleEngine;
+use style::properties::{ComputedValues, LonghandId, PropertyDeclarationId, PropertyId, ShorthandId};
+
+// What a read answers: the value, none at all (no style, no such property, a used value that cannot be told), or that
+// the property's resolved value is layout's and the layout has to be brought up to date first.
+pub(crate) enum Resolved {
+    Value(String),
+    None,
+    NeedsLayout,
+}
+
+// The longhands whose resolved value layout gives: the box's size, margins, padding and insets, in either spelling, the
+// origins, and `transform`. (A border's width is its computed value, which is the width the box is laid out with.)
+fn layouts(longhand: LonghandId) -> bool {
+    use LonghandId::*;
+    used(longhand) || matches!(longhand, TransformOrigin | PerspectiveOrigin | Transform)
+}
+// …of which these are the box's own used figures (geometry.rs `used_value`).
+fn used(longhand: LonghandId) -> bool {
+    use LonghandId::*;
+    matches!(
+        longhand,
+        Width | Height | InlineSize | BlockSize
+            | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
+            | PaddingBlockStart | PaddingBlockEnd | PaddingInlineStart | PaddingInlineEnd
+            | MarginTop | MarginRight | MarginBottom | MarginLeft
+            | MarginBlockStart | MarginBlockEnd | MarginInlineStart | MarginInlineEnd
+            | Top | Right | Bottom | Left
+            | InsetBlockStart | InsetBlockEnd | InsetInlineStart | InsetInlineEnd
+    )
+}
+// …and those whose COMPUTED value, where no used one stands, is reported in px where it is a length — and, for a box
+// that has one, not as a percentage or a keyword it computes to (the used value it owes cannot be told then).
+fn px_reportable(longhand: LonghandId) -> bool {
+    use LonghandId::*;
+    sized(longhand)
+        || matches!(
+            longhand,
+            Width | Height | InlineSize | BlockSize
+                | Top | Right | Bottom | Left | InsetBlockStart | InsetBlockEnd | InsetInlineStart | InsetInlineEnd
+                | MarginTop | MarginRight | MarginBottom | MarginLeft
+                | MarginBlockStart | MarginBlockEnd | MarginInlineStart | MarginInlineEnd
+                | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
+                | PaddingBlockStart | PaddingBlockEnd | PaddingInlineStart | PaddingInlineEnd
+        )
+}
+// The ones whose keywords and percentages ARE their resolved value, box or not: `max-width: none` is `none` in Chrome
+// whether the element is rendered or not — and the insets, whose used value layout answers for every positioned box,
+// so that one reaching the computed value belongs to a static box, where the computed value is the resolved one.
+fn keyword_resolves(longhand: LonghandId) -> bool {
+    sized(longhand) || inset(longhand)
+}
+fn inset(longhand: LonghandId) -> bool {
+    use LonghandId::*;
+    matches!(longhand, Top | Right | Bottom | Left | InsetBlockStart | InsetBlockEnd | InsetInlineStart | InsetInlineEnd)
+}
+fn sized(longhand: LonghandId) -> bool {
+    use LonghandId::*;
+    matches!(longhand, MinWidth | MinHeight | MaxWidth | MaxHeight | MinInlineSize | MinBlockSize | MaxInlineSize | MaxBlockSize)
+}
+
+// The resolved value of `name` on `id` — or on its `pseudo`-element — as `getComputedStyle` reports it. `laid_out` says
+// the layout is up to date; where it is not and the property is one layout answers, the answer is to lay it out first.
+pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, name: &str, laid_out: bool, now: f64) -> Resolved {
+    let Ok(property) = PropertyId::parse_enabled_for_all_content(name) else { return Resolved::None };
+    let layout_bound = match property.as_shorthand() {
+        Ok(shorthand) => shorthand.longhands().any(layouts),
+        Err(PropertyDeclarationId::Longhand(longhand)) => layouts(longhand),
+        Err(_) => false,
+    };
+    if !layout_bound {
+        return engine.property_value(arena, id, &property, pseudo, now).map_or(Resolved::None, Resolved::Value);
+    }
+    let Some(style) = engine.computed_style(arena, id, pseudo, now) else { return Resolved::None };
+    // (…a box only where the element is rendered: one that is not has none, whatever the last layout left it)
+    let rendered = pseudo.is_some() || crate::rendered::rendered(engine, arena, id, true, false, None, now);
+    let boxed = if rendered { box_of(arena, id, pseudo) } else { None };
+    // (…and a `::before` / `::after` that renders with no slot made for its box yet is laid out first, which makes one —
+    // dom.rs `link_generated` — where its element renders: the walk enters no other, and makes it none)
+    let unmade = !laid_out
+        && boxed.is_none()
+        && generated_index(pseudo).is_some_and(|which| crate::walk::generated_text_of(arena, id, which).is_some())
+        && crate::rendered::rendered(engine, arena, id, true, false, None, now);
+    if unmade {
+        return Resolved::NeedsLayout;
+    }
+    let reader = Reader { engine, arena, id, style: &style, boxed };
+    let needs_layout = rendered
+        && match property.as_shorthand() {
+            Ok(shorthand) => shorthand.longhands().any(|l| reader.needs_layout(l)),
+            Err(PropertyDeclarationId::Longhand(longhand)) => reader.needs_layout(longhand),
+            Err(_) => false,
+        };
+    if needs_layout && !laid_out {
+        return Resolved::NeedsLayout;
+    }
+    let value = match property.as_shorthand() {
+        Ok(shorthand) => reader.shorthand(shorthand),
+        Err(PropertyDeclarationId::Longhand(longhand)) => reader.longhand(longhand),
+        Err(_) => None,
+    };
+    value.map_or(Resolved::None, Resolved::Value)
+}
+
+// The custom properties a resolved-value declaration lists after its longhands: every one `id` — or its `pseudo`-element
+// — has a computed value for, its own, inherited, or a registered one's initial value, in the style engine's order (the
+// inheriting ones first): what stylo's computed map holds, which Firefox lists in that order (Chrome lists one declared
+// `initial` too, which the map drops). How many there are, None for an element the engine does not style…
+pub(crate) fn custom_property_count(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, now: f64) -> Option<usize> {
+    let style = engine.computed_style(arena, id, pseudo, now)?;
+    let custom = style.custom_properties();
+    Some(custom.inherited.len() + custom.non_inherited.len())
+}
+// …and the `index`th's name.
+pub(crate) fn custom_property_name(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, index: usize, now: f64) -> Option<String> {
+    let style = engine.computed_style(arena, id, pseudo, now)?;
+    let (name, _) = style.custom_properties().property_at(index)?;
+    Some(format!("--{name}"))
+}
+
+// The node whose box a read measures: the element's, or the one its `::before` / `::after` generates (none for another
+// pseudo-element, which no box holds).
+fn box_of(arena: &RealmArena, id: NodeId, pseudo: Option<&str>) -> Option<NodeId> {
+    match pseudo {
+        None => Some(id),
+        Some(_) => arena.get(id)?.pseudo_boxes[generated_index(pseudo)?].filter(|&b| arena.get(b).is_some()),
+    }
+}
+// Which generated box a pseudo-element is: 0 `::before`, 1 `::after` — none for any other.
+fn generated_index(pseudo: Option<&str>) -> Option<usize> {
+    match pseudo.map(str::to_ascii_lowercase).as_deref() {
+        Some("before") => Some(0),
+        Some("after") => Some(1),
+        _ => None,
+    }
+}
+
+struct Reader<'a> {
+    engine: &'a StyleEngine,
+    arena: &'a RealmArena,
+    id: NodeId,
+    style: &'a ComputedValues,
+    boxed: Option<NodeId>,
+}
+
+impl Reader<'_> {
+    // A shorthand: its longhands' resolved values, serialized as the shorthand — none where any has none.
+    fn shorthand(&self, shorthand: ShorthandId) -> Option<String> {
+        self.engine.serialize_shorthand(shorthand, |longhand| self.longhand(longhand).filter(|v| !v.is_empty()))
+    }
+
+    fn longhand(&self, longhand: LonghandId) -> Option<String> {
+        let computed = self.engine.longhand_value(self.arena, self.id, self.style, PropertyDeclarationId::Longhand(longhand));
+        if !layouts(longhand) {
+            return Some(computed);
+        }
+        match longhand {
+            LonghandId::TransformOrigin | LonghandId::PerspectiveOrigin => return Some(self.origin(longhand, computed)),
+            LonghandId::Transform => return Some(self.transform(computed)),
+            _ => {}
+        }
+        if used(longhand) && !self.skips_used(longhand) {
+            if let Some(px) = self.boxed.and_then(|b| used_value(self.arena, b, longhand.name())) {
+                return Some(px_text(px));
+            }
+        }
+        if px_reportable(longhand) {
+            return self.unused(longhand, computed);
+        }
+        Some(computed)
+    }
+
+    // Whether the layout has to be up to date to tell `longhand` of a rendered element: what its style alone tells — a
+    // static box's insets, a used size a non-replaced inline box does not have, a transform with no percentage to
+    // resolve against its box, an origin with no box to resolve against — is told with nothing laid out (a page that
+    // dirties its layout and reads one of those every frame would otherwise lay itself out every frame).
+    fn needs_layout(&self, longhand: LonghandId) -> bool {
+        if !layouts(longhand) {
+            return false;
+        }
+        match longhand {
+            LonghandId::Transform => {
+                !self.style.get_box().transform.0.is_empty()
+                    && self.engine.longhand_value(self.arena, self.id, self.style, PropertyDeclarationId::Longhand(longhand)).contains('%')
+            }
+            LonghandId::TransformOrigin | LonghandId::PerspectiveOrigin => self.boxed.is_some_and(|b| matches!(self.origin_box_free(b), Some(None))),
+            _ if inset(longhand) => self.style.get_box().clone_position() != style::computed_values::position::T::Static,
+            _ => used(longhand) && !self.skips_used(longhand),
+        }
+    }
+
+    // Does the box owe no used value of `longhand`? A non-replaced INLINE box has no used width or height — they do
+    // not apply to it — and a `display: contents` element no box at all: both report the computed value, as a browser
+    // does (`display: inline; width: 10em` is `160px`). An inline box's margins and padding do apply, and are used.
+    fn skips_used(&self, longhand: LonghandId) -> bool {
+        use LonghandId::*;
+        if !matches!(longhand, Width | Height | InlineSize | BlockSize) {
+            return false;
+        }
+        let Some(b) = self.boxed else { return true };
+        let Some(style) = box_style(self.arena, b) else { return true };
+        is_boxless(self.arena, b, &style) || inline_by_display(self.arena, b, &style)
+    }
+
+    // Whether the box has a used size at all: a rendered one does, which owes a used value where a property applies.
+    fn has_used_box(&self) -> bool {
+        self.boxed.is_some_and(|b| used_value(self.arena, b, "width").is_some())
+    }
+
+    // A size, margin, padding or inset with no used value: its computed value where that is a length (`max-width:
+    // 30em` is `480px` with or without a box) — and where it is a percentage, a keyword or a math function of one, that
+    // value only for an element with NO box, or one the property has no used value for; a rendered box owes the used
+    // value, which cannot be told, and reads as none.
+    fn unused(&self, longhand: LonghandId, computed: String) -> Option<String> {
+        let text = decimal_px(computed.trim());
+        if is_px(&text) {
+            return Some(text);
+        }
+        if text.parse::<f64>().is_ok_and(|n| n == 0.0) {
+            return Some("0px".to_owned());
+        }
+        let keyword = matches!(text.to_ascii_lowercase().as_str(), "auto" | "none" | "min-content" | "max-content" | "fit-content");
+        let percentage = text.strip_suffix('%').is_some_and(|n| n.parse::<f64>().is_ok());
+        if keyword || percentage {
+            let owes = !keyword_resolves(longhand) && !self.skips_used(longhand) && self.has_used_box();
+            return (!owes).then(|| text.to_ascii_lowercase());
+        }
+        if !text.contains('(') {
+            return None;
+        }
+        let owes = !keyword_resolves(longhand) && !self.skips_used(longhand) && self.has_used_box();
+        (!owes).then_some(text)
+    }
+
+    // The zoom the style's lengths carry, which a resolved value is reported without: in the element's own coordinate space
+    // (CSS Viewport 1 §5) — stylo zooms a transform's lengths and an origin's as it computes them.
+    fn zoom(&self) -> f64 {
+        self.style.effective_zoom.value() as f64
+    }
+    // A `<position>`-valued origin as the px its offsets land on against the element's BORDER box (Chrome:
+    // `transform-origin: center` on a 100x20 box is `50px 10px`, with `padding: 10px; border: 5px` `65px 25px`), a zero
+    // z not reported. A non-replaced inline box, which `transform` does not apply to, resolves against nothing — `0px
+    // 0px` in Chrome — and an SVG element other than the root, whose reference box (`transform-box`) is not modelled,
+    // reports its computed offsets; so does an element with no box to resolve a percentage against.
+    fn origin(&self, longhand: LonghandId, computed: String) -> String {
+        use style::values::computed::LengthPercentage;
+        let (x, y, z): (&LengthPercentage, &LengthPercentage, f64) = match longhand {
+            LonghandId::TransformOrigin => {
+                let o = &self.style.get_box().transform_origin;
+                (&o.horizontal, &o.vertical, f64::from(o.depth.px()))
+            }
+            _ => {
+                let o = &self.style.get_box().perspective_origin;
+                (&o.horizontal, &o.vertical, 0.0)
+            }
+        };
+        let basis = self.origin_box();
+        let resolve = |lp: &LengthPercentage, extent: Option<f64>| match extent {
+            Some(e) => Some(f64::from(lp.resolve(style::values::computed::Length::new(e as f32)).px())),
+            None => (!lp.has_percentage()).then(|| f64::from(lp.resolve(style::values::computed::Length::new(0.0)).px())),
+        };
+        let (Some(px), Some(py)) = (resolve(x, basis.map(|b| b[0])), resolve(y, basis.map(|b| b[1]))) else {
+            // (…a zero z dropped, as a resolved one is: the computed `50% 50% 0px` reads `50% 50%`)
+            return computed.strip_suffix(" 0px").map_or(computed.clone(), str::to_owned);
+        };
+        let zoom = self.zoom();
+        let mut out = format!("{} {}", px_text(px / zoom), px_text(py / zoom));
+        if z != 0.0 {
+            out = format!("{out} {}", px_text(z / zoom));
+        }
+        out
+    }
+    // The box an origin resolves against, `[width, height]`: the border box, a non-replaced inline's none, an SVG
+    // element's (but the root's) none that is modelled.
+    fn origin_box(&self) -> Option<[f64; 2]> {
+        let b = self.boxed?;
+        match self.origin_box_free(b)? {
+            Some(size) => Some(size),
+            None => placed_box(self.arena, b).map(|[_, _, w, h]| [w, h]),
+        }
+    }
+    // …as far as the style alone tells it: None where no box is modelled (an SVG element but the root), a zero box for a
+    // non-replaced inline, and Some(None) where it is the border box the layout placed.
+    fn origin_box_free(&self, b: NodeId) -> Option<Option<[f64; 2]>> {
+        let node = self.arena.get(b)?;
+        if node.ns == web_atoms::ns!(svg) && &*node.local_name != "svg" {
+            return None;
+        }
+        let style = box_style(self.arena, b)?;
+        Some(inline_by_display(self.arena, b, &style).then_some([0.0, 0.0]))
+    }
+
+    // `transform` as the matrix its function list composes to on the element's border box, written the way a browser
+    // writes one (`matrix()`, or `matrix3d()` for a 3D one) — `none` for none, and the computed list itself where a
+    // percentage in it has no box to resolve against.
+    fn transform(&self, computed: String) -> String {
+        let transform = &self.style.get_box().transform;
+        if transform.0.is_empty() {
+            return "none".to_owned();
+        }
+        let [w, h] = if computed.contains('%') {
+            match self.boxed.and_then(|b| placed_box(self.arena, b)) {
+                Some([_, _, w, h]) => [w, h],
+                None => return computed,
+            }
+        } else {
+            [0.0, 0.0]
+        };
+        use style::values::computed::Length;
+        let reference = euclid::default::Rect::new(euclid::default::Point2D::origin(), euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)));
+        match transform.to_transform_3d_matrix_f64(Some(&reference)) {
+            Ok((m, _)) => {
+                // (…in the element's own coordinate space, its zoom undone: the matrix conjugated by the zoom's scale — its
+                // translation divided by it, its perspective row multiplied — Chrome's and Firefox's `translateX(10px)`
+                // under `zoom: 2` is `matrix(1, 0, 0, 1, 10, 0)`)
+                let zoom = self.zoom();
+                let mut m = m.to_array();
+                for k in [12, 13, 14] {
+                    m[k] /= zoom;
+                }
+                for k in [3, 7, 11] {
+                    m[k] *= zoom;
+                }
+                serialize_matrix(&m)
+            }
+            Err(_) => computed,
+        }
+    }
+}
+
+// A px figure as a resolved value writes it: four decimal places at most, no trailing zeros (`10.5px`, `0.3333px`) —
+// and as a number prints in script past 1e21, in exponent form (an infinite `calc()` clamped to the largest f32 is
+// `3.4028234663852886e+38px`).
+fn px_text(px: f64) -> String {
+    let rounded = if px.abs() < 1e21 { (px * 10_000.0).round() / 10_000.0 } else { px };
+    if rounded == 0.0 {
+        return "0px".to_owned();
+    }
+    if rounded.abs() < 1e21 {
+        return format!("{rounded}px");
+    }
+    let sci = format!("{rounded:e}");
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((&sci, "0"));
+    format!("{mantissa}e{}{exponent}px", if exponent.starts_with('-') { "" } else { "+" })
+}
+fn is_px(text: &str) -> bool {
+    text.strip_suffix("px").is_some_and(|n| !n.is_empty() && !n.contains(['e', 'E']) && n.parse::<f64>().is_ok())
+}
+// A px length written with an exponent (`1e-9px`) in the decimal form a browser reports (`0.000000001px`); anything
+// else as it is.
+fn decimal_px(text: &str) -> String {
+    let Some(n) = text.strip_suffix("px").filter(|n| n.contains(['e', 'E'])).and_then(|n| n.parse::<f64>().ok()) else {
+        return text.to_owned();
+    };
+    if n.abs() < 1.0 {
+        let fixed = format!("{n:.20}");
+        let fixed = fixed.trim_end_matches('0').trim_end_matches('.');
+        format!("{fixed}px")
+    } else {
+        format!("{}px", n.round() as i128)
+    }
+}
+
+// A 4x4 (CSS `matrix3d()` order) as `getComputedStyle` writes it: `matrix(a, b, c, d, e, f)` where it is a 2D affine —
+// decided on the components ROUNDED, so a `rotateX(90deg) rotateX(-90deg)` whose off-axis terms are 1e-17 reads
+// `matrix(1, 0, 0, 1, 0, 0)`, as Chrome's does — else `matrix3d()` of all sixteen.
+pub(crate) fn serialize_matrix(m: &[f64; 16]) -> String {
+    let r = m.map(round_component);
+    let two_d = r[2] == 0.0 && r[3] == 0.0 && r[6] == 0.0 && r[7] == 0.0 && r[8] == 0.0 && r[9] == 0.0 && r[11] == 0.0 && r[14] == 0.0 && r[10] == 1.0 && r[15] == 1.0;
+    let text = r.map(format_component);
+    if two_d {
+        format!("matrix({}, {}, {}, {}, {}, {})", text[0], text[1], text[4], text[5], text[12], text[13])
+    } else {
+        format!("matrix3d({})", text.join(", "))
+    }
+}
+// Six SIGNIFICANT digits, which is what a browser reports (`Math.sqrt(2)` is `1.41421`); floating-point noise below
+// 1e-6 is zero (`cos(90deg)` prints `0`).
+fn round_component(n: f64) -> f64 {
+    if !n.is_finite() || n.abs() < 1e-6 {
+        return 0.0;
+    }
+    let r: f64 = format!("{n:.5e}").parse().unwrap_or(0.0);
+    if r == 0.0 { 0.0 } else { r }
+}
+// …printed as a browser prints it: in EXPONENTIAL form once the decimal exponent leaves [-4, 6) — `perspective(20000px)`
+// reports `-5e-05` — its exponent signed and at least two digits, as `%g` writes it.
+fn format_component(r: f64) -> String {
+    if r == 0.0 {
+        return "0".to_owned();
+    }
+    let exp = r.abs().log10().floor() as i32;
+    if (-4..6).contains(&exp) {
+        return format!("{r}");
+    }
+    let sci = format!("{r:.5e}");
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let mantissa = if mantissa.contains('.') { mantissa.trim_end_matches('0').trim_end_matches('.') } else { mantissa };
+    let (sign, digits) = match exponent.strip_prefix('-') {
+        Some(d) => ('-', d),
+        None => ('+', exponent),
+    };
+    format!("{mantissa}e{sign}{digits:0>2}")
+}
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "resolvedValue", resolved_value_op);
+    crate::dom::register(scope, ns, "customPropertyCount", custom_property_count_op);
+    crate::dom::register(scope, ns, "customPropertyName", custom_property_name_op);
+}
+
+// __dom.resolvedValue(nid, pseudo, name, laidOut) -> the resolved value (`resolved_value`): a string; null where
+// the layout has to be brought up to date first; undefined where there is none, or the realm has no engine.
+fn resolved_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
+    let name = args.get(2).to_rust_string_lossy(scope);
+    let laid_out = args.get(3).is_true();
+    let read = |scope: &mut v8::PinScope<'_, '_>| with_engine(scope, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now));
+    let mut answer = read(scope);
+    // (…read again once the faces a font metric was computed without are told: font_resolve.rs `teach_style_faces` — and
+    // once the document is laid out for a container it asked)
+    let cid = crate::dom::realm_id(scope);
+    if crate::container_queries::settle_read(scope, cid) {
+        answer = read(scope);
+    }
+    if crate::font_resolve::teach_style_faces(scope, cid) {
+        answer = read(scope);
+    }
+    match answer {
+        Some(Resolved::Value(v)) => {
+            if let Some(s) = v8::String::new(scope, &v) {
+                rv.set(s.into());
+            }
+        }
+        Some(Resolved::NeedsLayout) => rv.set_null(),
+        Some(Resolved::None) | None => {}
+    }
+}
+
+// __dom.customPropertyCount(nid, pseudo) -> how many custom properties its resolved style lists
+// (`custom_property_count`); undefined where the engine does not style it, or the realm has no engine.
+fn custom_property_count_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
+    if let Some(count) = with_engine(scope, |engine, arena, now| custom_property_count(engine, arena, id, pseudo.as_deref(), now)).flatten() {
+        rv.set_uint32(count as u32);
+    }
+}
+
+// __dom.customPropertyName(nid, pseudo, index) -> the `index`th of those's name (`custom_property_name`); undefined
+// past the last.
+fn custom_property_name_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
+    let index = args.get(2).uint32_value(scope).unwrap_or(0) as usize;
+    let name = with_engine(scope, |engine, arena, now| custom_property_name(engine, arena, id, pseudo.as_deref(), index, now)).flatten();
+    if let Some(s) = name.and_then(|n| v8::String::new(scope, &n)) {
+        rv.set(s.into());
+    }
+}

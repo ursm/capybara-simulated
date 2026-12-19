@@ -1,6 +1,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
 
 # IntersectionObserver against the layout engine. What matters most is the half a "fires
 # isIntersecting: true once" stub can never report — LEAVING, and never entering at all — because
@@ -9,7 +10,7 @@ require_relative 'support/session_teardown'
 #
 # The initial-notification expectations are real Chrome's, read off the same markup with
 # `--headless --dump-dom` over http at 1024x768.
-RSpec.describe 'IntersectionObserver' do
+RSpec.describe 'IntersectionObserver', engine_global: true do
   def body
     <<~HTML
       <!DOCTYPE html>
@@ -47,7 +48,7 @@ RSpec.describe 'IntersectionObserver' do
   end
 
   def pump(s, n = 5)
-    n.times { s.evaluate_script("typeof __runLoopStep === 'function' ? __runLoopStep(50, 50, false) : null") }
+    n.times { s.evaluate_script("RustyRacer.steps.runLoopStep(50, 50, false)") }
   end
 
   def entries(s) = s.evaluate_script('window.__io')
@@ -105,27 +106,32 @@ RSpec.describe 'IntersectionObserver' do
     observe(s, "new IntersectionObserver(window.__rec, {threshold: 0.75}).observe(document.getElementById('below'));")
     expect(entries(s)).to eq(['below:false:0.00'])
 
-    # Half visible — below the 0.75 threshold, so no notification. (1400 leaves the viewport at
-    # 1400..2168 against `below` at 2050..2150: 118 of its 100px… so scroll to where exactly half
-    # shows, 2000, and stay under the threshold.)
+    # Half visible — below the 0.75 threshold, but intersecting where it was not, which the spec
+    # notifies too ("or if isIntersecting does not equal previousIsIntersecting"; Chrome does not).
     s.execute_script('window.scrollTo(0, 1332)')
     pump(s)
-    expect(entries(s)).to eq(['below:false:0.00'])
+    expect(entries(s)).to eq(['below:false:0.00', 'below:true:0.50'])
+
+    # A little more of it, still under the threshold and still intersecting: nothing.
+    s.execute_script('window.scrollTo(0, 1350)')
+    pump(s)
+    expect(entries(s)).to eq(['below:false:0.00', 'below:true:0.50'])
 
     # Fully visible — crosses it. (Clamped to 1482, which shows all of it.)
     s.execute_script('window.scrollTo(0, 2050)')
     pump(s)
-    expect(entries(s)).to eq(['below:false:0.00', 'below:true:1.00'])
+    expect(entries(s)).to eq(['below:false:0.00', 'below:true:0.50', 'below:true:1.00'])
   end
 
   # The delivery model is FRAME-PACED: every producer (observe()'s initial
-  # notification included) only raises a pending flag, and the render phase of
-  # the next event-loop step is the one delivery site. An app whose callback
-  # re-observes its target (Discourse's composer-image-node) therefore advances
-  # one round per step — in the eager-microtask model it looped unboundedly
+  # notification included) only raises a pending flag, the render phase of the
+  # next event-loop step queues the entries, and a task of the step after
+  # notifies them. An app whose callback
+  # re-observes its target (Discourse's composer-image-node) therefore advances at most
+  # one round a step — in the eager-microtask model it looped unboundedly
   # inside a single step, spinning thousands of layout passes (the ProseMirror
   # composer hang).
-  it 'paces a callback that re-observes at one round per step' do
+  it 'paces a callback that re-observes at most one round a step' do
     s = session
     s.execute_script(<<~JS)
       window.__rounds = 0;
@@ -141,8 +147,34 @@ RSpec.describe 'IntersectionObserver' do
       reobserve();
     JS
     pump(s, 8)
-    rounds = s.evaluate_script('window.__rounds')
-    expect(rounds).to be_between(1, 30)
+    # (…three steps inside one script, so no frame the driver runs between scripts adds to them: at most a round a step,
+    # one a rendering update at most a frame's interval apart, across steps — a step need not hold one)
+    rounds = s.evaluate_script(<<~JS)
+      (() => {
+        const before = window.__rounds;
+        for (let i = 0; i < 3; i++) RustyRacer.steps.runLoopStep(50, 50, false);
+        return [before > 0, window.__rounds - before];
+      })()
+    JS
+    expect(rounds).to eq([true, 2])
+  end
+
+  # A driver's scroll asks for a rendering update as a page's does, and the event loop takes the next rendering
+  # opportunity a frame on — not the end of the poll's whole step, a hundred milliseconds of the virtual clock, which
+  # held an infinite list's next page back that long (Chrome: its entry a frame after the scroll).
+  it "delivers a driver's scroll's entries a frame after it" do
+    s = session
+    s.execute_script(<<~JS)
+      window.__at = [];
+      new IntersectionObserver((es) => { for (const e of es) window.__at.push([e.isIntersecting, e.time]); }).observe(document.getElementById('below'));
+    JS
+    pump(s)
+    below = s.find('#below')
+    before = s.evaluate_script('performance.now()')
+    s.scroll_to(below)
+    at = s.evaluate_script('window.__at')
+    expect(at.map(&:first)).to eq([false, true])
+    expect(at.last.last - before).to be < 2 * (1000.0 / 60)
   end
 
   it 'exposes the spec-shaped surface' do

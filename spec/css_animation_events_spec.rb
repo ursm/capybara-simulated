@@ -63,6 +63,50 @@ RSpec.describe 'CSS animation and transition events' do
     ])
   end
 
+  # An animation a change DECLARES is found where the change can have moved a rule's match — under the written
+  # element's parent — not by re-running every animation rule over the page (which a text edit anywhere used to cost).
+  # So the reach has to cover what a selector can: an ancestor's class (`.on .t`), an earlier sibling's
+  # (`.x ~ div .t`), and a text edit that empties an element (`.e:empty + .t`) — each starts exactly its animation.
+  it 'starts an animation a class or text change declares through an ancestor, a sibling or :empty' do
+    s = page('<style>.on .t1 { animation: grow 300ms linear } .x ~ div .t2 { animation: grow 300ms linear } ' \
+             '.e:empty + .t3 { animation: grow 300ms linear }</style>' \
+             '<div id="w1"><div><i id="t1" class="t1"></i></div></div>' \
+             '<div id="w2"><span id="s2"></span><div><i id="t2" class="t2"></i></div></div>' \
+             '<div><span id="e" class="e">x</span><i id="t3" class="t3"></i></div>')
+    watch(s)
+    s.execute_script(<<~JS)
+      document.body.offsetHeight;
+      document.getElementById('w1').className = 'on';
+      document.getElementById('s2').className = 'x';
+      document.getElementById('e').firstChild.data = '';
+    JS
+    expect(drain(s).select {|e| e.start_with?('animationstart') }.sort).to eq(%w[animationstart:grow:0:t1:true animationstart:grow:0:t2:true animationstart:grow:0:t3:true])
+  end
+
+  # …and the rules that declare an animation are looked up per rule SET: a sheet added after the page has been looked
+  # at — a scoped rule, then one whose `:has()` no scope bounds — starts what it declares.
+  it 'starts an animation a stylesheet added later declares' do
+    s = page('<div id="w"><i id="t1"></i><i id="t2"></i></div>')
+    watch(s)
+    s.execute_script(<<~JS)
+      document.body.offsetHeight;
+      const style = document.createElement('style');
+      style.textContent = '.late { animation: grow 300ms linear }';
+      document.head.appendChild(style);
+      document.body.offsetHeight;
+      document.getElementById('t1').className = 'late';
+    JS
+    expect(drain(s).select {|e| e.start_with?('animationstart') }).to eq(%w[animationstart:grow:0:t1:true])
+    s.execute_script(<<~JS)
+      const style = document.createElement('style');
+      style.textContent = '#w:has(.flag) #t2 { animation: grow 300ms linear }';
+      document.head.appendChild(style);
+      document.body.offsetHeight;
+      document.getElementById('t1').appendChild(document.createElement('b')).className = 'flag';
+    JS
+    expect(drain(s).select {|e| e.start_with?('animationstart') }).to eq(%w[animationstart:grow:0:t1:true animationstart:grow:0:t2:true])
+  end
+
   # `elapsedTime` is in SECONDS and counts the time the animation has been running, so an
   # `animationiteration` names the iteration it reached.
   it 'fires one animationiteration per boundary crossed' do
@@ -78,14 +122,51 @@ RSpec.describe 'CSS animation and transition events' do
   # …and ONE per frame, not one per boundary: a frame that spans several iterations owes a single
   # event, naming the iteration it landed on (Chrome-measured — 19 boundaries over four frames fire
   # four events). Here 40ms iterations against the driver's 100ms step cross two or three at a time.
+  # The update that starts the animation commits its start time after its animation frame callbacks and
+  # queues its `animationstart` (idle to active: css-animations-2 §4.2's table owes that alone), which the
+  # next update, a frame later, sends — with the `animationiteration` for the boundaries that frame
+  # crossed since. (KNOWN GAP: csim takes no rendering
+  # opportunity while a CSS animation runs with no animation frame callback queued — it renders at the animation's next
+  # end, its clock jumping 34 → 112 ms here, where Chrome 156 and Firefox 159 render each frame and fire iteration 0.04
+  # at 47 ms. An active animation owing a frame as a queued rAF does — timers.rs `next_frame_delay` — would make every
+  # running spinner render 60 times a virtual second: a perf question, on the backlog.)
   it 'fires one animationiteration per frame, not per boundary' do
     s = page('<div id="a"></div>')
     watch(s)
     s.execute_script("document.getElementById('a').style.animation = 'grow 40ms linear 8'")
-    iterations = drain(s, 6).grep(/animationiteration/)
-    expect(iterations).to eq(['animationiteration:grow:0.08:a:true',
-                              'animationiteration:grow:0.2:a:true',
-                              'animationiteration:grow:0.28:a:true'])
+    log = drain(s, 6)
+    expect(log.first).to eq('animationstart:grow:0:a:true')
+    expect(log.grep(/animationiteration/)).to eq(['animationiteration:grow:0.08:a:true',
+                                                  'animationiteration:grow:0.2:a:true',
+                                                  'animationiteration:grow:0.28:a:true'])
+  end
+
+  # Replacing a running animation by another at the same position: the replaced one's cancel and the new one's start are
+  # due at once, and sorted by composite order — the cancelled one sorted as owned by the element its cancel event is of,
+  # before the animations it owns not cancelled (css-animations-2 §2.2, "for the purpose of sorting events"), where its
+  # release had made it an animation of no class, sorted after them (WPT css-animations event-dispatch.tentative).
+  it 'fires the cancel of a replaced animation before the start of the one replacing it' do
+    s = page('<style>@keyframes other { from { flex-grow: 1 } to { flex-grow: 2 } }</style><div id="a"></div>')
+    watch(s)
+    s.execute_script("document.getElementById('a').style.animation = 'grow 100s'")
+    drain(s, 2)
+    s.execute_script("window.log = []; document.getElementById('a').style.animation = 'other 100s'")
+    expect(drain(s, 3).map {|e| e.split(':').first(2).join(':') }).to eq(%w[animationcancel:grow animationstart:other])
+  end
+
+  # An animation whose keyframes make its element `display: none` is no element made `display: none`: its animations are
+  # terminated only where the style computes to none without the animations and transitions origins too (css-animations-2
+  # §2.1; WPT display-none-dont-cancel.tentative, display-none-to-display-block-dont-cancel.tentative).
+  it 'cancels none of the animations whose keyframe makes the element display: none' do
+    s = page(<<~HTML)
+      <style>@keyframes appear { 0% { display: none } 100% { display: block } } #a { display: none } #a.on { display: block; animation: appear 1s }</style>
+      <div id="a">a</div>
+    HTML
+    watch(s)
+    s.execute_script("document.getElementById('a').className = 'on'")
+    log = drain(s, 3)
+    expect(log).to eq(['animationstart:appear:0:a:true'])
+    expect(s.evaluate_script("document.getElementById('a').getAnimations().length")).to eq(1)
   end
 
   # A NEGATIVE delay starts the animation part way through, and the first event says how far
@@ -114,9 +195,11 @@ RSpec.describe 'CSS animation and transition events' do
 
   # An animation the cascade stops naming part way through is CANCELLED, not ended — and its
   # `elapsedTime` is how long it had been running, not zero.
+  # (The class goes on once the page is watched: an animation the page loads with runs from the load, as in a browser.)
   it 'cancels an animation the cascade stops naming' do
-    s = page('<div id="a" class="go"></div>')
+    s = page('<div id="a"></div>')
     watch(s)
+    s.execute_script("document.getElementById('a').className = 'go'")
     s.evaluate_script('1')
     s.execute_script("document.getElementById('a').className = ''")
     cancel = drain(s, 3).grep(/animationcancel/).first
@@ -135,6 +218,38 @@ RSpec.describe 'CSS animation and transition events' do
     cancel = drain(s, 3).grep(/transitioncancel/).first
     expect(cancel).to start_with('transitioncancel:flex-grow:')
     expect(cancel.split(':')[2].to_f).to be_between(0.05, 0.3).exclusive
+  end
+
+  # An element removed while its event waits is owed it still, at the element itself, now detached: one a `ready`
+  # reaction removes in the rendering update's microtask checkpoint its `animationstart`, and one removed by a timer
+  # its `animationcancel` (Chrome 156, measured).
+  it 'fires an animation event at an element removed while it waits' do
+    s = page('<div id="t"></div><div id="u"></div>')
+    s.execute_script(<<~JS)
+      window.log = [];
+      setInterval(() => {}, 1000);
+      const t = document.getElementById('t');
+      t.addEventListener('animationstart', () => window.log.push('animationstart:' + t.isConnected));
+      requestAnimationFrame(() => {
+        t.className = 'go';
+        const a = document.getElementById('u').animate([{ flexGrow: 0 }, { flexGrow: 1 }], 1000);
+        a.ready.then(() => { window.log.push('ready'); t.remove(); });
+      });
+    JS
+    expect(drain(s, 4)).to eq(['ready', 'animationstart:false'])
+  end
+
+  it 'fires animationcancel at an element removed while its animation runs' do
+    s = page('<div id="t"></div>')
+    s.execute_script(<<~JS)
+      window.log = [];
+      setInterval(() => {}, 1000);
+      const t = document.getElementById('t');
+      t.addEventListener('animationstart', () => { window.log.push('start'); setTimeout(() => t.remove(), 50); });
+      t.addEventListener('animationcancel', () => window.log.push('cancel:' + t.isConnected));
+      t.className = 'go';
+    JS
+    expect(drain(s, 6)).to eq(['start', 'cancel:false'])
   end
 
   it 'does not transition an element that has just become rendered' do
@@ -183,16 +298,91 @@ RSpec.describe 'CSS animation and transition events' do
   # An animation the cascade REPLACES owes its cancel before the replacement's start — the order a
   # page relies on to tell "this one died" from "that one began".
   it 'cancels the animation it replaces before starting the new one' do
-    s = page('<div id="a" class="go"></div>')
+    s = page('<div id="a"></div>')
     watch(s)
+    s.execute_script("document.getElementById('a').className = 'go'")
     s.evaluate_script('1')
     s.execute_script(<<~JS)
       const sheet = document.styleSheets[0];
       sheet.insertRule('@keyframes shrink { from { flex-grow: 4 } to { flex-grow: 0 } }', sheet.cssRules.length);
       document.getElementById('a').style.animation = 'shrink 300ms linear';
     JS
-    types = drain(s, 2).map {|e| e.split(':').first }
-    expect(types.index('animationcancel')).to be < types.index('animationstart')
+    log = drain(s, 2)
+    # (…whenever the replaced one started: its start is the frame after the style that made it.)
+    expect(log.index { _1.start_with?('animationcancel:grow') }).to be < log.index { _1.start_with?('animationstart:shrink') }
+  end
+
+  # Whichever realm's script listens: a frame's `addEventListener` on this document's element hears the event with its
+  # animation, which is made only where something could hear it (the listener counted the frame's realm alone).
+  it "gives the event its animation for a listener another realm added" do
+    s = page('<div id="a"></div><iframe srcdoc="<!doctype html><body>"></iframe>')
+    s.execute_script(<<~JS)
+      window.log = [];
+      setInterval(() => {}, 1000);
+      const a = document.getElementById('a');
+      document.querySelector('iframe').contentWindow.EventTarget.prototype.addEventListener.call(a, 'animationstart', (e) => {
+        window.log.push(e.animation && e.animation.animationName);
+      });
+      a.className = 'go';
+    JS
+    expect(drain(s, 2)).to eq(['grow'])
+  end
+
+  # A transition made and cancelled before any rendering update looked at it owes nothing: css-transitions-2 §5 sends
+  # events for where a transition's phase moved since the previous frame, and it was idle then and is idle now. Firefox
+  # 159: none; Chrome 156: `transitionrun transitionstart transitioncancel`. (One a frame callback cancels has been
+  # looked at, its `transitionrun` sent, and owes its `transitioncancel`: WPT css-transitions/transitioncancel-002.)
+  it 'fires nothing for a transition made and cancelled before a rendering update' do
+    s = page('<div id="a" style="transition: flex-grow 100ms linear"></div>')
+    watch(s)
+    s.execute_script(<<~JS)
+      const a = document.getElementById('a');
+      a.className = 'to'; getComputedStyle(a).flexGrow;
+      a.style.transition = 'none'; getComputedStyle(a).flexGrow;
+    JS
+    expect(drain(s, 4).grep(/^transition/)).to eq([])
+  end
+
+  # A running transition a script finishes — `finish()`, or a start time or duration that puts it past its end — its style
+  # changed in the same task, has not been seen to end by any rendering update: it is still running for that style
+  # change, which cancels it — reversed, a new one starting, as long as the first ran; not rendered or gone from the
+  # document, it is canceled outright. It used to end at once, `transitionend`, and its reversal to take no time at all. Chrome 159 and Firefox 162: `transitioncancel`, and the reversal 400 ms
+  # (csim-bench wk65 `S6` heldfinish, finhide, finrm, `T9b`).
+  {
+    'reversed' => ["a.className = ''", %w[transitionrun transitionstart transitioncancel transitionrun transitionstart]],
+    'its start time moved past its end, reversed' => [
+      "a.getAnimations()[0].startTime = document.timeline.currentTime - 3000; a.className = ''",
+      %w[transitionrun transitionstart transitioncancel transitionrun transitionstart]
+    ],
+    'its duration shortened past where it stands, reversed' => [
+      "a.getAnimations()[0].effect.updateTiming({duration: 50}); a.className = ''",
+      %w[transitionrun transitionstart transitioncancel transitionrun transitionstart]
+    ],
+    'no longer rendered' => ["a.style.display = 'none'", %w[transitionrun transitionstart transitioncancel]],
+    # (…heard at the element itself: one out of the document bubbles to no document)
+    'gone from the document' => [
+      "a.remove(); for (const t of ['transitionend', 'transitioncancel']) a.addEventListener(t, () => log.push(t))",
+      %w[transitionrun transitionstart transitioncancel]
+    ]
+  }.each do |what, (change, events)|
+    it "cancels a transition a script finished as its style changes: #{what}" do
+      s = page('<div id="a" style="transition: flex-grow 2s linear"></div>')
+      watch(s)
+      s.execute_script(<<~JS)
+        const a = document.getElementById('a');
+        getComputedStyle(a).flexGrow;
+        a.className = 'to';
+      JS
+      drain(s, 2)
+      finish = change.include?('getAnimations') ? '' : 'a.getAnimations()[0].finish();'
+      s.execute_script(<<~JS)
+        const a = document.getElementById('a');
+        #{finish}
+        #{change};
+        getComputedStyle(a).flexGrow;
+      JS
+      expect(drain(s, 2).map {|e| e.split(':').first }).to eq(events)
+    end
   end
 
   # The event interfaces themselves: readonly attributes, a required `type`, and the WebIDL

@@ -4,6 +4,7 @@
 // artifact" model as gen_idl_surface.mjs and the JS bundles.
 //
 //   node script/vendor_wpt.mjs            # vendor at the pinned commit
+//   node script/vendor_wpt.mjs <tree>...  # …only these trees (each listed below)
 //   WPT_REF=<sha|branch> node script/vendor_wpt.mjs   # override the pin
 //
 // What it vendors, all at one pinned commit:
@@ -61,8 +62,12 @@ const LOCAL_FIXTURES = {
 // event-loop oracle — timers + microtask-queuing — and the forms semantics
 // surface that real app suites hammer). `resources` is fetched selectively
 // (just the harness) below — the rest of resources/ is large and unneeded.
+// (…THE list of the trees the gate scans: written to spec/wpt/WPT_VERSION below, which spec/support/wpt_runner.rb
+// reads its own from — `VENDORED_TREES` — so a tree added here is run with no second list to keep.)
 const TREES = [
   'dom', 'domparsing', 'url', 'encoding', 'shadow-dom',
+  'domxpath',                          // document.evaluate / XPathResult / XPathExpression — the XPath 1.0
+                                       // engine Capybara's finders run on
   'css/css-shadow/part',               // `::part()` + `exportparts` — the one way an outer tree's
                                        // rule reaches INTO a shadow tree. Vendored with the
                                        // implementation: the feature was entirely unmatched until
@@ -73,15 +78,39 @@ const TREES = [
   'css/css-font-loading',              // FontFace / FontFaceSet: CSS-connected faces, load(), ready, events
                                        // XHR / <link> / <script> / <img> …), sizes, initiatorType, the buffer
                                        // monotonicity + timeOrigin — the gate for the sub-ms clock
+  'css/css-fonts',                     // SELECTED files only (`SELECTED_FILES`): the font matching algorithm
+                                       // (CSS Fonts 4 §5.2) — which of a family's faces a weight, a slant and a
+                                       // stretch take, by `@font-face` ranges and in what order — and the range
+                                       // descriptors it reads. Reftests and testharness tests both.
   'FileAPI',                           // Blob / File / FileReader / createObjectURL — data API, no layout
   'html/dom',                          // IDL attribute REFLECTION (content attr <-> IDL prop) — the IDL
                                        // coverage gate only checks member EXISTENCE; this checks behaviour
   'html/webappapis/timers',            // setTimeout/setInterval/clearTimeout/clamp/ordering
   'html/webappapis/microtask-queuing', // queueMicrotask + microtask-checkpoint ordering
+  'html/webappapis/dynamic-markup-insertion', // document.open / write / writeln / close and the script-created
+                                       // parser they drive, innerHTML / outerHTML and the *HTMLUnsafe methods —
+                                       // the input stream a page writes into
   'html/webappapis/scripting/events',  // the HTML "event handler" algorithm — IDL/inline on-handler
                                        // reflection, compile-on-first-use + lexical scopes, listener
                                        // registration order, OnErrorEventHandler; validates the
                                        // registered-listener on-handler model (events.js setHandlerSlot)
+  'html/semantics/interactive-elements', // <dialog> (show / showModal / close / requestClose / closedby /
+                                       // returnValue / cancel), <details> (toggle, exclusive accordions),
+                                       // <summary> activation and the command / commandfor invokers — DOM
+                                       // and event surface the app suites' modals and disclosures ride on
+  'html/semantics/popovers',           // the popover API: show / hide / toggle, the auto and hint lists, light
+                                       // dismiss, popovertarget invokers, beforetoggle / toggle and their coalescing,
+                                       // the popover focusing steps and focus restoration (positioning and rendering
+                                       // subtests need layout the gate holds them to like any other)
+  'close-watcher',                     // CloseWatcher and the close watcher manager its groups, user activation and
+                                       // close requests share with dialogs and popovers
+  'css/selectors',                     // SELECTED files only (`SELECTED_FILES`): :focus-visible and :focus-within, the
+                                       // focus pseudo-classes HTML's focus model decides, and their support files; and the
+                                       // `:has()` invalidation tests, what the style engine's relative selector
+                                       // invalidation is held to
+  'html/interaction/focus',            // HTML §6.6 focus: the focusing / unfocusing / focus update steps across
+                                       // shadow trees and navigables, focusable areas, sequential navigation,
+                                       // tabindex, autofocus, the focus fixup, hasFocus / activeElement
   'html/semantics/forms',              // form submission / constraint validation / FormData / input /
                                        // select / textarea / labels — the form-driven surface every app
                                        // suite exercises (layout-dependent widget-rendering subtests are
@@ -100,8 +129,26 @@ const TREES = [
   'fetch/api',                         // fetch() Request/Response/Headers/Body — the same request stack as
                                        // xhr (rack_fetch / CORS / body serialization / URL / redirects), so
                                        // the foundations hardened for xhr should pay off here for free
-  'fetch/data-urls',                   // data: URL parsing (reuses the whatwg-url backend)
+  'fetch/data-urls',                   // data: URL parsing (on the URL parser)
+  'urlpattern',                        // URLPattern — its parser, canonicalization and matching; the patterns a
+                                       // service worker's static router (`InstallEvent.addRoutes`) matches
+                                       // requests by, so the objective bar for the engine behind both
   'fetch/h1-parsing',                  // HTTP/1 response-line / header parsing edge cases
+  'fetch/content-length',              // a response's Content-Length: repeated values, a mismatch as a network error
+  'html/semantics/document-metadata/the-meta-element', // <meta>: its pragmas — http-equiv=refresh (the shared declarative
+                                       // refresh steps, declarative_refresh.rs), content-language, default-style — and names
+  'fetch/metadata',                    // Fetch Metadata request headers (Sec-Fetch-Site / -Mode / -Dest / -User) of every
+                                       // request kind — navigations, frames, forms, subresources, redirects, sandboxed and
+                                       // opaque initiators — the request metadata browser.rb's navigation paths and
+                                       // `rack_fetch` compute
+  'html/semantics/scripting-1/the-script-element/module',            // module scripts (HTML §8.1.4): the module
+  'html/semantics/scripting-1/the-script-element/import-attributes', // map, graph fetching, import() and its
+  'html/semantics/scripting-1/the-script-element/json-module',       // import attributes, import.meta, and the
+  'html/semantics/scripting-1/the-script-element/css-module',        // JSON / CSS / text module scripts — the
+  'html/semantics/scripting-1/the-script-element/text-module',       // engine's module map (module_map.rs) and
+  'import-maps',                                                     // its import maps (import_map.rs)
+  'cookies',                           // the cookie store (cookie_jar.rs): attributes, domain / path / prefix rules,
+                                       // ordering, document.cookie, SameSite
   'html/webappapis/atob',              // base64 btoa/atob (binary-string round-trip)
   'html/webappapis/structured-clone',  // structuredClone — deep-clone of platform objects, no layout
   'webmessaging',                      // postMessage / MessageChannel / MessagePort / BroadcastChannel /
@@ -121,7 +168,7 @@ const TREES = [
                                        // engine; the pure-API slice of CSS (css/cssom-view is the
                                        // layout-dependent one and is deliberately NOT vendored)
   'html/canvas/element',               // 2D canvas context — the in-process software rasterizer (paths /
-                                       // gradients / text via libvips / shadow / compositing / Path2D / AA)
+                                       // gradients / text / shadow / compositing / Path2D / AA)
                                        // measured against the harness tests. Pixel-exact-Chrome-AA / filter
                                        // / reftest cases earn out; the API + close-enough-pixel slice is in
                                        // scope. (offscreen/ mirrors this via OffscreenCanvas — added later.)
@@ -133,6 +180,25 @@ const TREES = [
                                        // isolates; the pure-API slice. cache-abort (unbounded streaming
                                        // fetch) is skip-listed; cache-storage-buckets earns out (Storage
                                        // Buckets subsystem)
+  'html/browsers/windows',              // the windows a page opens and names (HTML §7.2-7.3): auxiliary
+                                       // browsing contexts and their opener, browsing-context names and the rules
+                                       // for choosing a navigable, noreferrer / noopener — R13's bar, with:
+  'html/browsers/the-window-object',   // window.open / close / closed, named access on the Window
+  'html/browsers/the-windowproxy-exotic-object', // the WindowProxy's [[Get]] / [[DefineOwnProperty]] / identity
+  'html/browsers/history/the-location-interface', // Location: its members, assign / replace / reload, cross-origin
+  'html/browsers/history/the-history-interface',  // History: length / state / go / pushState across documents
+  'html/browsers/origin/cross-origin-objects',    // CrossOriginProperties: what another origin's Window and
+                                       // Location expose, and the SecurityError for the rest
+  'html/cross-origin-opener-policy',   // COOP: browsing context group switches, the policy a document of no headers
+                                       // inherits, cross-origin isolation (coop.rs). Its reporting/ subtree is the
+                                       // Reporting API's, not built yet: `EXCLUDED_PREFIXES`.
+  'html/browsers/browsing-the-web/navigating-across-documents', // navigation: the initial about:blank, replace,
+                                       // javascript: URLs, the source / target of a navigation
+  'eventsource',                       // EventSource (HTML §9.2) — the server-sent events Mastodon and Turbo-ish
+                                       // streaming apps hold open: the stream format, the connection's request
+                                       // (CORS, credentials, Last-Event-ID), reconnection, and close(). The `.py`
+                                       // handlers run through wpt_py_handler.py, every stream answered in
+                                       // process by the runner's app.
   'websockets',                        // WebSocket client (RFC6455) — the same runtime Action Cable /
                                        // Turbo Streams ride on, validated against the spec's own send /
                                        // receive / close / close-code / protocol / binary tests. The runner
@@ -147,7 +213,7 @@ const TREES = [
                                        // scope. Storage partitioning earns out per rule 1.
   'WebCryptoAPI',                      // SubtleCrypto — digest / sign / verify / encrypt / decrypt / importKey /
                                        // exportKey / deriveBits / deriveKey / generateKey / wrapKey / unwrapKey,
-                                       // backed by Ruby's OpenSSL (the same host-fn model as `__csim_subtleDigest`).
+                                       // the engine's (webcrypto.rs, on RustCrypto's primitives).
                                        // The crypto every auth stack (jose / OIDC / oidc-client-ts), Web Push
                                        // (Mastodon: ECDH + HKDF + AES-GCM), and Signal/E2E library rides on. All
                                        // `.https.any.js` — run via the synthesized window wrapper (JS_TREES). Data
@@ -177,11 +243,13 @@ const TREES = [
                                        // HARNESS-ONLY (see below): the tree is ~2000 files and three
                                        // quarters of them are reftests, which compare rendered pixels and
                                        // are not something this driver can ever answer.
+  'css/css-conditional/container-queries', // `@container` size and style queries, the container-relative units and the
+                                       // update a query runs on (layout, then style again): what component CSS is
+                                       // written with in place of media queries.
   'css/css-animations',                // `@keyframes` + `animation-*` — the timing model, the keyframe
   'css/css-transitions',               // cascade, the events, and the transition's own start / reverse /
-                                       // cancel rules. The driver models both as a VALUE (`js/src/
-                                       // animation.js`: at the moment a property is asked for, the
-                                       // animation's local time says where between its keyframes it is), and
+                                       // cancel rules. The style engine runs both, on the driver's virtual
+                                       // clock (`js/src/web-animations-engine.js`), and
                                        // until these were vendored the only thing measuring that was the
                                        // css-flexbox interpolation harness — which seeks with a negative
                                        // delay and so exercises exactly one point of the timing model.
@@ -199,6 +267,53 @@ const TREES = [
                                        // half is reftests, which this gate renders (see the reftest
                                        // painter), so a transform that lands in the wrong place is visible
                                        // rather than merely un-asserted.
+  'clipboard-apis',                    // The Clipboard API: the asynchronous clipboard, the cut / copy / paste
+                                       // events and actions (clipboard.js, editing_commands.rs `commandGesture`).
+  'html/editing/dnd',                  // HTML's drag and drop: the DataTransfer interfaces, the `draggable`
+                                       // attribute, and the processing model a pointer's drag runs
+                                       // (drag_and_drop.rs) — most of the directory is manual tests, which no
+                                       // gate runs; what testdriver's actions can drag is what counts here.
+  'editing/plaintext-only',            // contenteditable=plaintext-only, execCommand's text commands in it.
+  'editing/whitespaces',               // White space an edit brings together (editing.rs `rebalance_space`).
+  'editing/other',                     // The editing commands' shapes outside the data-driven tables: an editor's
+                                       // own events, the empty inline left behind, a command in a text control.
+  'editing/run',                       // The Editing draft's data-driven tables, command by command — the bar the
+                                       // engine's commands (editing_commands.rs) are held to, however plain their
+                                       // shape still is: most of its failures are the styling algorithm's backlog.
+  'selection',                         // The Selection API — getSelection / addRange / collapse / extend /
+                                       // setBaseAndExtent / containsNode / deleteFromDocument / the
+                                       // selectionchange events: the cursor every rich-text editor
+                                       // (ProseMirror / Tiptap / Trix) drives and reads back. Its caret /
+                                       // drag / `modify` slices need line layout and hit-testing.
+  'IndexedDB',                         // IndexedDB — databases, object stores, indexes, key ranges, cursors and
+                                       // the transaction lifetime rules, on the in-process store idb.js keeps:
+                                       // the client-side database an offline-capable app keeps. Data API, no
+                                       // layout.
+  'requestidlecallback',               // requestIdleCallback — idle periods the event loop starts when it has
+                                       // nothing due (their deadline the next timer's, the next frame's, 50 ms
+                                       // at most), and a callback's timeout: what a scheduler (React's, an
+                                       // analytics batcher) defers its work to. No layout.
+  'web-locks',                         // Web Locks — navigator.locks: named shared / exclusive locks every realm
+                                       // and worker of an origin contends for, held across their event loops
+                                       // (the engine's lock managers, web_locks.rs) — the coordination tabs of
+                                       // one app (a sync engine, a leader election) rely on. No layout.
+  'css/geometry',                      // DOMMatrix / DOMPoint / DOMRect / DOMQuad — the geometry interfaces
+                                       // canvas transforms, Path2D.addPath and app code build on, and the
+                                       // CSS transform list `new DOMMatrix(string)` parses.
+  'css/css-scroll-anchoring',          // Scroll anchoring: the node a scroller keeps in view as layout above it
+                                       // changes, `overflow-anchor`, the suppression triggers (scroll_anchoring.rs)
+                                       // — what keeps a lazy frame growing above the fold from pushing the
+                                       // content a test just scrolled to out of the viewport.
+  'css/css-sizing/aspect-ratio',       // `aspect-ratio`: a box's preferred aspect ratio, a replaced element's
+                                       // natural one overridden or kept (`auto`) — the box layout sizes an
+                                       // `aspect-video` / `aspect-square` card from it. Reftests and
+                                       // testharness tests both: the painter renders either.
+  'wasm/serialization',                // a WebAssembly.Module / Memory through the structured clone: shared in
+                                       // its agent cluster, a `messageerror` in another, refused for storage
+                                       // (clone.rs `ModuleRule`) — what a worker pool (emscripten pthreads)
+                                       // posts its module by. No layout.
+  'wasm/webapi',                       // compileStreaming / instantiateStreaming: the response they take and its body
+                                       // (wasm.rs). No layout.
 ];
 
 // Trees vendored HARNESS-ONLY: everything under `support/` plus the `.html` tests that actually
@@ -223,7 +338,22 @@ const HARNESS_ONLY_TREES = ['css/css-flexbox'];
 // pulls cookie-helper.sub.js + the set/drop/postToParent .py endpoints by absolute path);
 // the tree is self-contained (helpers.py + the endpoint handlers). `cookies/samesite/
 // resources` rides along: cookie-helper's resetSameSiteCookies drives its puppet.html.
-const SUPPORT_TREES = ['common', 'html/canvas/resources', 'images', 'fonts', 'cookies/resources', 'cookies/samesite/resources'];
+// `interfaces` is the IDL every idlharness test fetches (`idl_test(['dom'], ['html'], …)` reads
+// `/interfaces/dom.idl` and its dependencies): the interface objects, prototypes, members, descriptors and brand
+// checks the IDL says, held against the page's — what the bindings generated from the same IDL must answer.
+const SUPPORT_TREES = [
+  'common',
+  'editing/include',                   // editing/run's harness and the draft's own reference implementation…
+  'editing/data',                      // …and its tables.
+  'html/browsers/browsing-the-web/resources', // navigating-across-documents' `../resources/helpers.js`
+  'html/canvas/resources',
+  'images',
+  'fonts',
+  'cookies/resources',
+  'cookies/samesite/resources',
+  'interfaces',
+  'wasm/jsapi'                         // wasm/webapi's module builder and its instance assertions
+];
 // Individual support files (outside the vendored trees) that tests include via
 // `<script src>`. Kept across re-vendoring so local includes resolve.
 // `html/resources/common.js` provides newHTMLDocument / newRenderedHTMLDocument
@@ -238,18 +368,22 @@ const SUPPORT_TREES = ['common', 'html/canvas/resources', 'images', 'fonts', 'co
 // FileAPI/BlobURL/cross-partition* tests pull in by absolute path on top of
 // the vendored common/dispatcher framework; neither tree is in TREES.
 const SUPPORT_FILES = [
+  'wasm/incrementer.wasm',            // the module wasm/webapi fetches
   'html/resources/common.js',
+  'html/semantics/interfaces.js',     // the element interfaces by name: html/editing/dnd's `draggable` reflection
+  // The module script trees' handlers in their parent directory (whose classic script tests we don't vendor): a module
+  // served with a given Content-Type, and one served as JSON then as JavaScript (json-module/repeated-imports).
+  'html/semantics/scripting-1/the-script-element/serve-with-content-type.py',
+  'html/semantics/scripting-1/the-script-element/serve-json-then-js.py',
+  'html/semantics/scripting-1/the-script-element/external-script-utf8.js',      // module/charset-0*: served through
+  'html/semantics/scripting-1/the-script-element/external-script-windows1250.js', // serve-with-content-type.py
+  // dom/nodes/insertion-removing-steps' meta-referrer test reads the Referer its fetches carried through this echo
+  // handler, from a tree we don't vendor (its other tests are of base URLs).
+  'html/infrastructure/urls/terminology-0/resources/echo-referrer-text.py',
   'pointerevents/pointerevent_support.js',
   'html/cross-origin-embedder-policy/credentialless/resources/common.js',
+  'html/cross-origin-embedder-policy/resources/script-factory.js',
   'html/anonymous-iframe/resources/common.js',
-  // input-events editing tests pull EditorTestUtils (send copy/cut/paste shortcut
-  // keys, set selection from markup) by absolute path from the editing/ tree,
-  // which we don't vendor wholesale; it's self-contained on top of testdriver.
-  'editing/include/editor-test-utils.js',
-  // css/cssom's font-family-serialization test pulls the <generic-family> /
-  // <family-name> keyword lists from the css-fonts tree, which we don't vendor;
-  // the file is a plain array of keyword strings (no further includes).
-  'css/css-fonts/support/font-family-keywords.js',
   // The CSS value-test helpers: `test_valid_value` / `test_computed_value` /
   // `test_shorthand_value` / `test_interpolation` / `assert_inherited`. The css-flexbox
   // parsing/ + animation/ + balance/ slices are written entirely in terms of them (41 files,
@@ -270,6 +404,9 @@ const SUPPORT_FILES = [
   // without it they load, silently generate NO subtests, and "complete" green, which is worse
   // than failing. It is self-contained on top of testharness.
   'resources/check-layout-th.js',
+  // idlharness: without it every `idlharness.*` test loads, generates NO subtests, and completes green — the IDL
+  // surface, the one thing those files test, measured by nothing. Its parser is ALIASED_FILES' WebIDLParser.js.
+  'resources/idlharness.js',
   // service-workers fetch-request-redirect / fetch-canvas-tainting-video load
   // getAudioURI()/getVideoURI()'s /media/sound_5.* and fetch-access-control.py's
   // /media/movie_5.* — vendor the four small files, not the whole media tree.
@@ -286,6 +423,7 @@ const SUPPORT_FILES = [
   'css/reference/ref-filled-green-100px-square.xht',
   'css/reference/ref-filled-green-200px-square.html',
   'css/reference/pass_if_square_96px_black.html',
+  'css/reference/pass_if_pass_below.html',
   'css/support/60x60-green.png',
   // html/rendering pulls these two by absolute path: an image one of its replaced-element
   // reftests renders, and the cross-document stash the details/text-fragment test posts through.
@@ -297,7 +435,9 @@ const SUPPORT_FILES = [
   'media/2x2-green.mp4',
   'media/2x2-green.webm',
   'media/white.mp4',
-  'media/white.webm'
+  'media/white.webm',
+  // …and input type=image's reftests this image.
+  'media/poster.png'
   // NOTE: service-workers/service-worker (vendored above) ships the FULL upstream
   // test-helpers.sub.js — `service_worker_test` and friends run against the real SW runtime.
   // The hand-written minimal helper that used to live at that path (with_iframe only, while SW
@@ -305,6 +445,12 @@ const SUPPORT_FILES = [
   // FileAPI / fetch/api all include the upstream helper now. The tree also hosts committed
   // local `csim-*` fixtures (SW round-trip regression guards) — `cleanTree` preserves those.
 ];
+
+// Files the WPT server serves under a name of its own (tools/serve aliases): vendored at the served path from the
+// path in the tree. `/resources/WebIDLParser.js` is webidl2, which idlharness tests include by the served name.
+const ALIASED_FILES = {
+  'resources/WebIDLParser.js': 'resources/webidl2/lib/webidl2.js'
+};
 
 const CONCURRENCY = 24;
 
@@ -330,13 +476,39 @@ async function resolveSha(ref) {
   return (await res.text()).trim();
 }
 
+// Trees vendored in part: the files a predicate keeps — the tree's own tests it names, and its top-level `support/`.
+// `css/selectors` is a thousand files of every selector; the ones the focus model decides are vendored with it
+// (html/interaction/focus), and the `:has()` invalidation tests with the relative selector invalidation, the rest a
+// backlog to vendor deliberately. `css/css-fonts` is 2500 files, most of them reftests of glyph rendering: the font
+// matching tests (`matching/`, and the ones of `variations/` and the top level that hold a family's faces against a
+// weight, a slant or a stretch) with the fonts they load, and the keyword lists css/cssom's font-family-serialization
+// test reads from its `support/`.
+const SELECTED_FILES = {
+  'css/selectors': (path) => /^css\/selectors\/(focus-visible|focus-within)[^/]*$/.test(path)
+    || /^css\/selectors\/invalidation\/has-[^/]*$/.test(path)
+    || path.startsWith('css/selectors/support/'),
+  'css/css-fonts': (path) => path.startsWith('css/css-fonts/matching/')
+    || /^css\/css-fonts\/variations\/(at-font-face-font-matching|at-font-face-descriptors|font-weight-matching)\.html$/.test(path)
+    || /^css\/css-fonts\/variations\/resources\/csstest-weights-[^/]*\.ttf$/.test(path)
+    || /^css\/css-fonts\/font-face-(range-order|style-normal)\.html$/.test(path)
+    || path === 'css/css-fonts/support/font-family-keywords.js'
+};
+
+// Parts of a vendored tree left out for now, with what brings them back. html/cross-origin-opener-policy/reporting/ is
+// backlog: HTML's "Queue a violation report" is normative, and the Reporting API it reports through is not built.
+const EXCLUDED_PREFIXES = ['html/cross-origin-opener-policy/reporting/'];
+
 async function listBlobs(sha, tree) {
   const res = await gh(`git/trees/${sha}:${tree}?recursive=1`);
   const json = await res.json();
   if (json.truncated) {
     throw new Error(`tree ${tree} truncated — vendor it in smaller pieces`);
   }
-  return json.tree.filter((e) => e.type === 'blob').map((e) => `${tree}/${e.path}`);
+  return json.tree
+    .filter((e) => e.type === 'blob')
+    .map((e) => `${tree}/${e.path}`)
+    .filter((path) => !EXCLUDED_PREFIXES.some((prefix) => path.startsWith(prefix)))
+    .filter((path) => SELECTED_FILES[tree]?.(path) ?? true);
 }
 
 async function fetchRaw(sha, path) {
@@ -382,7 +554,8 @@ function keepInHarnessOnlyTree(path, buf) {
   if (!/\.(html|htm|xht|xhtml)$/i.test(path)) return false;
   // The same names `WptRunner.test_files` rejects, rejected here too, so a file it would never
   // visit is never committed either.
-  if (/-(ref|notref|manual)\.(html|htm|xht|xhtml)$/i.test(path)) return false;
+  // (…its type flag what comes after the last `-` up to the first `.`, as sourcefile.py reads it: `-manual.https.html`)
+  if (/-(ref|notref|manual)(\.[^/.]+)*\.(html|htm|xht|xhtml)$/i.test(path)) return false;
   return buf.includes('/resources/testharness.js');
 }
 
@@ -426,8 +599,18 @@ async function main() {
   // network is down or GitHub rate-limits an unauthenticated run — cleaning before knowing the
   // download can even start left the corpus DELETED and the working tree needing a
   // `git checkout -- spec/wpt` to recover (measured, twice).
+  // (…every tree, or the ones named on the command line — a tree newly added to TREES vendored without
+  // re-fetching all the others; the harness and SUPPORT_FILES come along either way, a SUPPORT_TREES entry only when
+  // named. At the pin only: WPT_VERSION records one commit for every tree.)
+  const all = [...TREES, ...SUPPORT_TREES];
+  const named = process.argv.slice(2);
+  const unknown = named.filter((tree) => !all.includes(tree));
+  if (unknown.length) throw new Error(`not in TREES or SUPPORT_TREES: ${unknown.join(', ')}`);
+  if (named.length && sha !== PINNED) throw new Error('a subset of the trees is vendored at the pinned commit only');
+  const trees = named.length ? named : all;
+
   const paths = [];
-  for (const tree of [...TREES, ...SUPPORT_TREES]) {
+  for (const tree of trees) {
     const blobs = await listBlobs(sha, tree);
     console.error(`  ${tree}: ${blobs.length} blobs`);
     paths.push(...blobs);
@@ -436,13 +619,19 @@ async function main() {
   paths.push(...SUPPORT_FILES);
 
   // Clean the vendored trees (but keep our committed resources/testharnessreport.js).
-  for (const tree of [...TREES, ...SUPPORT_TREES]) {
+  for (const tree of trees) {
     await cleanTree(join(OUT, tree));
   }
   await rm(join(OUT, 'resources', 'testharness.js'), { force: true });
+  for (const served of Object.keys(ALIASED_FILES)) await rm(join(OUT, served), { force: true });
 
   console.error(`Downloading ${paths.length} files (concurrency ${CONCURRENCY})…`);
   await pool(paths, CONCURRENCY, (p) => vendorPath(sha, p));
+  for (const [served, from] of Object.entries(ALIASED_FILES)) {
+    const dest = join(OUT, served);
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, await fetchRaw(sha, from));
+  }
   if (skipped) console.error(`  ${skipped} reftest/unused files fetched and dropped (harness-only trees)`);
 
   // Fixtures a vendored in-scope test imports by a FIXED relative name that is ABSENT from the WPT
@@ -461,7 +650,9 @@ async function main() {
     join(OUT, 'WPT_VERSION'),
     `${sha}\nweb-platform-tests/wpt\ntrees: ${TREES.join(', ')}` +
       `\nharness-only trees: ${HARNESS_ONLY_TREES.join(', ')}` +
-      `\nsupport: ${SUPPORT_TREES.join(', ')}, resources/testharness.js, ${SUPPORT_FILES.join(', ')}\n`
+      `\nselected-file trees: ${Object.keys(SELECTED_FILES).join(', ')}` +
+      `\nsupport: ${SUPPORT_TREES.join(', ')}, resources/testharness.js, ${SUPPORT_FILES.join(', ')}` +
+      `\naliased: ${Object.entries(ALIASED_FILES).map(([served, from]) => `${served} (${from})`).join(', ')}\n`
   );
   console.error(`Done. Pinned SHA written to spec/wpt/WPT_VERSION.`);
   console.error(`Next: WPT_REGEN=1 bundle exec rspec spec/wpt_gate  # refresh the allowlist`);

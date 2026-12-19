@@ -1,0 +1,743 @@
+// A canvas's text (HTML §4.12.5.1.4, "text preparation algorithm", and measureText's TextMetrics): a line shaped as
+// HarfBuzz shapes it (harfrust) in the face its family resolved to — the very file the layout measures with — kerned
+// unless `fontKerning` says none, a character the face does not map set in the face fontconfig finds for it; its
+// glyphs' outlines (skrifa) filled into a coverage mask cropped to their ink; and the metrics measureText reports, as
+// Chrome reports them (measured): the advance as shaped, the ink box's left / ascent / descent in whole pixels and its
+// right as it lies, the face's ascent and descent (its `hhea`, as the layout's line boxes take them) rounded, the
+// baselines from its `BASE` table where it has one.
+
+use std::collections::HashMap;
+use rustc_hash::FxHashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use harfrust::{Direction, Feature, ShapeOptions, ShaperData, Tag, UnicodeBuffer};
+use skrifa::instance::{LocationRef, Size};
+use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::{FontRef, MetadataProvider};
+
+use crate::canvas_path::Ring;
+use crate::font::{FileBytes, Synthesis};
+
+// A face text is shaped and drawn in: its file's bytes, the index of the face in them (a collection — a `.ttc` — holds
+// several), and its shaping tables, parsed once. Mapped once per process (`face`).
+struct Face {
+    data: FileBytes,
+    index: u32,
+    shaper: ShaperData,
+    // The features its GSUB has (a feature record of any script).
+    features: Vec<[u8; 4]>,
+}
+
+impl Face {
+    fn font(&self) -> FontRef<'_> {
+        FontRef::from_index(&self.data, self.index).expect("a face `face` parsed")
+    }
+    fn maps(&self, c: char) -> bool {
+        self.font().charmap().map(c).is_some()
+    }
+    fn upem(&self) -> f64 {
+        f64::from(self.font().metrics(Size::unscaled(), LocationRef::default()).units_per_em)
+    }
+    fn has(&self, tag: &[u8; 4]) -> bool {
+        self.features.contains(tag)
+    }
+    // The advance in ems of `c`'s glyph, None where the face does not map it.
+    fn advance(&self, c: char) -> Option<f64> {
+        let font = self.font();
+        let units = font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(font.charmap().map(c)?)?;
+        Some(f64::from(units) / self.upem())
+    }
+    // …and of `text` shaped with `features` on.
+    fn shaped(&self, text: &str, features: &[[u8; 4]]) -> f64 {
+        let font = self.font();
+        let features: Vec<Feature> = features.iter().map(|t| Feature::new(Tag::new(t), 1, ..)).collect();
+        let mut buffer = UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        let glyphs = self.shaper.shaper(&font).build().shape(buffer, ShapeOptions::new().features(&features));
+        f64::from(glyphs.glyph_positions().iter().map(|p| p.x_advance).sum::<i32>()) / self.upem()
+    }
+}
+
+// The face fontconfig named (`font::face_name`), mapped the first time it is asked for — None where it is none skrifa
+// parses.
+fn face(name: &str) -> Option<Arc<Face>> {
+    static FACES: OnceLock<Mutex<HashMap<String, Option<Arc<Face>>>>> = OnceLock::new();
+    let mut faces = FACES.get_or_init(Default::default).lock().ok()?;
+    faces
+        .entry(name.to_owned())
+        .or_insert_with(|| {
+            let (path, index) = crate::font::face_file(name);
+            let data = crate::font::file_bytes(path)?;
+            let (shaper, features) = {
+                let font = FontRef::from_index(&data, index).ok()?;
+                (ShaperData::new(&font), gsub_features(&font))
+            };
+            Some(Arc::new(Face { data, index, shaper, features }))
+        })
+        .clone()
+}
+
+// The face fontconfig finds for `pattern` (a character's `:charset=`, its presentation), asked once per process: the
+// faces installed do not change under a running process.
+fn fallback(pattern: String) -> Option<Arc<Face>> {
+    static FALLBACKS: OnceLock<Mutex<HashMap<String, Option<Arc<Face>>>>> = OnceLock::new();
+    let cached = FALLBACKS.get_or_init(Default::default).lock().ok()?.get(&pattern).cloned();
+    cached.unwrap_or_else(|| {
+        let found = crate::fontconfig::font_match(&pattern).and_then(|(name, _)| face(&name));
+        FALLBACKS.get_or_init(Default::default).lock().ok()?.insert(pattern, found.clone());
+        found
+    })
+}
+
+// The face `c` is set in where `own` does not map it, as Chrome asks fontconfig: the first that has it — of the
+// `presentation` a variation selector after it asks for: the colour emoji one (VS16), or one that is not (VS15) — or None
+// where `own` sets it still, by its `.notdef`. (…a full-width character is asked for once per 256 code points: a page of
+// Japanese text has a thousand, of one face)
+fn fallback_for(own: &Face, c: char, presentation: &str) -> Option<Arc<Face>> {
+    static WIDE: OnceLock<Mutex<FxHashMap<u32, Arc<Face>>>> = OnceLock::new();
+    // (…what the shaper sets by another character the face has: a space of some width, a NON-BREAKING HYPHEN)
+    let shaped = c.is_whitespace() || (c == '\u{2011}' && own.maps('\u{2010}'));
+    // (…a pictograph in its emoji presentation is the colour emoji face's, whatever the text's own maps: Chrome and Firefox)
+    let emoji = presentation == EMOJI && crate::unicode::is_emoji_base(u32::from(c));
+    if (own.maps(c) && !emoji) || shaped || c.is_control() || ignorable(c) {
+        return None;
+    }
+    let cp = u32::from(c);
+    let wide = presentation.is_empty() && (crate::font::is_wide_char(cp) || (0x20000..0x40000).contains(&cp));
+    if let Some(face) = Some(cp >> 8).filter(|_| wide).and_then(|block| WIDE.get_or_init(Default::default).lock().ok()?.get(&block).cloned()).filter(|f| f.maps(c)) {
+        return Some(face);
+    }
+    let found = |presentation: &str| fallback(format!("{presentation}:charset={cp:x}")).filter(|f| f.maps(c));
+    // (…whichever face has it where none has it in that presentation, and the text's own does not)
+    let found = found(presentation).or_else(|| found("").filter(|_| !own.maps(c)))?;
+    if wide {
+        WIDE.get_or_init(Default::default).lock().ok()?.insert(cp >> 8, found.clone());
+    }
+    Some(found)
+}
+
+// The advance in ems of the one character `c` set in the face `name` (`font::face_name`) at the `size-adjust` `scale`,
+// as layout measures it (font.rs `unit_of`): its glyph's own, or its fallback face's (`fallback_for`), under the capitals
+// `caps`. None for a face not read.
+pub(crate) fn advance(name: &str, scale: f64, caps: crate::font::Caps, c: char, presentation: &str) -> Option<f64> {
+    let own = face(name)?;
+    let (face, scale) = fallback_for(&own, c, presentation).map_or((own, scale), |f| (f, 1.0));
+    // (…one it does not map at all as the shaper sets it)
+    if let Some(advance) = face.advance(c).filter(|_| caps == crate::font::Caps::Normal) {
+        return Some(advance * scale);
+    }
+    let (text, size, features) = set_as(&caps_plan(&face, caps), c);
+    Some(face.shaped(&text, features) * size * scale)
+}
+
+// A run of the line in one face at one size: its text, the face, its size as a multiple of the font's (its face's
+// `size-adjust`, and a synthesized small capital's 0.7), the features its capitals turn on, and the bold and slant it
+// synthesizes.
+struct Run {
+    text: String,
+    face: Arc<Face>,
+    size: f64,
+    features: &'static [[u8; 4]],
+    synthesis: Synthesis,
+}
+
+// A synthesized small capital: a letter set as its capital at this fraction of the font size (Chrome's; Firefox's is
+// 0.8, and CSS Fonts 4 §6.6 says only "scaled").
+pub(crate) const SMALL_CAPS_SIZE: f64 = 0.7;
+
+// How a face sets a `font-variant-caps` (CSS Fonts 4 §6.6): the features it turns on — on every character, or on the
+// capitals a `unicase` without `unic` sets as small capitals (`CapsSynth::UpperAsSmall`) — and which letters it synthesizes
+// where the face has no glyphs for them.
+struct CapsPlan {
+    features: &'static [[u8; 4]],
+    synth: CapsSynth,
+}
+// The letters a face sets as capitals of their own (`SMALL_CAPS_SIZE`) for want of the glyphs: none, the lowercase
+// (`small-caps`), every cased one (`all-small-caps`), the uppercase (a `unicase` of a face with no `smcp` either) — or the
+// uppercase set as their lowercase's small capitals, the face's `smcp` (a `unicase` of a face with no `unic`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum CapsSynth {
+    #[default]
+    None,
+    Lower,
+    Cased,
+    Upper,
+    UpperAsSmall,
+}
+impl CapsSynth {
+    // Whether `c` is set as its capital at `SMALL_CAPS_SIZE`. A caseless character never is: "it must not attempt to
+    // simulate alternates for codepoints which are considered caseless" (Firefox; Chrome scales a digit and a space
+    // under `all-small-caps` and `unicase`).
+    pub(crate) fn scales(self, c: char) -> bool {
+        match self {
+            CapsSynth::Lower => lower(c),
+            CapsSynth::Cased => lower(c) || upper(c),
+            CapsSynth::Upper => upper(c),
+            CapsSynth::None | CapsSynth::UpperAsSmall => false,
+        }
+    }
+}
+// A lowercase letter with a capital of its own; a capital with a lowercase of its own.
+fn lower(c: char) -> bool {
+    c.is_lowercase() && c.to_uppercase().next() != Some(c)
+}
+fn upper(c: char) -> bool {
+    c.is_uppercase() && c.to_lowercase().next() != Some(c)
+}
+
+const SMCP: [[u8; 4]; 1] = [*b"smcp"];
+const C2SC_SMCP: [[u8; 4]; 2] = [*b"c2sc", *b"smcp"];
+const PCAP: [[u8; 4]; 1] = [*b"pcap"];
+const C2PC_PCAP: [[u8; 4]; 2] = [*b"c2pc", *b"pcap"];
+const UNIC: [[u8; 4]; 1] = [*b"unic"];
+const TITL: [[u8; 4]; 1] = [*b"titl"];
+
+// The face's plan for `caps`: its glyphs where its feature list has the features — decided per face, not per
+// character, as §6.6 asks — and where it has not, petite capitals as small ones, small ones synthesized, a `unicase` as
+// small capitals of the lowercased capitals, titling capitals as the face's own.
+fn caps_plan(face: &Face, caps: crate::font::Caps) -> CapsPlan {
+    use crate::font::Caps;
+    let plan = |features: &'static [[u8; 4]], synth| CapsPlan { features, synth };
+    match caps {
+        Caps::Normal => plan(&[], CapsSynth::None),
+        Caps::SmallCaps if face.has(b"smcp") => plan(&SMCP, CapsSynth::None),
+        Caps::SmallCaps => plan(&[], CapsSynth::Lower),
+        Caps::AllSmallCaps if face.has(b"smcp") && face.has(b"c2sc") => plan(&C2SC_SMCP, CapsSynth::None),
+        Caps::AllSmallCaps => plan(&[], CapsSynth::Cased),
+        Caps::PetiteCaps if face.has(b"pcap") => plan(&PCAP, CapsSynth::None),
+        Caps::PetiteCaps => caps_plan(face, Caps::SmallCaps),
+        Caps::AllPetiteCaps if face.has(b"pcap") && face.has(b"c2pc") => plan(&C2PC_PCAP, CapsSynth::None),
+        Caps::AllPetiteCaps => caps_plan(face, Caps::AllSmallCaps),
+        Caps::Unicase if face.has(b"unic") => plan(&UNIC, CapsSynth::None),
+        Caps::Unicase if face.has(b"smcp") => plan(&SMCP, CapsSynth::UpperAsSmall),
+        Caps::Unicase => plan(&[], CapsSynth::Upper),
+        Caps::TitlingCaps if face.has(b"titl") => plan(&TITL, CapsSynth::None),
+        Caps::TitlingCaps => plan(&[], CapsSynth::None),
+    }
+}
+// How the plan sets `c`: the text it shapes it as — its capital, or a capital's lowercase — the fraction of the size it
+// is set at, and the features it turns on for it.
+fn set_as(plan: &CapsPlan, c: char) -> (String, f64, &'static [[u8; 4]]) {
+    match plan.synth {
+        CapsSynth::UpperAsSmall if upper(c) => (c.to_lowercase().collect(), 1.0, plan.features),
+        CapsSynth::UpperAsSmall => (c.to_string(), 1.0, &[]),
+        synth if lower(c) && synth.scales(c) => (c.to_uppercase().collect(), SMALL_CAPS_SIZE, plan.features),
+        synth if synth.scales(c) => (c.to_string(), SMALL_CAPS_SIZE, plan.features),
+        _ => (c.to_string(), 1.0, plan.features),
+    }
+}
+
+// The capitals `caps` of the face fontconfig named (`font::face_name`), as layout measures them (font.rs
+// `register_caps`): each printable ASCII character's advance in ems as the face sets it — its
+// substituted glyph's, or its capital's at `SMALL_CAPS_SIZE` — None where it maps none. None for a face not read.
+pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<[Option<f64>; 128]> {
+    let face = face(name)?;
+    let plan = caps_plan(&face, caps);
+    let mut ascii = [None; 128];
+    for cp in 32u8..=126 {
+        let (text, size, features) = set_as(&plan, char::from(cp));
+        if text.chars().all(|c| face.maps(c)) {
+            ascii[usize::from(cp)] = Some(face.shaped(&text, features) * size).filter(|&a| a > 0.0);
+        }
+    }
+    Some(ascii)
+}
+
+// The line's own face: the one `handle` (font.rs) names, or — where its `@font-face`s split by `unicode-range` — the
+// member a character's code point picks; its `size-adjust`, and the bold and slant it synthesizes.
+fn face_of_handle(handle: i32, c: char) -> Option<(Arc<Face>, f64, Synthesis)> {
+    let handle = crate::font::with_font(handle, |fm| fm.member_handle(u32::from(c)))?.unwrap_or(handle);
+    let ((name, scale, _), synthesis) = crate::font::with_font(handle, |fm| (fm.source(), fm.synthesis()))?;
+    Some((face(&name)?, scale, synthesis))
+}
+
+// What a character is asked a fallback face for in its emoji presentation, and in its text one.
+const EMOJI: &str = "emoji:color=true";
+const TEXT: &str = ":color=false";
+// …by what is after it: VARIATION SELECTOR-16, an emoji modifier or a joiner ask for the one, VARIATION SELECTOR-15 for the
+// other.
+pub(crate) fn presentation(next: Option<u32>) -> &'static str {
+    match next {
+        Some(0xFE0F | 0x200D | 0x1F3FB..=0x1F3FF) => EMOJI,
+        Some(0xFE0E) => TEXT,
+        _ => "",
+    }
+}
+// …what `rest` starts with that is drawn as one with `c`, taken off it (UTS #51's emoji sequences): a variation selector,
+// a modifier, a keycap's enclosing mark, and each pictograph a ZERO WIDTH JOINER joins, with its own.
+fn sequence_after(c: char, rest: &mut std::iter::Peekable<std::str::Chars>) -> String {
+    let pictograph = |c: char| crate::unicode::is_extended_pictographic(u32::from(c));
+    let mut out = String::new();
+    let mut joins = pictograph(c);
+    while let Some(&next) = rest.peek() {
+        let taken = match next {
+            '\u{FE0E}' | '\u{FE0F}' => out.is_empty() || out.contains('\u{200D}'),
+            '\u{1F3FB}'..='\u{1F3FF}' => joins,
+            '\u{20E3}' => out == "\u{FE0F}" && !joins,
+            '\u{200D}' => joins && rest.clone().nth(1).is_some_and(pictograph),
+            _ => out.ends_with('\u{200D}'),
+        };
+        if !taken {
+            break;
+        }
+        joins |= pictograph(next);
+        out.push(next);
+        rest.next();
+    }
+    out
+}
+
+// The line split into runs by the face each character is set in: the line's own (`face_of_handle`), else — for a
+// character it does not map — fontconfig's face for that character (the first face that has it, as Chrome asks
+// fontconfig), else the line's own still (its `.notdef`); and by how that face sets it under the capitals the handle
+// sets (`caps_plan`): with its features, or a letter as its capital at `SMALL_CAPS_SIZE`.
+fn runs(text: &str, handle: i32) -> Vec<Run> {
+    let caps = crate::font::with_font(handle, crate::font::FontMetrics::caps).unwrap_or_default();
+    let mut out: Vec<Run> = Vec::new();
+    // (…the plan asked again only as the face changes, which within a run it rarely does)
+    let mut plan: Option<(Arc<Face>, CapsPlan)> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let Some((own, scale, synthesis)) = face_of_handle(handle, c) else { continue };
+        // (…with what is after it and drawn as one with it, which picks its presentation, as Chrome picks the face by it)
+        let sequence = sequence_after(c, &mut chars);
+        let (face, scale) = fallback_for(&own, c, presentation(sequence.chars().next().map(u32::from))).map_or((own, scale), |f| (f, 1.0));
+        if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
+            plan = Some((face.clone(), caps_plan(&face, caps)));
+        }
+        let (mut set, at, features) = set_as(&plan.as_ref().expect("planned above").1, c);
+        let size = scale * at;
+        set.push_str(&sequence);
+        match out.last_mut() {
+            Some(run) if Arc::ptr_eq(&run.face, &face) && run.size == size && run.features == features && run.synthesis == synthesis => run.text.push_str(&set),
+            _ => out.push(Run { text: set, face, size, features, synthesis }),
+        }
+    }
+    out
+}
+// A Default_Ignorable_Code_Point the line keeps in its own face, for the shaper to hide (zero-width spaces and joiners,
+// the bidi marks and embeddings, word joiners and invisible operators, variation selectors, the BOM, tags).
+fn ignorable(c: char) -> bool {
+    matches!(u32::from(c), 0xAD | 0x34F | 0x61C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
+}
+// The code points the face fontconfig named (`font::face_name`) maps, as ascending ranges — None for a face not read.
+pub(crate) fn coverage(name: &str) -> Option<Vec<(u32, u32)>> {
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for (cp, _) in face(name)?.font().charmap().mappings() {
+        match ranges.last_mut() {
+            Some((_, hi)) if *hi + 1 == cp => *hi = cp,
+            _ => ranges.push((cp, cp)),
+        }
+    }
+    Some(ranges)
+}
+
+// The features a face's GSUB has (a feature record of any script).
+fn gsub_features(font: &FontRef) -> Vec<[u8; 4]> {
+    use skrifa::raw::TableProvider;
+    let mut tags: Vec<[u8; 4]> = font.gsub().ok().and_then(|g| g.feature_list().ok()).map_or_else(Vec::new, |list| list.feature_records().iter().map(|r| r.feature_tag().to_be_bytes()).collect());
+    tags.sort_unstable();
+    tags.dedup();
+    tags
+}
+
+// A glyph placed on the line: its face, its id, and where its origin lies (px, the pen's x and the baseline's y-up
+// offset), at the scale its face's units are drawn at, with the bold and slant its run synthesizes.
+struct Placed {
+    face: Arc<Face>,
+    glyph: u32,
+    x: f64,
+    y: f64,
+    scale: f64,
+    synthesis: Synthesis,
+}
+
+// The line shaped: its glyphs placed, and its advance (px). `size` is the font size in px, before a face's
+// `size-adjust`; the capitals the handle sets turn a face's features on, or synthesize them (`runs`). Its characters are put in visual order by the Unicode bidirectional
+// algorithm (UAX #9) on the base direction `rtl` says — the canvas's `direction` — and each level run shaped in its
+// own direction, a right-to-left one's face runs laid down from its end.
+fn shape(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool) -> (Vec<Placed>, f64) {
+    let mut placed = Vec::new();
+    let mut pen = 0.0;
+    let base = if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
+    let bidi = unicode_bidi::BidiInfo::new(text, Some(base));
+    let mut ordered: Vec<(Run, bool)> = Vec::new();
+    for para in &bidi.paragraphs {
+        let (levels, visual) = bidi.visual_runs(para, para.range.clone());
+        for range in visual {
+            let rtl_run = levels[range.start].is_rtl();
+            let mut face_runs = runs(&text[range], handle);
+            if rtl_run {
+                face_runs.reverse();
+            }
+            ordered.extend(face_runs.into_iter().map(|run| (run, rtl_run)));
+        }
+    }
+    for (run, rtl_run) in ordered {
+        let font = run.face.font();
+        let scale = size * run.size / run.face.upem();
+        let shaper = run.face.shaper.shaper(&font).build();
+        let mut buffer = UnicodeBuffer::new();
+        buffer.push_str(&run.text);
+        buffer.set_direction(if rtl_run { Direction::RightToLeft } else { Direction::LeftToRight });
+        buffer.guess_segment_properties();
+        let features: Vec<Feature> = (!kerning).then(|| Feature::new(Tag::new(b"kern"), 0, ..)).into_iter().chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
+        let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
+        for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
+            placed.push(Placed { face: run.face.clone(), glyph: info.glyph_id, x: pen + f64::from(pos.x_offset) * scale, y: f64::from(pos.y_offset) * scale, scale, synthesis: run.synthesis });
+            pen += f64::from(pos.x_advance) * scale;
+        }
+    }
+    (placed, pen)
+}
+
+// A glyph's outline as rings in px, y down from the baseline: its curves flattened.
+struct Rings {
+    rings: Vec<Ring>,
+    cur: Ring,
+    at: (f64, f64),
+    // The glyph's origin on the line, and the px per font unit.
+    origin: (f64, f64),
+}
+
+impl Rings {
+    fn point(&self, x: f32, y: f32) -> (f64, f64) {
+        (self.origin.0 + f64::from(x), self.origin.1 - f64::from(y))
+    }
+    fn push(&mut self, p: (f64, f64)) {
+        self.cur.push(p);
+        self.at = p;
+    }
+    // A curve through `ctrl` to `to`, as enough straight pieces that none strays a tenth of a pixel.
+    fn curve(&mut self, ctrl: &[(f64, f64)], to: (f64, f64)) {
+        let from = self.at;
+        let len: f64 = std::iter::once(from).chain(ctrl.iter().copied()).zip(ctrl.iter().copied().chain([to])).map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
+        let n = (len / 2.0).sqrt().ceil().clamp(1.0, 64.0) as usize;
+        for i in 1..=n {
+            let t = i as f64 / n as f64;
+            let u = 1.0 - t;
+            let p = match ctrl {
+                [c] => (u * u * from.0 + 2.0 * u * t * c.0 + t * t * to.0, u * u * from.1 + 2.0 * u * t * c.1 + t * t * to.1),
+                [c1, c2] => (
+                    u * u * u * from.0 + 3.0 * u * u * t * c1.0 + 3.0 * u * t * t * c2.0 + t * t * t * to.0,
+                    u * u * u * from.1 + 3.0 * u * u * t * c1.1 + 3.0 * u * t * t * c2.1 + t * t * t * to.1,
+                ),
+                _ => to,
+            };
+            self.push(p);
+        }
+    }
+}
+
+impl OutlinePen for Rings {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.close();
+        let p = self.point(x, y);
+        self.push(p);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let p = self.point(x, y);
+        self.push(p);
+    }
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        let (c, to) = (self.point(cx0, cy0), self.point(x, y));
+        self.curve(&[c], to);
+    }
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        let (c1, c2, to) = (self.point(cx0, cy0), self.point(cx1, cy1), self.point(x, y));
+        self.curve(&[c1, c2], to);
+    }
+    fn close(&mut self) {
+        if self.cur.len() > 2 {
+            self.rings.push(std::mem::take(&mut self.cur));
+        } else {
+            self.cur.clear();
+        }
+    }
+}
+
+// A glyph a face has as a bitmap and no outline (a CBDT colour emoji): its box in px (left, top from the baseline,
+// width, height) and the image's alpha, which covers as an outline's area does — its colours are not drawn (the line
+// is one coverage mask, filled with the fill style).
+struct Sprite {
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    image: image::GrayImage,
+}
+
+// The glyph `g`'s bitmap at its size, as a sprite — None where its face has none for it.
+fn sprite(font: &FontRef, g: &Placed, upem: f64) -> Option<Sprite> {
+    let strikes = skrifa::bitmap::BitmapStrikes::new(font);
+    let glyph = strikes.glyph_for_size(Size::new((g.scale * upem) as f32), skrifa::GlyphId::new(g.glyph))?;
+    let skrifa::bitmap::BitmapData::Png(png) = glyph.data else { return None };
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgba8();
+    let alpha = image::GrayImage::from_fn(image.width(), image.height(), |x, y| image::Luma([image.get_pixel(x, y)[3]]));
+    let k = g.scale * upem / f64::from(glyph.ppem_y);
+    let (w, h) = (f64::from(image.width()) * k, f64::from(image.height()) * k);
+    let top = match glyph.placement_origin {
+        skrifa::bitmap::Origin::TopLeft => -f64::from(glyph.inner_bearing_y) * k,
+        skrifa::bitmap::Origin::BottomLeft => -f64::from(glyph.inner_bearing_y) * k - h,
+    };
+    Some(Sprite { left: g.x + f64::from(glyph.inner_bearing_x) * k, top: top - g.y, width: w, height: h, image: alpha })
+}
+
+// The line's glyph outlines, as rings in px (y down from the baseline, x from the pen's start) — a synthesized slant's
+// sheared about the baseline, a synthesized bold's stroked as well (`embolden`) — its bitmap glyphs, and its ink box's
+// left and right edges: each glyph's own rounded out to whole pixels from its origin, as Skia bounds a glyph (Chrome's
+// actualBoundingBoxLeft / Right, measured) — None for a line with no ink.
+fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
+    let mut pen = Rings { rings: Vec::new(), cur: Vec::new(), at: (0.0, 0.0), origin: (0.0, 0.0) };
+    let mut sprites = Vec::new();
+    let mut edges: Option<(f64, f64)> = None;
+    let widen = |edges: &mut Option<(f64, f64)>, l: f64, r: f64| *edges = Some(edges.map_or((l, r), |(el, er)| (el.min(l), er.max(r))));
+    for g in placed {
+        let (font, upem) = (g.face.font(), g.face.upem());
+        let Some(outline) = font.outline_glyphs().get(skrifa::GlyphId::new(g.glyph)) else {
+            if let Some(s) = sprite(&font, g, upem) {
+                widen(&mut edges, g.x + (s.left - g.x).floor(), g.x + (s.left + s.width - g.x).ceil());
+                sprites.push(s);
+            }
+            continue;
+        };
+        pen.origin = (g.x, -g.y);
+        let first = pen.rings.len();
+        let settings = DrawSettings::unhinted(Size::new((g.scale * upem) as f32), LocationRef::default());
+        if outline.draw(settings, &mut pen).is_ok() {
+            pen.close();
+        }
+        if g.synthesis.skew != 0.0 {
+            for p in pen.rings[first..].iter_mut().flatten() {
+                p.0 -= g.synthesis.skew * p.1;
+            }
+        }
+        if g.synthesis.bold {
+            let mut glyph = pen.rings.split_off(first);
+            embolden(&mut glyph, g.scale * upem);
+            pen.rings.extend(glyph);
+        }
+        let xs = pen.rings[first..].iter().flatten().map(|p| p.0 - g.x);
+        let (l, r) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, r), x| (l.min(x), r.max(x)));
+        if l.is_finite() {
+            widen(&mut edges, g.x + l.floor(), g.x + r.ceil());
+        }
+    }
+    (pen.rings, sprites, edges)
+}
+
+// A glyph's outline `rings` at `size` px in a synthesized bold: Skia's fake bold, which Chrome draws — the outline
+// stroked as well as filled, by a line of 1/24 of the size at 9px and under, 1/32 at 36px and over, and between them in
+// proportion.
+fn embolden(rings: &mut Vec<Ring>, size: f64) {
+    let ratio = 1.0 / 24.0 + (1.0 / 32.0 - 1.0 / 24.0) * ((size - 9.0) / (36.0 - 9.0)).clamp(0.0, 1.0);
+    crate::canvas_path::embolden(rings, size * ratio);
+}
+
+// What measureText and fillText are told of a line.
+pub(crate) struct Line {
+    pub(crate) advance: f64,
+    // The ink box: left (px from the pen's start), right, ascent and descent (px above / below the baseline).
+    pub(crate) ink: [f64; 4],
+    // The face's ascent and descent, px; and the em square's, split at the baseline as its typographic ascender and
+    // descender split them (OS/2, else hhea).
+    pub(crate) ascent: f64,
+    pub(crate) descent: f64,
+    pub(crate) em: (f64, f64),
+    // The `BASE` table's hanging and ideographic baselines, px above the alphabetic one — None without one.
+    pub(crate) baselines: Option<(f64, f64)>,
+    // Where it was drawn (`Placement`), what of its ink reaches the canvas — none where nothing does.
+    pub(crate) mask: Option<Mask>,
+}
+
+// A drawn line's coverage on the canvas: its left and top in device pixels, its size, and a byte of coverage a pixel —
+// condensed already where `maxWidth` squeezes the line.
+pub(crate) struct Mask {
+    pub(crate) x: i64,
+    pub(crate) y: i64,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) bytes: Vec<u8>,
+}
+
+// Where a line is drawn (HTML §4.12.5.1.4, the text preparation algorithm's anchor point), in device pixels: its anchor
+// (fillText's x, y through the CTM), the fraction of its advance `textAlign` puts left of that (0, ½ or 1), its
+// `textBaseline`, the width `maxWidth` condenses it to (0: none), and the window of device pixels that can reach the
+// canvas (left, top, right, bottom) — the canvas's own, and where the shadow's offset brings the rest from — which a
+// shadow's blur (`shadow_blur`, its `shadowBlur`; 0 for none) widens by its reach.
+pub(crate) struct Placement {
+    pub(crate) anchor: (f64, f64),
+    pub(crate) align: f64,
+    pub(crate) baseline: Baseline,
+    pub(crate) max_width: f64,
+    pub(crate) window: [f64; 4],
+    pub(crate) shadow_blur: f64,
+}
+
+// `textBaseline`, in the IDL enumeration's order.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Baseline {
+    Top,
+    Hanging,
+    Middle,
+    Alphabetic,
+    Ideographic,
+    Bottom,
+}
+
+impl Baseline {
+    pub(crate) fn from_index(i: i32) -> Baseline {
+        [Baseline::Top, Baseline::Hanging, Baseline::Middle, Baseline::Alphabetic, Baseline::Ideographic, Baseline::Bottom]
+            .get(i as usize)
+            .copied()
+            .unwrap_or(Baseline::Alphabetic)
+    }
+}
+
+// `text` in the face `handle` (font.rs) at `size` px: shaped, measured, and — where it is `place`d — drawn.
+pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool, place: Option<&Placement>) -> Option<Line> {
+    // (…a NUL takes up no space, as Chrome sets it)
+    let text = text.replace('\0', "");
+    let (name, face_scale, vertical) = crate::font::with_font(handle, |fm| fm.source())?;
+    let primary = face(&name)?;
+    let (placed, advance) = shape(&text, handle, size, kerning, rtl);
+    let (rings, sprites, edges) = outlines(&placed);
+    let (mut l, mut t, mut r, mut b) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let corners = sprites.iter().flat_map(|s| [(s.left, s.top), (s.left + s.width, s.top + s.height)]);
+    for (x, y) in rings.iter().flatten().copied().chain(corners) {
+        (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+    }
+    // (…its ascent and descent to the nearest pixel: Chrome's come off hinted outlines, which these are not)
+    let ink = edges.map_or([0.0; 4], |(el, er)| [el, er, (-t).round(), b.round()]);
+    // (…the face's vertical metrics carry its `size-adjust` already; its em square and baselines are at the size it
+    // draws at)
+    let (asc, desc) = vertical.map_or((0.8 * face_scale, 0.2 * face_scale), |v| (v.asc, v.desc));
+    let face_size = size * face_scale;
+    let em = em_split(&primary).map_or((face_size, 0.0), |r| ((face_size * r).round(), (face_size * (1.0 - r)).round()));
+    let mut line = Line {
+        advance,
+        ink,
+        // (…`+ 0.0`: a descent that rounds to zero is 0, not -0)
+        ascent: (asc * size).round() + 0.0,
+        descent: (desc * size).round() + 0.0,
+        em,
+        baselines: base_baselines(&primary, face_size),
+        mask: None,
+    };
+    if let Some(place) = place.filter(|_| l.is_finite()) {
+        line.mask = line.draw(place, (l, t, r, b), &rings, &sprites);
+    }
+    Some(line)
+}
+
+impl Line {
+    // The coverage of the line's ink — `rings` and `sprites`, inside `bounds` (left, top, right, bottom: px from the pen's
+    // start and the baseline) — placed where `place` puts it, of which only what lies in its window is rasterized: a
+    // line at 30000px, or far off the canvas, costs the pixels it shows.
+    fn draw(&self, place: &Placement, bounds: (f64, f64, f64, f64), rings: &[Ring], sprites: &[Sprite]) -> Option<Mask> {
+        let (l, t, r, b) = bounds;
+        // (…maxWidth condenses the line horizontally, never wraps; alignment goes by its advance as condensed)
+        let squeeze = if place.max_width > 0.0 && self.advance > place.max_width { place.max_width / self.advance } else { 1.0 };
+        let above = match place.baseline {
+            Baseline::Top => self.em.0,
+            Baseline::Hanging => self.baselines.map_or(self.ascent * 0.8, |(hang, _)| hang),
+            Baseline::Middle => (self.em.0 - self.em.1) / 2.0,
+            Baseline::Alphabetic => 0.0,
+            Baseline::Ideographic if self.baselines.is_some() => self.baselines.map_or(0.0, |(_, ideo)| ideo),
+            Baseline::Ideographic | Baseline::Bottom => -self.em.1,
+        };
+        let origin = (place.anchor.0 - self.advance * squeeze * place.align, place.anchor.1 + above);
+        // (…the ink in whole pixels, its left edge squeezed with the line, then what of it falls in the window: output
+        // columns and rows, and the source columns those sample)
+        let (x0, y0) = (l.floor(), t.floor());
+        let (w, h) = ((r.ceil() - x0).max(1.0) as usize, (b.ceil() - y0).max(1.0) as usize);
+        let out_w = if squeeze == 1.0 { w } else { ((w as f64 * squeeze).round() as usize).max(1) };
+        let (ink_x, ink_y) = ((origin.0 + x0 * squeeze).round(), (origin.1 + y0).round());
+        let span = |lo: f64, hi: f64, at: f64, n: usize| ((lo.floor() - at).clamp(0.0, n as f64) as usize, (hi.ceil() - at).clamp(0.0, n as f64) as usize);
+        let [wl, wt, wr, wb] = place.window;
+        let reach = crate::canvas::blur_reach(crate::canvas::blur_radius(place.shadow_blur), (wr - wl).max(0.0) as usize, (wb - wt).max(0.0) as usize) as f64;
+        let [wl, wt, wr, wb] = [wl - reach, wt - reach, wr + reach, wb + reach];
+        let ((j0, j1), (i0, i1)) = (span(wl, wr, ink_x, out_w), span(wt, wb, ink_y, h));
+        if j0 >= j1 || i0 >= i1 {
+            return None;
+        }
+        let source = |j: usize| if squeeze == 1.0 { j } else { ((j as f64 / squeeze).floor() as usize).min(w - 1) };
+        let (s0, s1) = (source(j0), source(j1 - 1) + 1);
+        let (sw, rows) = (s1 - s0, i1 - i0);
+        let (left, top) = (x0 + s0 as f64, y0 + i0 as f64);
+        let mut bytes = vec![0u8; sw * rows];
+        let _ = crate::canvas::cover_rings(rings, false, sw, rows, (-left, -top), &mut |x, y, c| bytes[y * sw + x] = (c * 255.0).round() as u8);
+        // (…a bitmap glyph's alpha, sampled at each pixel's centre, where it covers more)
+        for s in sprites {
+            let (iw, ih) = (s.image.width(), s.image.height());
+            for (py, row) in bytes.chunks_exact_mut(sw).enumerate() {
+                let v = (top + py as f64 + 0.5 - s.top) / s.height;
+                if !(0.0..1.0).contains(&v) {
+                    continue;
+                }
+                for (px, cell) in row.iter_mut().enumerate() {
+                    let u = (left + px as f64 + 0.5 - s.left) / s.width;
+                    if (0.0..1.0).contains(&u) {
+                        let a = s.image.get_pixel((u * f64::from(iw)) as u32, (v * f64::from(ih)) as u32)[0];
+                        *cell = (*cell).max(a);
+                    }
+                }
+            }
+        }
+        // (…condensed: each output column samples the source column it falls in, so a device pixel composites once)
+        if squeeze != 1.0 {
+            bytes = (0..rows).flat_map(|y| (j0..j1).map(move |j| (y, j))).map(|(y, j)| bytes[y * sw + source(j) - s0]).collect();
+        }
+        Some(Mask { x: ink_x as i64 + j0 as i64, y: ink_y as i64 + i0 as i64, width: j1 - j0, height: rows, bytes })
+    }
+}
+
+// The fraction of the em square above the baseline: the face's typographic ascender over its ascender and descender
+// (OS/2, else hhea) — None where they span nothing.
+fn em_split(face: &Face) -> Option<f64> {
+    use skrifa::raw::TableProvider;
+    let font = face.font();
+    let (asc, desc) = match font.os2() {
+        Ok(os2) => (f64::from(os2.s_typo_ascender()), f64::from(os2.s_typo_descender())),
+        Err(_) => font.hhea().ok().map(|h| (f64::from(h.ascender().to_i16()), f64::from(h.descender().to_i16())))?,
+    };
+    (asc - desc > 0.0).then(|| asc / (asc - desc))
+}
+
+// The hanging and ideographic baselines a face's `BASE` table gives (its horizontal axis, the DFLT or latn script, else
+// its first), px above the alphabetic one at `size` — None where it has no table, or no coordinates.
+fn base_baselines(face: &Face, size: f64) -> Option<(f64, f64)> {
+    let (font, upem) = (face.font(), face.upem());
+    let base = font.table_data(skrifa::raw::types::Tag::new(b"BASE"))?;
+    let b = base.as_bytes();
+    let u16_at = |at: usize| Some(u16::from_be_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize);
+    let i16_at = |at: usize| Some(i16::from_be_bytes(b.get(at..at + 2)?.try_into().ok()?));
+    let horiz = match u16_at(4)? {
+        0 => return None,
+        o => o,
+    };
+    let (tags, scripts) = (horiz + u16_at(horiz)?, horiz + u16_at(horiz + 2)?);
+    let (ntags, nscripts) = (u16_at(tags)?, u16_at(scripts)?);
+    let tag = |i: usize| b.get(tags + 2 + i * 4..tags + 6 + i * 4);
+    let record = |i: usize| Some((b.get(scripts + 2 + i * 6..scripts + 6 + i * 6)?, scripts + u16_at(scripts + 6 + i * 6)?));
+    let script = (0..nscripts).filter_map(record).find(|(t, _)| *t == b"DFLT" || *t == b"latn").or_else(|| record(0))?.1;
+    let values = match u16_at(script)? {
+        0 => return None,
+        o => script + o,
+    };
+    let ncoords = u16_at(values + 2)?;
+    let mut coords: HashMap<&[u8], i16> = HashMap::new();
+    for i in 0..ntags.min(ncoords) {
+        let coord = values + u16_at(values + 4 + i * 2)?;
+        if (1..=3).contains(&u16_at(coord)?) {
+            coords.insert(tag(i)?, i16_at(coord + 2)?);
+        }
+    }
+    if coords.is_empty() {
+        return None;
+    }
+    let romn = f64::from(coords.get(&b"romn"[..]).copied().unwrap_or(0));
+    let at = |t: &[u8]| (coords.get(t).map_or(romn, |&v| f64::from(v)) - romn) * size / upem;
+    Some((at(b"hang"), at(b"ideo")))
+}

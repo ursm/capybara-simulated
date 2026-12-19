@@ -1,6 +1,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 
 # The UA stylesheet's form-control box. A control's border, padding, background and font come from
 # the UA sheet, and they are part of its BOX — a `<button>` that measures its label but not its
@@ -56,6 +57,24 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(size(s, 'empty')).to eq([16, 21])
   end
 
+  # …and again when either changes: its label (a `value` set through the property) and the font it is measured in (a
+  # size it inherits). A label is measured once per layout stamp — measured afresh for every relayout, it was an
+  # eighth of one on Redmine's login page — so both have to reach what it keeps: each read here is the one a page
+  # loaded with the markup it ends with reads.
+  it 'sizes a button input again when its label or its font changes' do
+    s = page_with('<div id="w"><input id="go" type="submit" value="Go" style="font-size: inherit"></div>')
+    got = [size(s, 'go')]
+    s.execute_script("document.getElementById('go').value = 'Submit'")
+    got << size(s, 'go')
+    s.execute_script("document.getElementById('w').style.fontSize = '32px'")
+    got << size(s, 'go')
+    fresh = page_with('<div id="w" style="font-size: 32px"><input id="go" type="submit" value="Submit" style="font-size: inherit"></div>')
+    expect(got[0]).to eq(size(page_with('<div id="w"><input id="go" type="submit" value="Go" style="font-size: inherit"></div>'), 'go'))
+    expect(got[1]).to eq(size(page_with('<div id="w"><input id="go" type="submit" value="Submit" style="font-size: inherit"></div>'), 'go'))
+    expect(got[2]).to eq(size(fresh, 'go'))
+    expect(got.uniq.size).to eq(3)
+  end
+
   it 'gives every control family the box Chrome gives it' do
     s = page_with('<input id="t"><textarea id="a"></textarea><select id="s"><option>one</option></select>' \
                   '<input id="c" type="checkbox"><input id="f" type="file">' \
@@ -67,6 +86,105 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(size(s, 'f')).to   eq([253, 21])
     expect(size(s, 'r')).to   eq([129, 16])
     expect(size(s, 'col')).to eq([50, 27])
+  end
+
+  # HTML §15.5.6: `(size - 1) * average + maximum` character width of the field's font, and a line tall, whatever it holds.
+  # Chrome's figures; Firefox's maximum is a few px narrower — 52 for the first — and its lines are its own.
+  it 'makes a text field as wide as its `size` in characters of its font' do
+    {
+      'size=4'                                        => [57, 21],
+      'size=1'                                        => [33, 21],
+      'size=10'                                       => [105, 21],
+      'size="4px"'                                    => [57, 21],
+      'size=0'                                        => [185, 21],
+      'size=abc'                                      => [185, 21],
+      'size=2147483648'                               => [185, 21],
+      'type=search size=4'                            => [57, 21],
+      'type=password size=4'                          => [57, 21],
+      'type=email size=4'                             => [57, 21],
+      'size=4 placeholder="a long placeholder"'       => [57, 21],
+      'size=4 style="letter-spacing:5px"'             => [57, 21],
+      'size=4 style="font:16px/22px monospace"'       => [78, 28],
+      'size=20 style="font:16px/22px monospace"'      => [243, 28],
+      'size=4 style="font:24px serif"'                => [92, 33],
+      'size=30 style="font:16px sans-serif"'          => [307, 24],
+      # (…the line no shorter than `normal`, which both engines floor it at)
+      'size=4 style="line-height:1px"'                => [57, 21],
+      'size=4 style="line-height:16px"'               => [57, 22],
+      'size=4 style="font:16px/4px monospace"'        => [78, 28]
+    }.each do |attributes, box|
+      expect([attributes, size(page_with("<input id=t #{attributes}>"), 't')]).to eq([attributes, box])
+    end
+  end
+
+  # HTML §15.5.17: `cols` of the average character width and a scroll bar, by `rows` lines. (Chrome's 15px, which it leaves out
+  # where `overflow` is `hidden` and puts under the lines as well where it is `scroll`: 42 wide and 57 tall there. Firefox's
+  # overlay the text: 180, then 52 of 4 columns.)
+  it 'makes a textarea as large as its `cols` and `rows` in its font' do
+    {
+      ''                                          => [201, 42],
+      'cols=4'                                    => [57, 42],
+      'cols=10 rows=5'                            => [111, 96],
+      'cols=0 rows=0'                             => [201, 42],
+      'cols=2147483648 rows=2147483648'           => [201, 42],
+      'rows=1'                                    => [201, 24],
+      'cols=4 wrap=off'                           => [57, 42],
+      'cols=4 style="overflow:hidden"'            => [57, 42],
+      'cols=4 style="overflow:scroll"'            => [57, 42],
+      'cols=4 style="line-height:30px"'           => [57, 66],
+      'cols=10 style="font:16px/22px monospace"'  => [125, 50],
+      'style="font:16px sans-serif"'              => [207, 42]
+    }.each do |attributes, box|
+      expect([attributes, size(page_with("<textarea id=t #{attributes}></textarea>"), 't')]).to eq([attributes, box])
+    end
+  end
+
+  # A number field has no `size` (HTML §4.10.5): it is as wide as what its bounds and its step are written in, and its
+  # spinner, or as a text field without a `size` where one is missing. (Chrome; Firefox is 2px narrower, 5 without
+  # bounds, and takes the `size`: 70.)
+  it 'makes a number field as wide as its bounds' do
+    {
+      'min=0 max=10'                => 56,
+      'min=-5 max=5'                => 56,
+      'min=0 max=100 step=0.01'     => 88,
+      'min=-0 max=5'                => 48,
+      'min=0 max=1e21'              => 48,
+      'min=0 max=3.4028235e38'      => 104,
+      'min=0 max=10 style="zoom:2"' => 111,
+      'size=4'                      => 185,
+      'max=1000000'                 => 185,
+      'min=0 max=10 step=any'       => 185
+    }.each do |attributes, width|
+      expect([attributes, size(page_with("<input id=n type=number #{attributes}>"), 'n').first]).to eq([attributes, width])
+    end
+  end
+
+  # …and what holds one is as wide as it asks. (Chrome; Firefox's field is 52.)
+  it 'gives a container the width of its field' do
+    s = page_with('<div style="display:grid;grid-template-columns:auto 1fr;width:300px"><input id="g" size="4"><div>b</div></div>' \
+                  '<div style="display:flex;width:40px"><input id="x" size="4"></div>' \
+                  '<div id="m" style="width:min-content"><input size="4"></div>' \
+                  '<div id="f" style="float:left"><input size="4"></div>')
+    expect(%w[g x m f].map {|id| size(s, id)[0] }).to eq([57, 57, 57, 57])
+  end
+
+  # A range whose `list` names a `<datalist>` — empty or not, named then or later — is 22 tall to make room for its tick
+  # marks, 16 where it names nothing or no datalist: Chrome. (Firefox's range is 20 either way.)
+  it 'makes a range of a datalist taller by its tick marks' do
+    s   = page_with('<input id="a" type="range" list="l"><input id="b" type="range" list="d"><input id="c" type="range">' \
+                    '<datalist id="l"></datalist><div id="d"></div>')
+    got = [size(s, 'a'), size(s, 'b'), size(s, 'c')]
+    s.execute_script("document.getElementById('c').setAttribute('list', 'l')")
+    expect(got << size(s, 'c')).to eq([[129, 22], [129, 16], [129, 16], [129, 22]])
+  end
+
+  it 'sizes a field again as its attributes change' do
+    s   = page_with('<input id="t">')
+    got = ['t.size = 4', 't.removeAttribute("size")', 't.type = "number"; t.min = 0; t.max = 10', 't.step = "any"'].map {|js|
+      s.execute_script("const t = document.getElementById('t'); #{js}")
+      size(s, 't')[0]
+    }
+    expect(got).to eq([57, 185, 56, 185])
   end
 
   it 'takes an option\'s label the way HTML defines it' do
@@ -110,14 +228,27 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(size(s, 't')).to eq([185, 21])
   end
 
-  it 'takes an image input for the image it is, and an unknown type for a text field' do
-    s = page_with('<input id="im" type="image"><input id="im2" type="image" width="100" height="40">' \
+  it 'takes an image input for the image or the label it is, and an unknown type for a text field' do
+    s = page_with('<input id="im" type="image" alt=""><input id="im2" type="image" width="100" height="40">' \
                   '<input id="u" type="wibble"><input id="k" type="constructor">')
-    # Chrome: an `image` has no chrome and no box until something decodes, and takes the
+    # Chrome: an `image` has no chrome, and no box where its label is empty until something decodes, and takes the
     # `width`/`height` content attributes as presentation hints the way an `<img>` does.
     expect(size(s, 'im')).to  eq([0, 0])
     expect(size(s, 'im2')).to eq([100, 40])
     expect(style(s, 'im', 'borderTopStyle', 'backgroundColor')).to eq(['none', 'rgba(0, 0, 0, 0)'])
+    # …its label — its `alt`, its `title` where it has none, else `Submit` — as wide as the text, whatever display it has
+    # (Chrome, which puts a 16px icon before it; Firefox fills a block, and says `Submit Query` whatever the title).
+    s2 = page_with('<input id="alt" type="image" alt="hello"><input id="title" type="image" title="hello"><input id="none" type="image">' \
+                   '<input id="submit" type="image" alt="Submit"><input id="block" type="image" alt="hello" style="display:block">' \
+                   '<input id="sized" type="image" alt="hello" width="100" height="40"><span id="text" style="font-size:13.3333px">hello</span>')
+    alt = size(s2, 'alt')
+    expect(alt).to eq([size(s2, 'text')[0], 15])
+    expect(size(s2, 'title')).to eq(alt)
+    s2.execute_script("document.head.append(Object.assign(document.createElement('style'), {textContent: '#alt::before, #alt::after { content: \"zzzzzz\" }'}))")
+    expect(size(s2, 'alt')).to eq(alt)
+    expect(size(s2, 'block')).to eq(alt)
+    expect(size(s2, 'none')).to eq(size(s2, 'submit'))
+    expect(size(s2, 'sized')).to eq([100, 40])
     # An unknown type is a text field — including one that names an `Object.prototype` member,
     # which reached the prototype of the type table and measured a FUNCTION as its label.
     expect(size(s, 'u')).to eq([185, 21])
@@ -210,6 +341,108 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(style(s, 'd', 'fontFamily', 'paddingTop', 'paddingLeft')).to eq(['monospace', '0px', '1px'])
   end
 
+  # …in the font they are in, and with the fields its attributes and its value call for: a year as long as the last the
+  # control takes, seconds and their fraction where its step, its least time or its value has any. (Chrome's figures; HTML
+  # leaves the fields to the engine, and Firefox, which draws others, shows the seconds and the fraction in the same cases.)
+  it 'sizes a date and time field by its font, its step, its bounds and its value' do
+    {
+      'type="date" style="font: 20px sans-serif"'             => [169, 29],
+      'type="time" style="font: 20px sans-serif"'             => [131, 31],
+      'type="datetime-local" style="font: 20px sans-serif"'   => [270, 29],
+      'type="month" style="font: 20px sans-serif"'            => [204, 29],
+      'type="week" style="font: 20px sans-serif"'             => [190, 29],
+      'type="date" style="font: 20px/30px monospace"'         => [179, 36],
+      'type="date" style="letter-spacing: 2px"'               => [148.33, 24],
+      'type="time" step="1"'                                  => [129, 24],
+      'type="time" step="90"'                                 => [129, 24],
+      'type="time" step="3600"'                               => [103, 24],
+      'type="time" step="any"'                                => [103, 24],
+      'type="time" step="0.1"'                                => [163, 24],
+      'type="time" min="00:00:30"'                            => [129, 24],
+      'type="time" value="13:05:00"'                          => [103, 24],
+      'type="time" value="13:05:07"'                          => [129, 24],
+      'type="time" value="13:05:07.5"'                        => [163, 24],
+      'type="datetime-local" value="2020-01-01T10:00:05"'     => [236.33, 24],
+      'type="date" max="2030-01-01"'                          => [108.33, 24],
+      'type="date" max="12030-01-01"'                         => [116.33, 24],
+      'type="month" max="2030-01"'                            => [138.33, 24],
+      'type="week" max="2030-W01"'                            => [130.33, 24]
+    }.each do |attributes, expected|
+      expect(size(page_with(%(<input id="c" #{attributes}>)), 'c')).to eq(expected), attributes
+    end
+  end
+
+  # Letter spacing widens every text a date or time field shows but the narrow no-break space before AM / PM, which Chrome
+  # draws as a flex item of its own, unspaced: `letter-spacing: 10px` makes a time field 70 wider, 100 with seconds, a
+  # datetime-local 210, a date 120. (Firefox spaces it too, its fields other than Chrome's.)
+  it 'spaces the letters of a date and time field but the space before AM and PM' do
+    types = %w[time time date datetime-local]
+    s     = page_with(types.each_with_index.map {|t, i| %(<input id="u#{i}" type="#{t}"#{' step="1"' if i == 1}>) }.join +
+                      types.each_with_index.map {|t, i| %(<input id="s#{i}" type="#{t}"#{' step="1"' if i == 1} style="letter-spacing:10px">) }.join)
+    got   = types.each_index.map {|i| (size(s, "s#{i}")[0] - size(s, "u#{i}")[0]).round }
+    expect(got).to eq([70, 100, 120, 210])
+  end
+
+  it 'sizes a time field again as its value or its step changes' do
+    s = page_with('<input id="c" type="time">')
+    expect(size(s, 'c')).to eq([103, 24])
+    s.execute_script("document.getElementById('c').value = '13:05:07'")
+    expect(size(s, 'c')).to eq([129, 24])
+    s.execute_script("document.getElementById('c').value = ''")
+    expect(size(s, 'c')).to eq([103, 24])
+    s.execute_script("document.getElementById('c').step = '0.5'")
+    expect(size(s, 'c')).to eq([163, 24])
+  end
+
+  # A file field is 34 zeros of its font wide in Chrome, and its line holds its button. A `line-height` of the button's is
+  # the exception Chrome makes of it, where Firefox, as CSS Pseudo-Elements 4 §5.1 says, restricts no property.
+  it 'sizes a file field by its font and its button' do
+    {
+      'input { font: 16px sans-serif }'                                                                   => [303, 24],
+      'input { font: 20px/30px monospace }'                                                               => [408, 30],
+      'input { zoom: 2 }'                                                                                 => [505, 43],
+      '::file-selector-button { padding: 10px 20px }'                                                     => [253, 39],
+      '::file-selector-button { border: 0; padding: 0 }'                                                  => [253, 15],
+      '::file-selector-button { display: none }'                                                          => [253, 15],
+      '::file-selector-button { width: 400px }'                                                           => [253, 21],
+      '::file-selector-button { height: 60px }'                                                           => [253, 60],
+      '::file-selector-button { min-height: 50px }'                                                       => [253, 50],
+      '::file-selector-button { line-height: 40px }'                                                      => [253, 46],
+      '::file-selector-button { margin: 5px; padding: 8px 16px; border: 0; font-size: 20px }'             => [253, 49]
+    }.each do |css, expected|
+      expect(size(page_with(%(<style>#{css}</style><input id="c" type="file">)), 'c')).to eq(expected), css
+    end
+  end
+
+  # (Chrome; Firefox's the same but for the width of the margin and the padding, and its colours)
+  it 'gives a file field\'s button a button\'s box' do
+    s = page_with('<div style="color: red; font: 20px/30px serif"><input id="c" type="file"></div>')
+    expect(s.evaluate_script(<<~JS)).to eq(['1px 6px', '0px 4px 0px 0px', '2px outset rgb(0, 0, 0)', 'border-box', 'nowrap', 'normal', 'rgb(0, 0, 0)'])
+      (cs => [cs.padding, cs.margin, cs.border, cs.boxSizing, cs.whiteSpace, cs.lineHeight, cs.color])(
+        getComputedStyle(document.getElementById('c'), '::file-selector-button'))
+    JS
+  end
+
+  it 'stands a control of a vertical writing mode on its end' do
+    s = page_with('<style>input, select, textarea, progress, meter { writing-mode: vertical-lr }</style>' \
+                  '<input id="t"><input id="n" type="number"><input id="r" type="range"><input id="c" type="color">' \
+                  '<input id="f" type="file"><textarea id="a"></textarea><select id="s"><option>abcdef</select>' \
+                  '<progress id="p"></progress><meter id="m"></meter><input id="b" type="submit">')
+    # Chrome: each the width and height of the horizontal one, the other way round.
+    expect(%w[t n r c f a s p m b].to_h {|id| [id, size(s, id)] }).to eq(
+      't' => [21, 185],
+      'n' => [21, 185],
+      'r' => [16, 129],
+      'c' => [27, 50],
+      'f' => [21, 253],
+      'a' => [42, 201],
+      's' => [19, 63],
+      'p' => [16, 160],
+      'm' => [16, 80],
+      'b' => [21, 57.5]   # Chrome: 57.48
+    )
+  end
+
   it 'lets a control take a flex line\'s cross size over its own' do
     # Chrome, in a 100px row and a 200px column: a control whose height (or width) comes from the
     # element rather than its content still stretches to the line. `align-items: center` does not.
@@ -241,14 +474,15 @@ RSpec.describe 'UA stylesheet: the form-control box' do
   it 'makes a listbox as tall as the rows it shows' do
     s = page_with('<select id="s4" size="4"><option>one</option></select>' \
                   '<select id="m" multiple><option>one</option></select>' \
-                  '<select id="one" multiple size="1"><option>one</option></select>')
+                  '<select id="one" multiple size="1"><option>one</option></select>' \
+                  '<select id="over" multiple size="2147483648"><option>one</option></select>')
     expect(size(s, 's4')[1]).to eq(70)   # Chrome: 70 (4 rows of 17, plus the 1px border)
     expect(size(s, 'm')[1]).to  eq(70)   # a bare `multiple` shows 4 rows
-    # HTML's display size, not the presence of `multiple`: an explicit `size="1"` is one row, and
-    # Chrome draws it as a dropdown — grey face and all. (Its WIDTH there is a Chrome oddity we
-    # don't reproduce: 83 for a short option, where the same select without `multiple` is 45.)
+    expect(size(s, 'over')[1]).to eq(70) # …as one whose `size` is past a `long`'s (Firefox)
+    # An explicit `size="1"` is one row — but with `multiple` still a list box (HTML rendering §15.5.15: "multiple
+    # attribute present, or … display size greater than 1"), white as Firefox draws it; Chrome draws a drop-down there.
     expect(size(s, 'one')[1]).to eq(19)
-    expect(style(s, 'one', 'backgroundColor')).to eq(['rgb(239, 239, 239)'])
+    expect(style(s, 'one', 'backgroundColor')).to eq(['rgb(255, 255, 255)'])
   end
 
   it 'does not render a hidden input at all' do
@@ -297,4 +531,22 @@ RSpec.describe 'UA stylesheet: the form-control box' do
     expect(size(s, 'b')).to eq([136, 126])   # the float's 120px margin box, plus the button's chrome
   end
 
+
+  # A control's percentage height is resolved against zero for its least height in a column, as its percentage width is for
+  # its least width (CSS Sizing 3 §5.2.2, "in the corresponding axis"): the column squeezes it to the room its sibling leaves.
+  # A button keeps its label (Chrome 122.69 here, Firefox 105.8).
+  it 'lets a column squeeze a control of a percentage length, vertical or not' do
+    expect_boxes(
+      '<div class="m" style="display:inline-flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="text" style="writing-mode:vertical-lr;height:100%;appearance:none;border:0;padding:0;margin:0"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="range" style="writing-mode:vertical-lr;height:100%;appearance:none;border:0;padding:0;margin:0"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="text" style="writing-mode:vertical-lr;height:calc(10px + 50%);appearance:none;border:0;padding:0;margin:0"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]],
+      '<div class="m" style="display:inline-flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="text" style="writing-mode:vertical-lr;height:100%;box-sizing:border-box;padding:5px"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]],
+      '<div class="m" style="display:flex;flex-direction:column;width:40px;height:300px"><div class="m" style="flex:0 0 200px"></div><input class="m" type="text" style="height:100%"></div>' =>
+        [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]]
+    )
+  end
 end

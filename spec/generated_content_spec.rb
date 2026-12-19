@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
 
 # `::before` / `::after` with a `content` are boxes in the flow (CSS Pseudo-Elements 4 §4): an inline
 # by default holding the text the `content` names, sized, placed and painted like any other. They
@@ -20,7 +21,7 @@ require_relative 'support/session_teardown'
 #     `<button>` or an `<hr>` does
 #
 # Every x is a formula over runs measured on the same page.
-RSpec.describe 'generated content' do
+RSpec.describe 'generated content', engine_global: true do
   def page(body, css = '')
     session = simulated_session(->(_env) {
       [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]]
@@ -58,7 +59,28 @@ RSpec.describe 'generated content' do
   it 'joins the strings of a content and resolves attr()' do
     (x, _), w, s = measure('<div class=w id=h data-x="dd"><span id=t>T</span></div>', '#h::before { content: attr(data-x) "-" "e" }')
     expect(x).to be_within(0.01).of(w.call('dd-e'))
-    expect(s.evaluate_script("getComputedStyle(document.getElementById('h'), '::before').content")).to eq('"dd-e"')
+    # (…the computed value keeps the items apart, each `attr()` its string: Firefox; Chrome joins them into `"dd-e"`)
+    expect(s.evaluate_script("getComputedStyle(document.getElementById('h'), '::before').content")).to eq('"dd" "-" "e"')
+  end
+
+  # The text past a `/` is the ALTERNATIVE text (CSS Content 3 §2), for assistive technology: it renders nothing, and
+  # the computed value keeps it apart (Chrome: `"shown" / "alt"`, the box as wide as `shown`).
+  it 'renders none of the alternative text' do
+    (x, _), w, s = measure('<div class=w id=h><span id=t>T</span></div>', '#h::before { content: "shown" / "alt" }')
+    expect(x).to be_within(0.01).of(w.call('shown'))
+    expect(s.evaluate_script("getComputedStyle(document.getElementById('h'), '::before').content")).to eq('"shown" / "alt"')
+  end
+
+  # HTML's sheet quotes a `<q>` (`q::before { content: open-quote }`), and an `attr()` falls back to the string it names
+  # where the element has no such attribute (Chrome: `yfb` 28.81 wide, `yv` 19.22).
+  it 'quotes a q and falls back from an attr()' do
+    (x, _), w, s = measure('<div class=w><q id=t>T</q></div>')
+    expect(x).to eq(0)
+    expect(s.evaluate_script("document.getElementById('t').getBoundingClientRect().width")).to be_within(0.01).of(w.call("\u201CT\u201D"))
+    _, w, s = measure('<div class=w><span id=t class=x>y</span><span id=u class=x data-m=v>y</span></div>', '.x::after { content: attr(data-m, "fb") }')
+    widths = %w[t u].map {|id| s.evaluate_script("document.getElementById('#{id}').getBoundingClientRect().width") }
+    expect(widths[0]).to be_within(0.01).of(w.call('yfb'))
+    expect(widths[1]).to be_within(0.01).of(w.call('yv'))
   end
 
   it 'generates nothing for none, normal, or no content at all' do
@@ -162,6 +184,17 @@ RSpec.describe 'generated content' do
     expect(s.evaluate_script("document.getElementById('t').getBoundingClientRect().x")).to eq(0)
   end
 
+  it 'follows an attr() it reads, and a custom property it substitutes' do
+    _, w, s = measure('<div class=w><span id=h data-x="d" style="--c: \'ab\'"><span id=t>T</span></span></div>',
+                      '#h::before { content: attr(data-x) } #h::after { content: var(--c) }')
+    width = -> { s.evaluate_script("document.getElementById('h').getBoundingClientRect().width") }
+    expect(width.call).to be_within(0.01).of(w.call('dTab'))
+    s.execute_script("document.getElementById('h').setAttribute('data-x', 'dddd')")
+    expect(width.call).to be_within(0.01).of(w.call('ddddTab'))
+    s.execute_script("document.getElementById('h').style.setProperty('--c', '\"abcdef\"')")
+    expect(width.call).to be_within(0.01).of(w.call('ddddTabcdef'))
+  end
+
   it 'follows a state flip — a checked box shows the label\'s ::before' do
     _, w, s = measure('<div class=w><input type=checkbox id=c><label id=h for=c><span id=t>L</span></label></div>', '#c:checked + label::before { content: "ck" }')
     x0 = s.evaluate_script("document.getElementById('t').getBoundingClientRect().x")
@@ -194,5 +227,65 @@ RSpec.describe 'generated content' do
     _, _, s = measure('<div class=w id=h><span id=t>T</span></div>', '#h::before { content: "hidden-" }')
     expect(s).to have_text('T')
     expect(s).not_to have_text('hidden-')
+  end
+
+  # `getComputedStyle(el, pseudo)` is the pseudo-element's own style, whichever it is — not its element's.
+  it 'answers the rules of a pseudo-element that generates no box of its own' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8">
+      <style>
+        #m::marker { color: rgb(1, 2, 3) }
+        #p::first-letter { color: rgb(1, 2, 4); float: left }
+        #p::first-line { color: rgb(1, 2, 5); text-decoration: underline }
+        #p::selection { color: rgb(1, 2, 6) }
+      </style>
+      <ul><li id="m">m</li></ul><p id="p">p</p><dialog id="d">d</dialog><details id="t"><summary>s</summary>x</details>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script(<<~JS)).to eq(['rgb(1, 2, 3)', 'isolate', 'rgb(1, 2, 4)', 'left', 'rgb(1, 2, 5)', 'underline', 'rgb(1, 2, 6)', 'fixed', 'block', 'hidden'])
+      (function () {
+        const style = (id, pseudo) => getComputedStyle(document.getElementById(id), pseudo);
+        document.getElementById('d').showModal();
+        return [
+          style('m', '::marker').color, style('m', '::marker').unicodeBidi,
+          style('p', '::first-letter').color, style('p', '::first-letter').float,
+          style('p', '::first-line').color, style('p', '::first-line').textDecorationLine,
+          style('p', '::selection').color,
+          style('d', '::backdrop').position,
+          style('t', '::details-content').display, style('t', '::details-content').contentVisibility
+        ];
+      })()
+    JS
+  end
+
+  # (…each figure Chrome's)
+  it 'is laid out again where only its own box changes' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8">
+      <style>
+        body { font: 10px/20px monospace }
+        #a::before { content: "x"; display: block; height: 10px }
+        #a.x::before { height: 50px }
+        #b::after { content: "x"; display: table; height: 3px }
+        #b.x::after { height: 30px }
+        #c::before { content: attr(data-x); display: block; white-space: pre }
+        @keyframes grow { to { height: 50px } }
+        #d::before { content: "x"; display: block; height: 10px }
+        #d.x::before { animation: grow 1s linear -500ms paused }
+      </style>
+      <div id="a">t</div><div id="b">t</div><div id="c" data-x="p">t</div><div id="d">t</div>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script(<<~JS)).to eq([[30, 70], [40, 50], [40, 60], [30, 50]])
+      (function () {
+        return ['a', 'b', 'c', 'd'].map(id => {
+          const el     = document.getElementById(id);
+          const before = el.offsetHeight;
+          if (id === 'c') el.dataset.x = 'p\\nq';
+          else el.classList.add('x');
+          return [before, el.offsetHeight];
+        });
+      })()
+    JS
   end
 end

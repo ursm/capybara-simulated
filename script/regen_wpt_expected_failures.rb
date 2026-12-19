@@ -6,7 +6,8 @@
 #
 # The allowlist is SPLIT across two files:
 #   - spec/support/wpt_expected_failures.yml — IN-SCOPE backlog (bare name lists,
-#     plus the HARNESS_ERROR sentinel for files whose harness never completes)
+#     plus the HARNESS_ERROR sentinel for files whose harness never completes; a
+#     harness status other than OK is a pseudo-subtest, `[harness] ERROR`, …)
 #   - spec/support/wpt_out_of_scope.yml      — EARNED non-goals ({name, reason}
 #     lists; needs a subsystem we deliberately don't model, per CLAUDE.md rule 1)
 #
@@ -61,12 +62,10 @@ TENTATIVE_REASON = 'Unratified `.tentative` spec — auto-classified out-of-scop
 # entry when the test's <link rel=help> stops referencing WICG, i.e. it standardized,
 # the signal a missing `.tentative` suffix can't give. Map: rel => reason.
 WICG_OUT = {
-  'dom/processing-instruction-attributes.html' =>
-    "#{WptRunner::WICG_REASON_TAG} declarative-partial-updates (ProcessingInstruction " \
-    'attributes) — pre-standard, no browser ships it and no app depends on it; treated ' \
-    'like `.tentative`. Has NO `.tentative` filename signal, so the wpt_spec WICG-drift ' \
-    'check re-surfaces this when its <link rel=help> stops referencing WICG (it ' \
-    'standardized). CLAUDE.md rule 1.'
+  'IndexedDB/storage-buckets.https.any.js' =>
+    "#{WptRunner::WICG_REASON_TAG} Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that only " \
+    'Chromium ships): `navigator.storageBuckets` and its per-bucket `indexedDB` are not implemented, and the ' \
+    "test's /storage/buckets/ helpers are not vendored."
 }.freeze
 
 # Unratified proposals that are morally `.tentative` (an in-flux spec no browser ships and
@@ -75,12 +74,54 @@ WICG_OUT = {
 # file's failing subtests out-of-scope. Unlike WICG_OUT there's no `<link>` drift signal, so
 # a re-audit is manual — revisit when the feature lands in the published spec. CLAUDE.md
 # rule 1 ("Unratified specs default OUT"). Map: rel => reason.
-PROPOSAL_OUT = {
-  'fetch/api/body/textstream.any.js' =>
-    'Unratified proposal: Request/Response.textStream() is a whatwg/fetch proposal not in ' \
-    'the published Fetch Standard — no browser ships it (absent from MDN + the Body IDL) ' \
-    'and no app depends on it. No `.tentative` path and no WICG link, so listed explicitly; ' \
-    're-audit when it lands in the spec. CLAUDE.md rule 1.'
+PROPOSAL_OUT = {}.freeze
+
+# …a `pagehide` an initial about:blank never fires: what close-method.window.js and self-et-al.window.js wait for.
+PAGEHIDE_OF_INITIAL_ABOUT_BLANK =
+  'IN SCOPE, against the test: it waits for a `pagehide` at a window `window.open()` made, closed while at its initial ' \
+  'about:blank ("const openee = window.open(); ... openee.onpagehide = t.step_func(...); openee.close();" — ' \
+  'self-et-al.window.js\'s `otherW` alike), which never comes. Current HTML "unload a document" step 10 fires it only ' \
+  'where the page is showing: "If oldDocument\'s page showing is true: Set oldDocument\'s page showing to false. Fire a ' \
+  'page transition event named pagehide at oldDocument\'s relevant global object ... Update the visibility state of ' \
+  'oldDocument to "hidden"." — and "page showing" is "initially false", set true only in parsing\'s "the end" ("Set the ' \
+  'Document\'s page showing to true") and in "reactivate", neither of which an initial about:blank goes through; its ' \
+  '`unload` fires. The text is not withdrawn, and no open whatwg/html issue proposes changing it (searched "pagehide", ' \
+  '"page showing", "initial about:blank pagehide" on 2026-10-31). Chrome and Firefox fire it (measured 2026-10-31); the ' \
+  'user ruled for the text over them. The same text, kept, decides a document replaced before its `load` by a ' \
+  '`javascript:` URL its parse or its DOMContentLoaded set: no `pagehide`, where both browsers fire one. Re-check when the ' \
+  'test or the text changes.'
+
+# In-scope files whose failures are the driver following the spec's CURRENT text where the test asserts otherwise, and
+# the text is not withdrawn — so no earned out-of-scope (CLAUDE.md rule 1, case 3, needs a withdrawn text), but no
+# backlog to chase either until one of the two changes. Each note is written above its file's entry in the in-scope
+# allowlist, quoting both, so the next regen keeps it. Map: rel => note.
+IN_SCOPE_NOTES = {
+  'html/browsers/the-window-object/BarProp.window.js' =>
+    'IN SCOPE, a justified gap (CLAUDE.md, rule 1): "BarProp objects of an auxiliary Window" asserts that the Document of ' \
+    "a pop-up's initial about:blank is replaced as its navigation to a document of its origin commits " \
+    '(`assert_not_equals(openee.tiedToGlobalObject, openee.document)`), the Window kept. The driver keeps the Window and ' \
+    'renews the Document object in place (v8_runtime.rb `reuse_window_realm`): one document per realm. Its other subtest ' \
+    'holds text whatwg/html #6530 withdrew and is out of scope (wpt_out_of_scope.yml).',
+  'html/browsers/browsing-the-web/navigating-across-documents/javascript-url-referrer.window.js' =>
+    'IN SCOPE, against the test: it asserts that a `javascript:` URL\'s document has the referrer of the one it replaces ' \
+    '(`assert_equals(referrer, originalReferrer, ...)`). Current HTML "evaluate a javascript: URL" makes its navigation ' \
+    'params with "request: null", and "create and initialize a Document object" sets a referrer only "If ' \
+    'navigationParams\'s request is non-null"; the old referrer goes to the new entry\'s document state ("request ' \
+    'referrer: oldDocState\'s request referrer"), what a reload sends. So the document\'s is the empty string, a thing the ' \
+    'text itself asks: "this will cause the referrer of the resulting Document to be null; is that correct?". Chrome ' \
+    'keeps it, Firefox has none (measured 2026-11-07). Its `no-referrer` subtest passes either way.',
+  'url/javascript-urls.window.js' =>
+    'IN SCOPE, against the test: it asserts that both of two `javascript:` URL navigations begun in one task run ' \
+    '("Property is ... once the navigation happened" after a second `anchor.click()` to `javascript:globalThis.verify()`). ' \
+    'Current HTML "navigate" sets the ongoing navigation before its `javascript:` branch (step 20: "Set the ongoing ' \
+    'navigation for navigable to navigationId."; step 21: "If url\'s scheme is "javascript", then: ... Queue a global ' \
+    'task ... to navigate to a javascript: URL"), and "navigate to a javascript: URL" step 2 returns: "If ' \
+    'targetNavigable\'s ongoing navigation is no longer navigationId, then return." So the second ends the first, which ' \
+    'runs nothing. The text is not withdrawn (whatwg/html#2590 and #12120, "Browsers only cancel pending js url navigations ' \
+    'in form submission", are open); the user ruled for the text over Chrome and ' \
+    'Firefox. Re-check when the test or the text changes.',
+  'html/browsers/the-window-object/close-method.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
+  'html/browsers/the-window-object/self-et-al.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK
 }.freeze
 
 files = WptRunner.test_files
@@ -174,6 +215,11 @@ def next_index(path)
   end
 end
 
+# What a worker hands back of a run: the failing subtests, or the error.
+def outcome(result)
+  result[:completed] ? {failing: result[:failing]} : {error: result[:error]}
+end
+
 def drain_queue(files, cursor, out_path, progress_path)
   results = {}
   loop do
@@ -184,7 +230,7 @@ def drain_queue(files, cursor, out_path, progress_path)
     # end, so a worker that died at file 700 discarded 700 results and identified none of them.
     File.binwrite(progress_path, rel)
     r = confirmed_run(rel)
-    results[rel] = r[:completed] ? {failing: r[:failing]} : {error: r[:error]}
+    results[rel] = outcome(r)
     warn "\r  #{i + 1}/#{files.size}" if ((i + 1) % 50).zero?
   end
   File.binwrite(out_path, Marshal.dump(results))
@@ -193,7 +239,7 @@ end
 def run_serially(files)
   files.each_with_object({}).with_index do |(rel, h), i|
     r = confirmed_run(rel)
-    h[rel] = r[:completed] ? {failing: r[:failing]} : {error: r[:error]}
+    h[rel] = outcome(r)
     warn "\r  #{i + 1}/#{files.size}" if ((i + 1) % 50).zero?
   end
 end
@@ -236,6 +282,22 @@ def run_in_parallel(files, workers)
   end
 end
 
+# The whole-file sentinel, HARNESS_ERROR. Kept OUT-OF-SCOPE (with its reason) where it's already
+# classified there as a non-goal — e.g. a target=_blank test that hangs without a real multi-window model — and put
+# there for an unratified file, as its failing subtests are; otherwise it defaults in-scope.
+def record_harness_error(rel, out_existing, in_map, out_map)
+  kept   = out_existing.dig(rel, WptRunner::HARNESS_ERROR)
+  reason = if kept && !kept.empty? then kept.shift.to_s
+           elsif tentative_path?(rel) then TENTATIVE_REASON
+           else WICG_OUT[rel] || PROPOSAL_OUT[rel]
+           end
+  if reason
+    out_map[rel] = [{ 'name' => WptRunner::HARNESS_ERROR, 'reason' => reason }]
+  else
+    in_map[rel] = WptRunner::HARNESS_ERROR
+  end
+end
+
 warn "  #{WORKERS} worker#{'s' unless WORKERS == 1}"
 # rel => {failing:} | {error:}. Keyed by path, so the merge order never matters.
 results = WORKERS <= 1 ? run_serially(files) : run_in_parallel(files, WORKERS)
@@ -249,12 +311,18 @@ files.each do |rel|
     # must be recorded with its multiplicity, or the gate's multiset comparison
     # under-counts it and a later same-named regression slips through green.
     pool = out_existing[rel]
+    # A later global's run of a subtest (`[dedicatedworker] X`) is out of scope for the reason X is — the reasons
+    # taken before the loop below spends them.
+    earned   = pool&.transform_values(&:first) || {}
     in_list  = []
     out_list = []
     result[:failing].sort.each do |name|
+      global_twin = name[/\A\[[\w-]+\] (.*)\z/m, 1]
       if pool && pool[name] && !pool[name].empty?
         reason = pool[name].shift
         out_list << { 'name' => name, 'reason' => reason.to_s }
+      elsif global_twin && earned[global_twin]
+        out_list << { 'name' => name, 'reason' => earned[global_twin].to_s }
       elsif tentative_path?(rel)
         out_list << { 'name' => name, 'reason' => TENTATIVE_REASON }
       elsif WICG_OUT.key?(rel)
@@ -265,12 +333,13 @@ files.each do |rel|
         in_list << name
       end
     end
-    # An unratified file (`.tentative` / WICG / proposal) is out-of-scope WHOLE — a subtest
-    # of it that happens to PASS on this machine (a rasterization-sensitive reftest that
-    # renders differently on the CI image) must keep its out-of-scope entry, or it re-enters
-    # in-scope and reds the gate on the machine where it fails. Re-emit the prior entries the
-    # failing-loop above did not consume.
-    if in_list.empty? && (tentative_path?(rel) || WICG_OUT.key?(rel) || PROPOSAL_OUT.key?(rel))
+    # An unratified file (`.tentative` / WICG / proposal) is out-of-scope WHOLE — a REFTEST of
+    # it that happens to PASS on this machine (rasterization-sensitive, rendering differently on
+    # the CI image) must keep its out-of-scope entry, or it re-enters in-scope and reds the gate
+    # on the machine where it fails. Re-emit the prior entries the failing-loop above did not
+    # consume. Only a reftest's: a testharness subtest passes or fails the same everywhere, and
+    # keeping one that now passes reds the gate here (`allowlisted subtests now PASS`).
+    if in_list.empty? && WptRunner.reftest?(rel) && (tentative_path?(rel) || WICG_OUT.key?(rel) || PROPOSAL_OUT.key?(rel))
       leftover = (out_existing[rel] || {}).flat_map {|name, reasons| reasons.map {|r| { 'name' => name, 'reason' => r.to_s } } }
       leftover.each {|e| out_list << e unless out_list.any? {|o| o['name'] == e['name'] && o['reason'] == e['reason'] } }
       (out_existing[rel] || {}).each_value(&:clear)
@@ -285,17 +354,7 @@ files.each do |rel|
     end
   else
     error_count += 1
-    # A non-completing file is HARNESS_ERROR. Keep it OUT-OF-SCOPE (with its reason)
-    # when it's already classified there as a HARNESS_ERROR non-goal — e.g. a
-    # target=_blank test that hangs without a real multi-window model — otherwise it
-    # defaults in-scope.
-    pool = out_existing[rel]
-    if pool && pool[WptRunner::HARNESS_ERROR] && !pool[WptRunner::HARNESS_ERROR].empty?
-      reason = pool[WptRunner::HARNESS_ERROR].shift
-      out_map[rel] = [{ 'name' => WptRunner::HARNESS_ERROR, 'reason' => reason.to_s }]
-    else
-      in_map[rel] = WptRunner::HARNESS_ERROR
-    end
+    record_harness_error(rel, out_existing, in_map, out_map)
   end
 end
 warn ''   # close the workers' \r progress line before the summary
@@ -309,7 +368,9 @@ in_hdr = <<~H
   # an earned non-goal, then moved to wpt_out_of_scope.yml with a reason.
   #
   # Each entry is one file: a list of not-yet-passing subtest names, or the string
-  # HARNESS_ERROR if the harness never completed. Shrinking THIS file is the roadmap.
+  # HARNESS_ERROR if the harness never completed. A harness status other than OK is a
+  # pseudo-subtest of its own (`[harness] ERROR`, `[harness] no subtests`). Shrinking
+  # THIS file is the roadmap.
   #
   # Regenerate after a driver fix:  bundle exec ruby script/regen_wpt_expected_failures.rb
   #
@@ -318,11 +379,17 @@ H
 out_hdr = <<~H
   # WPT OUT-OF-SCOPE failures — subtests that fail because they need a subsystem we
   # deliberately do NOT model (per CLAUDE.md rule 1): a RENDERING engine (glyph shaping
-  # — kerning / ligatures / bidi — the line-breaking algorithm, flex / grid track sizing,
-  # `display: contents`), a real async runtime, legacy-multibyte / Unicode-version-tied
+  # — kerning / ligatures / bidi — and the line-breaking algorithm), a real async runtime,
+  # legacy-multibyte / Unicode-version-tied
   # encoding tables, or a spec edge no real library/app depends on. NOT "layout" wholesale:
   # box layout IS modeled (CLAUDE.md lists it as already in scope), so a failing geometry
   # or resolved-value subtest is a coarse-model gap to diagnose, not an automatic exclusion.
+  # …and this header is the rule's own best example, THREE times: it kept naming `flex / grid track sizing`
+  # after that was retired on 2026-08-31, `display: contents` after CLAUDE.md moved it to "already in scope"
+  # on 2026-09-20 (the oracle models it in ONE enumeration and matches Chrome on thirty-one shapes — see
+  # `spec/display_contents_spec.rb`), and then it said both again: the corrections were made in the YAML by
+  # hand and this TEMPLATE was not, so the next regen reverted them silently. No allowlist ENTRY cited any of
+  # the three, so nothing was orphaned; only the header lied about why the list exists. Fix it HERE.
   # A REASON GOES STALE when the subsystem it names gets built, and the entry then has to move:
   # 1023 inset / used-value subtests came back on the first such sweep, and 1189 more on the
   # 2026-08-31 audit (innerText's rendered-text collection, elementFromPoint / caret-from-point,
@@ -331,6 +398,9 @@ out_hdr = <<~H
   # test_driver input shim discarding coordinates). Re-read the reasons here whenever an engine
   # lands. These are NOT a backlog; each carries the reason it is earned out-of-scope. The
   # in-scope roadmap is wpt_expected_failures.yml.
+  # One more kind is earned: a test that holds text the spec has since WITHDRAWN, where the
+  # current draft says the opposite (spec over a stale test, as over Blink — CLAUDE.md rule 1, case 3).
+  # Its reason quotes both texts, so it can be re-checked the day the test is updated.
   #
   # The gate (spec/support/wpt_gate.rb) merges this with the in-scope file and checks the union
   # symmetrically, so an out-of-scope subtest that starts PASSing still turns RED (move
@@ -350,7 +420,16 @@ H
 in_ordered  = in_map.keys.sort.each_with_object({})  {|rel, h| h[rel] = in_map[rel] }
 out_ordered = out_map.keys.sort.each_with_object({}) {|rel, h| h[rel] = out_map[rel] }
 
-File.write(WptRunner::EXPECTED_PATH, in_hdr + in_ordered.to_yaml)
+# (…each file's entry emitted on its own — the form Psych gives its key whatever it is: plain, quoted, or `? key` past 128
+# characters — and each IN_SCOPE_NOTES note, wrapped, a comment above its file's; one whose file passes now named, for its
+# note to go)
+in_yaml = "---\n" + in_ordered.map {|rel, entry|
+  note = IN_SCOPE_NOTES[rel]
+  comment = note ? note.scan(/\S.{0,114}(?=\s|\z)/).map {|line| "# #{line}\n" }.join : ''
+  comment + {rel => entry}.to_yaml.delete_prefix("---\n")
+}.join
+(IN_SCOPE_NOTES.keys - in_map.keys).each {|rel| warn "IN_SCOPE_NOTES: #{rel} has no in-scope failure now — drop its note" }
+File.write(WptRunner::EXPECTED_PATH, in_hdr + in_yaml)
 File.write(WptRunner::OUT_OF_SCOPE_PATH, out_hdr + out_ordered.to_yaml)
 
 warn "wrote #{WptRunner::EXPECTED_PATH}"

@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
-require 'vips'
+require_relative 'support/raster'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
 
 # `letter-spacing` and `word-spacing` are part of an advance. The flow measured a run from the
 # face's own `hmtx` advances and read neither property, so a spaced heading measured at its unspaced
@@ -13,10 +14,9 @@ require_relative 'support/session_teardown'
 # last one included, and word-spacing after each word separator on top of it.
 #
 # Every width here is asserted as the DIFFERENCE from the same run unspaced — the spacing times the
-# characters it applies to — and never as an absolute number. The face's advance is the machine's:
-# 9.6px per glyph here, 9.6328 on CI, and an absolute assertion turned every CI job red on the first
-# push. The spacing is what the assertion is about, and it is exact whatever the face.
-RSpec.describe 'letter-spacing and word-spacing reach the flow' do
+# characters it applies to — and never as an absolute number: the spacing is what the assertion is
+# about, and it is exact whatever the face.
+RSpec.describe 'letter-spacing and word-spacing reach the flow', engine_global: true do
   def page(body, css = '')
     session = simulated_session(->(_env) {
       [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]]
@@ -159,6 +159,31 @@ RSpec.describe 'letter-spacing and word-spacing reach the flow' do
       .to be_within(0.01).of(10)
   end
 
+  # …and a percentage INHERITS as the percentage: each element resolves it against its own font size (Chrome: a
+  # `letter-spacing: 10%` block puts 3.2px between the letters of a 32px span in it, where handing the parent's 1.6px
+  # down gave 1.6 — what the page got while the Rust walk declined percentage spacing outright).
+  it 'resolves an inherited letter-spacing percentage against each element\'s own font size' do
+    body = '<div style="letter-spacing:10%"><span id=t style="font-size:32px">abcd</span></div>'
+    plain = '<div><span id=t style="font-size:32px">abcd</span></div>'
+    expect(gain(body, plain)).to be_within(0.01).of(12.8)          # 4 x 10% of 32px
+    expect(page(body).evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
+  end
+
+  # …and a `min()` / `max()` / `clamp()` of a percentage is no line through the font size: it is resolved at each size,
+  # whether the element declares it or inherits it. Chrome, 4 glyphs at 32px: `max(10%, 2px)` 12.8 declared and
+  # inherited from a 16px block, `clamp(1px, 10%, 2px)` 8, `min(10%, 2px)` inherited 8.
+  it 'resolves a min() / max() / clamp() of a percentage at each element\'s own font size' do
+    plain = '<div><span id=t style="font-size:32px">abcd</span></div>'
+    {
+      '<div><span id=t style="font-size:32px;letter-spacing:max(10%, 2px)">abcd</span></div>'      => 12.8,
+      '<div><span id=t style="font-size:32px;letter-spacing:clamp(1px, 10%, 2px)">abcd</span></div>' => 8,
+      '<div style="letter-spacing:max(10%, 2px)"><span id=t style="font-size:32px">abcd</span></div>' => 12.8,
+      '<div style="letter-spacing:min(10%, 2px)"><span id=t style="font-size:32px">abcd</span></div>' => 8
+    }.each do |body, expected|
+      expect(gain(body, plain)).to be_within(0.01).of(expected), body
+    end
+  end
+
   # ── what takes no spacing ──
   # Blink adds letter-spacing once per grapheme cluster and never after a character with no width
   # of its own: a soft hyphen, a zero-width space, a combining mark, and whatever follows a zero
@@ -194,8 +219,8 @@ RSpec.describe 'letter-spacing and word-spacing reach the flow' do
   # wide as its widest line and as tall as all of them. Charging the newline nothing as a
   # zero-width character — right for flow text, where a collapsed newline became a space long
   # before it was measured — made `"1\n2"` the same box as `"12"`, and WPT's mismatch test noticed.
-  # Against controls, since the digits' advance and the control's chrome are the face's and the
-  # machine's; Chrome measures 23.42x36 against 30.83x21 for `"12"`.
+  # Against controls, since the digits' advance and the control's chrome are the face's; Chrome measures
+  # 23.42x36 against 30.83x21 for `"12"`.
   it 'breaks a button label at a newline' do
     s = page('<input type=button value="1&#10;2" id=t><input type=button value="12" id=u><input type=button value="1" id=v>')
     expect(size(s, 't')[0]).to be_within(0.05).of(size(s, 'v')[0])   # one digit wide
@@ -209,7 +234,7 @@ RSpec.describe 'letter-spacing and word-spacing reach the flow' do
   # the difference between two host measures with a sentinel glyph appended — the host reports INK
   # widths, so a lone `a` is 8 where the face advances 10, and a trailing space measures nothing
   # at all. Against the unspaced run's own glyph columns, since the host's measures are integers
-  # and the face is the machine's: a word-spacing must not move the letters INSIDE a word.
+  # and the advances are not: a word-spacing must not move the letters INSIDE a word.
   it 'draws a word-spaced canvas run with its letters where they were' do
     s = page('<canvas id=c width=300 height=60></canvas>')
     starts = s.evaluate_script(<<~JS)
@@ -242,8 +267,8 @@ RSpec.describe 'letter-spacing and word-spacing reach the flow' do
   # ── the painter ──
   # The glyphs land where the box says they do: a spaced run's INK extends past the unspaced run's
   # by the spacing between its characters. Against a control rather than a number, since the ink
-  # width of a glyph is the face's and the face is the machine's; the gap between the two is the
-  # spacing alone, and that is font-independent.
+  # width of a glyph is the face's; the gap between the two is the spacing alone, and that is
+  # font-independent.
   it 'paints the glyphs at the spaced positions' do
     s = page('<div><span id=u>abcd</span></div><div><span id=t style="letter-spacing:10px">abcd</span></div>')
     # Each run's own line, from its rect — the line box's height is the face's.
@@ -251,11 +276,9 @@ RSpec.describe 'letter-spacing and word-spacing reach the flow' do
     path = File.join(Dir.tmpdir, "csim-ls-#{Process.pid}.png")
     begin
       s.driver.save_screenshot(path)
-      img = Vips::Image.new_from_file(path)
-      raw = img.write_to_memory
-      bands = img.bands
+      img = Raster.read(path)
       ink_right = lambda do |(y0, y1)|
-        (0...img.width).select {|x| (y0...y1).any? {|y| raw.byteslice(((y * img.width) + x) * bands, 3).bytes[0] < 128 } }.max
+        img.ink_columns(y0, y1).max
       end
       unspaced = ink_right.call(band.call('u'))
       spaced   = ink_right.call(band.call('t'))

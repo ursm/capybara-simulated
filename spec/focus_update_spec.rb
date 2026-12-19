@@ -1,0 +1,210 @@
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+
+# The focus update steps as the engine runs them (focus_update.rs): what moves the focus, what blurs and focuses on the
+# way, and when. Each figure Chrome's (2026-11-27) unless said otherwise.
+RSpec.describe 'Focus update steps' do
+  let(:popup) { '<!DOCTYPE html><meta charset="utf-8"><input id="p">' }
+  let(:frame) { '<!DOCTYPE html><meta charset="utf-8"><input id="x"><button id="y">y</button>' }
+  let(:page) {
+    <<~HTML
+      <!DOCTYPE html><meta charset="utf-8">
+      <script>var log = []; function L(s) { log.push(s); }</script>
+      <input id="a"><button id="b">b</button><fieldset id="fs"><input id="c"></fieldset>
+      <a id="lnk" href="#t">to t</a><button id="before">before</button><div id="t">t</div><button id="after">after</button>
+      <iframe id="fr" src="/frame"></iframe>
+      <script>
+        for (const id of ['a', 'b', 'c']) for (const t of ['focus', 'blur']) document.getElementById(id).addEventListener(t, () => L(id + ':' + t));
+        window.addEventListener('blur', (e) => { if (e.target === window) L('win:blur'); });
+      </script>
+    HTML
+  }
+  let(:session) {
+    pages = {'/frame' => frame, '/popup' => popup, '/' => page}
+    simulated_session(->(env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [pages.fetch(env['PATH_INFO'], '')]] })
+  }
+
+  before { session.visit '/' }
+
+  def raf(session)
+    session.evaluate_async_script('const done = arguments[0]; requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)))')
+  end
+
+  # HTML runs the focus fixup in "update the rendering" — "It might also happen to an input element when the element gets
+  # disabled" — and so does Chrome for an input's own `disabled`: the element stays the active one until then.
+  it 'blurs a control disabled under the focus at the rendering update' do
+    expect(session.evaluate_script("a.focus(); log.length = 0; a.disabled = true; [document.activeElement.id, log.join()]")).to eq(['a', ''])
+    raf(session)
+    expect(session.evaluate_script('[document.activeElement.tagName, log.join()]')).to eq(%w[BODY a:blur])
+  end
+
+  # …a document the focus is not in has its focused area replaced silently: no event, the focus staying where it is.
+  it "designates a frame document's viewport silently where the focus is elsewhere" do
+    session.execute_script("fr.contentDocument.getElementById('x').focus(); a.focus(); log.length = 0; fr.contentDocument.getElementById('x').hidden = true")
+    raf(session)
+    expect(session.evaluate_script("[document.activeElement.id, fr.contentDocument.activeElement.tagName, log.join()]")).to eq(['a', 'BODY', ''])
+  end
+
+  # `window.focus()` of a window whose document holds the focus — in a frame of it — moves nothing.
+  it 'keeps the focus in a frame as the page calls window.focus()' do
+    session.execute_script("fr.contentDocument.getElementById('x').focus(); log.length = 0; window.focus()")
+    expect(session.evaluate_script("[document.activeElement.id, fr.contentDocument.activeElement.id, fr.contentDocument.hasFocus(), log.join()]")).to eq(['fr', 'x', true, ''])
+  end
+
+  # The user's keyboard shows the ring of what a click focused (Selectors 4: "If the user interacts with the page via
+  # keyboard, the currently focused element should match :focus-visible").
+  it 'shows the focus ring of a clicked button once a key is pressed' do
+    session.click_button('b')
+    expect(session.evaluate_script("b.matches(':focus-visible')")).to be(false)
+    session.find(:css, '#b').send_keys(:shift)
+    expect(session.evaluate_script("b.matches(':focus-visible')")).to be(true)
+  end
+
+  # A text control focused puts its document's selection before it (Firefox likewise since bug 2032191).
+  it "moves the document's selection before a text control focused" do
+    expect(session.evaluate_script("getSelection().collapse(document.body, 0); a.focus(); const r = getSelection().getRangeAt(0); [r.startContainer.nodeName, r.startOffset === [...document.body.childNodes].indexOf(a), r.collapsed]")).to eq(['BODY', true, true])
+  end
+
+  # Tab past the last stop of the page — in its frame — leaves it, and the next Tab comes back in at its start (HTML
+  # step 7: "unset the sequential focus navigation starting point").
+  it 'comes back in at the start after Tab leaves the page from a frame' do
+    session.execute_script("fr.contentDocument.getElementById('y').focus()")
+    session.find(:css, 'body').send_keys(:tab)
+    expect(session.evaluate_script('document.hasFocus()')).to be(false)
+    session.find(:css, 'body').send_keys(:tab)
+    expect(session.evaluate_script('[document.activeElement.id, document.hasFocus()]')).to eq(['a', true])
+  end
+
+  # The starting point stays where the focused element was as it is removed: Tab goes on to what came after it, Shift+Tab
+  # to what came before (Chrome and Firefox; WPT sequential-focus-navigation-starting-point).
+  it 'goes on from where a focused element was removed' do
+    session.execute_script('b.focus(); b.remove()')
+    session.find(:css, 'body').send_keys(:tab)
+    expect(session.evaluate_script('document.activeElement.id')).to eq('c')
+    session.execute_script('c.focus(); c.remove()')
+    session.find(:css, 'body').send_keys(%i[shift tab])
+    expect(session.evaluate_script('document.activeElement.id')).to eq('a')
+  end
+
+  # HTML "scroll to the fragment": "Run the focusing steps for target, with the Document's viewport as the fallback
+  # target. Move the sequential focus navigation starting point to target." — the link loses the focus, and Tab goes on
+  # from the target.
+  it 'moves the focus and the starting point to the target of a fragment navigation' do
+    session.click_link('to t')
+    expect(session.evaluate_script('[location.hash, document.activeElement.tagName]')).to eq(['#t', 'BODY'])
+    session.find(:css, 'body').send_keys(:tab)
+    expect(session.evaluate_script('document.activeElement.id')).to eq('after')
+  end
+
+  # A `focus` listener's own focus move ends the steps before `focusin` (Chrome, Firefox): a focus trap's `onfocus`.
+  it 'fires no focusin at an element a focus listener took the focus from' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const seen = [];
+        for (const t of ['focus', 'focusin', 'blur', 'focusout']) b.addEventListener(t, () => seen.push(t));
+        b.addEventListener('focus', () => b.blur());
+        a.focus(); b.focus();
+        return [seen.join(), document.activeElement.tagName];
+      })()
+    JS
+    expect(got).to eq(%w[focus,blur,focusout BODY])
+  end
+
+  # A press on what takes no focus leaves no pointer-focused element: a script's focus after it shows its ring (Chrome,
+  # Firefox), as one after a click on a button shows none.
+  it "shows the ring of a script's focus after a click on the page's background" do
+    session.find(:css, '#t').click
+    expect(session.evaluate_script("b.focus(); b.matches(':focus-visible')")).to be(true)
+    session.click_button('b')
+    expect(session.evaluate_script("before.focus(); before.matches(':focus-visible')")).to be(false)
+  end
+
+  # A pop-up a user's click opens takes the system focus — the page's Window blurred — and gives it back as it closes,
+  # the page's Window focused (Firefox; WPT document-has-system-focus). One a script opens with no activation leaves it.
+  it 'gives the system focus to a pop-up a click opens, and takes it back as that one closes' do
+    session.execute_script(<<~JS)
+      window.addEventListener('focus', (e) => { if (e.target === window) L('win:focus'); });
+      const o = document.createElement('button'); o.id = 'o'; o.textContent = 'open';
+      o.onclick = () => { window.w = window.open('/popup', 'pop'); };
+      document.body.append(o);
+      window.quiet = window.open('/popup', 'quiet');
+    JS
+    expect(session.evaluate_script('[document.hasFocus(), log.join()]')).to eq([true, ''])
+    session.click_button('open')
+    expect(session.evaluate_script('[document.hasFocus(), w.document.hasFocus(), log.join()]')).to eq([false, true, 'win:blur'])
+    session.execute_script('w.close()')
+    expect(session.evaluate_script('[document.hasFocus(), log.join()]')).to eq([true, 'win:blur,win:focus'])
+  end
+
+  # "Flush autofocus candidates": "If doc's script-blocking style sheet set is not empty, then return" — the candidate
+  # waits for the style sheet and takes the focus at the first rendering update after it.
+  it 'holds an autofocus candidate while a style sheet blocks scripts' do
+    slow = simulated_session(lambda {|env|
+      if env['PATH_INFO'] == '/slow.css'
+        sleep 0.5
+        [200, {'content-type' => 'text/css'}, ['p { color: green }']]
+      else
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!DOCTYPE html><meta charset="utf-8"><input id="f" autofocus>
+          <script>var seen = []; (function frame() { seen.push(document.activeElement.tagName + ':' + document.styleSheets.length); if (seen.length < 3) requestAnimationFrame(frame); })();</script>
+          <link rel="stylesheet" href="/slow.css"><script>seen.push('ran')</script>
+        HTML
+      end
+    })
+    slow.visit '/'
+    expect(slow.evaluate_script('document.activeElement.id')).to eq('f')
+    seen = slow.evaluate_script('seen')
+    expect(seen).not_to include('INPUT:0')
+  end
+
+  # The driver's switch to a window is WebDriver's: it activates it — the system focus its, its Windows focused — so the
+  # page's document has the focus back as `within_window` returns to it. A `noopener` pop-up a click opens, a window of
+  # its own isolate, takes it from the page as one of the page's isolate does.
+  it "gives the system focus to the window the driver switches to, and to a noopener pop-up a click opens" do
+    session.execute_script(<<~JS)
+      window.addEventListener('focus', (e) => { if (e.target === window) L('win:focus'); });
+      for (const [id, features] of [['o1', ''], ['o2', 'noopener']]) {
+        const o = document.createElement('button'); o.id = id; o.textContent = id;
+        o.onclick = () => { window.open('/popup', id, features); };
+        document.body.append(o);
+      }
+    JS
+    w = session.window_opened_by { session.click_button('o1') }
+    expect(session.evaluate_script('document.hasFocus()')).to be(false)
+    session.within_window(w) { expect(session.evaluate_script('document.hasFocus()')).to be(true) }
+    expect(session.evaluate_script('[document.hasFocus(), log.join()]')).to eq([true, 'win:blur,win:focus'])
+    w2 = session.window_opened_by { session.click_button('o2') }
+    expect(session.evaluate_script('document.hasFocus()')).to be(false)
+    session.within_window(w2) { expect(session.evaluate_script('document.hasFocus()')).to be(true) }
+    expect(session.evaluate_script('document.hasFocus()')).to be(true)
+  end
+
+  # "Scroll a target into view" walks every ancestor scrolling box, the documents of same-origin ancestor navigables
+  # among them: an element focused in a frame low on a long page brings the page to it (Chrome).
+  it "scrolls the parent document to an element focused or scrolled to in a frame" do
+    tall = simulated_session(lambda {|env|
+      body = env['PATH_INFO'] == '/inner' ? '<input id="x"><p id="y">y</p>' : '<div style="height:3000px"></div><iframe id="fr" src="/inner" style="height:100px"></iframe><div style="height:3000px"></div>'
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{body}"]]
+    })
+    tall.visit '/'
+    expect(tall.evaluate_script("fr.contentDocument.getElementById('x').focus(); scrollY > 2000")).to be(true)
+    expect(tall.evaluate_script("scrollTo(0, 0); fr.contentDocument.getElementById('y').scrollIntoView(); scrollY > 2000")).to be(true)
+  end
+
+  # `focus({focusVisible: false})` of the element focused already leaves its ring as it was; `focusVisible: true`
+  # indicates focus all the same — HTML's step is unconditional (Chrome and Firefox show none for a focused button a click
+  # left without one).
+  it 'leaves the ring of an element focused already, but shows it where focusVisible is true' do
+    session.click_button('b')
+    expect(session.evaluate_script("[b.matches(':focus-visible'), (b.focus({focusVisible: true}), b.matches(':focus-visible'))]")).to eq([false, true])
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        b.focus({focusVisible: true});
+        const first = b.matches(':focus-visible');
+        b.focus({focusVisible: false});
+        return [first, b.matches(':focus-visible')];
+      })()
+    JS
+    expect(got).to eq([true, true])
+  end
+end

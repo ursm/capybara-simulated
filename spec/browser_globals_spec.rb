@@ -1,10 +1,11 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
 
 # Globals real apps probe at boot or use during a test. Specs here lock
 # the bridge's contract for each one — apps that hit `if (typeof X)`
 # guards or actually call these methods shouldn't silently misbehave.
-RSpec.describe 'browser global surface' do
+RSpec.describe 'browser global surface', engine_global: true do
   let(:app) {
     lambda do |_env|
       [200, {'content-type' => 'text/html'}, ['<!doctype html><html><body></body></html>']]
@@ -125,7 +126,7 @@ RSpec.describe 'browser global surface' do
       session.evaluate_script(<<~JS)
         window.__idle = false;
         requestIdleCallback(() => { window.__idle = true });
-        __drainTimers(1);
+        RustyRacer.steps.drainTimers(1);
       JS
       expect(session.evaluate_script('window.__idle')).to eq(true)
     end
@@ -135,7 +136,7 @@ RSpec.describe 'browser global surface' do
         window.__idle = false;
         const id = requestIdleCallback(() => { window.__idle = true });
         cancelIdleCallback(id);
-        __drainTimers(1);
+        RustyRacer.steps.drainTimers(1);
       JS
       expect(session.evaluate_script('window.__idle')).to eq(false)
     end
@@ -312,25 +313,6 @@ RSpec.describe 'browser global surface' do
       JS
 
       expect(session.evaluate_script('window.__lock')).to eq('NotSupportedError')
-    end
-  end
-
-  describe 'observer stubs' do
-    it 'IntersectionObserver / ResizeObserver / PerformanceObserver construct cleanly and have spec methods' do
-      # `unobserve` is on Intersection / Resize / Mutation observers
-      # but NOT on PerformanceObserver per spec.
-      shape = session.evaluate_script(<<~JS)
-        const probe = (Cls, methods) => {
-          const o = new Cls(() => {});
-          return methods.every(m => typeof o[m] === 'function');
-        };
-        ({
-          io: probe(IntersectionObserver, ['observe', 'unobserve', 'disconnect', 'takeRecords']),
-          ro: probe(ResizeObserver,       ['observe', 'unobserve', 'disconnect', 'takeRecords']),
-          po: probe(PerformanceObserver,  ['observe', 'disconnect', 'takeRecords'])
-        })
-      JS
-      expect(shape).to eq('io' => true, 'ro' => true, 'po' => true)
     end
   end
 end

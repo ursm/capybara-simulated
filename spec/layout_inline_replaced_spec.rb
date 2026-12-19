@@ -179,6 +179,43 @@ RSpec.describe 'inline replaced elements' do
     end
   end
 
+  # …an image one sized by its image, whatever URL names it: a `data:` one's bytes, a `blob:` one's (Chrome: 100x100
+  # both), the network's — its bytes as they came, which a text decoding of them mangled into no image
+  it 'sizes an image embed by its image, of a data:, a blob: or a network URL' do
+    png = File.binread(File.expand_path('wpt/common/square.png', __dir__))
+    s = simulated_session(->(env) {
+      if env['PATH_INFO'] == '/square.png'
+        [200, {'content-type' => 'image/png'}, [png]]
+      else
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']]
+      end
+    })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const bin = atob(#{[png].pack('m0').to_json}), bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        const size = (src) => {
+          const el = Object.assign(document.createElement('embed'), {type: 'image/png', src});
+          document.body.append(el);
+          const r = el.getBoundingClientRect();
+          return [r.width, r.height];
+        };
+        return [size('data:image/png;base64,' + btoa(bin)), size(URL.createObjectURL(new Blob([bytes], {type: 'image/png'})))];
+      })()
+    JS
+    expect(got).to eq([[100, 100], [100, 100]])
+    s.execute_script(<<~JS)
+      for (const tag of ['embed', 'object']) {
+        const el = document.createElement(tag);
+        el.id = tag;
+        el[tag === 'embed' ? 'src' : 'data'] = '/square.png';
+        document.body.append(el);
+      }
+    JS
+    sizes = %w[embed object].map {|id| s.evaluate_script("(() => { const r = document.getElementById('#{id}').getBoundingClientRect(); return [r.width, r.height]; })()") }
+    expect(sizes).to eq([[100, 100], [100, 100]])
+  end
+
   # `<embed>` and `<object>` are replaced only while they HAVE a resource to render. An `<embed>`
   # with none gets no box at all (though its computed `display` stays `inline` — it is a missing
   # box, not a hide), and an `<object>` with none renders its CHILDREN, which `width` / `height`
@@ -209,5 +246,31 @@ RSpec.describe 'inline replaced elements' do
 
     _h2, _b2, progress = on_a_line('<progress value="0.5"></progress>')
     expect(progress[2, 2]).to eq([160, 16])
+  end
+
+  # A video's playback area is its poster frame's natural size while it represents that, and its video resource's after
+  # (HTML §4.8.12): Chrome's `poster.png` (102 x 77) video is 102 x 77 before its metadata, and with it until a seek unsets
+  # its show poster flag; then it is `movie_5.webm`'s 320 x 240 — 75 tall at `width: 100px`, the ratio too — and the
+  # default object size, 300 x 150, with neither, of no ratio: 150 tall at `width: 100px`. Firefox takes the video's size
+  # as soon as it has it, and keeps the default's ratio (100 x 50).
+  it "lays a video out at its poster frame's size, then at its resource's" do
+    media = File.expand_path('wpt/media', __dir__)
+    page  = '<!DOCTYPE html><meta charset=utf-8><body style="margin:0"><video id=a poster="/p.png"></video>' \
+            '<video id=b poster="/p.png" src="/m.webm"></video><video id=c src="/m.webm" style="width:100px"></video><video id=d></video>'
+    s = simulated_session(->(env) {
+      case env['PATH_INFO']
+      when '/m.webm' then [200, {'content-type' => 'video/webm'}, [File.binread("#{media}/movie_5.webm")]]
+      when '/p.png' then [200, {'content-type' => 'image/png'}, [File.binread("#{media}/poster.png")]]
+      else [200, {'content-type' => 'text/html'}, [page]]
+      end
+    })
+    s.visit '/'
+    sizes = '[a, b, c, d].map((e) => [e.offsetWidth, e.offsetHeight])'
+    expect(s.evaluate_script('b.readyState')).to eq(4)
+    expect(s.evaluate_script(sizes)).to eq([[102, 77], [102, 77], [100, 75], [300, 150]])
+    s.execute_script('b.currentTime = 0.5')
+    expect(s.evaluate_script(sizes)).to eq([[102, 77], [320, 240], [100, 75], [300, 150]])
+    s.execute_script("a.removeAttribute('poster'); c.removeAttribute('src'); c.load()")
+    expect(s.evaluate_script(sizes)).to eq([[300, 150], [320, 240], [100, 150], [300, 150]])
   end
 end

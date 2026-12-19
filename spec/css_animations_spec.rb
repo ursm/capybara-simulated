@@ -10,7 +10,8 @@ require_relative 'support/session_teardown'
 #
 # Both batteries seek with a NEGATIVE DELAY (`duration: 100s; delay: -50s`), which is how the WPT
 # interpolation harness holds an animation at a fixed progress; every figure is Chrome
-# 151-measured on this machine.
+# 151-measured on this machine. Every CSS animation here is PAUSED there: time passes for a running
+# one, as in a browser, so the value would move between the page loading and the read.
 RSpec.describe 'CSS animations and transitions' do
   def page(markup)
     html = %(<!DOCTYPE html><html><head><meta charset="utf-8"><style>
@@ -24,6 +25,7 @@ RSpec.describe 'CSS animations and transitions' do
                @keyframes kt   { from { flex-grow: 0; animation-timing-function: steps(2, start) } to { flex-grow: 4 } }
                .anim { animation-duration: 100s; animation-delay: -50s; animation-timing-function: linear }
                .quarter { animation-duration: 100s; animation-delay: -25s }
+               * { animation-play-state: paused !important }
              </style></head><body style="margin:0;font:16px Arial">#{markup}</body></html>)
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
     s.visit '/'
@@ -44,10 +46,10 @@ RSpec.describe 'CSS animations and transitions' do
       expect(animated('animation-name:pad', 'padding-left')).to eq('30px')
     end
 
-    # A colour is eight bits per channel, alpha included, and interpolates with its alpha
-    # PREMULTIPLIED — so a fade to a translucent colour doesn't drag through black.
-    it 'interpolates a colour premultiplied, at eight bits' do
-      expect(animated('animation-name:col', 'background-color')).to eq('rgba(67, 33, 0, 0.753)')
+    # A colour interpolates with its alpha PREMULTIPLIED — so a fade to a translucent colour doesn't drag through
+    # black — and its alpha is the number it comes to (Firefox `0.75`; Chrome quantizes it to a byte, `0.753`).
+    it 'interpolates a colour premultiplied' do
+      expect(animated('animation-name:col', 'background-color')).to eq('rgba(67, 33, 0, 0.75)')
     end
 
     # A keyframe list that doesn't reach the ends takes the UNDERLYING value there — the one the
@@ -125,8 +127,8 @@ RSpec.describe 'CSS animations and transitions' do
       expect(animated('animation-name:grow;flex-grow:2 !important', 'flex-grow')).to eq('2')
     end
 
-    # An animation name resolves in the TREE the animated element lives in (css-scoping §3.3), so a
-    # component's `@keyframes` travel with the component.
+    # An animation name resolves in the TREE it is declared in (css-shadow-1 §4.2), so a component's
+    # `@keyframes` travel with the component.
     it 'finds keyframes declared in the element own shadow tree' do
       s = page('<div id="host"></div>')
       value = s.evaluate_script(<<~JS)
@@ -138,6 +140,33 @@ RSpec.describe 'CSS animations and transitions' do
         })()
       JS
       expect(value).to eq('2')
+    end
+
+    # …and the tree it resolves in is the DECLARATION's (css-shadow-1 §4.2), searched outward from there: a document
+    # rule on a host names the document's `@keyframes` though the host's own shadow tree has one of that name (Chrome;
+    # Firefox takes the shadow tree's), and a `:host` rule whose tree has none finds the document's (Firefox; Chrome
+    # animates nothing). The two engines each keep half of the rule.
+    it 'finds keyframes in the tree the animation-name was declared in, then outward' do
+      s = page(<<~HTML)
+        <style>#h1 { animation: grow 100s linear -50s }</style>
+        <div id="h1"></div><div id="h2"></div><div id="h3"></div>
+      HTML
+      value = s.evaluate_script(<<~JS)
+        (function () {
+          document.getElementById('h1').attachShadow({mode: 'open'}).innerHTML =
+            '<style>@keyframes grow { from { flex-grow: 10 } to { flex-grow: 10 } }</style>';
+          document.getElementById('h2').attachShadow({mode: 'open'}).innerHTML =
+            '<style>:host { animation: grow 100s linear -50s }</style>';
+          // …and a `:host` rule of a component nested in another resolves in ITS tree, not in the tree around it.
+          const outer = document.getElementById('h3').attachShadow({mode: 'open'});
+          outer.innerHTML = '<div id="in"></div>';
+          outer.getElementById('in').attachShadow({mode: 'open'}).innerHTML =
+            '<style>:host { animation: own 100s linear -50s } @keyframes own { from { flex-grow: 0 } to { flex-grow: 6 } }</style>';
+          return ['h1', 'h2'].map((id) => getComputedStyle(document.getElementById(id)).flexGrow)
+            .concat(getComputedStyle(outer.getElementById('in')).flexGrow);
+        })()
+      JS
+      expect(value).to eq(%w[2 2 3])
     end
 
     # A length and a percentage have no common unit, so the interpolation is a `calc()` — and the
@@ -211,8 +240,9 @@ RSpec.describe 'CSS animations and transitions' do
     # Sending a property back where it came from REVERSES the running transition, shortened so the
     # way back takes no longer than the distance already travelled (css-transitions §3). Hovering
     # off half way through a hover-on is the everyday case. Here the run is interrupted half way,
-    # so the reverse covers 5 units in 500ms — one per clock step, where an unshortened 1000ms
-    # reverse would step by 0.5.
+    # so the reverse covers its units at one per clock step, where an unshortened 1000ms reverse
+    # would step by 0.5. (Steps, not values: where a transition starts on the frame after the
+    # change — pending, as the engine's does — every value is a step behind.)
     it 'shortens a reversed transition' do
       s = page('<div id="a" style="transition:flex-grow 1000ms linear;flex-grow:0"></div>')
       s.execute_script(<<~JS)
@@ -222,10 +252,12 @@ RSpec.describe 'CSS animations and transitions' do
         el.style.flexGrow = '10';
       JS
       out = Array.new(5) { s.evaluate_script("getComputedStyle(document.getElementById('a')).flexGrow").to_f }
-      expect(out).to eq([1, 2, 3, 4, 5])
+      # (…its start time a rendering update's, a frame's interval after the last: steps of one to float precision)
+      expect(out.each_cons(2).map {|a, b| (b - a).round(4) }).to eq([1, 1, 1, 1])
       s.execute_script("document.getElementById('a').style.flexGrow = '0';")
-      back = Array.new(3) { s.evaluate_script("getComputedStyle(document.getElementById('a')).flexGrow").to_f }
-      expect(back).to eq([5, 4, 3])
+      back = Array.new(4) { s.evaluate_script("getComputedStyle(document.getElementById('a')).flexGrow").to_f }
+      expect(back.first).to be_between(out.last - 1, out.last + 1)
+      expect(back.each_cons(2).map {|a, b| (a - b).round(6) }.uniq - [0.0]).to eq([1.0])
     end
 
     # A property being ANIMATED is not transitioned (css-transitions §3): the animation wins

@@ -45,6 +45,14 @@ RSpec.describe 'CSS math functions' do
     expect(computed('font-size: 16px; margin-left: clamp(5px, 3em, 40px)', %w[marginLeft])).to eq(['40px'])
   end
 
+  # A `calc()` around one math function that cannot resolve yet — a percentage in it, and no box to resolve it
+  # against — is that function (Chrome and Firefox alike), and a linear `calc()` is not taken for one: a `min()` can be
+  # linear at every basis a probe tries without being linear.
+  it 'unwraps a calc() around a single unresolved math function' do
+    expect(computed('display: none; max-width: calc(max(10%, 20px)); max-height: calc(min(10%, 50px))',
+                    %w[maxWidth maxHeight])).to eq(['max(10%, 20px)', 'min(10%, 50px)'])
+  end
+
   it 'treats units case-insensitively and ignores surrounding space' do
     expect(computed('margin-left: calc(10PX + 5Px)',   %w[marginLeft])).to eq(['15px'])
     expect(computed('margin-left: calc( 10px  +  5px )', %w[marginLeft])).to eq(['15px'])
@@ -118,6 +126,52 @@ RSpec.describe 'CSS math functions' do
       .to eq(['7px'])
   end
 
+  # …through a term this stage cannot PLACE, too: a percentage or an `em` has no value without an element,
+  # but it has a type, and the check goes on through it. Stopping at the first such term kept every type
+  # error beside one — each of these is dropped by Chrome, while `calc(100% - 1em)` is a length it keeps.
+  it 'finds a type error beside a term it cannot place' do
+    ['calc(min(10%, 30px) * max(1%, 2px))', 'calc(100px / min(10%, 3px))', 'calc(min(10%, 5px) + 2)',
+     'calc(1em + 1)', 'calc(10% * 10%)', 'calc(50% + 1)', 'min(1em, 2)', 'clamp(1px, 10%)'].each do |v|
+      expect(computed("margin-left: #{v}", %w[marginLeft], extra_css: 'div { margin-left: 7px }')).to eq(['7px']), v
+    end
+    expect(computed('margin-left: calc(100% - 1em)', %w[marginLeft], extra_css: 'div { margin-left: 7px }'))
+      .not_to eq(['7px'])
+  end
+
+  # `-webkit-calc()` is no function of any specification — Blink parses it as `calc()`, Firefox refuses it — so a
+  # declaration using one is invalid on every surface, and the property keeps what it had (Firefox: `0px`, 1008 wide,
+  # nothing stored; the string in `content` is text).
+  it 'refuses -webkit-calc()' do
+    expect(computed('margin-left: -webkit-calc(10px + 5px)', %w[marginLeft])).to eq(['0px'])
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><html><body style="margin:8px"><div id="a" style="width:-webkit-calc(100% - 10px)"></div></body></html>']] })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq(['', '', 1008, '"-webkit-calc(1px)"'])
+      (function () {
+        var a = document.getElementById('a'), e = document.createElement('div');
+        e.style.width = '-webkit-calc(50% - 1px)';
+        e.style.content = '"-webkit-calc(1px)"';
+        return [a.style.width, e.style.width, a.getBoundingClientRect().width, e.style.content];
+      })()
+    JS
+  end
+
+  # …and a COMMENT inside a style attribute is no part of the value, as it is none in a stylesheet:
+  # read as text, `calc(10px /* c */ + 20px)` was mangled and dropped, and `1px /* y */` was invalid.
+  # …but a CUSTOM property's value keeps its comments verbatim (Chrome), and an unquoted `url( … )` is opaque: its
+  # `/*` is part of the URL (review rv49 — stripping the whole block first took both).
+  it 'drops a comment inside a style attribute' do
+    style = 'margin-left:calc(10px /* c */ + 20px);padding-left:1px /* y */;--x: a /* c */ b;background-image:url(a/*b*/c.png)'
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [%(<!DOCTYPE html><html><body><div id="a" style="#{style}"></div></body></html>)]] })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq(['calc(30px)', '30px', '1px', 'a /* c */ b', 'url("a/*b*/c.png")'])
+      (function () {
+        var a = document.getElementById('a');
+        return [a.style.marginLeft, getComputedStyle(a).marginLeft, getComputedStyle(a).paddingLeft,
+                a.style.getPropertyValue('--x'), a.style.backgroundImage];
+      })()
+    JS
+  end
+
   it 'reduces a math function in place, leaving the value structure alone' do
     # A property value is not one expression: the `/` in `aspect-ratio` is a separator, and
     # `background-position` has two components. Parsing the whole value as one sum ate both.
@@ -181,9 +235,11 @@ RSpec.describe 'CSS math functions' do
     #
     # Both now report the USED margin the box ended up with, which for a value layout can't make a
     # length of is `0px` — where Chrome clamps the infinity to `3.35544e+07px` and agrees on the
-    # `0px` for the unknown unit. The remaining divergence is that one clamp.
-    expect(computed('margin-left: calc(10px / 0)', %w[marginLeft], extra_css: 'div { margin-left: 7px }'))
-      .to eq(['0px'])
+    # `0px` for the unknown unit. The remaining divergence is that one clamp, which css-values-4 leaves
+    # to the implementation's range: the style engine holds lengths in f32 and clamps to
+    # the largest of those, and the box is laid out with that.
+    expect(computed('margin-left: calc(10px / 0)', %w[marginLeft], extra_css: 'div { margin-left: 7px }').first)
+      .to match(/\A(0|3\.40282\d*e\+38)px\z/)
     expect(computed('margin-left: calc(1toString + 2px)', %w[marginLeft])).to eq(['0px'])
   end
 
@@ -240,12 +296,12 @@ RSpec.describe 'CSS math functions' do
     # var(--x))` with `--x: -10px` became `calc(100% - 0px)`, i.e. plain `100%`.
     #
     # A leftover mixture of a length and a percentage HAS a canonical computed form — the
-    # percentage first, a negative length subtracted — and a value that is only that mixture takes
-    # it (Chrome-measured: `calc(-10px + 100%)` computes to `calc(100% - 10px)`). A value with more
-    # in it than the mixture is still handed back as the substitution wrote it: same expression,
-    # different spelling, and simplifying an arbitrary unresolved calc is a separate open gap.
+    # percentage first, a negative length subtracted, a term's own sign folded in — and a value that is
+    # only that mixture takes it (Chrome and Firefox: `calc(-10px + 100%)` computes to `calc(100% - 10px)`,
+    # and the substitution's `calc(100% - -10px)` to `calc(100% + 10px)`, a lone `background-size` being
+    # the pair it stands for).
     expect(computed('background-size: calc(100% - var(--neg))', %w[backgroundSize],
-                    extra_css: ':root { --neg: -10px }')).to eq(['calc(100% - -10px)'])
+                    extra_css: ':root { --neg: -10px }')).to eq(['calc(100% + 10px) auto'])
     expect(computed('flex-basis: calc(-10px + 100%)', %w[flexBasis])).to eq(['calc(100% - 10px)'])
   end
 

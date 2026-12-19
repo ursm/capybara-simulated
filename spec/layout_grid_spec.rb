@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/layout_measure'
+require_relative 'support/chrome_figures'
 
 # Grid COLUMN track sizing — CSS Grid §12, as much of it as the track lists real
 # stylesheets are written in need. Before this, the pass counted the tracks and
@@ -29,6 +30,29 @@ RSpec.describe 'grid track sizing' do
     HTML
     boxes, = measure(body, (1..items).map {|i| "#i#{i}" }, style: "margin:0;width:#{width}px;font:16px Arial")
     boxes.map {|b| b[2].round }
+  end
+
+  # An auto repeat makes the template an `<auto-track-list>` (§7.2.3), every track of which is a FIXED size: a
+  # `fit-content()` beside one invalidates the whole declaration, which is then `none` — one column the full width.
+  it 'takes a template whose auto repeat sits beside an intrinsic track as none' do
+    expect(widths_of('repeat(auto-fill, 100px) fit-content(50px)')).to eq([1000, 1000])
+    expect(widths_of('repeat(auto-fill, 100px) 50px', items: 1)).to eq([100])
+  end
+
+  # A `grid-auto-rows` that is not one length — `minmax(1em, auto)` — is a content row: its literal is only a floor,
+  # and advancing by it clipped a taller item (Chrome: a two-line item is 40 tall at 20px lines, not 16).
+  it 'sizes a minmax() auto row by its content' do
+    boxes, = measure('<div id="g" style="display:grid;grid-auto-rows:minmax(1em,auto);font:16px/20px monospace"><div>c<br>c2</div></div>', ['#g'], style: 'margin:0')
+    expect(boxes[0][3]).to eq(40)
+  end
+
+  # …but `minmax(<length>, auto)` keeps its length as a FLOOR: rows at least that tall, a one-line item stretched to it,
+  # a taller item growing its row (Chrome: 100 around one line, 120 around six 20px lines, and 220 for the grid).
+  it 'keeps a minmax() row floor and grows past it' do
+    body = '<div id="g" style="display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(100px,auto);font:16px/20px monospace">' \
+           '<div id="a">a</div><div>b</div><div>c<br>c<br>c<br>c<br>c<br>c</div><div>d</div></div>'
+    boxes, = measure(body, ['#g', '#a'], style: 'margin:0')
+    expect(boxes.map {|b| b[3] }).to eq([220, 100])
   end
 
   it 'gives a fixed track its size and the rest to fr' do
@@ -199,5 +223,184 @@ RSpec.describe 'grid track sizing' do
     expect((a[2] + b[2]).round).to eq(400)
     expect(b[0].round).to eq((g[0] + a[2]).round)     # …and the second starts where the first ends
     expect(a[0] + a[2]).to be <= g[0] + g[2]          # both inside the container
+  end
+
+  # A `position: relative` grid item is shifted by its insets at paint time (Chrome moves it; the row and the
+  # track it sits in are computed from the unshifted place), as every other flow's relative box is.
+  it 'shifts a relative grid item by its insets without moving its neighbours' do
+    body = <<~HTML
+      <div id="g" style="display:grid;grid-template-columns:100px 100px;width:400px">
+        <div id="a" style="position:relative;top:10px;left:5px;height:20px">a</div><div id="b" style="height:20px">b</div>
+      </div>
+    HTML
+    boxes, = measure(body, ['#g', '#a', '#b'], style: 'margin:0;font:16px Arial')
+    g, a, b = boxes
+    expect([a[0] - g[0], a[1] - g[1]]).to eq([5, 10])
+    expect([b[0] - g[0], b[1] - g[1]]).to eq([100, 0])
+    expect(g[3]).to eq(20)                            # the row is as tall as the unshifted item
+  end
+
+  # A `subgrid` column template takes the tracks its item spans in the parent grid, and the parent's gap where its own
+  # is `normal` (CSS Grid 2 §9) — not its fallback `1fr 1fr`, nor one implicit column. A gap of its own moves the lines
+  # between its tracks by half the difference each way. Chrome and Firefox lay out every box below alike:
+  # (0, 100) (110, 200) · (110, 203) (317, 53) · (0, 100) (100, 300), as (left, width) from the body.
+  it 'lays a subgrid out on the tracks it spans in its parent' do
+    body = <<~HTML
+      <style>
+        #p { display: grid; grid-template-columns: 100px 200px 50px; width: 400px; column-gap: 10px }
+        #c { grid-column: 1 / 3; display: grid; grid-template-columns: 1fr 1fr; grid-template-columns: subgrid }
+        #d { grid-column: 2 / span 2; display: grid; grid-template-columns: subgrid; column-gap: 4px }
+        #q { display: grid; grid-template-columns: 1fr 3fr; width: 400px }
+        #r { grid-column: span 2; display: grid; grid-template-columns: subgrid }
+        #c > div, #d > div, #r > div { height: 10px }
+      </style>
+      <div id="p"><div id="c"><div id="c1"></div><div id="c2"></div></div><div id="d"><div id="d1"></div><div id="d2"></div></div></div>
+      <div id="q"><div id="r"><div id="r1"></div><div id="r2"></div></div></div>
+    HTML
+    boxes, = measure(body, %w[#c1 #c2 #d1 #d2 #r1 #r2], style: 'margin:0;font:16px Arial')
+    expect(boxes.map {|b| [b[0], b[2]] }).to eq([[0, 100], [110, 200], [110, 203], [317, 53], [0, 100], [100, 300]])
+  end
+
+  # An auto-placed subgrid takes the tracks where the grid places it — here the second (Chrome: 50px from the left,
+  # 100px wide, both children stacked in that one column).
+  it 'lays an auto-placed subgrid out on the track it is placed in' do
+    body = <<~HTML
+      <style>
+        #g { display: grid; grid-template-columns: 50px 100px 150px; width: 300px }
+        #s { display: grid; grid-template-columns: subgrid }
+        #s > div { height: 10px }
+      </style>
+      <div id="g"><div></div><div id="s"><div id="s1"></div><div id="s2"></div></div></div>
+    HTML
+    boxes, = measure(body, %w[#s1 #s2], style: 'margin:0;font:16px Arial')
+    expect(boxes.map {|b| [b[0], b[1], b[2]] }).to eq([[50, 0, 100], [50, 10, 100]])
+  end
+
+  # (A percentage height in a grid is of the area, whose row is as tall as the picture of itself. Chrome and Firefox.)
+  it 'makes a grid as wide as its pictures are at the heights its rows come to' do
+    expect_boxes(
+      '<div class="m" style="display:flex;align-items:start"><div class="m" style="display:grid;height:54px"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="float:left;display:grid;height:54px"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="float:left;display:grid;height:54px;grid-template-rows:1fr"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 20, 54], [0, 0, 20, 60]],
+      '<div class="m" style="float:left;display:grid;height:54px;grid-template-rows:100%"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="float:left;display:grid;height:54px;grid-template-rows:minmax(0,1fr)"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 18, 54], [0, 0, 18, 54]],
+      '<div class="m" style="float:left;display:grid;height:54px"><canvas class="m" width=20 height=60 style="height:50%"></canvas></div>' =>
+        [[0, 0, 10, 54], [0, 0, 10, 30]],
+      '<div class="m" style="float:left;display:grid;height:90px"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div>' =>
+        [[0, 0, 30, 90], [0, 0, 30, 90]],
+      '<div class="m" style="float:left;display:grid;height:90px"><canvas class="m" width=20 height=60 style="height:50%"></canvas></div>' =>
+        [[0, 0, 15, 90], [0, 0, 15, 45]],
+      '<div class="m" style="float:left;display:grid"><canvas class="m" width=20 height=60 style="height:50%"></canvas></div>' =>
+        [[0, 0, 10, 60], [0, 0, 10, 30]],
+      '<div class="m" style="display:flex;height:90px"><div class="m" style="display:grid"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 30, 90], [0, 0, 30, 90]],
+      '<div class="m" style="display:flex;height:90px"><div class="m" style="display:grid"><canvas class="m" width=20 height=60 style="height:50%"></canvas></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 15, 90], [0, 0, 15, 45]],
+      '<div class="m" style="display:flex;height:54px"><div class="m" style="display:grid;min-height:0;overflow:hidden"><canvas class="m" width=20 height=60 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 54], [0, 0, 20, 54], [0, 0, 20, 60]]
+    )
+  end
+
+  # (…and a table that clips its overflow has no automatic minimum by its ratio: CSS Sizing 4 §4.3, §4.4. Chrome and Firefox.)
+  it 'transfers the bounds on the height of an item of a ratio to its width' do
+    expect_boxes(
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;overflow:hidden;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;min-width:0">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;min-height:41px">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;max-height:11px;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;max-height:11px">ab</div></div>' =>
+        [[0, 0, 22, 11]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;min-height:41px;justify-self:start;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px;height:50px"><div class="m" style="aspect-ratio:2;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="display:grid;width:60px;height:50px"><div class="m" style="aspect-ratio:2;min-height:41px;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;overflow:hidden">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;overflow:hidden;min-height:20px">ab</div></div>' =>
+        [[0, 0, 60, 30]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2">ab<br>c</div></div>' =>
+        [[0, 0, 88, 44]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;overflow:hidden;border-spacing:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 44]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;border-spacing:0;overflow:hidden"><caption>cap</caption><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 66]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;border-spacing:0;overflow:hidden;min-height:41px"><td style="padding:0">ab</table></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;border-spacing:0;min-height:41px"><td style="padding:0">ab</table></div>' =>
+        [[0, 0, 82, 41]],
+      '<div style="display:grid;width:160px"><table class="m" style="aspect-ratio:2;overflow:hidden;border-spacing:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 160, 80]],
+      '<div style="display:grid;width:160px"><table class="m" style="aspect-ratio:2;border-spacing:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 160, 80]],
+      '<div style="display:grid;width:160px"><table class="m" style="overflow:hidden;border-spacing:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 160, 44]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;overflow:hidden;border-spacing:0;min-width:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 44]],
+      '<div style="display:grid;width:60px"><table class="m" style="aspect-ratio:2;border-spacing:0;min-width:0"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 44]],
+      '<div style="display:grid;width:60px;height:50px"><table class="m" style="aspect-ratio:2;border-spacing:0;overflow:hidden"><td style="padding:0">ab<br>c</table></div>' =>
+        [[0, 0, 60, 44]],
+      '<div style="display:grid;justify-content:start"><div class="m" style="aspect-ratio:2;overflow:hidden">ab<br>c</div></div>' =>
+        [[0, 0, 19, 10]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2;overflow:hidden">ab<br>c</div><div style="height:50px;grid-area:1/1"></div></div>' =>
+        [[0, 50, 60, 30]],
+      '<div style="display:grid;width:60px"><div class="m" style="aspect-ratio:2">ab</div><div style="height:50px;grid-area:1/1"></div></div>' =>
+        [[0, 50, 60, 30]]
+    )
+  end
+
+  # A flexible row of a grid whose height is only floored is not resolved against that floor while the columns are asked
+  # (CSS Grid 2 §12.1 step 1): its picture is as wide as its own height makes it there. Chrome and Firefox.
+  it 'leaves no room in the rows of a grid of no definite height while its columns are sized' do
+    expect_boxes(
+      '<div class="m" style="display:inline-grid;grid-template-rows:1fr;min-height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 0, 20, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:minmax(0,1fr);min-height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 0, 20, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:flex"><div class="m" style="display:grid;grid-template-rows:1fr;min-height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div></div>' =>
+        [[0, 0, 300, 90], [0, 0, 20, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:1fr;height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 0, 180, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:90px;min-height:90px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 0, 180, 90], [0, 0, 180, 90]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:1fr;max-height:5px"><canvas class="m" width=20 height=10 style="height:100%"></canvas></div>' =>
+        [[0, 7, 20, 5], [0, 7, 20, 10]]
+    )
+  end
+
+  # An item stretched across its area asks of its column what its ratio makes of its `min-height`, as an unstretched one
+  # does: a `justify-self: stretch; aspect-ratio: 1; min-height: 82px` item grows an `auto` or `1fr` column of a 60px grid
+  # to 82, the item beside it with it (Chrome and Firefox). In a column of a fixed 60px the area gives it its width and its
+  # ratio its height, its `min-height` floor holding that (CSS Sizing 4 §4.4 transfers the bounds of the ratio-determining
+  # axis to the ratio-dependent one): 60 x 82 in Chrome, 82 x 82 in Firefox. A block and an out-of-flow box of an automatic
+  # width are 82 wide in both.
+  it 'grows a column by the least height of a stretched item of a ratio' do
+    expect_boxes(
+      '<div class="m" style="display:grid;width:60px"><div class="m" style="justify-self:stretch;aspect-ratio:1;min-height:82px"></div><div class="m">x</div></div>' =>
+        [[0, 0, 60, 104], [0, 0, 82, 82], [0, 82, 82, 22]],
+      '<div class="m" style="display:grid;width:60px;grid-template-columns:1fr"><div class="m" style="justify-self:stretch;aspect-ratio:1;min-height:82px">x</div><div class="m">x</div></div>' =>
+        [[0, 0, 60, 104], [0, 0, 82, 82], [0, 82, 82, 22]],
+      '<div class="m" style="display:grid;width:60px;grid-template-columns:60px"><div class="m" style="justify-self:stretch;aspect-ratio:1;min-height:82px"></div><div class="m">x</div></div>' =>
+        [[0, 0, 60, 104], [0, 0, 60, 82], [0, 82, 60, 22]],
+      '<div class="m" style="width:60px"><div class="m" style="aspect-ratio:1;min-height:82px"></div></div>' =>
+        [[0, 0, 60, 82], [0, 0, 82, 82]],
+      '<div class="m" style="position:relative;width:60px;height:300px"><div class="m" style="position:absolute;left:0;right:0;aspect-ratio:1;min-height:82px"></div></div>' =>
+        [[0, 0, 60, 300], [0, 0, 82, 82]]
+    )
   end
 end

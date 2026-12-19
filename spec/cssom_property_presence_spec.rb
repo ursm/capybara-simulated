@@ -131,7 +131,7 @@ RSpec.describe 'CSS property names on a CSSStyleDeclaration' do
   # Two neighbouring surfaces this does NOT give us, both measured rather than assumed:
   #
   # - OWN-ness is a Chrome/Gecko split and we take the SPEC side. CSSOM defines these as IDL
-  #   attributes on CSSStyleDeclaration.prototype, so they are present but not own — which is
+  #   attributes on CSSStyleProperties.prototype, so they are present but not own — which is
   #   exactly what `css/cssom/cssstyledeclaration-properties.html` asserts
   #   (`assert_false(declaration.hasOwnProperty("color"))`). Chrome defines them as own, enumerable,
   #   configurable data properties and FAILS that subtest; we pass it, and adding a
@@ -154,11 +154,11 @@ RSpec.describe 'CSS property names on a CSSStyleDeclaration' do
   # a different question: `Reflect.getOwnPropertyDescriptor` / `Reflect.ownKeys` walking the
   # prototype chain, which is how `css/css-logical/getComputedStyle-listing.html` checks that a
   # property is exposed at all. Those find nothing on a proxy that only traps reads, so the
-  # attributes have to exist where CSSOM puts them — on the interface prototype.
+  # attributes have to exist where CSSOM puts them — on CSSStyleProperties' prototype.
   it 'exposes each property as an IDL attribute on the interface prototype' do
     s = style_probe
     expect(s.evaluate_script(<<~JS)).to eq([true, true, true, true, true])
-      (() => { const p = CSSStyleDeclaration.prototype;
+      (() => { const p = CSSStyleProperties.prototype;
                const d = Object.getOwnPropertyDescriptor(p, 'borderBlockEndColor');
                return [!!d, typeof d.get === 'function', typeof d.set === 'function', d.enumerable, d.configurable]; })()
     JS
@@ -170,7 +170,7 @@ RSpec.describe 'CSS property names on a CSSStyleDeclaration' do
   it 'exposes every spelling CSSOM defines for a property' do
     s = style_probe
     expect(s.evaluate_script(<<~JS)).to eq([true, true, true, true, true, false])
-      (() => { const k = Reflect.ownKeys(CSSStyleDeclaration.prototype);
+      (() => { const k = Reflect.ownKeys(CSSStyleProperties.prototype);
                return ['marginInlineStart', 'margin-inline-start', 'webkitAppearance', 'WebkitAppearance', 'cssFloat',
                        'notAProperty'].map(n => k.includes(n)); })()
     JS
@@ -179,17 +179,33 @@ RSpec.describe 'CSS property names on a CSSStyleDeclaration' do
   # The prototype accessors put a CSS property name on the chain of every declaration TARGET, so a
   # read that misses can no longer be allowed to fall through to it — an unset property is '' , and
   # reaching the accessor would invoke it with an internal receiver that has no declaration.
-  # `-ms-scrollbar-3dlight-color` is the name that proved it: camel-casing drops the dash before the
-  # digit, so folding `MsScrollbar3dlightColor` back by hand missed the property entirely.
+  # `-ms-scrollbar-3dlight-color` was the name that proved it while it was one of ours (camel-casing
+  # drops the dash before the digit, so folding `MsScrollbar3dlightColor` back by hand missed it); no
+  # `-ms-` property is any more, as none is Chrome's, so both its spellings now read `undefined`.
   it 'answers an unset property with the empty string, whatever its spelling' do
     s = style_probe
-    expect(s.evaluate_script(<<~JS)).to eq(['', '', '', '', 'red'])
+    expect(s.evaluate_script(<<~JS)).to eq(['', '', nil, nil, 'red'])
       (() => { const st = document.getElementById('a').style;
                const read = (n) => { try { return st[n]; } catch (e) { return e.constructor.name; } };
                st.color = 'red';
                return [read('marginInlineStart'), read('margin-inline-start'),
                        read('MsScrollbar3dlightColor'), read('-ms-scrollbar-3dlight-color'),
                        read('color')]; })()
+    JS
+  end
+
+  # A name that is no supported property has no attribute, so reading it is an ordinary [[Get]]: `undefined` (Chrome) —
+  # what `style[prefixed] !== undefined` feature detection reads — a custom property too (only getPropertyValue reads
+  # it), on an inline style as on a computed one — which is no view of the inline style's own properties either.
+  it 'answers undefined for a name that is no supported property' do
+    s = style_probe
+    expect(s.evaluate_script(<<~JS)).to eq([true, true, true, true, 'v', [7, nil]])
+      (() => { const el = document.getElementById('a'); el.style.setProperty('--x', 'v');
+               const cs = getComputedStyle(el);
+               el.style.myExpando = 7;
+               return [el.style.notAProperty === undefined, el.style['--x'] === undefined,
+                       cs.notAProperty === undefined, cs['--x'] === undefined, el.style.getPropertyValue('--x'),
+                       [el.style.myExpando, cs.myExpando ?? null]]; })()
     JS
   end
 

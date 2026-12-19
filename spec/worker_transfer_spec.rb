@@ -1,16 +1,12 @@
 require 'capybara/simulated'
-require 'rusty_racer'
 require 'rack'
-require_relative 'support/js_engine'
 require_relative 'support/session_teardown'
 
-# Zero-copy postMessage transfer to a Worker (rusty_racer >= 0.1.6): a buffer in
+# Zero-copy postMessage transfer to a Worker: a buffer in
 # the transfer list crosses the isolate boundary by moving its backing store
 # (no byte copy), detaching the source — and the parked store must be released
-# (no process-wide leak). V8 only; QuickJS falls back to a copy.
+# (no process-wide leak): clone.rs `structuredExport`.
 RSpec.describe 'Worker postMessage zero-copy transfer' do
-  before { skip 'zero-copy transfer is a rusty_racer (V8) feature' unless CsimEngine.v8? }
-
   let(:worker_js) {
     <<~JS
       self.onmessage = function (e) {
@@ -79,7 +75,7 @@ RSpec.describe 'Worker postMessage zero-copy transfer' do
 
     # The token was imported by the worker, so nothing stays parked in the
     # process-wide transfer registry.
-    expect(RustyRacer.pending_transfer_count).to eq(0)
+    expect(Capybara::Simulated::Native.structured_exports_held(session.driver.browser.session_partition)).to eq(0)
   end
 
   it 'preserves a typed-array view window (byteOffset/length) across the transfer' do
@@ -89,9 +85,9 @@ RSpec.describe 'Worker postMessage zero-copy transfer' do
 
     # The worker must see the SAME view window — a Uint8Array of length 4 at
     # offset 2 with the right bytes (sum 18), not a zero-length view (the bug
-    # when byteOffset/length were read AFTER transferOut detached the buffer).
+    # when byteOffset/length were read AFTER the transfer detached the buffer).
     expect(session).to have_title('kind=Uint8Array len=4 off=2 sum=18')
 
-    expect(RustyRacer.pending_transfer_count).to eq(0)
+    expect(Capybara::Simulated::Native.structured_exports_held(session.driver.browser.session_partition)).to eq(0)
   end
 end

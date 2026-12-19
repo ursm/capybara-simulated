@@ -2,13 +2,7 @@ source 'https://rubygems.org'
 
 gemspec
 
-# JS engines: both installed in dev so the spec suite exercises both
-# (CSIM_JS_ENGINE=v8 / =quickjs). Downstream apps add whichever one
-# they want — neither is a hard dependency of the gem itself.
-gem 'rusty_racer', '~> 0.2', '>= 0.2.1'
 gem 'nokogiri'
-gem 'quickjs', '~> 0.21.0'
-gem 'quickjs-polyfill-intl'
 
 group :development, :test do
   gem 'flatware-rspec', '~> 2.4' # multi-process spec runs (`flatware rspec spec`); the WPT / capybara-shared gates are
@@ -19,6 +13,7 @@ group :development, :test do
   gem 'puma'               # for Capybara's :server tests (also used by spec helper)
   gem 'rack-test'
   gem 'rake',              require: false
+  gem 'rake-compiler',     require: false # builds the native ext (ext/csim_native: V8 engine + native DOM) for dev/CI
   gem 'rspec',             '~> 3.13'
   gem 'selenium-webdriver' # bench/run.rb under :selenium
   gem 'stackprof',         require: false # sampling profiler for perf investigations
