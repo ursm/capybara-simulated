@@ -2256,6 +2256,8 @@ impl RealmArena {
                     let epoch = st.state_epoch;
                     st.pointer_marks.note(epoch, f);
                 }
+                // (…which the arena's memo of each element's state keys on too)
+                self.mutations += 1;
                 self.generations.bump(crate::dom::GEN_STYLE_STATE);
             }
         }
@@ -2406,6 +2408,8 @@ impl RealmArena {
         if let Some(node) = self.get_mut(host) {
             node.shadow_root = Some(root);
         }
+        // (…its light children out of the flat tree, a hovered or focused one's `:hover` / `:focus-within` chain with them)
+        self.state_epoch += 1;
         self.reown(host);
     }
 
@@ -2532,6 +2536,8 @@ impl RealmArena {
         if let Some(s) = self.get_mut(slot) {
             s.assigned = nodes;
         }
+        // (…which a `dir=auto` slot's direction reads)
+        self.state_epoch += 1;
         old
     }
 
